@@ -1,0 +1,227 @@
+// license:BSD-3-Clause
+// copyright-holders:David Haywood, R. Belmont
+// The SH7709S's integer core as MAME 0.289's interpreter runs it (`-nodrc`). Adapted from MAME's
+// src/devices/cpu/sh/sh.cpp (instructions shared by the SH family), sh4.cpp (the SH-3/SH-4 interpreter loop,
+// reset, SH-3/4 instructions and dispatch) and sh4comn.cpp (register banks).
+//
+// Cycles are charged exactly as MAME charges them: one per instruction from the execute loop, plus the extra
+// cycles each instruction takes off MAME's icount (docs/notes/findings.md, "How MAME charges cycles").
+#pragma once
+#include <cstdint>
+#include <cstdio>
+
+namespace ibara {
+
+// What the CPU sees on its bus: MAME's AS_PROGRAM address space, after the CPU's own address translation
+// (addresses at 0xE0000000 and above unchanged, the rest masked to 29 bits).
+class Sh3Bus {
+ public:
+  virtual ~Sh3Bus() = default;
+  virtual uint8_t read8(uint32_t address) = 0;
+  virtual uint16_t read16(uint32_t address) = 0;
+  virtual uint32_t read32(uint32_t address) = 0;
+  virtual void write8(uint32_t address, uint8_t data) = 0;
+  virtual void write16(uint32_t address, uint16_t data) = 0;
+  virtual void write32(uint32_t address, uint32_t data) = 0;
+};
+
+class Sh3 {
+ public:
+  explicit Sh3(Sh3Bus &bus) : bus_(bus) {}
+
+  // MAME's sh34_base_device::device_reset: PC 0xA0000000, R15 from the long word at 4, SR 0x700000F0.
+  void reset();
+
+  // Runs instructions while fewer than `target` cycles have been charged since reset, as MAME's execute loop does
+  // when the scheduler hands it the cycles up to `target`: an instruction that starts before `target` runs to its
+  // end, so the count may pass `target`.
+  void run_until(uint64_t target);
+  uint64_t cycles() const { return cycles_; }
+
+  // When set, one line per instruction before it executes: PC R0-R15 PR SR GBR VBR MACH MACL, 8 hex digits and a
+  // space each, as `ibara cputrace` writes them up to its `|`.
+  void set_trace(std::FILE *file) { trace_ = file; }
+  bool trace_failed() const { return trace_failed_; }
+
+ private:
+  struct State {
+    uint32_t pc = 0, pr = 0, sr = 0, gbr = 0, vbr = 0, mach = 0, macl = 0;
+    uint32_t r[16] = {};
+    uint32_t ea = 0;
+    uint32_t delay = 0;  // MAME's m_delay: the branch target once a delayed branch has run, else 0
+    uint32_t ssr = 0, spc = 0, sgr = 0, dbr = 0;
+    uint32_t rbnk[2][8] = {};  // the banked R0-R7 not in use
+    uint8_t sleep_mode = 0;
+  };
+
+  void trace_line();
+  void report_unimplemented(uint16_t opcode);
+
+  uint8_t read_byte(uint32_t a);
+  uint16_t read_word(uint32_t a);
+  uint32_t read_long(uint32_t a);
+  void write_byte(uint32_t a, uint8_t d);
+  void write_word(uint32_t a, uint16_t d);
+  void write_long(uint32_t a, uint32_t d);
+
+  void execute_one(uint16_t opcode);
+  void execute_one_0000(uint16_t opcode);
+  void execute_one_0000_common(uint16_t opcode);
+  void execute_one_4000(uint16_t opcode);
+  void execute_one_4000_common(uint16_t opcode);
+  void op0010(uint16_t opcode);
+  void op0011(uint16_t opcode);
+  void op0110(uint16_t opcode);
+  void op1000(uint16_t opcode);
+  void op1100(uint16_t opcode);
+  void change_register_bank(int to);
+
+  // Instructions, named as in MAME.
+  void ADD(uint32_t m, uint32_t n);
+  void ADDI(uint32_t i, uint32_t n);
+  void ADDC(uint32_t m, uint32_t n);
+  void ADDV(uint32_t m, uint32_t n);
+  void AND(uint32_t m, uint32_t n);
+  void ANDI(uint32_t i);
+  void ANDM(uint32_t i);
+  void BF(uint32_t d);
+  void BFS(uint32_t d);
+  void BRA(uint32_t d);
+  void BRAF(uint32_t m);
+  void BSR(uint32_t d);
+  void BSRF(uint32_t m);
+  void BT(uint32_t d);
+  void BTS(uint32_t d);
+  void CLRMAC();
+  void CLRT();
+  void CMPEQ(uint32_t m, uint32_t n);
+  void CMPGE(uint32_t m, uint32_t n);
+  void CMPGT(uint32_t m, uint32_t n);
+  void CMPHI(uint32_t m, uint32_t n);
+  void CMPHS(uint32_t m, uint32_t n);
+  void CMPPL(uint32_t n);
+  void CMPPZ(uint32_t n);
+  void CMPSTR(uint32_t m, uint32_t n);
+  void CMPIM(uint32_t i);
+  void DIV0S(uint32_t m, uint32_t n);
+  void DIV0U();
+  void DIV1(uint32_t m, uint32_t n);
+  void DMULS(uint32_t m, uint32_t n);
+  void DMULU(uint32_t m, uint32_t n);
+  void DT(uint32_t n);
+  void EXTSB(uint32_t m, uint32_t n);
+  void EXTSW(uint32_t m, uint32_t n);
+  void EXTUB(uint32_t m, uint32_t n);
+  void EXTUW(uint32_t m, uint32_t n);
+  void JMP(uint32_t m);
+  void JSR(uint32_t m);
+  void LDCGBR(uint32_t m);
+  void LDCVBR(uint32_t m);
+  void LDCMGBR(uint32_t m);
+  void LDCMVBR(uint32_t m);
+  void LDSMACH(uint32_t m);
+  void LDSMACL(uint32_t m);
+  void LDSPR(uint32_t m);
+  void LDSMMACH(uint32_t m);
+  void LDSMMACL(uint32_t m);
+  void LDSMPR(uint32_t m);
+  void MAC_L(uint32_t m, uint32_t n);
+  void MAC_W(uint32_t m, uint32_t n);
+  void MOV(uint32_t m, uint32_t n);
+  void MOVBS(uint32_t m, uint32_t n);
+  void MOVWS(uint32_t m, uint32_t n);
+  void MOVLS(uint32_t m, uint32_t n);
+  void MOVBL(uint32_t m, uint32_t n);
+  void MOVWL(uint32_t m, uint32_t n);
+  void MOVLL(uint32_t m, uint32_t n);
+  void MOVBM(uint32_t m, uint32_t n);
+  void MOVWM(uint32_t m, uint32_t n);
+  void MOVLM(uint32_t m, uint32_t n);
+  void MOVBP(uint32_t m, uint32_t n);
+  void MOVWP(uint32_t m, uint32_t n);
+  void MOVLP(uint32_t m, uint32_t n);
+  void MOVBS0(uint32_t m, uint32_t n);
+  void MOVWS0(uint32_t m, uint32_t n);
+  void MOVLS0(uint32_t m, uint32_t n);
+  void MOVBL0(uint32_t m, uint32_t n);
+  void MOVWL0(uint32_t m, uint32_t n);
+  void MOVLL0(uint32_t m, uint32_t n);
+  void MOVI(uint32_t i, uint32_t n);
+  void MOVWI(uint32_t d, uint32_t n);
+  void MOVLI(uint32_t d, uint32_t n);
+  void MOVBLG(uint32_t d);
+  void MOVWLG(uint32_t d);
+  void MOVLLG(uint32_t d);
+  void MOVBSG(uint32_t d);
+  void MOVWSG(uint32_t d);
+  void MOVLSG(uint32_t d);
+  void MOVBS4(uint32_t d, uint32_t n);
+  void MOVWS4(uint32_t d, uint32_t n);
+  void MOVLS4(uint32_t m, uint32_t d, uint32_t n);
+  void MOVBL4(uint32_t m, uint32_t d);
+  void MOVWL4(uint32_t m, uint32_t d);
+  void MOVLL4(uint32_t m, uint32_t d, uint32_t n);
+  void MOVA(uint32_t d);
+  void MOVT(uint32_t n);
+  void MULL(uint32_t m, uint32_t n);
+  void MULS(uint32_t m, uint32_t n);
+  void MULU(uint32_t m, uint32_t n);
+  void NEG(uint32_t m, uint32_t n);
+  void NEGC(uint32_t m, uint32_t n);
+  void NOT(uint32_t m, uint32_t n);
+  void OR(uint32_t m, uint32_t n);
+  void ORI(uint32_t i);
+  void ORM(uint32_t i);
+  void ROTCL(uint32_t n);
+  void ROTCR(uint32_t n);
+  void ROTL(uint32_t n);
+  void ROTR(uint32_t n);
+  void RTS();
+  void SETT();
+  void SHAL(uint32_t n);
+  void SHAR(uint32_t n);
+  void SHLL(uint32_t n);
+  void SHLR(uint32_t n);
+  void SLEEP();
+  void STCMSR(uint32_t n);
+  void STCMGBR(uint32_t n);
+  void STCMVBR(uint32_t n);
+  void STSMMACH(uint32_t n);
+  void STSMMACL(uint32_t n);
+  void STSMPR(uint32_t n);
+  void SUB(uint32_t m, uint32_t n);
+  void SUBC(uint32_t m, uint32_t n);
+  void SUBV(uint32_t m, uint32_t n);
+  void SWAPB(uint32_t m, uint32_t n);
+  void SWAPW(uint32_t m, uint32_t n);
+  void TAS(uint32_t n);
+  void TST(uint32_t m, uint32_t n);
+  void TSTI(uint32_t i);
+  void TSTM(uint32_t i);
+  void XOR(uint32_t m, uint32_t n);
+  void XORI(uint32_t i);
+  void XORM(uint32_t i);
+  void XTRCT(uint32_t m, uint32_t n);
+  // SH-3/SH-4 only.
+  void LDCSR(uint16_t opcode);
+  void LDCMSR(uint16_t opcode);
+  void RTE();
+  void TRAPA(uint32_t i);
+  void STCRBANK(uint16_t opcode);
+  void STCMRBANK(uint16_t opcode);
+  void LDCRBANK(uint16_t opcode);
+  void LDCMRBANK(uint16_t opcode);
+  void SHAD(uint16_t opcode);
+  void SHLD(uint16_t opcode);
+
+  Sh3Bus &bus_;
+  State s_;
+  int icount_ = 0;
+  uint64_t cycles_ = 0;
+  uint32_t tra_ = 0, expevt_ = 0;
+  std::FILE *trace_ = nullptr;
+  bool trace_failed_ = false;
+  bool reported_unimplemented_ = false;
+};
+
+}  // namespace ibara

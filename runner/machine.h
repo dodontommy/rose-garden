@@ -1,13 +1,17 @@
-// The CV1000 board as the runner models it: memory, inputs, and one video frame per step.
-// The CPU, blitter, NAND, clock/EEPROM chip and sound chip are added behind this object.
+// The CV1000 board as the runner models it: the SH-3, its bus, inputs, and one video frame per step.
+// The blitter, NAND, clock/EEPROM chip and sound chip are added behind this object.
 #pragma once
 #include <array>
 #include <cstdint>
+#include <cstdio>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <vector>
 
+#include "cv1k_bus.h"
 #include "roms.h"
+#include "sh3.h"
 
 namespace ibara {
 
@@ -23,20 +27,26 @@ std::optional<Button> button_from_name(std::string_view name);
 
 class Machine {
  public:
-  static constexpr uint32_t kWorkRamBase = 0x0C000000;
-  static constexpr size_t kWorkRamSize = 8 * 1024 * 1024;
+  static constexpr uint32_t kWorkRamBase = Cv1kBus::kRamBase;
+  static constexpr size_t kWorkRamSize = Cv1kBus::kRamSize;
   static constexpr int kScreenWidth = 320;   // the board's own orientation, before the 270 degree rotation
   static constexpr int kScreenHeight = 240;
 
   // Power-on state. Takes the ROM set it runs.
   explicit Machine(Roms roms);
+  Machine(const Machine &) = delete;
+  Machine &operator=(const Machine &) = delete;
 
   // Held from now on until released; the game sees it in the next frame emulated.
   void set_button(Button b, bool down) { buttons_[static_cast<size_t>(b)] = down; }
 
-  // Emulates one video frame, up to where MAME's frame-done notification would fire.
+  // Emulates one video frame, up to where MAME's frame-done notification fires (the start of vertical blank).
   void run_frame();
   uint64_t frame() const { return frame_; }
+
+  // While set, every instruction the CPU executes is written to `file` (Sh3::set_trace). Null stops it.
+  void set_cpu_trace(std::FILE *file) { cpu_->set_trace(file); }
+  bool cpu_trace_failed() const { return cpu_->trace_failed(); }
 
   // Work RAM in address order (big-endian memory as the SH-3 sees it).
   const std::vector<uint8_t> &work_ram() const { return work_ram_; }
@@ -51,6 +61,8 @@ class Machine {
   Roms roms_;
   std::vector<uint8_t> work_ram_;
   std::vector<uint32_t> picture_;
+  std::unique_ptr<Cv1kBus> bus_;
+  std::unique_ptr<Sh3> cpu_;
   std::array<bool, static_cast<size_t>(Button::count)> buttons_{};
   uint64_t frame_ = 0;
 };

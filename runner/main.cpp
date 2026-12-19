@@ -1,6 +1,8 @@
-// ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT   (docs/spec/trace-format.md)
-// Runs the game from power-on without a window and writes one trace line per video frame.
-// Exit 0 when frame N is written, 2 for a bad command line or ROM set, 1 if the trace cannot be written.
+// ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--cputrace FIRST LAST FILE]
+// Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
+// --cputrace also writes every instruction executed in frames FIRST to LAST to FILE, one line each with PC, R0-R15,
+// PR, SR, GBR, VBR, MACH, MACL before it runs, as `ibara cputrace` writes them up to its `|`. A debugging aid.
+// Exit 0 when frame N is written, 2 for a bad command line or ROM set, 1 if a trace cannot be written.
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
@@ -21,17 +23,41 @@
 
 namespace {
 
-constexpr const char *kUsage = "usage: ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT";
+constexpr const char *kUsage =
+    "usage: ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--cputrace FIRST LAST FILE]";
 
 struct Options {
   std::filesystem::path rom_dir, inputs, trace;
   uint64_t frames = 0;
+  uint64_t cpu_first = 0, cpu_last = 0;  // 0: no instruction trace
+  std::filesystem::path cpu_trace;
 };
 
 struct InputEvent {
   uint64_t frame;
   ibara::Button button;
   bool down;
+};
+
+// The --cputrace file, written in binary with a large buffer.
+struct CpuTraceFile {
+  std::FILE *file = nullptr;
+  bool open(const std::filesystem::path &path) {
+#ifdef _WIN32
+    if (_wfopen_s(&file, path.c_str(), L"wb") != 0) file = nullptr;
+#else
+    file = std::fopen(path.c_str(), "wb");
+#endif
+    if (file) std::setvbuf(file, nullptr, _IOFBF, 1 << 20);
+    return file != nullptr;
+  }
+  bool close() {
+    if (!file) return true;
+    const bool ok = std::fclose(file) == 0;
+    file = nullptr;
+    return ok;
+  }
+  ~CpuTraceFile() { close(); }
 };
 
 int fail(int code, const std::string &message) {
@@ -51,6 +77,19 @@ std::string parse_options(int argc, char **argv, Options &out) {
   std::map<std::string, std::string> given;
   for (int i = 1; i < argc; ++i) {
     const std::string name = argv[i];
+    if (name == "--cputrace") {
+      if (out.cpu_first != 0) return "option --cputrace given twice";
+      if (i + 3 >= argc) return "option --cputrace needs FIRST LAST FILE";
+      const auto first = parse_count(argv[i + 1]);
+      const auto last = parse_count(argv[i + 2]);
+      if (!first || !last || *last < *first)
+        return "--cputrace takes two frame numbers, FIRST <= LAST, then a file";
+      out.cpu_first = *first;
+      out.cpu_last = *last;
+      out.cpu_trace = std::filesystem::path(argv[i + 3]);
+      i += 3;
+      continue;
+    }
     if (name != "--rom-dir" && name != "--inputs" && name != "--frames" && name != "--trace")
       return "unknown option `" + name + "`; " + kUsage;
     if (given.count(name)) return "option " + name + " given twice";
@@ -105,14 +144,22 @@ int run(int argc, char **argv) {
 
   ibara::TraceWriter trace(opt.trace);
   if (!trace.ok()) return fail(1, "cannot write the trace " + opt.trace.string());
+  CpuTraceFile cpu_trace;
+  if (opt.cpu_first != 0 && !cpu_trace.open(opt.cpu_trace))
+    return fail(1, "cannot write the instruction trace " + opt.cpu_trace.string());
   size_t next = 0;
   for (uint64_t frame = 1; frame <= opt.frames; ++frame) {
     for (; next < events.size() && events[next].frame == frame; ++next)
       machine.set_button(events[next].button, events[next].down);
+    if (frame == opt.cpu_first) machine.set_cpu_trace(cpu_trace.file);
     machine.run_frame();
+    if (frame == opt.cpu_last) machine.set_cpu_trace(nullptr);
     trace.frame(machine.frame(), machine.ram_crc(), machine.picture_crc());
   }
+  machine.set_cpu_trace(nullptr);
   if (!trace.finish()) return fail(1, "writing the trace " + opt.trace.string() + " failed");
+  if (opt.cpu_first != 0 && (machine.cpu_trace_failed() || !cpu_trace.close()))
+    return fail(1, "writing the instruction trace " + opt.cpu_trace.string() + " failed");
   return 0;
 }
 

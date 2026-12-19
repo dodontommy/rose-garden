@@ -16,7 +16,7 @@ struct RomError : std::runtime_error {
 struct Roms {
   std::vector<uint8_t> program;  // ibara_u4, 2 MB, bytes un-swapped so the SH-3 sees big-endian code at offset 0
   std::vector<uint8_t> nand;     // u2, 132 MB of NAND flash as dumped
-  std::vector<uint8_t> sound;    // u23 then u24, 4 MB each; byte order a GUESS (roms.cpp), no sound chip yet
+  std::vector<uint8_t> sound;    // u23 then u24, 4 MB each, bytes un-swapped as for the program; no sound chip yet
 
   // Reads the four files from `dir`. Throws RomError.
   static Roms load(const std::filesystem::path &dir);

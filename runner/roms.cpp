@@ -43,12 +43,12 @@ Roms Roms::load(const std::filesystem::path &dir) {
   // MAME loads it with ROM_LOAD16_WORD_SWAP: swap each byte pair to get the big-endian program.
   for (size_t i = 0; i + 1 < r.program.size(); i += 2) std::swap(r.program[i], r.program[i + 1]);
   r.nand = read_exact(dir, "u2", kNandSize);
-  // GUESS: u23 then u24, bytes as dumped. MAME's ROM_START( ibara ) was not read for these two files; it may load
-  // them with ROM_LOAD16_WORD_SWAP like ibara_u4. Settle this from MAME's source before the sound chip reads them.
+  // u23 then u24 into one 8 MB region, each with ROM_LOAD16_WORD_SWAP like ibara_u4 (MAME's ROM_START( ibara )).
   std::vector<uint8_t> u23 = read_exact(dir, "u23", kSoundHalf);
   std::vector<uint8_t> u24 = read_exact(dir, "u24", kSoundHalf);
   r.sound = std::move(u23);
   r.sound.insert(r.sound.end(), u24.begin(), u24.end());
+  for (size_t i = 0; i + 1 < r.sound.size(); i += 2) std::swap(r.sound[i], r.sound[i + 1]);
   return r;
 }
 
