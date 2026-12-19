@@ -4,6 +4,33 @@ What the player runs. `runner/` is the machine and stays the thing the reference
 links the same machine code and adds a window, sound, controls, menus and files. Nothing in `app/` may change what
 the machine computes: the reference cases keep passing.
 
+## The bar, and what is coming
+
+The owner's words: the front end "needs to be nice - I hate lazy ones with crappy UIs or that are afterthoughts".
+The menus are half of what this project is judged on. Every screen is designed, including the ones people usually
+skip: first run, a missing or wrong ROM set, no gamepad, an empty replay list, an error. No dead ends, no raw file
+paths or error codes as the only message, no placeholder text, no setting that needs a restart without saying so.
+Controller-first, 60 frames a second, remembers where the player was, has its own small interface sounds (made by
+the program, not taken from the game).
+
+First run is a short guided flow, skippable and never shown twice: welcome, the ROM set's check result, pick the
+screen orientation (with a live preview), confirm the controls with a picture of the pad or keyboard, then the title
+menu.
+
+This program will hold three games: Ibara (MAME set `ibara`) in the first release, then Ibara Kuro Black Label
+(`ibarablk`) and Pink Sweets (`pinkswts`), which run on the same board. Build for that now:
+
+- One table of game descriptors (id, title in English and Japanese, MAME set name, ROM file names with sizes and
+  CRC-32s, anything that differs in the machine). No `ibara` constants scattered through the code. `--game` works
+  out which game a set is from its contents.
+- Everything stored is per game: `{data}/<game id>/saves`, `states`, `replays`, `screenshots`. Settings are global
+  with per-game overrides where a game needs them (controls, operator settings).
+- The front end is a library: a game-select level above each game's own menu, with that game's art and palette
+  taken from its own ROM set. With one game it goes straight to that game's menu, but the level exists, so adding a
+  game adds a card, not a redesign. The look (layout, type, motion) is shared; colour and art are per game.
+- Later, further ROM sets are supplied from inside the program (Settings, or dropped on the window) and remembered
+  in the data folder, as well as by `--game`.
+
 ## Command line
 
 `RoseGarden.exe --game PATH [--data DIR] [--selftest OUT]`
@@ -13,8 +40,8 @@ the machine computes: the reference cases keep passing.
   on stderr); the program never crashes or shows a black window for a bad set. Without `--game`, the menu opens on a
   screen that says how to supply the set (and takes a dropped file).
 - `--data`: the one folder for everything the program writes (default: the `RECOMPLAUNCHER_DATA` environment
-  variable, else `%APPDATA%/RoseGarden`): `settings.toml`, `saves/` (the board's EEPROM, so scores and operator
-  settings last), `states/`, `replays/`, `screenshots/`.
+  variable, else `%APPDATA%/RoseGarden`): `settings.toml`, and per game `<game id>/saves/` (the board's EEPROM, so
+  scores and operator settings last), `<game id>/states/`, `replays/`, `screenshots/`.
 - `--selftest OUT`: for the gate. No window is shown (a hidden window) and no sound device is opened (SDL's dummy
   audio driver); the program drives itself through its real loop with synthetic input, takes a PNG of each screen at
   the size a 1920x1080 display would show, writes `OUT/selftest.json` (format in `tools/ibtools/smoke.py`) and exits

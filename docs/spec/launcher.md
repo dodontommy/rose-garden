@@ -42,3 +42,12 @@ is built yet; tasks cite this file.
   `rose-garden` in ids.
 - Licence: BSD-3-Clause, the same as the MAME files it adapts.
 - `recomplauncher.json` at the repository's top is the draft; the release zip carries it beside the exe.
+
+## Easy Setup (checked 2026-12-19)
+
+The launcher's Easy Setup is: the player drops in their copy, the launcher sets the game up and Play works. It needs
+`recomplauncher.json` at the top of the release zip beside the program, an input with `"id": "game"` and `start`.
+Our manifest has both; no `prepare` step, because the program reads the ROM set at run time. For it to be truly one
+step, the program must: accept the zip as MAME names it (and the unpacked folder) with no renaming; start from a
+fresh data folder with no questions; never self-update; write only under `{data}`; and show its own clear message
+for a wrong set, since the launcher cannot check inside a zip. The release workflow must put the manifest in the zip.
