@@ -95,6 +95,11 @@ once and persists: rotation 0/90/180/270, integer/fit/stretch, smoothing, scanli
 brightness, windowed/borderless/exclusive, vsync, and the side panels (off, plain, program-drawn art in the menu's
 look). Screenshots: native and as shown, from a bindable key, into `screenshots/`.
 
+First, two fixes to the lettering from the owner's review of the menu pictures: the large score-table face is set
+in mixed case everywhere (its capitals are swash initials, made to start a word as in "Today's Heroes": "Practice",
+"Controls", "Paused", never a whole word in capitals), and the pause menu's items are set large enough to sit with
+its heading (the same size as the title menu's items).
+
 Self-test steps, each with a picture of the game in play: `display-fit`, `display-integer`, `display-rotated-90`,
 `display-crt-filter` (the picture differs from the unfiltered one), `display-side-art`, `settings-display` (the
 page), `screenshot-native` (a 240x320 PNG was written)."""
