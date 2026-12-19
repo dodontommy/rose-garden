@@ -139,3 +139,32 @@ run 300 frames: the hashes are equal), `state-slots` (picture of the slot screen
 `replay-exact` (a recorded credit played back ends with the same RAM and picture hash as the original run),
 `replays-page` (picture), `casual-flag` (set after a state load, clear on a fresh credit)."""
 allowed_paths = ["app/**", "runner/**", "THIRD_PARTY.md", "docs/notes/findings.md"]
+
+[[task]]
+id = "art-polish"
+kind = "app"
+depends_on = ["states-replays"]
+goal = """Side panels from the game's art; descenders in the large face.
+
+Two fixes the owner asked for after seeing the pictures.
+
+1. The side panels' "Art" setting draws roses the program generates itself (flat lilac petals on crimson). They
+   read as generic computer art and are not the game's. Replace them with art cut from the ROM set at run time,
+   the same way the title backdrop and the game card are made (the extracted set already has the metal rose, the
+   sisters, the silhouettes, the emblem, the sky, the band): composed for a tall narrow panel each side, dim
+   enough that the play field stays the brightest thing on screen, never stretched out of shape, never repeated
+   as an obvious tile. Nothing drawn procedurally may stand in for the game's art anywhere in the program; look
+   for other places that do it and fix them the same way.
+
+2. The game's 16x16 score-table face has real lowercase letters, but its p, q, g, y and j have no room to descend
+   inside the cell, so they sit on the line and "Play", "Settings", "Display" read as "PlaY", "SettinGs",
+   "DisPlaY". When the program sets that face, drop those five lowercase glyphs below the baseline by the amount
+   that makes them read as lowercase next to their neighbours (the glyph pixels themselves are not redrawn or
+   scaled), and give lines enough leading that a descender never touches the row below or a highlight bar's
+   edge. Judge it on your own pictures at full size. If a letter still reads as a capital after the shift, say
+   so in docs/notes/findings.md rather than redrawing it.
+
+Self-test steps: `display-side-art` (as before, now with the ROM's art), `type-descenders` (a picture setting
+"Play Replays Settings Display jiggy quay" in the large face at the title menu's size, beside the same line
+without the shift), and every existing picture step still passes."""
+allowed_paths = ["app/**", "THIRD_PARTY.md", "docs/notes/findings.md"]
