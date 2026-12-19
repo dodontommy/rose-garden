@@ -1,24 +1,38 @@
 // license:BSD-3-Clause
 // copyright-holders:David Haywood, Luca Elia, MetalliC
-// The CV1000's blitter (an Altera FPGA) as MAME 0.289 models it, for what the game has used so far: the FPGA
-// configuration port on the SH-3's port J and the register window at 0x18000000-0x18000057. Adapted from MAME's
-// src/mame/cave/cv1k_v.cpp.
+// The CV1000's blitter (an Altera FPGA) as MAME 0.289 models it: the FPGA configuration port on the SH-3's port J,
+// the register window at 0x18000000-0x18000057, the 8192 x 4096 video RAM, the operation lists it runs from work
+// RAM (uploads, draws, clip changes), how long each list keeps it busy, and the picture it shows. Adapted from MAME's
+// src/mame/cave/cv1k_v.cpp, cv1k_v.h, cv1k_v_in.ipp, cv1k_v_pixel.ipp and cv1k_v_blit0.cpp to cv1k_v_blit8.cpp.
 //
-// Drawing is not modelled yet: a write that starts a blit (bit 0 of register 0x04) is reported on stderr and
-// otherwise does nothing, and the blitter never reports busy.
+// MAME runs a list on a worker thread from a copy of the words it reads, made when the list starts, and waits for
+// the thread before it starts another list or draws the screen; nothing else sees the video RAM. So the runner
+// runs the list at once, when the game starts it. The busy time is a timer, as in MAME: the game polls the ready
+// bit until it fires.
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <vector>
 
+#include "event_time.h"
+
 namespace ibara {
+
+class Sh3;
 
 class Cv1kBlitter {
  public:
   static constexpr uint32_t kBase = 0x18000000;
   static constexpr uint32_t kLast = 0x18000057;
+  static constexpr int kVramWidth = 0x2000;
+  static constexpr int kVramHeight = 0x1000;
 
-  Cv1kBlitter();
-  void reset() { busy_ = false; }
+  // `ram` is work RAM in address order, which the blitter reads its lists and graphics from (set_rambase).
+  explicit Cv1kBlitter(const std::vector<uint8_t> &ram);
+
+  // The CPU whose clock the busy timer is set from. Set once, before the first access.
+  void attach(Sh3 &cpu) { cpu_ = &cpu; }
+  void reset();
 
   // The registers are 32-bit handlers (blitter_r / blitter_w): `offset` is the byte offset of the 32-bit word in
   // the window, `mask` the bytes the access covers.
@@ -32,10 +46,50 @@ class Cv1kBlitter {
   // FW_A..FW_D as 0..3, or -1 while no recognised configuration has been loaded.
   int firmware_version() const { return firmware_version_; }
 
+  // The busy timer (m_blitter_delay_timer): when it fires, if set, and its callback.
+  std::optional<When> timer_expiry() const;
+  void timer_fire();
+
+  // screen_update: the visible `width` x `height` picture, one pixel per entry as MAME's bitmap_rgb32 holds it.
+  void render(std::vector<uint32_t> &picture, int width, int height) const;
+
+  // A colour channel as the blending code holds it (clr_t): five bits, more while tinting.
+  struct Clr {
+    uint8_t r = 0, g = 0, b = 0;
+  };
+  struct Rect {
+    int min_x = 0, max_x = 0, min_y = 0, max_y = 0;
+  };
+  // What a draw function receives (BLIT_PARAMS), but the bitmap, which is the video RAM.
+  struct DrawParams {
+    int src_x, src_y, dst_x_start, dst_y_start, dimx, dimy;
+    bool flipy;
+    uint8_t s_alpha, d_alpha;
+    Clr tint;
+  };
+
  private:
+  uint16_t read_word(uint32_t &addr) const;
+  void set_screen_clip();
+  void idle_blitter(uint8_t operation_size_bytes);
+  void upload_delay(uint32_t &addr);
+  void draw_delay(uint32_t &addr);
+  void list_delay();
+  void upload(uint32_t &addr);
+  void draw(uint32_t &addr);
+  void exec_list();
+  void gfx_exec_w(uint32_t data, uint32_t mask);
+
+  const std::vector<uint8_t> &ram_;
+  Sh3 *cpu_ = nullptr;
+  std::vector<uint32_t> vram_;  // m_bitmaps
+  Rect clip_;                   // m_clip
   uint32_t gfx_addr_ = 0, gfx_scroll_x_ = 0, gfx_scroll_y_ = 0, gfx_clip_x_ = 0, gfx_clip_y_ = 0;
+  uint32_t gfx_clip_x_shadow_ = 0, gfx_clip_y_shadow_ = 0;
   bool busy_ = false;
-  bool reported_exec_ = false;
+  uint64_t blit_delay_ns_ = 0;
+  uint16_t blit_idle_op_bytes_ = 0;
+  std::optional<When> busy_until_;
   std::vector<uint8_t> firmware_;
   uint32_t firmware_pos_ = 0;
   uint8_t firmware_port_ = 0;

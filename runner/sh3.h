@@ -14,6 +14,9 @@
 #pragma once
 #include <cstdint>
 #include <cstdio>
+#include <optional>
+
+#include "event_time.h"
 
 namespace ibara {
 
@@ -60,6 +63,19 @@ class Sh3 {
   // MAME's abort_timeslice: the scheduler has a new earliest event, so stop after the instruction in progress.
   void abort_timeslice();
   bool timeslice_aborted() const { return aborted_; }
+
+  // MAME's pc() (state_export of STATE_GENPC): the PC as the interpreter holds it while an instruction runs, already
+  // past the instruction, or the branch target in a delay slot.
+  uint32_t pc() const { return s_.pc; }
+
+  // MAME's spin_until_time: the CPU stops after the instruction in progress and stays suspended, its time moving on
+  // with the scheduler's (eat_until), until the spin-end timer fires at `end`; then the machine calls resume().
+  // `end` is the scheduler's time when the spin was asked for (the CPU's own while it runs) plus the duration.
+  void spin_until(When end);
+  bool suspended() const { return spin_end_.has_value(); }
+  std::optional<When> spin_end() const { return spin_end_; }
+  void resume() { spin_end_.reset(); }
+  void eat_until(uint64_t target);
 
   // An external interrupt line, 0-3 (IRL0-IRL3; execute_set_input). A held line (MAME's HOLD_LINE) is cleared when
   // the CPU takes its interrupt (standard_irq_callback).
@@ -279,6 +295,7 @@ class Sh3 {
   bool running_ = false, aborted_ = false;
   uint64_t slice_start_ = 0;
   int slice_budget_ = 0, slice_stolen_ = 0;
+  std::optional<When> spin_end_;  // suspended until the spin-end timer fires (spin_until)
   uint32_t tra_ = 0, expevt_ = 0, intevt_ = 0, intevt2_ = 0;
   // Interrupt controller (sh34_base_device): full priority words as MAME's EXPPRI/INTPRI build them.
   uint32_t exception_priority_[kIntcCount] = {};

@@ -1,8 +1,15 @@
 // ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--cputrace FIRST LAST FILE]
+//                [--snap FRAME FILE.png]...
 // Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
 // --cputrace also writes every instruction executed in frames FIRST to LAST to FILE, one line each with PC, R0-R15,
-// PR, SR, GBR, VBR, MACH, MACL before it runs, as `ibara cputrace` writes them up to its `|`. A debugging aid.
-// Exit 0 when frame N is written, 2 for a bad command line or ROM set, 1 if a trace cannot be written.
+// PR, SR, GBR, VBR, MACH, MACL before it runs, as `ibara cputrace` writes them up to its `|`. A debugging aid: with
+// it the machine follows `ibara cputrace`'s MAME run, which does not read work RAM at the end of each frame as the
+// reference trace's run does, so from the first frame that ends in the game's idle loop the trace written alongside
+// no longer follows the reference (Machine::set_frame_end_ram_read).
+// --snap, which may be given more than once, writes the picture drawn at the end of FRAME as a 320 x 240 PNG in the
+// board's own orientation (MAME shows it turned 270 degrees). It is the picture MAME's snapshot of that frame shows
+// (`ibara snap`); the trace's `fb` for a frame hashes the one before (Machine::picture).
+// Exit 0 when frame N is written, 2 for a bad command line or ROM set, 1 if a trace or picture cannot be written.
 #include <charconv>
 #include <chrono>
 #include <cstdint>
@@ -21,19 +28,22 @@
 #include <vector>
 
 #include "machine.h"
+#include "png.h"
 #include "roms.h"
 #include "trace.h"
 
 namespace {
 
 constexpr const char *kUsage =
-    "usage: ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--cputrace FIRST LAST FILE]";
+    "usage: ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--cputrace FIRST LAST FILE] "
+    "[--snap FRAME FILE.png]...";
 
 struct Options {
   std::filesystem::path rom_dir, inputs, trace;
   uint64_t frames = 0;
   uint64_t cpu_first = 0, cpu_last = 0;  // 0: no instruction trace
   std::filesystem::path cpu_trace;
+  std::multimap<uint64_t, std::filesystem::path> snaps;  // frame -> PNG file
 };
 
 struct InputEvent {
@@ -93,6 +103,14 @@ std::string parse_options(int argc, char **argv, Options &out) {
       i += 3;
       continue;
     }
+    if (name == "--snap") {
+      if (i + 2 >= argc) return "option --snap needs FRAME FILE.png";
+      const auto frame = parse_count(argv[i + 1]);
+      if (!frame) return std::string("--snap takes a frame number, not `") + argv[i + 1] + "`";
+      out.snaps.emplace(*frame, std::filesystem::path(argv[i + 2]));
+      i += 2;
+      continue;
+    }
     if (name != "--rom-dir" && name != "--inputs" && name != "--frames" && name != "--trace")
       return "unknown option `" + name + "`; " + kUsage;
     if (given.count(name)) return "option " + name + " given twice";
@@ -104,6 +122,8 @@ std::string parse_options(int argc, char **argv, Options &out) {
   const auto frames = parse_count(given["--frames"]);
   if (!frames) return "--frames takes a positive whole number, not `" + given["--frames"] + "`";
   out.frames = *frames;
+  if (!out.snaps.empty() && out.snaps.rbegin()->first > out.frames)
+    return "--snap asks for frame " + std::to_string(out.snaps.rbegin()->first) + ", past --frames";
   out.rom_dir = std::filesystem::path(given["--rom-dir"]);
   out.inputs = std::filesystem::path(given["--inputs"]);
   out.trace = std::filesystem::path(given["--trace"]);
@@ -189,6 +209,8 @@ int run(int argc, char **argv) {
     return fail(2, e.what());
   }
   ibara::Machine machine(std::move(roms), clock);
+  // `ibara cputrace`'s MAME run reads no memory at the end of a frame, unlike the reference trace's.
+  machine.set_frame_end_ram_read(opt.cpu_first == 0);
 
   ibara::TraceWriter trace(opt.trace);
   if (!trace.ok()) return fail(1, "cannot write the trace " + opt.trace.string());
@@ -203,6 +225,11 @@ int run(int argc, char **argv) {
     machine.run_frame();
     if (frame == opt.cpu_last) machine.set_cpu_trace(nullptr);
     trace.frame(machine.frame(), machine.ram_crc(), machine.picture_crc());
+    const auto [first, last] = opt.snaps.equal_range(frame);
+    for (auto it = first; it != last; ++it)
+      if (!ibara::write_png(it->second, machine.screen(), ibara::Machine::kScreenWidth,
+                            ibara::Machine::kScreenHeight))
+        return fail(1, "cannot write the picture " + it->second.string());
   }
   machine.set_cpu_trace(nullptr);
   if (!trace.finish()) return fail(1, "writing the trace " + opt.trace.string() + " failed");

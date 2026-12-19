@@ -11,6 +11,7 @@ add_executable(ibara-headless
   rtc9701.cpp
   cv1k_blitter.cpp
   nand_flash.cpp
+  png.cpp
 )
 if(MSVC)
   target_compile_options(ibara-headless PRIVATE /W4 /utf-8)

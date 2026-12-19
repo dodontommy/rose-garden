@@ -16,14 +16,8 @@ constexpr std::string_view kButtonNames[] = {
 static_assert(std::size(kButtonNames) == static_cast<size_t>(Button::count));
 
 constexpr int64_t kAttosecondsPerSecond = 1'000'000'000'000'000'000;
-constexpr uint64_t kCycle = kAttosecondsPerSecond / 102'400'000;  // attoseconds per CPU cycle
-
-// A time since power-on: whole CPU cycles and the attoseconds past them.
-struct When {
-  uint64_t cycle = 0, frac = 0;
-  bool operator<(const When &o) const { return cycle != o.cycle ? cycle < o.cycle : frac < o.frac; }
-  bool operator<=(const When &o) const { return !(o < *this); }
-};
+constexpr uint64_t kCycle = kAttosecondsPerCycle;
+static_assert(kCycle == kAttosecondsPerSecond / 102'400'000);
 
 // Where frame `n` ends (docs/notes/findings.md, "Where a frame ends").
 //
@@ -49,16 +43,17 @@ std::optional<Button> button_from_name(std::string_view name) {
   return std::nullopt;
 }
 
-// GUESS: work RAM and the picture are all zero at power-on (MAME allocates both zero-filled, as far as known; not
-// yet read from its source). Case m1/boot-copy-to-ram checks RAM at the end of frames 1 to 3, after the boot code
-// has written only part of it; the zero rest of RAM matches the reference there.
+// GUESS: work RAM is all zero at power-on (not yet read from MAME's source). Case m1/boot-copy-to-ram checks RAM at
+// the end of frames 1 to 3, after the boot code has written only part of it; the zero rest of RAM matches the
+// reference there. The screen's two bitmaps start zero: bitmap_t::allocate clears them (src/lib/util/bitmap.cpp).
 Machine::Machine(Roms roms, const RtcTime &clock)
     : roms_(std::move(roms)),
       work_ram_(kWorkRamSize, 0),
       picture_(static_cast<size_t>(kScreenWidth) * kScreenHeight, 0),
+      drawn_(picture_.size(), 0),
       bus_(std::make_unique<Cv1kBus>(roms_.program, work_ram_, roms_.nand, clock)),
       cpu_(std::make_unique<Sh3>(*bus_)) {
-  bus_->onchip().attach(*cpu_);
+  bus_->attach(*cpu_);
   bus_->reset();
   cpu_->reset();
 }
@@ -81,17 +76,31 @@ void Machine::run_frame() {
                    port({B::p2_up, B::p2_down, B::p2_left, B::p2_right, B::p2_b1, B::p2_b2, B::p2_b3, B::p2_b4}));
 
   // MAME's device_scheduler::timeslice: the CPU runs up to the earliest event, then every event due by then fires,
-  // earliest first. The events are the end of this frame (vertical blank), the clock chip's second and the CPU's
-  // on-chip timers (TMU underflows, DMA ends). When a register write moves an on-chip timer the CPU stops after
-  // that instruction (abort_timeslice) and the earliest event is looked for again; MAME then takes the CPU's own
-  // time as the scheduler's, so only events due by then fire.
+  // earliest first. The events are the end of this frame (vertical blank), the clock chip's second, the CPU's
+  // on-chip timers (TMU underflows, DMA ends), the blitter's busy timer and the end of an idle-loop spin. When a
+  // device moves a timer the CPU stops after that instruction (abort_timeslice) and the earliest event is looked
+  // for again; MAME then takes the CPU's own time as the scheduler's, so only events due by then fire. While the CPU
+  // spins it is suspended and eats its cycles: its time moves on to each event's whole cycles.
   const When end = frame_end(frame_);
   Sh7709sOnChip &onchip = bus_->onchip();
-  enum Event { kVblank, kRtc, kOnChip0, kNone = kOnChip0 + Sh7709sOnChip::kTimerCount };
+  Cv1kBlitter &blitter = bus_->blitter();
+  enum Event { kVblank, kRtc, kBlitter, kSpinEnd, kOnChip0, kNone = kOnChip0 + Sh7709sOnChip::kTimerCount };
   auto event_time = [&](int e, When &when) {
     switch (e) {
       case kVblank: when = end; return true;
       case kRtc: when = {(rtc_ticks_ + 1) * kCyclesPerSecond, 0}; return true;
+      case kBlitter: {
+        const std::optional<When> t = blitter.timer_expiry();
+        if (!t) return false;
+        when = *t;
+        return true;
+      }
+      case kSpinEnd: {
+        const std::optional<When> t = cpu_->spin_end();
+        if (!t) return false;
+        when = *t;
+        return true;
+      }
       default: {
         const std::optional<uint64_t> t = onchip.timer_expiry(e - kOnChip0);
         if (!t) return false;
@@ -115,7 +124,10 @@ void Machine::run_frame() {
   for (;;) {
     When next;
     earliest(next);
-    cpu_->run_until(next.cycle);
+    if (cpu_->suspended())
+      cpu_->eat_until(next.cycle);
+    else
+      cpu_->run_until(next.cycle);
     When base = next;
     if (cpu_->timeslice_aborted()) {
       const When local{cpu_->cycles(), 0};
@@ -125,17 +137,30 @@ void Machine::run_frame() {
       When when;
       const int e = earliest(when);
       if (!(when <= base)) break;
-      if (e == kVblank) {
-        // The frame is done. The vertical blank interrupt: irq2_line_hold (set_vblank_int); MAME queues the line
-        // change and applies it at the same time.
-        cpu_->hold_irq_line(2);
-        return;
-      }
-      if (e == kRtc) {
-        bus_->rtc().tick();
-        ++rtc_ticks_;
-      } else {
-        onchip.timer_fire(e - kOnChip0);
+      switch (e) {
+        case kVblank:
+          // The frame is done: screen_device::vblank_begin calls video_manager::frame_update, then the vertical
+          // blank interrupt, irq2_line_hold (set_vblank_int; MAME queues the line change and applies it at the
+          // same time).
+          //
+          // frame_update draws the screen into its current bitmap (screen_update), then update_quads hands that
+          // bitmap to the renderer and makes the other one current, then the frame-done notifiers run. The
+          // reference's trace.lua runs there: screen:pixels() reads the current bitmap, which now holds the
+          // previous frame's drawing, and read_range reads work RAM through the CPU's address space, which passes
+          // through speedup_r at the time of vertical blank. When the CPU is in its idle loop, that read spins it
+          // for 10 us from there, so the reference's timing depends on it (docs/notes/findings.md).
+          blitter.render(picture_, kScreenWidth, kScreenHeight);
+          std::swap(picture_, drawn_);
+          if (frame_end_ram_read_) bus_->read_work_ram_outside_cpu(end);
+          cpu_->hold_irq_line(2);
+          return;
+        case kRtc:
+          bus_->rtc().tick();
+          ++rtc_ticks_;
+          break;
+        case kBlitter: blitter.timer_fire(); break;
+        case kSpinEnd: cpu_->resume(); break;  // timed_trigger_callback -> trigger -> resume
+        default: onchip.timer_fire(e - kOnChip0); break;
       }
     }
   }

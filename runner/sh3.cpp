@@ -84,6 +84,7 @@ void Sh3::reset() {
   icount_ = 0;
   cycles_ = 0;
   running_ = aborted_ = false;
+  spin_end_.reset();
   pending_irq_ = 0;
   test_irq_ = false;
   for (bool &r : exception_requesting_) r = false;
@@ -228,13 +229,27 @@ uint64_t Sh3::now() const {
   return slice_start_ + static_cast<uint64_t>(static_cast<int64_t>(slice_budget_) - slice_stolen_ - icount_);
 }
 
-// device_execute_interface::abort_timeslice: swallow the remaining cycles.
+// device_execute_interface::abort_timeslice: swallow the remaining cycles, if any.
 void Sh3::abort_timeslice() {
   if (!running_) return;
+  aborted_ = true;
+  if (icount_ <= 0) return;
   const int delta = icount_;
   slice_stolen_ += delta;
   icount_ -= delta;
-  aborted_ = true;
+}
+
+// device_execute_interface::spin_until_time: suspend_until_trigger(..., eatcycles = true), which also aborts the
+// timeslice if the CPU is running, then the spin-end timer. A second spin before the first ends moves that timer.
+void Sh3::spin_until(When end) {
+  spin_end_ = end;
+  abort_timeslice();
+}
+
+// The scheduler's turn for a suspended CPU that eats its cycles: its time moves on to the target's whole cycles.
+void Sh3::eat_until(uint64_t target) {
+  aborted_ = false;
+  if (cycles_ < target) cycles_ = target;
 }
 
 // sh34_base_device::execute_run (interpreter). The scheduler side is MAME's device_scheduler::timeslice: the CPU

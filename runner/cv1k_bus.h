@@ -6,8 +6,9 @@
 // Program ROM (ibara_u4, 2 MB, loaded twice into a 4 MB region) at 0, 8 MB of work RAM at 0x0C000000, the CPU's
 // on-chip registers, the clock/EEPROM chip at 0x10C00000, the blitter's registers at 0x18000000 and its FPGA port on
 // port J, the NAND at 0x10000000 with its ready line on port E, the input ports, and the 16 MB at 0xF0000000 MAME
-// maps as RAM. The sound chip at 0x10400000 is not modelled yet: writes to it are dropped and the first are reported
-// on stderr. Other unmapped reads give 0 (MAME's value for unmapped space) and are reported too.
+// maps as RAM, with init_ibara's idle-loop speedup over 0x0C0022F0-0x0C0022F7. The sound chip at 0x10400000 is not
+// modelled yet: writes to it are dropped and the first are reported on stderr. Other unmapped reads give 0 (MAME's
+// value for unmapped space) and are reported too.
 #pragma once
 #include <cstdint>
 #include <set>
@@ -31,6 +32,9 @@ class Cv1kBus final : public Sh3Bus, private Sh3Ports {
   Cv1kBus(const std::vector<uint8_t> &rom, std::vector<uint8_t> &ram, std::vector<uint8_t> &nand,
           const RtcTime &clock);
 
+  // The CPU on this bus, whose PC the idle-loop speedup looks at and whose clock the devices' timers use. Set once,
+  // before the first access.
+  void attach(Sh3 &cpu);
   void reset();
 
   uint8_t read8(uint32_t address) override;
@@ -49,8 +53,14 @@ class Cv1kBus final : public Sh3Bus, private Sh3Ports {
 
   Sh7709sOnChip &onchip() { return onchip_; }
   Rtc9701 &rtc() { return rtc_; }
+  Cv1kBlitter &blitter() { return blitter_; }
+
+  // A read of all of work RAM through the CPU's address space while the CPU is not running, at scheduler time
+  // `now`, as a Lua script's read_range does: its only effect is that of reading 0x0C0022F0-0x0C0022F7 (speedup_r).
+  void read_work_ram_outside_cpu(When now);
 
  private:
+  void speedup(When now);
   uint8_t read_port(char port) override;
   void write_port(char port, uint8_t data) override;
   uint32_t read_other(uint32_t address, int size);
@@ -62,6 +72,7 @@ class Cv1kBus final : public Sh3Bus, private Sh3Ports {
 
   const std::vector<uint8_t> &rom_;
   std::vector<uint8_t> &ram_;
+  Sh3 *cpu_ = nullptr;
   std::vector<uint8_t> cache_ram_;  // map(0xf0000000, 0xf0ffffff).ram()
   Sh7709sOnChip onchip_;
   Rtc9701 rtc_;

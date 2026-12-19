@@ -143,7 +143,7 @@ constexpr int kTimerTmu0 = 0, kTimerDma0 = 3;
 constexpr uint32_t kPmClock = 25'600'000;
 constexpr uint64_t kCyclesPerPmTick = 4;
 constexpr uint64_t kCpuClock = 102'400'000;
-constexpr uint64_t kAttosecondsPerCycle = 9'765'625'000;
+static_assert(kAttosecondsPerCycle == 9'765'625'000);  // event_time.h
 constexpr uint32_t kTcntDiv[8] = {4, 16, 64, 256, 1024, 1, 1, 1};
 
 // sh4dmac.h

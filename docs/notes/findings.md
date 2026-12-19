@@ -83,7 +83,9 @@ Each entry says how it was checked. Add to this file; do not restate it elsewher
   (the session that wrote it could not fetch it). With no CPU the runner's `fb` is the CRC-32 of 320 x 240 x 3 zero
   bytes every frame; case `m0/blank-screen-before-first-picture` (frames 1-537) checks that against the reference.
   That session also could not run the check or `ibara snap`, so frame 538 as the first drawn frame still rests
-  only on the measurement above.
+  only on the measurement above. Since settled for the picture: the screen's bitmaps and the blitter's video RAM
+  are zero at power-on (`bitmap_t::allocate` clears them, src/lib/util/bitmap.cpp), and the game first draws at the
+  end of frame 537, which the trace shows at frame 538 (see "Boot to the first picture").
 - ROM file sizes the runner requires: `ibara_u4` 0x200000, `u2` 0x8400000, `u23` and `u24` 0x400000 each. These
   match MAME 0.289's `ROM_START( ibara )` (read 2026-12-18).
 - Work RAM all zero at power-on now also holds for RAM: `m1/boot-copy-to-ram` passes with the 5 MB the copy has not
@@ -99,20 +101,21 @@ Each entry says how it was checked. Add to this file; do not restate it elsewher
 - MAME's `init_ibara` calls `install_speedups(0x022f0, 0xc04a0aa, false)` (cv1k.cpp): a read handler over work
   RAM 0x0C0022F0-0x0C0022F7 that calls `spin_until_time(10 us)` on the CPU when the PC is 0x0C04A0AA or
   0x0C04A0AC, then returns the RAM. It is installed on the address space, so the interpreter (`-nodrc`) has it too.
-  That spin changes how many cycles the CPU runs in a frame once the game reaches its idle loop. Not modelled yet:
-  the runner reads that RAM as plain memory, and it needs a model of MAME's suspend-until-time in the scheduler.
-  Read in cv1k.cpp (2026-12-18). Not reached by frame 60: the reference cputrace has no instruction at
-  0x0C04A0AA or 0x0C04A0AC in any of frames 33-60, and its instruction count equals the runner's in each of
-  those frames (1,367,866 in frame 33, 1,365,158 to 1,365,184 in frames 34-60; `local/` scripts that ran
-  `ibara cputrace` one frame at a time, 2026-12-18). Frames 33 and 60 also match instruction by instruction.
+  That spin changes how many cycles the CPU runs in a frame once the game reaches its idle loop. Read in cv1k.cpp
+  (2026-12-18); modelled since (see "Boot to the first picture"). Not reached by frame 60: the reference cputrace
+  has no instruction at 0x0C04A0AA or 0x0C04A0AC in any of frames 33-60, and its instruction count equals the
+  runner's in each of those frames (1,367,866 in frame 33, 1,365,158 to 1,365,184 in frames 34-60; `local/`
+  scripts that ran `ibara cputrace` one frame at a time, 2026-12-18). Frames 33 and 60 also match instruction by
+  instruction.
 - MAME's driver asserts IRQ2 with HOLD_LINE at every vertical blank (`set_vblank_int("screen", irq2_line_hold)`),
   so from the end of frame 1 the reference CPU has the request pending while SR.BL masks it. The runner now holds
   it too (`Machine::run_frame` calls `Sh3::hold_irq_line(2)` at the end of each frame); see below.
 - Not modelled yet: floating-point instructions (reported once on stderr, then do nothing), the sound chip
-  (writes at 0x10400000 are reported and dropped; the game writes 0x10400000/1 before frame 60), the blitter's
-  drawing (a write to its execute register is reported), MAME's idle-loop speedup above, and device-requested
-  DMA (DMAC RS 2-3, reported). Reads of anything not modelled give 0, MAME's value for unmapped space, writes are
-  dropped, and the first accesses are reported on stderr.
+  (writes at 0x10400000 are reported and dropped; the game writes 0x10400000/1 before frame 60, and no other
+  address of it by frame 900, per the runner's stderr), and device-requested DMA (DMAC RS 2-3, reported). The
+  blitter's drawing and the idle-loop speedup are modelled since (see "Boot to the first picture"). Reads of
+  anything not modelled give 0, MAME's value for unmapped space, writes are dropped, and the first accesses are
+  reported on stderr.
 - Right after the copy (frame 4) the game reads 0xA4000000 (INTEVT2) and 0xFFFFFFEC (CCR), writes 0xA4000016
   (IPRC), 0xA4000130 (port J data: the blitter's FPGA), 0x18000000 and 0x18000010 (the blitter) and 0x10C00002
   (the clock/EEPROM chip). Seen from the runner's stderr, 900 frames of `scenarios/attract.toml`.
@@ -135,7 +138,8 @@ of it existed: the game spends frames 4-32 uploading the blitter's FPGA, which d
   unmapped value. SCPDR (0x04000136) only keeps what is written. Read in the source; the game reads none of the
   input ports by frame 60 (no report on the runner's stderr before they were mapped).
 - **Blitter registers** 0x18000000-0x18000057 (`runner/cv1k_blitter.cpp`): 0x10 reads 0x10 (ready), 0x24 and 0x28
-  read 0xFFFFFFFF, 0x50 reads the DIP switches (0 in cv1ks). Writes are only stored before frame 60.
+  read 0xFFFFFFFF, 0x50 reads the DIP switches (0 in cv1ks). Up to frame 60 writes are only stored; what an
+  execute write does is under "Boot to the first picture".
 - **Interrupts (`runner/sh3.cpp`).** MAME's SH-3 interrupt controller: per-source priorities from IPRA/IPRB/IPRC
   (`sh3comn.cpp`), the request list recomputed after LDC SR, LDC.L SR, RTE and TRAPA, and the check made after each
   instruction that is not in a delay slot. IRQ2 (HOLD_LINE) is taken at 0x0C04A0C4 in frame 33, right after the
@@ -167,4 +171,56 @@ of it existed: the game spends frames 4-32 uploading the blitter's FPGA, which d
   undefined shift.
 - GUESS: the 16 MB cache RAM at 0xF0000000 (cv1k.cpp maps it as RAM) is zero at power-on, like work RAM.
 - `--cputrace FIRST LAST FILE` lines are LF-terminated; the reference's are CRLF on Windows. Compare the reference
-  cut at its `|` (`cut -d'|' -f1`) with the runner's file.
+  cut at its `|` (`cut -d'|' -f1`) with the runner's file. The reference's file also has blank lines and lines
+  like `   (interrupted at 0C04A0AC, IRQ 2)` where the debugger notes an interrupt; skip them.
+
+### Boot to the first picture (frames 61-560), as MAME 0.289 models it
+
+Read in MAME 0.289's cv1k.cpp, cv1k_v.cpp, cv1k_v.h, cv1k_v_in.ipp, cv1k_v_pixel.ipp, cv1k_v_blit0/1/4/5/8.cpp,
+emu/diexec.cpp, emu/schedule.cpp, emu/screen.cpp, emu/video.cpp, lib/util/bitmap.cpp and
+frontend/mame/luaengine_mem.cpp. Verified together by `m1/boot-to-picture` passing (RAM and picture over frames
+1-560, 2026-12-18); the runner's trace also equals the reference's in both fields over all 900 frames of
+`scenarios/attract.toml` (`local/` script comparing the two traces).
+
+- **Blitter (`runner/cv1k_blitter.cpp`).** A write with bit 0 set to register 0x04 runs the operation list at
+  register 0x08 from work RAM (words big-endian, address masked to the 8 MB): 0x2xxx uploads ARGB1555 pixels into
+  the 8192 x 4096 video RAM as 32-bit pens (bit 29 the opaque bit), 0x1xxx draws a rectangle of video RAM onto
+  another with flip, tint and the 64 blend modes, 0xCxxx sets the clip window (the 320 x 240 screen at the clip
+  registers 0x40/0x44 with a 32-pixel margin, or the whole video RAM), 0x0xxx and 0xFxxx end the list. MAME runs the
+  list on a worker thread from a copy it makes at once, and waits for it before the next list and before drawing
+  the screen, so running it at the write gives the same result.
+- **Blitter busy time.** The same write sets the busy flag (register 0x10 reads 0 instead of 0x10) and a timer for
+  the list's delay in nanoseconds: per upload (16 + 2 x pixels) / 4 x 20 ns, per draw buffi's VRAM-clock formula x
+  13 ns on the clipped rectangle, 700 ns per 64 bytes of operations that draw nothing, then + (delay / 63,600) x
+  2,160 ns for the video output's line fetches. The timer counts from the CPU's time at the write
+  (`attotime::from_nsec`, 64/625 of a cycle per ns, so it can fall between cycles). The game waits on the busy flag:
+  with the delay multiplied by 100 the RAM first differs at frame 533. With the delay set to 0 all 900 frames still
+  match, so this scenario does not pin the delay's exact value (runner experiments, 2026-12-18).
+- **Screen.** `screen_update` copies the video RAM scrolled by registers 0x14/0x18: pixel (x, y) is
+  VRAM[(y + scroll_y) & 0xFFF][(x + scroll_x) & 0x1FFF]. The screen draws into one of two bitmaps at each vertical
+  blank and `update_quads` then makes the other one current before the frame-done notifiers run, so trace.lua's
+  `screen:pixels()` at frame N reads the drawing of frame N-1, while `ibara snap` (`screen:snapshot`, the renderer's
+  texture) shows the drawing of frame N. Seen in the traces: with the runner hashing its frame-N drawing, its `fb`
+  equalled the reference's at frame N+1 for every frame from 537 to 560; and the reference snapshot of frame 537
+  already shows the "NOW LOADING" screen while the reference `fb` of frame 537 is still blank. The game first draws
+  at the end of frame 537. The runner's `--snap FRAME FILE` writes the frame-N drawing, to match `ibara snap`.
+- **Idle-loop speedup.** The idle loop is at 0x0C04A0A4 (from the ROM's words): `MOV.L @(PC),R2` (R2 =
+  0x0C0022F0), `MOV.L @R2,R1`, then `MOV.L @R2,R0; SUB R1,R0; CMP/HI R0,R4; BT/S 0x0C04A0AA; MOV.L @R2,R0`. MAME's
+  `pc()` is the interpreter's PC, already past the instruction or the branch target in a delay slot, so the read at
+  0x0C04A0A8 (pc 0x0C04A0AA) and the delay-slot read at 0x0C04A0B0 (pc 0x0C04A0AA) spin. `spin_until_time` suspends
+  the CPU (eating its cycles: its time moves on to each scheduler target's whole cycles, and it runs nothing),
+  aborts its timeslice, and sets a timer 10 us = 1,024 cycles from the scheduler's time; the vertical blank IRQ does
+  not wake it (it signals a different trigger). With the speedup modelled, the runner's `--cputrace` of frames 530,
+  531 and 532 equals `ibara cputrace` of the same frames (169,157 instructions in frame 530, 1,650,180 in 531-532).
+- **The reference trace's own read of RAM.** trace.lua hashes work RAM with `read_range`, which reads it byte by
+  byte through the CPU's address space (`space.read_byte`), so the read passes through `speedup_r`. When a frame
+  ends with `pc()` at 0x0C04A0AA or 0x0C04A0AC, the CPU is spun for 10 us from the time of vertical blank (or its
+  spin is moved to end then). This first happens at the end of frame 529: without it the runner's RAM first
+  differed from the reference trace at frame 530 while its instruction trace equalled `ibara cputrace` (whose Lua
+  reads no memory) through frame 532; with it all 900 frames match. So **the reference trace's run and `ibara
+  cputrace`'s run part ways from frame 530 on** (in frame 530 a TMU interrupt lands 61,895 instructions in, at a
+  different place). The runner models the trace's read by default and leaves it out when `--cputrace` is given, so
+  its instruction trace can still be compared with `ibara cputrace`.
+- GUESS: an upload or draw pixel that would land outside the 8192 x 4096 video RAM altogether is not written
+  (`runner/cv1k_blitter.cpp`). MAME writes through a pointer without a bounds check there (undefined behaviour);
+  pixels past the end of a row land in the next row in both. Whether the game ever reaches it was not checked.

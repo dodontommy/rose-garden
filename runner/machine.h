@@ -45,14 +45,24 @@ class Machine {
   void run_frame();
   uint64_t frame() const { return frame_; }
 
+  // Whether work RAM is read through the CPU's address space at the end of each frame, as the reference's trace.lua
+  // does (on by default; see run_frame). `ibara cputrace`'s MAME run reads no memory there, so an instruction trace
+  // to compare with it needs this off.
+  void set_frame_end_ram_read(bool on) { frame_end_ram_read_ = on; }
+
   // While set, every instruction the CPU executes is written to `file` (Sh3::set_trace). Null stops it.
   void set_cpu_trace(std::FILE *file) { cpu_->set_trace(file); }
   bool cpu_trace_failed() const { return cpu_->trace_failed(); }
 
   // Work RAM in address order (big-endian memory as the SH-3 sees it).
   const std::vector<uint8_t> &work_ram() const { return work_ram_; }
-  // The visible picture, row by row, one 0x00RRGGBB value per pixel like MAME's bitmap_rgb32.
+  // The visible area of the screen bitmap MAME's screen:pixels() reads at the end of the frame, row by row, one
+  // bitmap_rgb32 pixel each (0x--RRGGBB; the top byte holds the blitter's transparency bit). The screen keeps two
+  // bitmaps and switches them after each update, so this is the drawing of the frame before (see run_frame); the
+  // trace's `fb` hashes it.
   const std::vector<uint32_t> &picture() const { return picture_; }
+  // The drawing of this frame: what MAME's renderer shows and its snapshots save, in the same form.
+  const std::vector<uint32_t> &screen() const { return drawn_; }
 
   // The hashes a trace line carries (docs/spec/trace-format.md).
   uint32_t ram_crc() const;
@@ -61,12 +71,13 @@ class Machine {
  private:
   Roms roms_;
   std::vector<uint8_t> work_ram_;
-  std::vector<uint32_t> picture_;
+  std::vector<uint32_t> picture_, drawn_;
   std::unique_ptr<Cv1kBus> bus_;
   std::unique_ptr<Sh3> cpu_;
   std::array<bool, static_cast<size_t>(Button::count)> buttons_{};
   uint64_t frame_ = 0;
   uint64_t rtc_ticks_ = 0;  // seconds the clock chip has counted since power-on
+  bool frame_end_ram_read_ = true;
 };
 
 }  // namespace ibara

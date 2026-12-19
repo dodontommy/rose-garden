@@ -15,12 +15,39 @@ constexpr uint32_t kRtcEeprom = 0x10c00000;    // map(0x10c00000, 0x10c00007): s
 constexpr uint32_t kCacheRam = 0xf0000000;     // map(0xf0000000, 0xf0ffffff).ram()
 constexpr uint32_t kCacheRamSize = 0x1000000;
 
+// init_ibara: install_speedups(0x022f0, 0xc04a0aa, false). A read handler over the 8 bytes of work RAM at the idle
+// offset spins the CPU for 10 us when the PC is the idle PC or the one after it.
+constexpr uint32_t kIdleRam = 0x0c0022f0;
+constexpr uint32_t kIdlePc = 0x0c04a0aa;
+constexpr uint64_t kSpinCycles = 1024;  // attotime::from_usec(10) at 102.4 MHz, exactly
+
 }  // namespace
 
 // GUESS: the 16 MB at 0xF0000000 is zero at power-on, like work RAM (docs/notes/findings.md).
 Cv1kBus::Cv1kBus(const std::vector<uint8_t> &rom, std::vector<uint8_t> &ram, std::vector<uint8_t> &nand,
                  const RtcTime &clock)
-    : rom_(rom), ram_(ram), cache_ram_(kCacheRamSize, 0), onchip_(*this), rtc_(clock), nand_(nand) {}
+    : rom_(rom),
+      ram_(ram),
+      cache_ram_(kCacheRamSize, 0),
+      onchip_(*this),
+      rtc_(clock),
+      nand_(nand),
+      blitter_(ram) {}
+
+void Cv1kBus::attach(Sh3 &cpu) {
+  cpu_ = &cpu;
+  onchip_.attach(cpu);
+  blitter_.attach(cpu);
+}
+
+// speedup_r: the handler returns the RAM; before that it spins the CPU when it is in the idle loop. `now` is the
+// scheduler's time, which the spin-end timer counts from.
+void Cv1kBus::speedup(When now) {
+  const uint32_t pc = cpu_->pc();
+  if (pc == kIdlePc || pc == kIdlePc + 2) cpu_->spin_until({now.cycle + kSpinCycles, now.frac});
+}
+
+void Cv1kBus::read_work_ram_outside_cpu(When now) { speedup(now); }
 
 // The devices' resets at power-on: the CPU's registers, the NAND's state, and cv1k_state::machine_reset's blitter
 // reset.
@@ -166,14 +193,16 @@ void Cv1kBus::write_other(uint32_t address, int size, uint32_t data) {
   }
 }
 
-// Not modelled yet: MAME's init_ibara puts an idle-loop read handler (speedup_r, spin_until_time) over work RAM
-// 0x0C0022F0-0x0C0022F7; here those bytes read as plain RAM (docs/notes/findings.md, "The runner (milestone 1)").
+// Reads of 0x0C0022F0-0x0C0022F7 go through speedup_r first (an aligned access of any size lies inside the 8 bytes
+// or outside them).
 uint8_t Cv1kBus::read8(uint32_t a) {
+  if ((a & ~7u) == kIdleRam) speedup({cpu_->now(), 0});
   if (a - kRamBase < kRamSize) return ram_[a - kRamBase];
   return static_cast<uint8_t>(read_other(a, 1));
 }
 
 uint16_t Cv1kBus::read16(uint32_t a) {
+  if ((a & ~7u) == kIdleRam) speedup({cpu_->now(), 0});
   if (a - kRamBase < kRamSize - 1) {
     const uint8_t *p = ram_.data() + (a - kRamBase);
     return static_cast<uint16_t>((p[0] << 8) | p[1]);
@@ -186,6 +215,7 @@ uint16_t Cv1kBus::read16(uint32_t a) {
 }
 
 uint32_t Cv1kBus::read32(uint32_t a) {
+  if ((a & ~7u) == kIdleRam) speedup({cpu_->now(), 0});
   if (a - kRamBase < kRamSize - 3) {
     const uint8_t *p = ram_.data() + (a - kRamBase);
     return (uint32_t{p[0]} << 24) | (uint32_t{p[1]} << 16) | (uint32_t{p[2]} << 8) | p[3];
