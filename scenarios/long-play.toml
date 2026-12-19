@@ -1,0 +1,2190 @@
+# Probe: a full credit with movement, fire and bombs until game over, name entry and back to attract.
+frames = 18000
+[[input]]
+frame = 1500
+button = "coin1"
+hold = 6
+[[input]]
+frame = 1560
+button = "start1"
+hold = 6
+[[input]]
+frame = 1700
+button = "p1_b1"
+hold = 6
+[[input]]
+frame = 1800
+button = "p1_b1"
+hold = 6
+[[input]]
+frame = 1900
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 1911
+button = "p1_left"
+hold = 38
+[[input]]
+frame = 1910
+button = "p1_b2"
+hold = 4
+[[input]]
+frame = 1960
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 1967
+button = "p1_right"
+hold = 8
+[[input]]
+frame = 2020
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2031
+button = "p1_up"
+hold = 35
+[[input]]
+frame = 2080
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2097
+button = "p1_right"
+hold = 11
+[[input]]
+frame = 2140
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2146
+button = "p1_up"
+hold = 31
+[[input]]
+frame = 2200
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2205
+button = "p1_right"
+hold = 9
+[[input]]
+frame = 2260
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2264
+button = "p1_right"
+hold = 13
+[[input]]
+frame = 2270
+button = "p1_b2"
+hold = 4
+[[input]]
+frame = 2320
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2326
+button = "p1_up"
+hold = 18
+[[input]]
+frame = 2380
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2385
+button = "p1_down"
+hold = 23
+[[input]]
+frame = 2440
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2457
+button = "p1_down"
+hold = 18
+[[input]]
+frame = 2500
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2512
+button = "p1_down"
+hold = 24
+[[input]]
+frame = 2510
+button = "p1_b2"
+hold = 4
+[[input]]
+frame = 2560
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2565
+button = "p1_right"
+hold = 14
+[[input]]
+frame = 2620
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2629
+button = "p1_left"
+hold = 5
+[[input]]
+frame = 2680
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2682
+button = "p1_left"
+hold = 24
+[[input]]
+frame = 2740
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2755
+button = "p1_left"
+hold = 25
+[[input]]
+frame = 2800
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2805
+button = "p1_right"
+hold = 8
+[[input]]
+frame = 2860
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2871
+button = "p1_up"
+hold = 30
+[[input]]
+frame = 2870
+button = "p1_b2"
+hold = 4
+[[input]]
+frame = 2920
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2931
+button = "p1_right"
+hold = 29
+[[input]]
+frame = 2980
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 2994
+button = "p1_up"
+hold = 7
+[[input]]
+frame = 3040
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 3043
+button = "p1_down"
+hold = 20
+[[input]]
+frame = 3100
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 3111
+button = "p1_right"
+hold = 37
+[[input]]
+frame = 3160
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 3174
+button = "p1_left"
+hold = 11
+[[input]]
+frame = 3220
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 3229
+button = "p1_left"
+hold = 7
+[[input]]
+frame = 3280
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 3286
+button = "p1_up"
+hold = 26
+[[input]]
+frame = 3340
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 3344
+button = "p1_left"
+hold = 26
+[[input]]
+frame = 3400
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 3409
+button = "p1_up"
+hold = 25
+[[input]]
+frame = 3460
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 3464
+button = "p1_up"
+hold = 24
+[[input]]
+frame = 3520
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 3521
+button = "p1_down"
+hold = 10
+[[input]]
+frame = 3580
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 3581
+button = "p1_right"
+hold = 20
+[[input]]
+frame = 3640
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 3648
+button = "p1_left"
+hold = 34
+[[input]]
+frame = 3700
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 3701
+button = "p1_down"
+hold = 7
+[[input]]
+frame = 3760
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 3766
+button = "p1_left"
+hold = 13
+[[input]]
+frame = 3820
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 3833
+button = "p1_down"
+hold = 11
+[[input]]
+frame = 3880
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 3884
+button = "p1_left"
+hold = 8
+[[input]]
+frame = 3940
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 3944
+button = "p1_left"
+hold = 34
+[[input]]
+frame = 4000
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4016
+button = "p1_down"
+hold = 34
+[[input]]
+frame = 4060
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4075
+button = "p1_left"
+hold = 22
+[[input]]
+frame = 4120
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4124
+button = "p1_right"
+hold = 12
+[[input]]
+frame = 4180
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4195
+button = "p1_down"
+hold = 26
+[[input]]
+frame = 4240
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4248
+button = "p1_right"
+hold = 37
+[[input]]
+frame = 4300
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4302
+button = "p1_left"
+hold = 27
+[[input]]
+frame = 4360
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4369
+button = "p1_up"
+hold = 28
+[[input]]
+frame = 4420
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4435
+button = "p1_left"
+hold = 21
+[[input]]
+frame = 4480
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4490
+button = "p1_left"
+hold = 16
+[[input]]
+frame = 4540
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4555
+button = "p1_up"
+hold = 21
+[[input]]
+frame = 4600
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4614
+button = "p1_left"
+hold = 23
+[[input]]
+frame = 4660
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4671
+button = "p1_left"
+hold = 22
+[[input]]
+frame = 4720
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4731
+button = "p1_right"
+hold = 16
+[[input]]
+frame = 4780
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4791
+button = "p1_right"
+hold = 26
+[[input]]
+frame = 4840
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4846
+button = "p1_down"
+hold = 28
+[[input]]
+frame = 4900
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4909
+button = "p1_right"
+hold = 10
+[[input]]
+frame = 4960
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 4965
+button = "p1_right"
+hold = 38
+[[input]]
+frame = 5020
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5029
+button = "p1_right"
+hold = 22
+[[input]]
+frame = 5080
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5086
+button = "p1_up"
+hold = 15
+[[input]]
+frame = 5140
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5147
+button = "p1_down"
+hold = 16
+[[input]]
+frame = 5200
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5215
+button = "p1_up"
+hold = 19
+[[input]]
+frame = 5260
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5263
+button = "p1_down"
+hold = 25
+[[input]]
+frame = 5320
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5326
+button = "p1_right"
+hold = 7
+[[input]]
+frame = 5380
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5392
+button = "p1_left"
+hold = 9
+[[input]]
+frame = 5440
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5451
+button = "p1_down"
+hold = 5
+[[input]]
+frame = 5500
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5513
+button = "p1_left"
+hold = 12
+[[input]]
+frame = 5560
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5561
+button = "p1_left"
+hold = 24
+[[input]]
+frame = 5620
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5638
+button = "p1_left"
+hold = 23
+[[input]]
+frame = 5680
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5693
+button = "p1_down"
+hold = 31
+[[input]]
+frame = 5740
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5754
+button = "p1_left"
+hold = 14
+[[input]]
+frame = 5800
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5818
+button = "p1_right"
+hold = 35
+[[input]]
+frame = 5860
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5879
+button = "p1_down"
+hold = 10
+[[input]]
+frame = 5920
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5932
+button = "p1_up"
+hold = 11
+[[input]]
+frame = 5980
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 5990
+button = "p1_down"
+hold = 29
+[[input]]
+frame = 6040
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 6055
+button = "p1_down"
+hold = 23
+[[input]]
+frame = 6100
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 6112
+button = "p1_right"
+hold = 15
+[[input]]
+frame = 6160
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 6169
+button = "p1_left"
+hold = 36
+[[input]]
+frame = 6220
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 6230
+button = "p1_up"
+hold = 24
+[[input]]
+frame = 6280
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 6284
+button = "p1_left"
+hold = 35
+[[input]]
+frame = 6290
+button = "p1_b2"
+hold = 4
+[[input]]
+frame = 6340
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 6347
+button = "p1_right"
+hold = 23
+[[input]]
+frame = 6350
+button = "p1_b2"
+hold = 4
+[[input]]
+frame = 6400
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 6412
+button = "p1_down"
+hold = 5
+[[input]]
+frame = 6460
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 6467
+button = "p1_left"
+hold = 35
+[[input]]
+frame = 6520
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 6535
+button = "p1_down"
+hold = 22
+[[input]]
+frame = 6580
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 6589
+button = "p1_left"
+hold = 36
+[[input]]
+frame = 6640
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 6656
+button = "p1_right"
+hold = 12
+[[input]]
+frame = 6650
+button = "p1_b2"
+hold = 4
+[[input]]
+frame = 6700
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 6709
+button = "p1_down"
+hold = 23
+[[input]]
+frame = 6760
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 6779
+button = "p1_left"
+hold = 23
+[[input]]
+frame = 6820
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 6834
+button = "p1_up"
+hold = 27
+[[input]]
+frame = 6880
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 6881
+button = "p1_down"
+hold = 5
+[[input]]
+frame = 6940
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 6943
+button = "p1_right"
+hold = 39
+[[input]]
+frame = 7000
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7013
+button = "p1_right"
+hold = 35
+[[input]]
+frame = 7060
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7075
+button = "p1_right"
+hold = 30
+[[input]]
+frame = 7120
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7129
+button = "p1_down"
+hold = 34
+[[input]]
+frame = 7180
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7189
+button = "p1_up"
+hold = 5
+[[input]]
+frame = 7240
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7258
+button = "p1_right"
+hold = 23
+[[input]]
+frame = 7300
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7309
+button = "p1_right"
+hold = 14
+[[input]]
+frame = 7360
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7370
+button = "p1_right"
+hold = 39
+[[input]]
+frame = 7420
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7422
+button = "p1_up"
+hold = 19
+[[input]]
+frame = 7480
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7482
+button = "p1_up"
+hold = 6
+[[input]]
+frame = 7540
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7542
+button = "p1_right"
+hold = 30
+[[input]]
+frame = 7600
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7603
+button = "p1_up"
+hold = 12
+[[input]]
+frame = 7660
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7664
+button = "p1_up"
+hold = 23
+[[input]]
+frame = 7720
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7724
+button = "p1_right"
+hold = 16
+[[input]]
+frame = 7780
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7785
+button = "p1_right"
+hold = 9
+[[input]]
+frame = 7840
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7857
+button = "p1_up"
+hold = 11
+[[input]]
+frame = 7900
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7908
+button = "p1_up"
+hold = 8
+[[input]]
+frame = 7960
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 7972
+button = "p1_up"
+hold = 13
+[[input]]
+frame = 7970
+button = "p1_b2"
+hold = 4
+[[input]]
+frame = 8020
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8030
+button = "p1_up"
+hold = 36
+[[input]]
+frame = 8080
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8081
+button = "p1_left"
+hold = 13
+[[input]]
+frame = 8140
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8158
+button = "p1_down"
+hold = 37
+[[input]]
+frame = 8200
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8208
+button = "p1_down"
+hold = 9
+[[input]]
+frame = 8260
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8269
+button = "p1_left"
+hold = 38
+[[input]]
+frame = 8320
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8331
+button = "p1_down"
+hold = 34
+[[input]]
+frame = 8380
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8384
+button = "p1_down"
+hold = 6
+[[input]]
+frame = 8440
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8458
+button = "p1_up"
+hold = 7
+[[input]]
+frame = 8500
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8516
+button = "p1_up"
+hold = 34
+[[input]]
+frame = 8560
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8575
+button = "p1_right"
+hold = 25
+[[input]]
+frame = 8620
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8637
+button = "p1_up"
+hold = 29
+[[input]]
+frame = 8680
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8693
+button = "p1_down"
+hold = 19
+[[input]]
+frame = 8740
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8755
+button = "p1_up"
+hold = 18
+[[input]]
+frame = 8800
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8811
+button = "p1_right"
+hold = 20
+[[input]]
+frame = 8860
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8872
+button = "p1_left"
+hold = 29
+[[input]]
+frame = 8920
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8929
+button = "p1_left"
+hold = 32
+[[input]]
+frame = 8980
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 8996
+button = "p1_left"
+hold = 7
+[[input]]
+frame = 9040
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 9045
+button = "p1_down"
+hold = 30
+[[input]]
+frame = 9100
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 9101
+button = "p1_up"
+hold = 16
+[[input]]
+frame = 9160
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 9175
+button = "p1_up"
+hold = 35
+[[input]]
+frame = 9220
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 9220
+button = "p1_left"
+hold = 32
+[[input]]
+frame = 9280
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 9290
+button = "p1_right"
+hold = 34
+[[input]]
+frame = 9340
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 9344
+button = "p1_down"
+hold = 15
+[[input]]
+frame = 9400
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 9415
+button = "p1_right"
+hold = 14
+[[input]]
+frame = 9460
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 9468
+button = "p1_up"
+hold = 15
+[[input]]
+frame = 9520
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 9521
+button = "p1_down"
+hold = 35
+[[input]]
+frame = 9580
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 9591
+button = "p1_left"
+hold = 25
+[[input]]
+frame = 9640
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 9654
+button = "p1_up"
+hold = 35
+[[input]]
+frame = 9700
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 9703
+button = "p1_down"
+hold = 25
+[[input]]
+frame = 9760
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 9765
+button = "p1_down"
+hold = 7
+[[input]]
+frame = 9820
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 9838
+button = "p1_up"
+hold = 19
+[[input]]
+frame = 9880
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 9891
+button = "p1_right"
+hold = 24
+[[input]]
+frame = 9940
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 9949
+button = "p1_left"
+hold = 9
+[[input]]
+frame = 10000
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10005
+button = "p1_right"
+hold = 20
+[[input]]
+frame = 10060
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10061
+button = "p1_down"
+hold = 32
+[[input]]
+frame = 10120
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10120
+button = "p1_left"
+hold = 34
+[[input]]
+frame = 10180
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10185
+button = "p1_right"
+hold = 7
+[[input]]
+frame = 10190
+button = "p1_b2"
+hold = 4
+[[input]]
+frame = 10240
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10243
+button = "p1_left"
+hold = 9
+[[input]]
+frame = 10300
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10302
+button = "p1_right"
+hold = 35
+[[input]]
+frame = 10360
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10361
+button = "p1_down"
+hold = 36
+[[input]]
+frame = 10420
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10421
+button = "p1_up"
+hold = 21
+[[input]]
+frame = 10480
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10489
+button = "p1_right"
+hold = 8
+[[input]]
+frame = 10540
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10545
+button = "p1_down"
+hold = 37
+[[input]]
+frame = 10600
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10617
+button = "p1_down"
+hold = 19
+[[input]]
+frame = 10660
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10663
+button = "p1_left"
+hold = 10
+[[input]]
+frame = 10720
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10739
+button = "p1_down"
+hold = 9
+[[input]]
+frame = 10780
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10799
+button = "p1_down"
+hold = 6
+[[input]]
+frame = 10840
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10855
+button = "p1_left"
+hold = 32
+[[input]]
+frame = 10900
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10916
+button = "p1_right"
+hold = 13
+[[input]]
+frame = 10960
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 10974
+button = "p1_left"
+hold = 19
+[[input]]
+frame = 11020
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11029
+button = "p1_down"
+hold = 35
+[[input]]
+frame = 11080
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11092
+button = "p1_left"
+hold = 25
+[[input]]
+frame = 11140
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11155
+button = "p1_up"
+hold = 20
+[[input]]
+frame = 11200
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11218
+button = "p1_right"
+hold = 20
+[[input]]
+frame = 11260
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11267
+button = "p1_right"
+hold = 8
+[[input]]
+frame = 11320
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11331
+button = "p1_left"
+hold = 11
+[[input]]
+frame = 11380
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11392
+button = "p1_left"
+hold = 5
+[[input]]
+frame = 11440
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11458
+button = "p1_down"
+hold = 6
+[[input]]
+frame = 11500
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11501
+button = "p1_up"
+hold = 32
+[[input]]
+frame = 11560
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11577
+button = "p1_right"
+hold = 13
+[[input]]
+frame = 11620
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11625
+button = "p1_left"
+hold = 13
+[[input]]
+frame = 11680
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11689
+button = "p1_left"
+hold = 7
+[[input]]
+frame = 11740
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11740
+button = "p1_up"
+hold = 12
+[[input]]
+frame = 11800
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11811
+button = "p1_down"
+hold = 32
+[[input]]
+frame = 11860
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11867
+button = "p1_up"
+hold = 38
+[[input]]
+frame = 11920
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11926
+button = "p1_left"
+hold = 26
+[[input]]
+frame = 11980
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 11998
+button = "p1_down"
+hold = 15
+[[input]]
+frame = 12040
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 12048
+button = "p1_up"
+hold = 38
+[[input]]
+frame = 12100
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 12114
+button = "p1_down"
+hold = 32
+[[input]]
+frame = 12160
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 12170
+button = "p1_up"
+hold = 25
+[[input]]
+frame = 12220
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 12234
+button = "p1_down"
+hold = 32
+[[input]]
+frame = 12280
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 12285
+button = "p1_up"
+hold = 39
+[[input]]
+frame = 12340
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 12359
+button = "p1_right"
+hold = 5
+[[input]]
+frame = 12400
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 12401
+button = "p1_right"
+hold = 18
+[[input]]
+frame = 12460
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 12478
+button = "p1_up"
+hold = 20
+[[input]]
+frame = 12520
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 12532
+button = "p1_left"
+hold = 34
+[[input]]
+frame = 12580
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 12586
+button = "p1_left"
+hold = 24
+[[input]]
+frame = 12640
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 12647
+button = "p1_left"
+hold = 28
+[[input]]
+frame = 12700
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 12701
+button = "p1_down"
+hold = 36
+[[input]]
+frame = 12760
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 12764
+button = "p1_down"
+hold = 20
+[[input]]
+frame = 12820
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 12823
+button = "p1_up"
+hold = 15
+[[input]]
+frame = 12880
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 12886
+button = "p1_left"
+hold = 25
+[[input]]
+frame = 12940
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 12957
+button = "p1_right"
+hold = 10
+[[input]]
+frame = 13000
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13000
+button = "p1_right"
+hold = 11
+[[input]]
+frame = 13060
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13072
+button = "p1_down"
+hold = 6
+[[input]]
+frame = 13120
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13139
+button = "p1_up"
+hold = 24
+[[input]]
+frame = 13180
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13197
+button = "p1_right"
+hold = 30
+[[input]]
+frame = 13240
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13257
+button = "p1_up"
+hold = 14
+[[input]]
+frame = 13300
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13318
+button = "p1_left"
+hold = 6
+[[input]]
+frame = 13360
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13369
+button = "p1_down"
+hold = 23
+[[input]]
+frame = 13420
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13431
+button = "p1_up"
+hold = 31
+[[input]]
+frame = 13480
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13488
+button = "p1_up"
+hold = 20
+[[input]]
+frame = 13540
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13549
+button = "p1_up"
+hold = 27
+[[input]]
+frame = 13600
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13615
+button = "p1_down"
+hold = 38
+[[input]]
+frame = 13660
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13667
+button = "p1_up"
+hold = 26
+[[input]]
+frame = 13720
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13732
+button = "p1_right"
+hold = 5
+[[input]]
+frame = 13780
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13785
+button = "p1_right"
+hold = 38
+[[input]]
+frame = 13840
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13852
+button = "p1_left"
+hold = 25
+[[input]]
+frame = 13900
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13907
+button = "p1_left"
+hold = 11
+[[input]]
+frame = 13960
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 13968
+button = "p1_left"
+hold = 9
+[[input]]
+frame = 14020
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14022
+button = "p1_down"
+hold = 31
+[[input]]
+frame = 14080
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14082
+button = "p1_down"
+hold = 39
+[[input]]
+frame = 14140
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14147
+button = "p1_right"
+hold = 32
+[[input]]
+frame = 14200
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14209
+button = "p1_down"
+hold = 31
+[[input]]
+frame = 14260
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14265
+button = "p1_left"
+hold = 31
+[[input]]
+frame = 14270
+button = "p1_b2"
+hold = 4
+[[input]]
+frame = 14320
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14329
+button = "p1_up"
+hold = 16
+[[input]]
+frame = 14380
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14399
+button = "p1_left"
+hold = 11
+[[input]]
+frame = 14440
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14442
+button = "p1_left"
+hold = 8
+[[input]]
+frame = 14500
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14516
+button = "p1_down"
+hold = 9
+[[input]]
+frame = 14560
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14572
+button = "p1_right"
+hold = 19
+[[input]]
+frame = 14620
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14623
+button = "p1_right"
+hold = 5
+[[input]]
+frame = 14680
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14683
+button = "p1_down"
+hold = 10
+[[input]]
+frame = 14740
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14759
+button = "p1_left"
+hold = 11
+[[input]]
+frame = 14800
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14810
+button = "p1_right"
+hold = 16
+[[input]]
+frame = 14860
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14871
+button = "p1_up"
+hold = 11
+[[input]]
+frame = 14920
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14926
+button = "p1_down"
+hold = 25
+[[input]]
+frame = 14980
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 14982
+button = "p1_right"
+hold = 20
+[[input]]
+frame = 15040
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 15052
+button = "p1_right"
+hold = 5
+[[input]]
+frame = 15100
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 15104
+button = "p1_left"
+hold = 5
+[[input]]
+frame = 15160
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 15162
+button = "p1_left"
+hold = 36
+[[input]]
+frame = 15220
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 15220
+button = "p1_left"
+hold = 12
+[[input]]
+frame = 15280
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 15286
+button = "p1_left"
+hold = 26
+[[input]]
+frame = 15340
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 15355
+button = "p1_left"
+hold = 10
+[[input]]
+frame = 15400
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 15413
+button = "p1_left"
+hold = 26
+[[input]]
+frame = 15460
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 15476
+button = "p1_up"
+hold = 32
+[[input]]
+frame = 15520
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 15527
+button = "p1_right"
+hold = 22
+[[input]]
+frame = 15580
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 15584
+button = "p1_up"
+hold = 22
+[[input]]
+frame = 15640
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 15653
+button = "p1_right"
+hold = 16
+[[input]]
+frame = 15700
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 15707
+button = "p1_right"
+hold = 10
+[[input]]
+frame = 15760
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 15762
+button = "p1_down"
+hold = 5
+[[input]]
+frame = 15820
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 15831
+button = "p1_down"
+hold = 6
+[[input]]
+frame = 15830
+button = "p1_b2"
+hold = 4
+[[input]]
+frame = 15880
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 15892
+button = "p1_right"
+hold = 38
+[[input]]
+frame = 15940
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 15946
+button = "p1_down"
+hold = 33
+[[input]]
+frame = 15950
+button = "p1_b2"
+hold = 4
+[[input]]
+frame = 16000
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16008
+button = "p1_up"
+hold = 35
+[[input]]
+frame = 16060
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16065
+button = "p1_up"
+hold = 30
+[[input]]
+frame = 16120
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16138
+button = "p1_right"
+hold = 7
+[[input]]
+frame = 16180
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16193
+button = "p1_right"
+hold = 32
+[[input]]
+frame = 16240
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16240
+button = "p1_right"
+hold = 15
+[[input]]
+frame = 16300
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16309
+button = "p1_down"
+hold = 17
+[[input]]
+frame = 16360
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16371
+button = "p1_up"
+hold = 18
+[[input]]
+frame = 16420
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16428
+button = "p1_down"
+hold = 13
+[[input]]
+frame = 16480
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16480
+button = "p1_left"
+hold = 12
+[[input]]
+frame = 16540
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16542
+button = "p1_right"
+hold = 9
+[[input]]
+frame = 16600
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16613
+button = "p1_up"
+hold = 14
+[[input]]
+frame = 16660
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16675
+button = "p1_up"
+hold = 25
+[[input]]
+frame = 16720
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16734
+button = "p1_down"
+hold = 20
+[[input]]
+frame = 16780
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16799
+button = "p1_left"
+hold = 6
+[[input]]
+frame = 16790
+button = "p1_b2"
+hold = 4
+[[input]]
+frame = 16840
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16842
+button = "p1_right"
+hold = 22
+[[input]]
+frame = 16900
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16910
+button = "p1_left"
+hold = 18
+[[input]]
+frame = 16960
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 16969
+button = "p1_up"
+hold = 12
+[[input]]
+frame = 17020
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 17031
+button = "p1_right"
+hold = 24
+[[input]]
+frame = 17080
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 17097
+button = "p1_right"
+hold = 33
+[[input]]
+frame = 17140
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 17158
+button = "p1_down"
+hold = 13
+[[input]]
+frame = 17200
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 17212
+button = "p1_up"
+hold = 13
+[[input]]
+frame = 17260
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 17260
+button = "p1_up"
+hold = 5
+[[input]]
+frame = 17320
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 17327
+button = "p1_right"
+hold = 37
+[[input]]
+frame = 17380
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 17389
+button = "p1_down"
+hold = 8
+[[input]]
+frame = 17440
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 17441
+button = "p1_down"
+hold = 29
+[[input]]
+frame = 17500
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 17517
+button = "p1_up"
+hold = 24
+[[input]]
+frame = 17560
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 17563
+button = "p1_up"
+hold = 28
+[[input]]
+frame = 17620
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 17638
+button = "p1_left"
+hold = 29
+[[input]]
+frame = 17680
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 17685
+button = "p1_left"
+hold = 9
+[[input]]
+frame = 17740
+button = "p1_b1"
+hold = 50
+[[input]]
+frame = 17746
+button = "p1_up"
+hold = 38
