@@ -1,0 +1,92 @@
+# Milestone 1: the machine boots to the title screen and plays the attract demo, matching the reference frame for
+# frame, on an interpreter. The translator comes after (m2): it will be checked against this machine and MAME alike.
+# The tasks run in order; each widens the frame range that matches.
+
+[[task]]
+id = "cpu-boot"
+kind = "port"
+goal = """An SH-3 interpreter runs the boot code with MAME's timing.
+
+The machine gets an SH7709S interpreter, the memory map (program ROM at 0 with the CPU's address-space mirrors, 8 MB
+of work RAM at 0x0C000000, the on-chip register areas) and a scheduler that ends each video frame where MAME does.
+
+The measure is work RAM at the end of every frame, so timing is exact or it is wrong: the interpreter charges cycles
+exactly as MAME 0.289's SH-3 interpreter does (src/devices/cpu/sh, BSD-3-Clause, tag mame0289), and a frame has the
+length MAME's screen gives it. findings.md records how many instructions the reference runs in frames 1 and 2.
+
+In these frames the game is copying itself from ROM to RAM (0x39508C bytes, five instructions per 4 bytes, about
+4.7 million instructions), so the case covers frames 1 to 3 of scenarios/attract.toml and compares `ram`. Declare
+exactly that case.
+
+Also give the runner `--cputrace FIRST LAST FILE`: one line per executed instruction in those frames, in the format
+`uv run ibara cputrace` writes up to the `|` (PC, R0-R15, PR, SR, GBR, VBR, MACH, MACL as 8 hex digits each), so the
+two files can be compared with cmp or diff to find the first instruction that differs. This is a debugging aid: the
+runner never reads the reference's file.
+
+Devices the game has not touched by frame 3 are out of scope. Record in findings.md how MAME charges cycles and
+where a frame ends."""
+allowed_paths = ["runner/**", "docs/notes/findings.md"]
+test_paths = ["checks/m1.toml"]
+
+[[task]]
+id = "boot-devices"
+kind = "port"
+depends_on = ["cpu-boot"]
+goal = """The machine boots as far as the clock read: frames 1 to 60.
+
+Extend the machine with whatever the game uses between the end of the ROM copy and frame 60 of
+scenarios/attract.toml, as MAME 0.289 models it (src/mame/cave/cv1k.cpp and the devices it names; the SH7709S's
+on-chip timers, interrupt controller and ports in src/devices/cpu/sh): find what the game touches with
+`uv run ibara cputrace` and the runner's own --cputrace. The game copies the clock chip's time into RAM at
+0x0C286500 around frame 33 (findings.md); the chip starts at IBARA_CLOCK (docs/spec/trace-format.md).
+
+Add a case to checks/m1.toml: frames 1 to 60 of scenarios/attract.toml, comparing `ram`. Record each device's
+behaviour that mattered in findings.md."""
+allowed_paths = ["runner/**", "docs/notes/findings.md"]
+test_paths = ["checks/m1.toml"]
+modifies_tests = ["checks/m1.toml"]
+
+[[task]]
+id = "boot-to-picture"
+kind = "port"
+depends_on = ["boot-devices"]
+goal = """The machine boots to the first picture: frames 1 to 560.
+
+Extend the machine with whatever the game uses up to frame 560 of scenarios/attract.toml, as MAME 0.289 models it:
+by now that includes the NAND flash the game loads its graphics from and the blitter (src/mame/cave/cv1k_v.cpp),
+whose draw delays are part of the timing. The first picture appears at frame 538.
+
+Add a case to checks/m1.toml: frames 1 to 560 of scenarios/attract.toml, comparing `ram` and `fb`. Also give the
+runner `--snap FRAME FILE.png` (repeatable), which writes the picture at the end of that frame in the board's own
+orientation, so a person can look at it beside `uv run ibara snap`."""
+allowed_paths = ["runner/**", "docs/notes/findings.md"]
+test_paths = ["checks/m1.toml"]
+modifies_tests = ["checks/m1.toml"]
+
+[[task]]
+id = "attract"
+kind = "port"
+depends_on = ["boot-to-picture"]
+goal = """The attract sequence matches for 3600 frames.
+
+Add scenarios/attract-long.toml (no inputs, 3600 frames) and a case over all of it comparing `ram` and `fb`; make
+it pass. Whatever the title screen and the attract demo use that the boot did not is in scope, as MAME 0.289 models
+it. Sound output is not compared yet, but the sound chip's registers and timing are in scope wherever the game
+reads them back or waits on them."""
+allowed_paths = ["runner/**", "docs/notes/findings.md"]
+test_paths = ["checks/m1.toml", "scenarios/attract-long.toml"]
+modifies_tests = ["checks/m1.toml"]
+
+[[task]]
+id = "play-a-credit"
+kind = "port"
+depends_on = ["attract"]
+goal = """A coin, a start and a minute of play match.
+
+Add a case over all of scenarios/coin-start.toml comparing `ram` and `fb`, and make it pass: inputs reach the game
+on the frames the scenario gives, and the EEPROM, coin handling and everything the first stage uses behave as MAME
+0.289 models them. If the scenario's inputs do not start a game in the reference (look with `uv run ibara snap`),
+say so in .foreman/blocked.json during the test phase and name the frames that would."""
+allowed_paths = ["runner/**", "docs/notes/findings.md"]
+test_paths = ["checks/m1.toml"]
+modifies_tests = ["checks/m1.toml"]

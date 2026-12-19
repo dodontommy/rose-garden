@@ -33,6 +33,27 @@ def nodata(tree: Path) -> int:
     return 1 if bad else 0
 
 
+def mame_source(tree: Path, path: str) -> int:
+    """One file of MAME at the reference's version, kept outside git. Refuses a file that is not BSD-3-Clause."""
+    if ".." in path or not path.startswith(("src/", "3rdparty/")):
+        print("give a path inside MAME's tree, such as src/mame/cave/cv1k.cpp", file=sys.stderr)
+        return 1
+    r = subprocess.run(["gh", "api", f"repos/mamedev/mame/contents/{path}?ref=mame0289",
+                        "-H", "Accept: application/vnd.github.raw"], capture_output=True)
+    if r.returncode != 0:
+        print(f"could not fetch {path}: {r.stderr.decode(errors='replace').strip()[-200:]}", file=sys.stderr)
+        return 1
+    if b"license:BSD-3-Clause" not in r.stdout[:400]:
+        print(f"{path} is not marked license:BSD-3-Clause: read it on GitHub if you must, but adapt nothing from it",
+              file=sys.stderr)
+        return 1
+    out = tree / "local" / "mame" / path
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(r.stdout)
+    print(out)
+    return 0
+
+
 def review_context(tree: Path) -> int:
     """The reviewer's whole input: the task's diff against the integration branch, and the gate's evidence."""
     base = _git(tree, "merge-base", "HEAD", "integration").strip() or _git(tree, "merge-base", "HEAD", "main").strip()
@@ -68,6 +89,8 @@ def main() -> int:
     t.add_argument("first", type=int)
     t.add_argument("last", type=int)
     t.add_argument("out", type=Path)
+    ms = sub.add_parser("mame-source", help="fetch a BSD-3-Clause file of MAME 0.289 into local/mame")
+    ms.add_argument("path", help="for example src/mame/cave/cv1k_v.cpp")
     sub.add_parser("build", help="build the C++ tree")
     sub.add_parser("nodata", help="refuse game data in the repository")
     sub.add_parser("review-context", help="print the reviewer's input")
@@ -93,6 +116,8 @@ def main() -> int:
             oracle.run_mame(sc, a.out, cpu=(a.first, a.last, a.out))
             print(a.out)
             return 0
+        if a.cmd == "mame-source":
+            return mame_source(tree, a.path)
         if a.cmd == "build":
             return 0 if build.build(tree) else 1
         if a.cmd == "nodata":

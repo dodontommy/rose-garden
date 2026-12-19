@@ -6,6 +6,7 @@ A case names a scenario and what to compare. The expected values are MAME's refe
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 import tomllib
@@ -114,6 +115,7 @@ def runner_trace(tree: Path, sc: oracle.Scenario, out: Path) -> str | None:
            "--frames", str(sc.frames), "--trace", str(out)]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=300 + sc.frames,
+                           env={**os.environ, "IBARA_CLOCK": oracle.clock_text()},
                            creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
     except subprocess.TimeoutExpired:
         return "the runner timed out"

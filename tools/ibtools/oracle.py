@@ -183,6 +183,11 @@ def reference(sc: Scenario) -> Path:
     return path
 
 
+def clock_text() -> str:
+    """The reference clock as the chip holds it: this PC's local time for CLOCK, `YYYY-MM-DDTHH:MM:SS`."""
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(CLOCK))
+
+
 def unpack_roms() -> Path:
     """The ROM set's files in corpus/ibara, for the runner."""
     cfg = home.local()

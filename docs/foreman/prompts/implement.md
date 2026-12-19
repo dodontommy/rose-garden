@@ -7,9 +7,14 @@ Your job in this phase: implement the task so that the failing cases listed belo
   verify, with how you verified it.
 - The runner never reads a reference trace, and no code special-cases a scenario, a frame or a hash. When a case
   fails, the first differing frame is your lead: find why the machine state differs there.
-- MAME's source is the description of the hardware. Fetch the BSD-3-Clause files you need with
-  `gh api repos/mamedev/mame/contents/<path> -H "Accept: application/vnd.github.raw"`, at tag `mame0289`
-  (`?ref=mame0289`). Adapted code keeps its licence header.
+- MAME's source is the description of the hardware. `uv run ibara mame-source src/mame/cave/cv1k.cpp` fetches a
+  file of MAME 0.289 into `local/mame/` (it refuses files that are not BSD-3-Clause); read it there. Adapted code
+  keeps its licence header.
+- Your shell is restricted. These work, one command per call, without pipes into other programs' files, `>`
+  redirection, `;`/`&&` chains or `VAR=value` prefixes: `uv run ibara ...`, `uv run ruff ...`, `uv run python ...`
+  (write a script under `local/` for anything longer, such as comparing two traces), the built runner
+  `build/release/ibara-headless.exe ...`, and read-only tools (ls, cat, head, tail, grep, find, wc, cmp, diff, xxd).
+  `local/` and `build/` are yours for scratch files; git ignores them.
 - Before you stop: `uv run ruff check .`, `uv run ibara nodata` and `uv run ibara check checks/<the task's files>`
   must pass.
 

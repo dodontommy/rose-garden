@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,9 +25,16 @@ def tree() -> Path:
 
 
 def main_tree() -> Path:
-    """The main working tree, which holds the uncommitted local config, the corpus and the trace cache."""
+    """The main working tree, which holds the uncommitted local config, the corpus and the trace cache. A foreman
+    worktree finds it through git, so the commands work the same for a gate and for a worker session."""
     root = os.environ.get("FOREMAN_REPO_ROOT")
-    return Path(root).resolve() if root else tree()
+    if root:
+        return Path(root).resolve()
+    here = tree()
+    r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=here,
+                       capture_output=True, text=True)
+    common = Path(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else None
+    return common.parent if common is not None and common.name == ".git" else here
 
 
 @dataclass(frozen=True)

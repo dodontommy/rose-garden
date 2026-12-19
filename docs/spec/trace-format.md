@@ -19,6 +19,8 @@ Buttons: `coin1 coin2 start1 start2 service1 test`, and `p1_`/`p2_` + `up down l
   (0). Frame 1 is the first frame after power-on.
 - It starts from power-on with factory-fresh EEPROM and NAND as the ROM set gives it, and the clock chip at the
   reference clock (below). It exits 0 after writing frame N.
+- The environment variable `IBARA_CLOCK` (`YYYY-MM-DDTHH:MM:SS`, local time) is the time the clock chip holds at
+  power-on; the gate always sets it. Without it the chip starts from the PC's clock, as on a real board.
 
 ## Trace
 
