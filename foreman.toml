@@ -1,0 +1,55 @@
+# ibara under foreman. Gates are the root of trust: this file, tools/ibtools, the harness's own checks and the role
+# prompts are locked, and only a person changes them.
+
+[repo]
+base_branch = "main"
+integration_branch = "integration"
+setup = "uv sync --frozen"
+test_globs = ["checks/**", "scenarios/**"]
+locked = [
+  "foreman.toml", "pyproject.toml", "uv.lock", ".gitignore", ".gitattributes", "CLAUDE.md", "CMakeLists.txt",
+  "tools/ibtools/**", "checks/harness.toml", "docs/foreman/**", "docs/spec/**", "docs/plans/**",
+]
+allowed_commands = [
+  "uv run ibara *", "uv run ruff *", "uv run python *", "gh api repos/mamedev/mame/*",
+  "git status", "git status *", "git diff", "git diff *", "git log *", "git show *",
+  "ls", "ls *", "cat *", "head *", "tail *", "grep *", "find *", "wc *", "cmp *", "diff *", "xxd *",
+]
+concurrency = 3
+
+[[gate]]
+name = "nodata"
+cmd = "uv run ibara nodata"
+
+[[gate]]
+name = "lint"
+cmd = "uv run ruff check ."
+
+[[gate]]
+name = "reference"
+cmd = "uv run ibara check --junit ${junit}"
+fast_cmd = "uv run ibara check --junit ${junit} ${test_files}"
+junit = true
+test_gate = true
+infra_exit_codes = [3]
+timeout_minutes = 90
+accepts_counterexample = true
+counterexample_arg = "--counterexample ${path}"
+
+# Port work: cases declared first and shown to fail, then the implementation, then one read-only review by a model
+# that did not write the code.
+[kind.port]
+phases = ["test", "implement", "review"]
+gates = ["nodata", "lint", "reference"]
+prompts = { test = "docs/foreman/prompts/test.md", implement = "docs/foreman/prompts/implement.md", review = "docs/foreman/prompts/review.md" }
+effort = "high"
+max_turns = 300
+max_minutes = 180
+ladder = [
+  { backend = "claude", model = "claude-opus-5-5", attempts = 3, mode = "resume" },
+  { backend = "claude", model = "claude-opus-5-5", attempts = 1, mode = "fresh" },
+]
+
+[kind.port.review]
+backends = [{ backend = "claude", model = "claude-fable-5-2" }]
+context_cmd = "uv run ibara review-context"

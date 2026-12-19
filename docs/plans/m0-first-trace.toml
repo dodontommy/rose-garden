@@ -1,0 +1,20 @@
+# Milestone 0: the first foreman task. It proves the loop end to end (cases shown to fail, implementation, review)
+# on the smallest real step: a runner that writes a well-formed trace of a machine that has not drawn anything yet.
+[[task]]
+id = "first-trace"
+kind = "port"
+goal = """The runner writes a well-formed trace of a blank screen.
+
+ibara-headless takes the command line docs/spec/trace-format.md describes, loads the four ROM files (exit 2 with a
+one-line message on stderr if one is missing, the wrong size, or an option is missing or unknown), and writes an
+ibara-trace 1 file with one F line per frame.
+
+No CPU runs yet. The machine has its real memory: 8 MB of work RAM and a 320 by 240 picture, both as they are at
+power-on, and each frame's `ram` and `fb` are CRC-32s computed from those buffers as the spec defines, not constants.
+Only `fb` can match the reference at this stage, and only until the game first draws. Find that frame from the
+reference (`uv run ibara snap`), and declare a case over the frames before it that compares `fb` alone.
+
+Structure the code so the CPU, blitter and other devices can be added behind the same machine object: a `Machine`
+that owns the memory and steps one video frame at a time, a trace writer, and `main`."""
+allowed_paths = ["runner/**", "docs/notes/findings.md"]
+test_paths = ["checks/m0.toml"]
