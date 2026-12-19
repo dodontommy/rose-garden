@@ -32,3 +32,6 @@ Each entry says how it was checked. Add to this file; do not restate it elsewher
   the clock is pinned; the reference pins it by playing back an input recording whose start time is fixed.
 - With the clock pinned, two runs give identical RAM and picture hashes for 900 frames (`checks/harness.toml`).
 - Inputs set from a script at the end of frame N are seen by the game during frame N+1.
+- The interpreter executes 1,421,664 instructions in frame 1 and 1,421,653 in frame 2 of the attract scenario
+  (`ibara cputrace`), against 1,706,188 CPU clock cycles in a frame (102.4 MHz, 407 x 262 at 6.4 MHz). How MAME
+  charges cycles per instruction is not yet worked out.

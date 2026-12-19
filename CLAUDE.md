@@ -29,6 +29,9 @@ the game, the board and MAME: `docs/notes/findings.md`. Work runs through forema
 - `uv run ibara check [--junit FILE] [checks/x.toml ...]`: build, run every case, compare with the reference.
 - `uv run ibara reference scenarios/x.toml`: the reference trace's path (made on first use, about 0.6x real time).
 - `uv run ibara snap scenarios/x.toml OUTDIR FRAME...`: PNGs of the reference at those frames.
+- `uv run ibara cputrace scenarios/x.toml FIRST LAST local/cpu.txt`: every instruction the reference executes in
+  those frames, with PC, R0-R15, PR, SR, GBR, VBR, MACH, MACL before it runs (about 90 MB and 35 s a frame, at most
+  21 frames). Use it to find the first instruction where the runner and the reference part ways.
 - `uv run ibara build`: MSVC + Ninja into `build/release`.
 
 Background jobs use at most half the cores, at low priority. Never start MAME or the game with a window without

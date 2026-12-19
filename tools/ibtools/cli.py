@@ -63,6 +63,11 @@ def main() -> int:
     s.add_argument("scenario", type=Path)
     s.add_argument("out", type=Path)
     s.add_argument("frames", type=int, nargs="+")
+    t = sub.add_parser("cputrace", help="the reference's executed instructions and registers over a frame range")
+    t.add_argument("scenario", type=Path)
+    t.add_argument("first", type=int)
+    t.add_argument("last", type=int)
+    t.add_argument("out", type=Path)
     sub.add_parser("build", help="build the C++ tree")
     sub.add_parser("nodata", help="refuse game data in the repository")
     sub.add_parser("review-context", help="print the reviewer's input")
@@ -80,6 +85,13 @@ def main() -> int:
             snaps = {f: (a.out / f"reference-{f:06d}.png").resolve() for f in a.frames}
             oracle.run_mame(sc, a.out / "snap.trace", snaps)
             print("\n".join(str(v) for v in snaps.values()))
+            return 0
+        if a.cmd == "cputrace":
+            sc = oracle.load_scenario(a.scenario)
+            if not 1 <= a.first <= a.last <= sc.frames or a.last - a.first > 20:
+                raise oracle.ScenarioError("cputrace takes at most 21 frames inside the scenario (about 90 MB each)")
+            oracle.run_mame(sc, a.out, cpu=(a.first, a.last, a.out))
+            print(a.out)
             return 0
         if a.cmd == "build":
             return 0 if build.build(tree) else 1
