@@ -1,5 +1,7 @@
-// Type: Noto Sans JP (regular and bold; Latin and Japanese) drawn with stb_truetype. Glyphs are rendered at the
-// exact pixel size asked for and kept in one atlas texture, so text is crisp at any resolution.
+// Type: Noto Sans JP (regular and bold; Latin and Japanese) for the words, and Noto Serif JP SemiBold as the display
+// face for titles (a high-contrast serif with Japanese, in keeping with the logo's brushed kanji and italic Latin),
+// drawn with stb_truetype. Glyphs are rendered at the exact pixel size asked for and kept in one atlas texture, so
+// text is crisp at any resolution.
 #pragma once
 #include <SDL3/SDL.h>
 
@@ -14,7 +16,7 @@
 
 namespace rg {
 
-enum class Weight { kRegular, kBold };
+enum class Weight { kRegular, kBold, kDisplay };
 
 class Text {
  public:
@@ -33,10 +35,14 @@ class Text {
   float width(std::string_view utf8, Weight w, float px, float tracking = 0) const;
   // Draws with the baseline at `y`, starting at `x`. Returns the x after the text.
   float draw(std::string_view utf8, float x, float y, Weight w, float px, SDL_FColor color, float tracking = 0);
+  // The code points of `utf8` the face has no glyph for (spaces and line breaks aside), as UTF-8; empty when it
+  // covers them all.
+  std::string missing_glyphs(std::string_view utf8, Weight w) const;
   float ascent(Weight w, float px) const;
   float descent(Weight w, float px) const;  // positive, below the baseline
 
-  // Breaks `utf8` into lines no wider than `max_width` at spaces.
+  // Breaks `utf8` into lines no wider than `max_width`: at spaces, and between Japanese characters (not before
+  // closing punctuation or after opening punctuation).
   std::vector<std::string> wrap(std::string_view utf8, Weight w, float px, float max_width) const;
 
  private:
@@ -51,13 +57,13 @@ class Text {
     bool empty = true;
   };
   const Glyph &glyph(Weight w, int size, char32_t cp);
-  const Face &face(Weight w) const { return faces_[w == Weight::kBold ? 1 : 0]; }
+  const Face &face(Weight w) const { return faces_[static_cast<int>(w)]; }
   float scale(Weight w, int size) const;
   void reset_atlas();
 
   SDL_Renderer *renderer_ = nullptr;
   SDL_Texture *atlas_ = nullptr;
-  Face faces_[2];
+  Face faces_[3];
   std::unordered_map<uint64_t, Glyph> glyphs_;
   int shelf_x_ = 0, shelf_y_ = 0, shelf_h_ = 0;
   static constexpr int kAtlas = 2048;

@@ -30,6 +30,14 @@ void fill_rect(SDL_Renderer *r, const SDL_FRect &rect, SDL_FColor c);
 void fill_gradient_v(SDL_Renderer *r, const SDL_FRect &rect, SDL_FColor top, SDL_FColor bottom);
 void fill_gradient_h(SDL_Renderer *r, const SDL_FRect &rect, SDL_FColor left, SDL_FColor right);
 void fill_rounded(SDL_Renderer *r, const SDL_FRect &rect, float radius, SDL_FColor c);
+// The outline of a rounded rectangle, `width` wide, inside `rect`.
+void stroke_rounded(SDL_Renderer *r, const SDL_FRect &rect, float radius, float width, SDL_FColor c);
+void fill_circle(SDL_Renderer *r, float cx, float cy, float radius, SDL_FColor c);
+// A soft round light: `c` at the centre fading to nothing at `radius`.
+void fill_glow(SDL_Renderer *r, float cx, float cy, float radius, SDL_FColor c);
+void thick_line(SDL_Renderer *r, float x0, float y0, float x1, float y1, float width, SDL_FColor c);
+// An arc of a ring from angle a0 to a1 (radians, clockwise from +x on screen).
+void stroke_arc(SDL_Renderer *r, float cx, float cy, float radius, float width, float a0, float a1, SDL_FColor c);
 
 float ease_out_cubic(float t);
 
@@ -42,7 +50,7 @@ class Backdrop {
   Backdrop &operator=(const Backdrop &) = delete;
   ~Backdrop() { release(); }
   void release();  // before the renderer goes
-  void draw(SDL_Renderer *r, int width, int height);
+  void draw(SDL_Renderer *r, int width, int height, float alpha = 1.0f);
 
  private:
   SDL_Texture *texture_ = nullptr;

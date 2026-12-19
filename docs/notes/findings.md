@@ -305,3 +305,50 @@ still matching, and m0, m1 and regress still passing (2026-12-18).
   1500, against none from a factory-fresh chip) and at frame 2400 the text objects read `PLEASE!` `INSERT COIN` where
   a fresh board shows `CREDIT  0` (`--selftest` on a reused data folder, 2026-12-19). So the self-test runs from a
   fresh chip in its own folder (`selftest-run` inside `--data`).
+
+## The menu's art (the `menu` task, 2026-12-19)
+
+The menus are drawn with the game's own pictures, taken from the player's ROM set at run time and never shipped.
+
+- **Where the pictures are.** Reference pictures (`ibara snap`, the long-play inputs: coin at frame 1500, start at
+  1560, fire at 1700) show: frames 560-1150 the loading screen, 1250-1450 the warning card (the sisters'
+  silhouettes in a riveted frame), 1530 the title (the logo over a pale rose in a crimson sky, the silhouettes), 1680
+  the ship select, 1750 the Rose sisters' group illustration, 1950 stage 1 (Port Town). The pictures are not drawn
+  from the NAND each frame: the game uploads them once as textures into the blitter's 8192 x 4096 video RAM, where
+  they stay while other screens draw. Dumps of the video RAM (a `local/` build of the headless runner) at frames
+  1250, 1530, 1680, 1740, 1750, 1770 and 1800 show every piece below at frame 1770, the pieces identical from 1740
+  to 1800 and the title's textures (the band, the sky, the logo) unchanged from 1250 to 1800.
+- **How they are cut.** A private `ibara::Machine` (`Machine::video_ram()`, a read-only view added for this) runs on
+  a worker thread with a fixed clock (2026-12-18 06:12:00), a factory-fresh EEPROM and the inputs above, to frame
+  1770; then each piece is read out of video RAM. A pen is opaque when its bit 29 is set; red, green and blue are 5
+  bits each at the top of bits 16-23, 8-15 and 0-7. The textures lie in the board's orientation; turned upright as
+  the screen is (ROT270), the picture's pixel (x, y) is `vram[(y0 + x) * 8192 + (x0 + w - 1 - y)]`. The logo's page
+  is filled with the opaque colour 0x0000F8 where it has no picture; that colour is dropped. Each piece is checked
+  (a minimum share of opaque pixels and at least 32 colours) and its transparent pixels take the colour of their
+  opaque neighbours, so it scales without a dark fringe.
+- **The pieces** (video RAM x, y, width, height; upright size): the title's sky 528, 1792, 240, 240 (240 x 240); the
+  grey-teal band 800, 1792, 56, 240 and its rose emblem 800, 1881, 56, 58; the silhouettes 860, 1803, 83, 220; the
+  warning card 1040, 1810, 224, 205; the logo 1393, 1793, 63, 215 and its Latin `IBARA` 1329, 1799, 61, 199 (filler
+  0x0000F8); the sisters 288, 2048, 224, 240 (240 x 224); a silver rose 800, 2048, 224, 240. The sisters' texture
+  is 261 columns wide (288-548), but its top 37 upright rows (columns 512-548) hold a separate blade; the game
+  shows the 224 rows below it (frame 1750: the illustration spans screen rows 48-271).
+- **Cost and cache.** The machine runs about 150 frames a second here, so the cut takes some 12 seconds the first
+  time; the result is kept in `{data}/ibara/cache/menu-art-<version>.bin` (tied to the set's program and NAND CRCs)
+  and read from there at later starts. The menus draw without the art (the title in type, a drawn rose) until it
+  is there.
+
+## The data folder and the menus (the `menu` task)
+
+- **Per game.** Each game keeps its files in `{data}/<game id>/` (`saves`, `states`, `replays`, `screenshots`,
+  `cache`); `settings.toml` is shared at `{data}/`. A `saves/eeprom.nv` left by the first versions is moved to
+  `ibara/saves/eeprom.nv` at start (left alone if that exists). `recomplauncher.json`'s `saves` entry still names
+  `{data}/saves`; it is outside this task's paths and wants changing to `{data}/ibara/saves`.
+- **Telling the sets apart.** Ibara Kuro Black Label (`ibarablk`: `ibarablk_u4` ee1f1f77, `ibarablk_u2` 5e46be44,
+  `u23` a436bb22, `u24` d11ab6b6) and Pink Sweets (`pinkswts`: `pinkswts_u4` 5d812c9e, `pinkswts_u2` a2fa5363, `u23`
+  4b82d250, `u24` e93f0627) run on the same board (MAME 0.289 cv1k.cpp; both use `init_pinkswts`, whose idle-loop
+  speedup watches RAM 0x02310 at PC 0x0c05176a, where Ibara's `init_ibara` watches 0x022f0 at 0x0c04a0aa). A zip
+  is matched by CRC and size, a folder by file names and sizes; the game with most matching files wins, Ibara on a
+  tie.
+- **SDL drops a pad's presses when the window has no focus** (`SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS`, off by
+  default): the state does not change either. The self-test's window is hidden, so it sets the hint for its virtual
+  pad.

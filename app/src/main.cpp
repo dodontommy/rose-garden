@@ -1,5 +1,5 @@
 // RoseGarden --game PATH [--data DIR] [--selftest OUT]
-// Plays Ibara from the player's ROM set in a window with sound and controls (docs/spec/app.md). Escape quits.
+// Plays Ibara from the player's ROM set in a window with sound, controls and menus (docs/spec/app.md).
 // Exit 0 when the player quits; 2 for a bad command line (or, under --selftest, a ROM set that cannot be played);
 // under --selftest 1 if a step failed.
 #include <SDL3/SDL.h>
@@ -21,11 +21,13 @@ int main(int argc, char *argv[]) {
       if (!hidden) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Rose Garden", e.c_str(), nullptr);
       return 2;
     }
-    const bool selftest = options.selftest.has_value();
+    if (options.selftest) {
+      const int code = rg::run_selftest(options);
+      std::fprintf(stderr, "RoseGarden: self-test finished, exit %d\n", code);
+      return code;
+    }
     rg::App app(std::move(options));
-    const int code = app.run();
-    if (selftest) std::fprintf(stderr, "RoseGarden: self-test finished, exit %d\n", code);
-    return code;
+    return app.run();
   } catch (const std::exception &e) {
     std::fprintf(stderr, "RoseGarden: %s\n", e.what());
     return 1;

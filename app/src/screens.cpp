@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "strings.h"
 #include "utf8.h"
 
 namespace rg {
@@ -86,12 +87,13 @@ bool draw_message(SDL_Renderer *r, Text &text, Backdrop &backdrop, int width, in
     fill_gradient_v(r, {0, band_y, bw, band_h}, rgb(0x7d999b, 0.94f), rgb(kTealDark, 0.94f));
     fill_rect(r, {0, band_y, bw, std::max(1.0f, 1.5f * s)}, rgb(0xb9cfcf, 0.55f));
     fill_rect(r, {0, band_y + band_h - std::max(1.0f, 2.0f * s), bw, std::max(1.0f, 2.0f * s)}, rgb(0x2b3a3c, 0.5f));
-    const float px = 64.0f * s;
-    const float baseline = band_y + band_h / 2 + (text.ascent(Weight::kBold, px) - text.descent(Weight::kBold, px)) /
-                                                     2 - 4.0f * s;
+    float px = 66.0f * s;
+    while (px > 30.0f * s && text.width(m.title, Weight::kDisplay, px) > W - left - 40.0f * s) px -= 2.0f * s;
+    const float baseline = band_y + band_h / 2 +
+                           (text.ascent(Weight::kDisplay, px) - text.descent(Weight::kDisplay, px)) / 2 - 2.0f * s;
     const float tx = left - (1 - band_in) * 80.0f * s;
-    text.draw(m.title, tx + 2.0f * s, baseline + 3.0f * s, Weight::kBold, px, rgb(0x1e2a2c, 0.35f * band_in));
-    text.draw(m.title, tx, baseline, Weight::kBold, px, rgb(kCream, band_in));
+    text.draw(m.title, tx + 2.0f * s, baseline + 3.0f * s, Weight::kDisplay, px, rgb(0x1e2a2c, 0.35f * band_in));
+    text.draw(m.title, tx, baseline, Weight::kDisplay, px, rgb(kCream, band_in));
   }
 
   // A large pale 薔薇 (rose), set upright down the right edge as a tate column and crossing the band as the
@@ -104,8 +106,8 @@ bool draw_message(SDL_Renderer *r, Text &text, Backdrop &backdrop, int width, in
       const float top = band_y + band_h / 2 - px * 0.78f + lift;
       const char *glyphs[2] = {"薔", "薇"};
       for (int i = 0; i < 2; ++i) {
-        const float gw = text.width(glyphs[i], Weight::kRegular, px);
-        text.draw(glyphs[i], cx - gw / 2, top + px * static_cast<float>(i) + px * 0.86f, Weight::kRegular, px,
+        const float gw = text.width(glyphs[i], Weight::kDisplay, px);
+        text.draw(glyphs[i], cx - gw / 2, top + px * static_cast<float>(i) + px * 0.86f, Weight::kDisplay, px,
                   rgb(kPaleRose, 0.13f * fade));
       }
     }
@@ -202,34 +204,27 @@ bool draw_message(SDL_Renderer *r, Text &text, Backdrop &backdrop, int width, in
 
 Message no_rom_set_message() {
   Message m;
-  m.title = "Supply your Ibara ROM set";
-  m.paragraphs = {
-      "Rose Garden plays Cave's arcade game Ibara (2005) from your own copy of its ROMs.",
-      "Drop MAME's ibara set onto this window: ibara.zip, or a folder holding ibara_u4, u2, u23 and u24. "
-      "Or start Rose Garden with --game and the set's path.",
-  };
-  m.keys = {{"Esc", "Quit"}, {"", "Waiting for a ROM set"}};
+  m.title = tr(S::kNoSetTitle);
+  m.paragraphs = {tr(S::kNoSetLead), tr(S::kNoSetHow)};
+  m.keys = {{"Esc", tr(S::kQuit)}, {"Tab", tr(S::kLanguageKey)}, {"", tr(S::kWaitingForSet)}};
   return m;
 }
 
 Message bad_rom_set_message(const std::string &set_path, const std::vector<std::pair<std::string, std::string>> &rows) {
   Message m;
-  m.title = "This ROM set cannot be played";
+  m.title = tr(S::kBadSetTitle);
   m.context = set_path;
   m.rows = rows;
-  m.paragraphs = {
-      "Rose Garden needs MAME's ibara set, the '06. 3. 7 revision: ibara_u4, u2, u23 and u24, each checked by its "
-      "size and CRC-32.",
-  };
-  m.keys = {{"Esc", "Quit"}, {"", "Drop a ROM set onto this window to try again"}};
+  m.paragraphs = {tr(S::kBadSetLead)};
+  m.keys = {{"Esc", tr(S::kQuit)}, {"Tab", tr(S::kLanguageKey)}, {"", tr(S::kDropToRetry)}};
   return m;
 }
 
 Message reading_message(const std::string &set_path) {
   Message m;
-  m.title = "Reading the ROM set";
+  m.title = tr(S::kReadingTitle);
   m.context = set_path;
-  m.paragraphs = {"Every file is checked by its size and CRC-32."};
+  m.paragraphs = {tr(S::kReadingLead)};
   return m;
 }
 

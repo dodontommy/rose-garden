@@ -42,7 +42,6 @@ constexpr PadBinding kPadButtons[] = {
     {SDL_GAMEPAD_BUTTON_START, B::start1, B::start2},
     {SDL_GAMEPAD_BUTTON_BACK, B::coin1, B::coin2},
     {SDL_GAMEPAD_BUTTON_LEFT_STICK, B::service1, B::service1},
-    {SDL_GAMEPAD_BUTTON_GUIDE, B::test, B::test},
 };
 
 // How far a stick must lean to press a direction: half its travel.
@@ -125,9 +124,19 @@ std::array<bool, static_cast<size_t>(ibara::Button::count)> Input::buttons() con
   return on;
 }
 
-void Input::apply(ibara::Machine &m) const {
-  const auto on = buttons();
-  for (size_t i = 0; i < on.size(); ++i) m.set_button(static_cast<B>(i), on[i]);
+void Input::apply(ibara::Machine &m, bool live) const {
+  std::array<bool, static_cast<size_t>(B::count)> on{};
+  if (live) on = buttons();
+  for (size_t i = 0; i < on.size(); ++i) m.set_button(static_cast<B>(i), on[i] || forced_[i]);
+}
+
+std::string Input::pad_name() const {
+  for (const Slot &s : players_)
+    if (s.pad) {
+      const char *n = SDL_GetGamepadName(s.pad);
+      return n ? n : "";
+    }
+  return {};
 }
 
 }  // namespace rg

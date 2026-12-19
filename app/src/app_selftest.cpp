@@ -1,11 +1,20 @@
 // --selftest OUT: the program drives itself through its real loop with synthetic input (keys pushed as SDL events,
 // a virtual SDL gamepad), takes a picture of each screen at the size a 1920 x 1080 display shows, and writes
 // OUT/selftest.json (format in tools/ibtools/smoke.py). Each step reports ok only for something it checked.
+//
+// It starts the program four times in one process, each a real start (a new App: SDL, settings and saves read from
+// the data folder):
+//   1. a fresh data folder: the first-start guide, the title menu, the menus walked with the pad and the keyboard,
+//      the game played (coin, start, fire), the pause menu, Sound and About, the language changed, back to the title;
+//   2. the same folder again: the guide is not shown, the volume and the EEPROM written by start 1 are read back;
+//   3. a folder laid out as the first versions left it (saves/eeprom.nv): the save is carried into ibara/saves;
+//   4. no --game: the screen that says how to supply the set.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <string_view>
 
@@ -17,12 +26,13 @@
 namespace rg {
 namespace {
 
-// The run follows scenarios/coin-start.toml: power on, wait out the loading screen, coin, start, fire.
-constexpr uint64_t kBootShotFrame = 600;  // the game first draws at the end of frame 537 (findings.md)
+// The game part follows scenarios/coin-start.toml: power on, wait out the loading screen, coin, start, fire.
+constexpr uint64_t kBootShotFrom = 700, kBootShotTo = 1150;  // the loading screen (drawn from frame 538)
 constexpr uint64_t kCoinFrame = 1500;
 constexpr uint64_t kStartFrame = 1560;
 constexpr uint64_t kSoundCheckFrame = 1800;
 constexpr uint64_t kPlayShotFrame = 2400;
+constexpr int kSettle = 48;  // loops (menu frames) for a page's motion to settle before its picture
 
 std::string json_text(std::string_view s) {
   std::string out = "\"";
@@ -88,8 +98,8 @@ HudText read_hud(const std::vector<uint8_t> &ram, std::string_view stage) {
     hud.credit = static_cast<int>(number_after("CREDIT"));
     std::string squeezed;
     for (const char c : near)
-      if (!(c == '|' && !squeezed.empty() && squeezed.back() == '|') && !(c == ' ' && !squeezed.empty() &&
-                                                                          squeezed.back() == ' '))
+      if (!(c == '|' && !squeezed.empty() && squeezed.back() == '|') &&
+          !(c == ' ' && !squeezed.empty() && squeezed.back() == ' '))
         squeezed.push_back(c);
     hud.around = squeezed;
   }
@@ -130,6 +140,17 @@ float mean_abs_diff(const std::vector<float> &a, const std::vector<float> &b) {
   return static_cast<float>(sum / static_cast<double>(a.size()));
 }
 
+// The settings file as the next start reads it.
+Settings settings_on_disk(const std::filesystem::path &data) {
+  std::string warning;
+  return load_settings(data, warning);
+}
+
+std::string bytes_of(const std::filesystem::path &p) {
+  std::ifstream in(p, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
 }  // namespace
 
 bool App::read_canvas(std::vector<uint8_t> &rgb, int &w, int &h) {
@@ -160,18 +181,29 @@ bool App::write_png(const std::filesystem::path &path, const std::vector<uint8_t
   return static_cast<bool>(out);
 }
 
+bool App::shoot(const std::string &file, std::string &note) {
+  std::vector<uint8_t> rgb;
+  int w = 0, h = 0;
+  render();
+  const bool ok = read_canvas(rgb, w, h) && write_png(st_->out / file, rgb, w, h);
+  present();
+  if (!ok) note += "; the picture could not be written";
+  if (file == "title-menu.png") {
+    st_->title_rgb = rgb;
+    st_->title_w = w;
+    st_->title_h = h;
+  }
+  return ok;
+}
+
 void App::selftest_begin() {
   st_ = std::make_unique<SelfTest>();
-  st_->out = *opt_.selftest;
-  std::error_code ec;
-  std::filesystem::create_directories(st_->out, ec);
-  // The run starts from a factory-fresh board in a folder of its own, so it repeats whatever the data folder holds
-  // (a saved EEPROM changes what the game does: findings.md) and never touches a player's saves.
-  opt_.data /= "selftest-run";
-  std::filesystem::remove_all(opt_.data, ec);
-  std::filesystem::create_directories(opt_.data / "saves", ec);
+  SelfTest &t = *st_;
+  t.log = opt_.log;
+  t.out = *opt_.selftest;
+  t.started_ns = SDL_GetTicksNS();
   input_.virtual_pads_only();
-  // A virtual gamepad presses fire, so the pad path is driven as well as the keyboard's.
+  // A virtual gamepad walks the menus and presses fire, so the pad path is driven as well as the keyboard's.
   SDL_VirtualJoystickDesc desc;
   SDL_INIT_INTERFACE(&desc);
   desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
@@ -180,32 +212,439 @@ void App::selftest_begin() {
   desc.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1;
   desc.button_mask = (1u << SDL_GAMEPAD_BUTTON_COUNT) - 1;
   desc.name = "Rose Garden self-test pad";
-  st_->pad_id = SDL_AttachVirtualJoystick(&desc);
-  if (st_->pad_id) st_->pad = SDL_OpenJoystick(st_->pad_id);
+  t.pad_id = SDL_AttachVirtualJoystick(&desc);
+  if (t.pad_id) t.pad = SDL_OpenJoystick(t.pad_id);
+
+  auto &S_ = t.script;
+  auto step = [this](const std::string &name, bool ok, const std::string &shot, const std::string &note) {
+    st_->log->steps.push_back({name, ok, shot, note});
+  };
+  // Building blocks: each returns true when its stage is done.
+  auto wait = [this](uint64_t n) { return [this, n] { return st_->stage_frames >= n; }; };
+  auto key = [this](SDL_Scancode sc) {
+    return [this, sc] {
+      push_key(window_, sc, true);
+      push_key(window_, sc, false);
+      return true;
+    };
+  };
+  auto keys = [&](SDL_Scancode sc, int n) {
+    for (int i = 0; i < n; ++i) {
+      S_.push_back(key(sc));
+      S_.push_back(wait(4));
+    }
+  };
+  // A pad button: held for 3 loops (the menus poll the d-pad), then let go and given 5 loops.
+  auto pad = [&](SDL_GamepadButton b) {
+    S_.push_back([this, b] {
+      if (st_->pad && st_->stage_frames == 0) SDL_SetJoystickVirtualButton(st_->pad, b, true);
+      if (st_->stage_frames < 3) return false;
+      if (st_->pad) SDL_SetJoystickVirtualButton(st_->pad, b, false);
+      return true;
+    });
+    S_.push_back(wait(5));
+  };
+  // Up or Down on the keyboard until the list's selection is the entry wanted (one press every few loops).
+  auto select_entry = [&](int want) {
+    S_.push_back([this, want] {
+      const int at = ui_->selection(ui_->page());
+      if (at == want) return true;
+      if (st_->stage_frames % 3 == 0) {
+        push_key(window_, at > want ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN, true);
+        push_key(window_, at > want ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN, false);
+      }
+      return false;
+    });
+    S_.push_back(wait(3));
+  };
+  auto art_ready = [this] {
+    // The menus' pictures need the art: the board waits with them (only here; a player's board starts at once).
+    const bool done = art_.ok() || (art_job_.done() && !art_job_.running()) ||
+                      SDL_GetTicksNS() - st_->started_ns > 150000000000ull;
+    if (done) st_->waiting_for_art = false;
+    return done;
+  };
+  auto art_note = [this] {
+    return std::to_string(st_->art_pieces) + " art pieces " + (st_->art_from_cache ? "from the cache" : "cut from video RAM") +
+           (st_->art_problem.empty() ? "" : " (" + st_->art_problem + ")");
+  };
+
+  if (opt_.selftest_phase == 1) {
+    S_.push_back(art_ready);
+    S_.push_back(wait(70));
+    S_.push_back([=, this] {
+      std::string note = art_note();
+      const bool page_ok = ui_->page() == Page::kWelcome;
+      const size_t all_pieces = game_ ? game_->art.pieces.size() : 0;
+      const bool ok = page_ok && mode_ == Mode::kMenu && art_.ok() && all_pieces > 0 && st_->art_pieces == all_pieces;
+      note = std::string(page_ok ? "the guide opens on Welcome" : "NOT on Welcome") + "; " + note;
+      // The pieces as cut, for a person to look at (not checked by the gate).
+      std::error_code ec;
+      std::filesystem::create_directories(st_->out / "art", ec);
+      for (const auto &[name, im] : st_->art_set.pieces) {
+        std::vector<uint8_t> rgb(static_cast<size_t>(im.w) * im.h * 3);
+        for (size_t i = 0; i < im.px.size(); ++i) {
+          const uint32_t p = im.px[i];
+          const bool on = p >> 24;
+          const bool check = ((i % static_cast<size_t>(im.w)) / 8 + (i / static_cast<size_t>(im.w)) / 8) % 2;
+          rgb[i * 3 + 0] = on ? static_cast<uint8_t>(p >> 16) : (check ? 70 : 40);
+          rgb[i * 3 + 1] = on ? static_cast<uint8_t>(p >> 8) : (check ? 70 : 40);
+          rgb[i * 3 + 2] = on ? static_cast<uint8_t>(p) : (check ? 90 : 60);
+        }
+        write_png(st_->out / "art" / (name + ".png"), rgb, im.w, im.h);
+      }
+      const bool wrote = shoot("first-run-welcome.png", note);
+      step("first-run-welcome", ok && wrote, "first-run-welcome.png", note);
+      return true;
+    });
+    S_.push_back(key(SDL_SCANCODE_RETURN));
+    S_.push_back(wait(kSettle));
+    S_.push_back([=, this] {
+      std::string note;
+      const bool ok = ui_->page() == Page::kRomCheck && game_ && game_->id == std::string("ibara");
+      note = ok ? "the guide shows the set's four files, checked, as " + std::string(game_->title_en)
+                : "NOT on the ROM set page";
+      const bool wrote = shoot("first-run-romset.png", note);
+      step("first-run-romset", ok && wrote, "first-run-romset.png", note);
+      return true;
+    });
+    S_.push_back(key(SDL_SCANCODE_RETURN));
+    S_.push_back(wait(10));
+    S_.push_back(key(SDL_SCANCODE_RIGHT));  // turned right: the preview turns with it
+    S_.push_back(wait(kSettle));
+    S_.push_back([=, this] {
+      std::string note;
+      const Settings disk = settings_on_disk(opt_.data);
+      const bool ok = ui_->page() == Page::kOrientation && settings_.rotation == 90 && disk.rotation == 90;
+      note = std::string(ui_->page() == Page::kOrientation ? "on the screen page" : "NOT on the screen page") +
+             "; Right chose " + std::to_string(settings_.rotation) + " degrees, settings.toml holds " +
+             std::to_string(disk.rotation) + "; the preview shows " + (game_drawn_ ? "the game" : "the title art");
+      const bool wrote = shoot("first-run-orientation.png", note);
+      step("first-run-orientation", ok && wrote, "first-run-orientation.png", note);
+      return true;
+    });
+    S_.push_back(key(SDL_SCANCODE_LEFT));  // back to upright for the game's own checks
+    S_.push_back(wait(4));
+    S_.push_back(key(SDL_SCANCODE_RETURN));
+    S_.push_back(wait(kSettle));
+    S_.push_back([=, this] {
+      const std::string padname = input_.pad_name();
+      const bool ok = ui_->page() == Page::kControlsIntro && settings_.rotation == 0 && !padname.empty();
+      std::string note = std::string(ui_->page() == Page::kControlsIntro ? "on the controls page" : "NOT on it") +
+                         "; the pad shown: " + (padname.empty() ? "NONE" : padname) + "; rotation back to " +
+                         std::to_string(settings_.rotation);
+      const bool wrote = shoot("first-run-controls.png", note);
+      step("first-run-controls", ok && wrote, "first-run-controls.png", note);
+      return true;
+    });
+    S_.push_back(key(SDL_SCANCODE_RETURN));  // Finish
+    S_.push_back(wait(70));
+    S_.push_back([=, this] {
+      const Settings disk = settings_on_disk(opt_.data);
+      const bool ok = mode_ == Mode::kMenu && ui_->page() == Page::kTitle && disk.first_run_done && art_.ok() &&
+                      ui_->selection(Page::kTitle) == 0;
+      std::string note = std::string(ui_->page() == Page::kTitle ? "the guide ends on the title menu" : "NOT on the title") +
+                         "; settings.toml " + (disk.first_run_done ? "records" : "does NOT record") +
+                         " the guide as done; " + art_note();
+      const bool wrote = shoot("title-menu.png", note);
+      step("title-menu", ok && wrote, "title-menu.png", note);
+      return true;
+    });
+    // menu-navigation: the pad moves down to Settings, enters it, and leaves it again.
+    pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    S_.push_back([this] {
+      st_->nav_selection = ui_->selection(Page::kTitle);
+      return true;
+    });
+    pad(SDL_GAMEPAD_BUTTON_SOUTH);
+    S_.push_back(wait(20));
+    S_.push_back([this] {
+      st_->entered_settings = ui_->page() == Page::kSettings;
+      return true;
+    });
+    pad(SDL_GAMEPAD_BUTTON_EAST);
+    S_.push_back(wait(kSettle));
+    S_.push_back([=, this] {
+      const bool moved = st_->nav_selection == 3, entered = st_->entered_settings;
+      const bool left = ui_->page() == Page::kTitle && ui_->selection(Page::kTitle) == 3;
+      std::string note = "three d-pad presses moved the selection to " + std::to_string(st_->nav_selection) +
+                         " (Settings is 3); A " + (entered ? "entered Settings" : "did NOT enter Settings") +
+                         "; B " + (left ? "left it, back on the title with Settings selected" : "did NOT return") +
+                         "; last device: " + (ui_->last_device() == Device::kPad ? "pad" : "NOT the pad");
+      const bool wrote = shoot("menu-navigation.png", note);
+      step("menu-navigation", moved && entered && left && ui_->last_device() == Device::kPad && wrote,
+           "menu-navigation.png", note);
+      return true;
+    });
+    // game-select: Back from the title goes up to the game-select level.
+    S_.push_back(key(SDL_SCANCODE_ESCAPE));
+    S_.push_back(wait(70));
+    S_.push_back([=, this] {
+      const bool ok = ui_->page() == Page::kGameSelect && ui_->depth() == 1 && games().size() == 3 &&
+                      &games()[static_cast<size_t>(ui_->selection(Page::kGameSelect))] == game_;
+      std::string note = std::string(ui_->page() == Page::kGameSelect ? "Back on the title opened the game select"
+                                                                      : "NOT on the game select") +
+                         ", " + std::to_string(games().size()) + " cards, the selected one is " +
+                         games()[static_cast<size_t>(ui_->selection(Page::kGameSelect))].title_en;
+      const bool wrote = shoot("game-select.png", note);
+      step("game-select", ok && wrote, "game-select.png", note);
+      return true;
+    });
+    S_.push_back(key(SDL_SCANCODE_RETURN));  // into Ibara's menu
+    S_.push_back(wait(6));
+    select_entry(0);  // to Play
+    S_.push_back(key(SDL_SCANCODE_RETURN));
+    S_.push_back(wait(2));
+    S_.push_back([this] { return mode_ == Mode::kGame; });
+    // The game runs: the frames are counted by the machine from here (selftest_after_frame).
+    S_.push_back([this] { return machine_ && machine_->frame() > kPlayShotFrame; });
+    S_.push_back(key(SDL_SCANCODE_ESCAPE));  // Escape opens the pause menu
+    S_.push_back(wait(30));
+    S_.push_back([this] {
+      st_->paused_frame = machine_->frame();
+      return true;
+    });
+    S_.push_back(wait(30));
+    S_.push_back([=, this] {
+      const bool frozen = machine_->frame() == st_->paused_frame;
+      const bool ok = ui_->page() == Page::kPause && mode_ == Mode::kMenu && frozen;
+      std::string note = std::string(ui_->page() == Page::kPause ? "Escape opened the pause menu" : "NO pause menu") +
+                         "; the board " + (frozen ? "stays at frame " + std::to_string(st_->paused_frame)
+                                                  : "KEPT RUNNING") +
+                         " behind it";
+      const bool wrote = shoot("pause-menu.png", note);
+      step("pause-menu", ok && wrote, "pause-menu.png", note);
+      return true;
+    });
+    select_entry(4);  // to Settings
+    S_.push_back(key(SDL_SCANCODE_RETURN));
+    S_.push_back(wait(4));
+    S_.push_back([this] {  // to the Sound page, whichever page it opened on
+      if (ui_->page() != Page::kSettings) return false;
+      if (ui_->tab() == 1) return true;
+      push_key(window_, ui_->tab() > 1 ? SDL_SCANCODE_Q : SDL_SCANCODE_E, true);
+      push_key(window_, ui_->tab() > 1 ? SDL_SCANCODE_Q : SDL_SCANCODE_E, false);
+      return false;
+    });
+    keys(SDL_SCANCODE_LEFT, 3);  // master volume 80 -> 65
+    S_.push_back(wait(kSettle));
+    S_.push_back([=, this] {
+      const Settings disk = settings_on_disk(opt_.data);
+      const std::string shown = ui_->row_value(S::kMasterVolume);
+      const bool ok = ui_->page() == Page::kSettings && ui_->tab() == 1 && settings_.master_volume == 65 &&
+                      disk.master_volume == 65 && shown == "65%";
+      st_->log->volume_written = disk.master_volume;
+      std::string note = std::string(ui_->page() == Page::kSettings && ui_->tab() == 1 ? "the Sound page"
+                                                                                        : "NOT the Sound page") +
+                         "; three presses of Left set the master volume to " + std::to_string(settings_.master_volume) +
+                         " (shown " + shown + "), settings.toml holds " + std::to_string(disk.master_volume);
+      const bool wrote = shoot("settings-sound.png", note);
+      step("settings-sound", ok && wrote, "settings-sound.png", note);
+      return true;
+    });
+    keys(SDL_SCANCODE_E, 3);   // System
+    select_entry(3);  // About and licences
+    S_.push_back(key(SDL_SCANCODE_RETURN));
+    S_.push_back(wait(kSettle + 12));
+    S_.push_back([=, this] {
+      const std::string &legal = ui_->legal_text();
+      const bool texts = legal.find("SDL") != std::string::npos && legal.find("zlib") != std::string::npos &&
+                         legal.find("BSD 3-Clause License") != std::string::npos &&
+                         legal.find("Noto") != std::string::npos && legal.find("miniz") != std::string::npos;
+      const bool ok = ui_->page() == Page::kAbout && ui_->tab() == 4 && texts;
+      std::string note = std::string(ui_->page() == Page::kAbout ? "System > About and licences" : "NOT on About") +
+                         "; " + std::to_string(legal.size()) + " characters of THIRD_PARTY.md and LICENSE" +
+                         (texts ? ", naming SDL (zlib), miniz, Noto and the BSD 3-Clause licence"
+                                : ", NOT the expected licences");
+      const bool wrote = shoot("settings-system-about.png", note);
+      step("settings-system-about", ok && wrote, "settings-system-about.png", note);
+      return true;
+    });
+    S_.push_back(key(SDL_SCANCODE_ESCAPE));  // back to System
+    S_.push_back(wait(4));
+    select_entry(0);  // Language
+    S_.push_back(key(SDL_SCANCODE_RIGHT));  // 日本語
+    S_.push_back(wait(4));
+    S_.push_back(key(SDL_SCANCODE_ESCAPE));  // the pause menu
+    S_.push_back(wait(4));
+    select_entry(6);  // Quit to menu
+    S_.push_back(key(SDL_SCANCODE_RETURN));
+    S_.push_back(wait(70));
+    S_.push_back([=, this] {
+      const Settings disk = settings_on_disk(opt_.data);
+      // Every Japanese word the program has, in each face it may be set in.
+      std::string missing;
+      const Lang keep = language();
+      set_language(Lang::kJa);
+      for (int i = 0; i < static_cast<int>(S::kCount); ++i)
+        for (const Weight w : {Weight::kRegular, Weight::kBold, Weight::kDisplay})
+          for (const char c : text_.missing_glyphs(tr(static_cast<S>(i)), w))
+            if (missing.find(c) == std::string::npos) missing += c;
+      set_language(keep);
+      // The picture differs from the English one where the words are.
+      std::vector<uint8_t> rgb;
+      int w = 0, h = 0;
+      render();
+      const bool read = read_canvas(rgb, w, h);
+      present();
+      float diff = 0;
+      if (read && st_->title_w == w && st_->title_h == h && !st_->title_rgb.empty()) {
+        const int x0 = 150, y0 = 400, bw = 700, bh = 520;
+        diff = mean_abs_diff(blocks(rgb, w, x0, y0, bw, bh, 70, 52), blocks(st_->title_rgb, w, x0, y0, bw, bh, 70, 52));
+      }
+      const bool ok = ui_->page() == Page::kTitle && language() == Lang::kJa && disk.language == Lang::kJa &&
+                      missing.empty() && diff > 1.0f && text_.ok();
+      char d[32];
+      std::snprintf(d, sizeof d, "%.1f", diff);
+      std::string note = std::string(ui_->page() == Page::kTitle ? "Quit to menu reached the title" : "NOT on the title") +
+                         " in " + (language() == Lang::kJa ? "Japanese" : "NOT Japanese") + " (settings.toml: " +
+                         (disk.language == Lang::kJa ? "ja" : "en") + "); every Japanese string's glyphs " +
+                         (missing.empty() ? "are in all three faces" : "MISSING: " + missing) +
+                         "; the menu's words differ from the English picture by " + d + " on average";
+      const bool wrote = read && write_png(st_->out / "title-menu-japanese.png", rgb, w, h);
+      step("title-menu-japanese", ok && wrote, "title-menu-japanese.png", note);
+      return true;
+    });
+    select_entry(6);  // Quit, from the menu: the program must end by itself from here
+    S_.push_back(key(SDL_SCANCODE_RETURN));
+  } else if (opt_.selftest_phase == 2) {
+    S_.push_back(art_ready);
+    S_.push_back(wait(70));
+    S_.push_back([=, this] {
+      const bool ok = ui_->page() == Page::kTitle && settings_.first_run_done;
+      std::string note = std::string(ui_->page() == Page::kTitle ? "the second start opens on the title menu"
+                                                                 : "the second start does NOT open on the title") +
+                         ", not the guide; " + art_note();
+      const bool wrote = shoot("first-run-once.png", note);
+      step("first-run-once", ok && art_.ok() && st_->art_from_cache && wrote, "first-run-once.png", note);
+      // eeprom-roundtrip: what the first start saved as it ended is what this one started from.
+      const SelftestLog &log = *st_->log;
+      const size_t written = log.saved_at_exit ? static_cast<size_t>(std::count_if(
+                                                     log.saved_at_exit->begin(), log.saved_at_exit->end(),
+                                                     [](uint16_t v) { return v != 0xffff; }))
+                                               : 0;
+      const bool same = log.saved_at_exit && st_->eeprom_at_start && *log.saved_at_exit == *st_->eeprom_at_start;
+      step("eeprom-roundtrip", same && written > 0, "",
+           std::string(log.saved_at_exit ? "ibara/saves/eeprom.nv written as the first start ended"
+                                         : "NOTHING saved at the first start's end") +
+               "; the second start's board started from " + (same ? "the same EEPROM" : "a DIFFERENT EEPROM") +
+               "; the game wrote " + std::to_string(written) + " of 256 words");
+      return true;
+    });
+    select_entry(3);  // Settings
+    S_.push_back(key(SDL_SCANCODE_RETURN));
+    S_.push_back(wait(4));
+    S_.push_back([this] {
+      if (ui_->page() != Page::kSettings) return false;
+      if (ui_->tab() == 1) return true;
+      push_key(window_, ui_->tab() > 1 ? SDL_SCANCODE_Q : SDL_SCANCODE_E, true);
+      push_key(window_, ui_->tab() > 1 ? SDL_SCANCODE_Q : SDL_SCANCODE_E, false);
+      return false;
+    });
+    S_.push_back(wait(kSettle));
+    S_.push_back([=, this] {
+      const int want = st_->log->volume_written;
+      const float gain = audio_.ui_gain(), expect = (want / 100.0f) * (want / 100.0f);
+      const bool ok = want == 65 && settings_.master_volume == want && ui_->row_value(S::kMasterVolume) == "65%" &&
+                      std::abs(gain - expect) < 1e-3f;
+      char g[64];
+      std::snprintf(g, sizeof g, "%.4f (want %.4f)", gain, expect);
+      std::string note = "the first start wrote " + std::to_string(want) + "; this start read " +
+                         std::to_string(settings_.master_volume) + " from settings.toml and set the sound's gain to " +
+                         g;
+      const bool wrote = shoot("setting-persists.png", note);
+      step("setting-persists", ok && wrote, "setting-persists.png", note);
+      return true;
+    });
+    S_.push_back([this] {
+      quit_ = true;
+      return true;
+    });
+  } else if (opt_.selftest_phase == 3) {
+    S_.push_back(art_ready);
+    S_.push_back(wait(70));
+    S_.push_back([=, this] {
+      // Prepared by run_selftest: saves/eeprom.nv as the first versions kept it, holding the first start's EEPROM.
+      const SelftestLog &log = *st_->log;
+      const std::filesystem::path old = legacy_eeprom_path(opt_.data), now = eeprom_path(opt_.data, "ibara");
+      std::error_code ec;
+      const bool gone = !std::filesystem::exists(old, ec);
+      const bool there = std::filesystem::is_regular_file(now, ec);
+      const bool used = log.saved_at_exit && st_->eeprom_at_start && *st_->eeprom_at_start == *log.saved_at_exit;
+      const bool ok = gone && there && used && log.first_start_per_game && ui_->page() == Page::kTitle;
+      std::string note = std::string(gone ? "saves/eeprom.nv moved away" : "saves/eeprom.nv STILL there") + "; " +
+                         (there ? "ibara/saves/eeprom.nv holds it" : "NO ibara/saves/eeprom.nv") + "; the board " +
+                         (used ? "started from it" : "did NOT start from it") + "; the first start kept its EEPROM " +
+                         (log.first_start_per_game ? "in ibara/saves alone" : "NOT in ibara/saves alone");
+      const bool wrote = shoot("data-per-game.png", note);
+      step("data-per-game", ok && wrote, "data-per-game.png", note + "; " + art_note());
+      return true;
+    });
+    S_.push_back([this] {
+      quit_ = true;
+      return true;
+    });
+  } else if (opt_.selftest_phase == 4) {
+    S_.push_back(wait(30));
+    S_.push_back([=, this] {
+      const bool ok = mode_ == Mode::kMessage && !machine_ && message_.title == tr(S::kNoSetTitle) && message_fit_ &&
+                      text_.ok();
+      std::string note = std::string(mode_ == Mode::kMessage ? "without --game the program shows: " + message_.title
+                                                             : "NO message screen") +
+                         (message_fit_ ? "; everything fits above the keys" : "; it does NOT fit");
+      const bool wrote = shoot("no-romset-screen.png", note);
+      step("no-romset-screen", ok && wrote, "no-romset-screen.png", note);
+      return true;
+    });
+    S_.push_back(key(SDL_SCANCODE_ESCAPE));  // Esc on the message screen ends the program
+  }
 }
 
-void App::selftest_before_frame(uint64_t frame) {
+void App::selftest_tick() {
   SelfTest &t = *st_;
-  auto key = [&](uint64_t at, uint64_t hold, SDL_Scancode sc) {
-    if (frame == at) push_key(window_, sc, true);
-    if (frame == at + hold) push_key(window_, sc, false);
-  };
-  key(kCoinFrame, 6, SDL_SCANCODE_5);   // coin 1
-  key(kStartFrame, 6, SDL_SCANCODE_1);  // start 1
-  auto fire = [&](uint64_t at, uint64_t hold) {
-    if (!t.pad) return;
-    if (frame == at) SDL_SetJoystickVirtualButton(t.pad, SDL_GAMEPAD_BUTTON_SOUTH, true);
-    if (frame == at + hold) SDL_SetJoystickVirtualButton(t.pad, SDL_GAMEPAD_BUTTON_SOUTH, false);
-  };
-  fire(1700, 6);  // confirm the ship
-  fire(1800, 6);
-  fire(1900, kPlayShotFrame + 1 - 1900);  // and hold fire into the stage
-  if (frame == kPlayShotFrame + 1) push_key(window_, SDL_SCANCODE_ESCAPE, true);  // Escape quits
+  if (machine_ && mode_ == Mode::kGame) {
+    // The game's inputs, by the machine's frame (the next frame to run is frame() + 1).
+    const uint64_t frame = machine_->frame() + 1;
+    auto key = [&](uint64_t at, uint64_t hold, SDL_Scancode sc) {
+      if (frame == at) push_key(window_, sc, true);
+      if (frame == at + hold) push_key(window_, sc, false);
+    };
+    key(kCoinFrame, 6, SDL_SCANCODE_5);   // coin 1
+    key(kStartFrame, 6, SDL_SCANCODE_1);  // start 1
+    auto fire = [&](uint64_t at, uint64_t hold) {
+      if (!t.pad) return;
+      if (frame == at) SDL_SetJoystickVirtualButton(t.pad, SDL_GAMEPAD_BUTTON_SOUTH, true);
+      if (frame == at + hold) SDL_SetJoystickVirtualButton(t.pad, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    };
+    fire(1700, 6);  // confirm the ship
+    fire(1800, 6);
+    fire(1900, kPlayShotFrame + 1 - 1900);  // and hold fire into the stage
+  }
+  // A start that does not reach its end in time is stopped (selftest_finish reports the stage it was at).
+  if (SDL_GetTicksNS() - t.started_ns > 240000000000ull) {
+    t.timed_out = true;
+    quit_ = true;
+    return;
+  }
+  if (t.stage < t.script.size()) {
+    if (t.script[t.stage]()) {
+      ++t.stage;
+      t.stage_frames = 0;
+    } else {
+      ++t.stage_frames;
+    }
+  }
 }
 
 void App::selftest_after_frame(uint64_t frame) {
   SelfTest &t = *st_;
+  if (opt_.selftest_phase != 1) return;
   constexpr size_t kPixels = static_cast<size_t>(ibara::Machine::kScreenWidth) * ibara::Machine::kScreenHeight;
+  auto step = [&](const std::string &name, bool ok, const std::string &shot, const std::string &note) {
+    t.log->steps.push_back({name, ok, shot, note});
+  };
 
   if (frame == 1) {
     const auto &s = machine_->screen();
@@ -223,8 +662,8 @@ void App::selftest_after_frame(uint64_t frame) {
     }
   }
 
-  if (frame == kBootShotFrame) {
-    SelfTest::Step step{"boot-picture", false, "boot-picture.png", ""};
+  if (!t.boot_shot && mode_ == Mode::kGame && frame >= kBootShotFrom && frame <= kBootShotTo) {
+    t.boot_shot = true;
     const auto &s = machine_->screen();
     const size_t lit = static_cast<size_t>(std::count_if(s.begin(), s.end(), [](uint32_t p) {
       return (p & 0xffffff) != 0;
@@ -243,30 +682,28 @@ void App::selftest_after_frame(uint64_t frame) {
         }
       shown_colours = seen.size();
     }
-    const bool wrote = read && write_png(t.out / step.shot, rgb, w, h);
-    step.ok = t.blank_at_start && lit > 1000 && colours >= 16 && shown_colours >= 16 && wrote;
-    step.note = std::string(t.blank_at_start ? "blank at frame 1" : "NOT blank at frame 1") + "; frame " +
-                std::to_string(frame) + " has " + std::to_string(lit) + " lit pixels in " +
-                std::to_string(colours) + "+ colours, " + std::to_string(shown_colours) +
-                " colours where the game is drawn on the " + std::to_string(w) + "x" + std::to_string(h) +
-                " screen" + (wrote ? "" : "; the picture could not be written");
-    t.steps.push_back(step);
+    const bool wrote = read && write_png(t.out / "boot-picture.png", rgb, w, h);
+    step("boot-picture", t.blank_at_start && lit > 1000 && colours >= 16 && shown_colours >= 16 && wrote,
+         "boot-picture.png",
+         std::string(t.blank_at_start ? "blank at frame 1" : "NOT blank at frame 1") + "; frame " +
+             std::to_string(frame) + " has " + std::to_string(lit) + " lit pixels in " + std::to_string(colours) +
+             "+ colours, " + std::to_string(shown_colours) + " colours where the game is drawn on the " +
+             std::to_string(w) + "x" + std::to_string(h) + " screen" + (wrote ? "" : "; the picture could not be written"));
   }
 
   if (frame == kSoundCheckFrame) {
-    SelfTest::Step step{"sound-plays", false, "", ""};
-    step.ok = audio_.ok() && !t.push_failed && t.loud_before_coin == 0 && t.loud_after_coin >= 1000 &&
-              t.peak_after_coin >= 256;
-    step.note = std::string(audio_.ok() ? "SDL stream open (dummy driver)" : "NO SDL audio stream") +
-                (t.push_failed ? ", SDL refused samples" : "") + "; " + std::to_string(t.loud_before_coin) +
-                " non-zero samples before the coin; " + std::to_string(t.loud_after_coin) + " of " +
-                std::to_string(t.samples_after_coin) + " non-zero in frames 1500-1800, peak " +
-                std::to_string(t.peak_after_coin);
-    t.steps.push_back(step);
+    step("sound-plays",
+         audio_.ok() && !t.push_failed && t.loud_before_coin == 0 && t.loud_after_coin >= 1000 &&
+             t.peak_after_coin >= 256,
+         "",
+         std::string(audio_.ok() ? "SDL stream open (dummy driver)" : "NO SDL audio stream") +
+             (t.push_failed ? ", SDL refused samples" : "") + "; " + std::to_string(t.loud_before_coin) +
+             " non-zero samples before the coin; " + std::to_string(t.loud_after_coin) + " of " +
+             std::to_string(t.samples_after_coin) + " non-zero in frames 1500-1800, peak " +
+             std::to_string(t.peak_after_coin));
   }
 
   if (frame == kPlayShotFrame) {
-    SelfTest::Step step{"coin-start-play", false, "coin-start-play.png", ""};
     // Stage 1 is Port Town: the game shows its name while the player is in the stage.
     const HudText hud = read_hud(machine_->work_ram(), "PORTTOWN");
     // Upright: the picture drawn on the screen matches the board's picture turned to stand up, and not the same
@@ -293,50 +730,38 @@ void App::selftest_after_frame(uint64_t frame) {
       err_flip = mean_abs_diff(shown, turned);
     }
     const bool upright = game_rect_.h > game_rect_.w && err_up < 6.0f && err_up * 3 < err_flip;
-    const bool wrote = read && write_png(t.out / step.shot, rgb, w, h);
-    step.ok = t.pad && hud.found && hud.score1 > 0 && hud.credit == 0 && upright && wrote;
+    const bool wrote = read && write_png(t.out / "coin-start-play.png", rgb, w, h);
     char errs[96];
     std::snprintf(errs, sizeof errs, "%.1f upright vs %.1f turned over", err_up, err_flip);
-    step.note = std::string(t.pad ? "" : "NO virtual pad; ") +
-                (hud.found ? "the game shows stage 1's name PORTTOWN" : "PORTTOWN NOT on screen") +
-                ", 1P score " + std::to_string(hud.score1) + ", credits " + std::to_string(hud.credit) +
-                "; game drawn " + std::to_string(static_cast<int>(game_rect_.w)) + "x" +
-                std::to_string(static_cast<int>(game_rect_.h)) + ", mean block difference " + errs +
-                (wrote ? "" : "; the picture could not be written") + "; text: " + hud.around.substr(0, 56);
-    t.steps.push_back(step);
+    step("coin-start-play", t.pad && hud.found && hud.score1 > 0 && hud.credit == 0 && upright && wrote,
+         "coin-start-play.png",
+         std::string(t.pad ? "" : "NO virtual pad; ") +
+             (hud.found ? "the game shows stage 1's name PORTTOWN" : "PORTTOWN NOT on screen") + ", 1P score " +
+             std::to_string(hud.score1) + ", credits " + std::to_string(hud.credit) + "; game drawn " +
+             std::to_string(static_cast<int>(game_rect_.w)) + "x" + std::to_string(static_cast<int>(game_rect_.h)) +
+             ", mean block difference " + errs + (wrote ? "" : "; the picture could not be written") + "; text: " +
+             hud.around.substr(0, 56));
   }
 }
 
-int App::selftest_finish() {
+void App::selftest_finish() {
   SelfTest &t = *st_;
-
-  // eeprom-roundtrip: what the exit just saved is what the next start reads.
-  {
-    SelfTest::Step step{"eeprom-roundtrip", false, "", ""};
-    const std::optional<Eeprom> next_start = startup_eeprom();
-    const Eeprom fresh = [] {
-      Eeprom e;
-      e.fill(0xffff);
-      return e;
-    }();
-    const bool file = std::filesystem::is_regular_file(eeprom_path(opt_.data));
-    const Eeprom now = machine_ ? machine_->eeprom() : fresh;
-    const size_t written = static_cast<size_t>(
-        std::count_if(now.begin(), now.end(), [](uint16_t v) { return v != 0xffff; }));
-    step.ok = machine_ && file && t.save_error.empty() && t.saved_at_exit && next_start &&
-              *next_start == *t.saved_at_exit && *next_start == now && written > 0;
-    step.note = std::string(file ? "saves/eeprom.nv written at exit" : "NO saves/eeprom.nv after exit") +
-                (t.save_error.empty() ? "" : " (" + t.save_error + ")") + "; " +
-                (next_start ? (*next_start == now ? "read back equal to the machine's EEPROM"
-                                                  : "read back DIFFERENT from the machine's EEPROM")
-                            : "NOT read back") +
-                "; the game wrote " + std::to_string(written) + " of 256 words";
-    t.steps.push_back(step);
-  }
+  if ((t.stage < t.script.size() || t.timed_out) && opt_.selftest_phase != 0)
+    t.log->steps.push_back({"selftest-phase-" + std::to_string(opt_.selftest_phase), false, "",
+                            std::string(t.timed_out ? "the start was stopped after 240 s" : "the start ended early") +
+                                " at its script's stage " + std::to_string(t.stage) + " of " +
+                                std::to_string(t.script.size())});
+  if (!t.settings_error.empty())
+    t.log->steps.push_back({"settings-written", false, "", "settings.toml could not be written: " + t.settings_error});
+  if (opt_.selftest_phase != 1) return;
+  t.log->saved_at_exit = t.saved_at_exit;
+  if (!t.boot_shot) t.log->steps.push_back({"boot-picture", false, "", "the game was not on screen in frames 700-1150"});
+  // The pictures of the message screens below are in English.
+  set_language(Lang::kEn);
 
   // bad-romset-message: the same set with one byte of u24 changed gives the message screen naming u24.
   {
-    SelfTest::Step step{"bad-romset-message", false, "bad-romset-message.png", ""};
+    SelftestLog::Step step{"bad-romset-message", false, "bad-romset-message.png", ""};
     const std::filesystem::path bad = opt_.data / "selftest-bad-set";
     std::error_code ec;
     std::filesystem::remove_all(bad, ec);
@@ -346,14 +771,15 @@ int App::selftest_finish() {
     for (int i = 0; i < 4 && made; ++i) {
       std::vector<uint8_t> &d = good.files.data[i];
       if (i == 3) d[0x1234] ^= 0x01;
-      std::ofstream out(bad / kRomNames[i], std::ios::binary);
+      std::ofstream out(bad / good.game->files[i].name, std::ios::binary);
       out.write(reinterpret_cast<const char *>(d.data()), static_cast<std::streamsize>(d.size()));
       made = static_cast<bool>(out);
     }
     good = RomSetResult{};
+    machine_.reset();
     const bool started = made && open_rom_set(bad);
     std::filesystem::remove_all(bad, ec);
-    const bool names_it = screen_ == Screen::kMessage && message_.rows.size() == 1 && message_.rows[0].first == "u24";
+    const bool names_it = mode_ == Mode::kMessage && message_.rows.size() == 1 && message_.rows[0].first == "u24";
     std::vector<uint8_t> rgb;
     int w = 0, h = 0;
     render();
@@ -373,13 +799,13 @@ int App::selftest_finish() {
                 (names_it ? "the screen names " + message_.rows[0].first + ": " + message_.rows[0].second
                           : "the screen does NOT name u24 alone") +
                 (text_.ok() ? "" : "; fonts missing") + (wrote ? "" : "; the picture could not be written");
-    t.steps.push_back(step);
+    t.log->steps.push_back(step);
   }
 
   // bad-romset-many-problems: the worst screen a wrong set gives, Black Label's file names (two rows that wrap)
   // and two files of the wrong size, in a folder with a very long path: everything stays whole and above the keys.
   {
-    SelfTest::Step step{"bad-romset-many-problems", false, "bad-romset-many-problems.png", ""};
+    SelftestLog::Step step{"bad-romset-many-problems", false, "bad-romset-many-problems.png", ""};
     const std::filesystem::path other =
         opt_.data / "a-rom-set-kept-somewhere-deep-inside-a-folder-whose-name-is-much-longer-than-any-screen-"
                     "line-can-hold-so-the-path-must-be-shortened" / "ibarablk";
@@ -395,8 +821,7 @@ int App::selftest_finish() {
     }
     const bool started = made && open_rom_set(other);
     std::filesystem::remove_all(other.parent_path(), ec);
-    const bool rows_ok = screen_ == Screen::kMessage && message_.rows.size() == 4 &&
-                         message_.rows[0].first == "ibara_u4" &&
+    const bool rows_ok = mode_ == Mode::kMessage && message_.rows.size() == 4 && message_.rows[0].first == "ibara_u4" &&
                          message_.rows[0].second.find("ibarablk_u4") != std::string::npos &&
                          message_.rows[1].first == "u2" &&
                          message_.rows[1].second.find("ibarablk_u2") != std::string::npos;
@@ -414,40 +839,92 @@ int App::selftest_finish() {
                 "; a " + std::to_string(message_.context.size()) + "-character path; " +
                 (fit ? "everything drawn whole above the keys" : "the screen does NOT fit") +
                 (wrote ? "" : "; the picture could not be written");
-    t.steps.push_back(step);
+    t.log->steps.push_back(step);
   }
-
-  bool all = true;
-  std::string json = "{\"steps\": [\n";
-  for (size_t i = 0; i < t.steps.size(); ++i) {
-    const SelfTest::Step &s = t.steps[i];
-    all = all && s.ok;
-    json += "  {\"name\": " + json_text(s.name) + ", \"ok\": " + (s.ok ? "true" : "false") +
-            ", \"shot\": " + (s.shot.empty() ? "null" : json_text(s.shot)) + ", \"note\": " + json_text(s.note) +
-            "}" + (i + 1 < t.steps.size() ? ",\n" : "\n");
-  }
-  json += "]}\n";
-  std::ofstream out(t.out / "selftest.json", std::ios::binary);
-  out << json;
-  out.close();
-  return all && out ? 0 : 1;
 }
 
 int App::selftest_bad_set_exit() {
   // The set given cannot be played: picture the message screen, say so, and fail.
-  SelfTest &t = *st_;
-  SelfTest::Step step{"rom-set", false, "rom-set-message.png", ""};
+  SelftestLog::Step step{"rom-set", false, "rom-set-message.png", ""};
   render();
   std::vector<uint8_t> rgb;
   int w = 0, h = 0;
-  if (!(read_canvas(rgb, w, h) && write_png(t.out / step.shot, rgb, w, h))) step.shot.clear();
+  if (!(read_canvas(rgb, w, h) && write_png(st_->out / step.shot, rgb, w, h))) step.shot.clear();
   present();
   for (const auto &[file, what] : message_.rows) step.note += file + ": " + what + "; ";
-  t.steps.push_back(step);
-  std::ofstream out(t.out / "selftest.json", std::ios::binary);
-  out << "{\"steps\": [{\"name\": " << json_text(step.name) << ", \"ok\": false, \"shot\": "
-      << (step.shot.empty() ? "null" : json_text(step.shot)) << ", \"note\": " << json_text(step.note) << "}]}\n";
+  st_->log->steps.push_back(step);
   return 2;
+}
+
+int run_selftest(const Options &options) {
+  SelftestLog log;
+  log.out = *options.selftest;
+  std::error_code ec;
+  std::filesystem::create_directories(log.out, ec);
+  auto write_json = [&] {
+    bool all = true;
+    std::string json = "{\"steps\": [\n";
+    for (size_t i = 0; i < log.steps.size(); ++i) {
+      const SelftestLog::Step &s = log.steps[i];
+      all = all && s.ok;
+      json += "  {\"name\": " + json_text(s.name) + ", \"ok\": " + (s.ok ? "true" : "false") +
+              ", \"shot\": " + (s.shot.empty() ? "null" : json_text(s.shot)) + ", \"note\": " + json_text(s.note) +
+              "}" + (i + 1 < log.steps.size() ? ",\n" : "\n");
+    }
+    json += "]}\n";
+    std::ofstream out(log.out / "selftest.json", std::ios::binary);
+    out << json;
+    out.close();
+    return all && out;
+  };
+  // Each start in a folder of its own inside --data, made fresh, so the run repeats whatever the data folder holds
+  // (a saved EEPROM changes what the game does: findings.md) and never touches a player's files.
+  auto fresh = [&](const char *name) {
+    const std::filesystem::path d = options.data / name;
+    std::filesystem::remove_all(d, ec);
+    std::filesystem::create_directories(d, ec);
+    return d;
+  };
+  auto start = [&](int phase, std::filesystem::path data, bool with_game) {
+    Options o = options;
+    o.selftest_phase = phase;
+    o.log = &log;
+    o.data = std::move(data);
+    if (!with_game) o.game.reset();
+    App app(std::move(o));
+    return app.run();
+  };
+
+  if (!options.game) {
+    start(4, fresh("selftest-noset"), false);
+    return write_json() ? 0 : 1;
+  }
+  const std::filesystem::path first = fresh("selftest-run");
+  if (const int code = start(1, first, true); code != 0) {
+    write_json();
+    return code;
+  }
+  start(2, first, true);
+  {
+    // A data folder as the first versions left it: the EEPROM in saves/, nothing else but what this start needs to
+    // skip the guide, and the art the first start cut (so it does not cut it again).
+    const std::filesystem::path legacy = fresh("selftest-legacy");
+    std::filesystem::create_directories(legacy / "saves", ec);
+    std::filesystem::copy_file(eeprom_path(first, "ibara"), legacy_eeprom_path(legacy), ec);
+    std::filesystem::create_directories(game_dir(legacy, "ibara") / "cache", ec);
+    for (const auto &f : std::filesystem::directory_iterator(game_dir(first, "ibara") / "cache", ec))
+      std::filesystem::copy_file(f.path(), game_dir(legacy, "ibara") / "cache" / f.path().filename(), ec);
+    Settings s;
+    s.first_run_done = true;
+    save_settings(legacy, s);
+    // The first start kept its EEPROM under ibara/saves, never in saves/.
+    const bool per_game = std::filesystem::is_regular_file(eeprom_path(first, "ibara")) &&
+                          !std::filesystem::exists(legacy_eeprom_path(first));
+    log.first_start_per_game = per_game;
+    start(3, legacy, true);
+  }
+  start(4, fresh("selftest-noset"), false);
+  return write_json() ? 0 : 1;
 }
 
 }  // namespace rg

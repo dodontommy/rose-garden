@@ -26,10 +26,51 @@ std::filesystem::path default_data_dir() {
   return std::filesystem::path("RoseGarden-data");
 }
 
-std::filesystem::path eeprom_path(const std::filesystem::path &data_dir) { return data_dir / "saves" / "eeprom.nv"; }
+std::filesystem::path game_dir(const std::filesystem::path &data_dir, const std::string &game_id) {
+  return data_dir / path_from_utf8(game_id);
+}
 
-std::optional<Eeprom> load_eeprom(const std::filesystem::path &data_dir, std::string &warning) {
-  const std::filesystem::path path = eeprom_path(data_dir);
+std::string make_game_dirs(const std::filesystem::path &data_dir, const std::string &game_id) {
+  const std::filesystem::path dir = game_dir(data_dir, game_id);
+  for (const char *sub : {"saves", "states", "replays", "screenshots", "cache"}) {
+    std::error_code ec;
+    std::filesystem::create_directories(dir / sub, ec);
+    if (ec) return "cannot make the folder " + path_to_utf8(dir / sub) + ": " + ec.message();
+  }
+  return {};
+}
+
+std::filesystem::path eeprom_path(const std::filesystem::path &data_dir, const std::string &game_id) {
+  return game_dir(data_dir, game_id) / "saves" / "eeprom.nv";
+}
+
+std::filesystem::path legacy_eeprom_path(const std::filesystem::path &data_dir) {
+  return data_dir / "saves" / "eeprom.nv";
+}
+
+std::string carry_over_legacy_saves(const std::filesystem::path &data_dir, const std::string &game_id,
+                                    std::string &error) {
+  const std::filesystem::path old = legacy_eeprom_path(data_dir), now = eeprom_path(data_dir, game_id);
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(old, ec)) return {};
+  if (std::filesystem::exists(now, ec))
+    return path_to_utf8(old) + " left as it is: " + path_to_utf8(now) + " is already there";
+  std::filesystem::create_directories(now.parent_path(), ec);
+  std::filesystem::rename(old, now, ec);
+  if (ec) {
+    // Another drive, or a locked file: copy, then remove the old one.
+    std::error_code ec2;
+    if (!std::filesystem::copy_file(old, now, ec2)) {
+      error = "cannot move " + path_to_utf8(old) + " to " + path_to_utf8(now) + ": " + ec2.message();
+      return {};
+    }
+    std::filesystem::remove(old, ec2);
+  }
+  std::filesystem::remove(old.parent_path(), ec);  // only if it is empty now
+  return "moved " + path_to_utf8(old) + " to " + path_to_utf8(now);
+}
+
+std::optional<Eeprom> load_eeprom(const std::filesystem::path &path, std::string &warning) {
   std::error_code ec;
   if (!std::filesystem::exists(path, ec)) return std::nullopt;
   std::ifstream in(path, std::ios::binary);
@@ -39,8 +80,7 @@ std::optional<Eeprom> load_eeprom(const std::filesystem::path &data_dir, std::st
     return std::nullopt;
   }
   if (bytes.size() != 2 * ibara::Machine::kEepromWords) {
-    warning = path_to_utf8(path) + " is " + std::to_string(bytes.size()) +
-              " bytes, not 512; starting with a fresh EEPROM";
+    warning = path_to_utf8(path) + " is " + std::to_string(bytes.size()) + " bytes, not 512; starting with a fresh EEPROM";
     return std::nullopt;
   }
   Eeprom e{};
@@ -50,8 +90,7 @@ std::optional<Eeprom> load_eeprom(const std::filesystem::path &data_dir, std::st
   return e;
 }
 
-std::string save_eeprom(const std::filesystem::path &data_dir, const Eeprom &eeprom) {
-  const std::filesystem::path path = eeprom_path(data_dir);
+std::string save_eeprom(const std::filesystem::path &path, const Eeprom &eeprom) {
   std::error_code ec;
   std::filesystem::create_directories(path.parent_path(), ec);
   if (ec) return "cannot make the folder " + path_to_utf8(path.parent_path()) + ": " + ec.message();

@@ -53,6 +53,10 @@ class Cv1kBlitter {
   // screen_update: the visible `width` x `height` picture, one pixel per entry as MAME's bitmap_rgb32 holds it.
   void render(std::vector<uint32_t> &picture, int width, int height) const;
 
+  // The video RAM, kVramWidth x kVramHeight pens row by row (bit 29 the opaque bit, then 8-bit R, G, B with the
+  // low three bits clear), for a reader outside the machine (the program's art, app/src/art.cpp). Read-only.
+  const std::vector<uint32_t> &vram() const { return vram_; }
+
   // A colour channel as the blending code holds it (clr_t): five bits, more while tinting.
   struct Clr {
     uint8_t r = 0, g = 0, b = 0;

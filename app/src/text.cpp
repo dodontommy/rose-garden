@@ -35,8 +35,8 @@ void Text::release() {
 
 std::string Text::init(SDL_Renderer *renderer, const std::filesystem::path &dir) {
   renderer_ = renderer;
-  const char *names[2] = {"NotoSansJP-Regular.otf", "NotoSansJP-Bold.otf"};
-  for (int i = 0; i < 2; ++i) {
+  const char *names[3] = {"NotoSansJP-Regular.otf", "NotoSansJP-Bold.otf", "NotoSerifJP-SemiBold.otf"};
+  for (int i = 0; i < 3; ++i) {
     const std::filesystem::path path = dir / names[i];
     std::ifstream in(path, std::ios::binary);
     if (!in) return "cannot open the font " + path_to_utf8(path);
@@ -63,7 +63,7 @@ float Text::scale(Weight w, int size) const {
 }
 
 const Text::Glyph &Text::glyph(Weight w, int size, char32_t cp) {
-  const uint64_t key = (static_cast<uint64_t>(w == Weight::kBold) << 63) | (static_cast<uint64_t>(size) << 32) | cp;
+  const uint64_t key = (static_cast<uint64_t>(w) << 62) | (static_cast<uint64_t>(size) << 32) | cp;
   if (auto it = glyphs_.find(key); it != glyphs_.end()) return it->second;
   const stbtt_fontinfo &info = face(w).info;
   const float s = scale(w, size);
@@ -145,6 +145,20 @@ float Text::draw(std::string_view utf8, float x, float y, Weight w, float px, SD
   return x;
 }
 
+std::string Text::missing_glyphs(std::string_view utf8, Weight w) const {
+  std::string out;
+  for (size_t i = 0; i < utf8.size();) {
+    const size_t at = i;
+    const char32_t cp = next_code_point(utf8, i);
+    if (cp == ' ' || cp == '\n') continue;
+    if (stbtt_FindGlyphIndex(&face(w).info, static_cast<int>(cp)) == 0) {
+      const std::string_view c = utf8.substr(at, i - at);
+      if (out.find(c) == std::string::npos) out += c;
+    }
+  }
+  return out;
+}
+
 float Text::ascent(Weight w, float px) const {
   int a = 0, d = 0, gap = 0;
   stbtt_GetFontVMetrics(&face(w).info, &a, &d, &gap);
@@ -157,24 +171,58 @@ float Text::descent(Weight w, float px) const {
   return -static_cast<float>(d) * scale(w, pixel_size(px));
 }
 
+namespace {
+
+bool cjk(char32_t c) { return (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFFEF); }
+bool no_break_before(char32_t c) {
+  for (const char32_t k : U"、。，．・：；？！ー）」』】〉》〕ぁぃぅぇぉっゃゅょァィゥェォッャュョ％")
+    if (k && c == k) return true;
+  return false;
+}
+bool no_break_after(char32_t c) {
+  for (const char32_t k : U"（「『【〈《〔")
+    if (k && c == k) return true;
+  return false;
+}
+
+}  // namespace
+
 std::vector<std::string> Text::wrap(std::string_view utf8, Weight w, float px, float max_width) const {
+  // Pieces that stay together: a word with the space before it, or one Japanese character with what may not be
+  // parted from it.
+  std::vector<std::string> pieces;
+  std::string cur;
+  char32_t prev = 0;
+  for (size_t i = 0; i < utf8.size();) {
+    const size_t at = i;
+    const char32_t c = next_code_point(utf8, i);
+    const std::string_view bytes = utf8.substr(at, i - at);
+    bool split = false;
+    if (c == ' ') split = !cur.empty() && prev != ' ';
+    else if (prev == ' ') split = false;
+    else if (prev && (cjk(c) || cjk(prev)) && !no_break_before(c) && !no_break_after(prev)) split = true;
+    if (split && !cur.empty()) {
+      pieces.push_back(cur);
+      cur.clear();
+    }
+    cur += bytes;
+    prev = c;
+  }
+  if (!cur.empty()) pieces.push_back(cur);
   std::vector<std::string> lines;
   std::string line;
-  size_t i = 0;
-  while (i < utf8.size()) {
-    size_t j = utf8.find(' ', i);
-    if (j == std::string_view::npos) j = utf8.size();
-    const std::string word(utf8.substr(i, j - i));
-    const std::string trial = line.empty() ? word : line + " " + word;
+  for (const std::string &piece : pieces) {
+    const std::string trial = line + piece;
     if (!line.empty() && width(trial, w, px) > max_width) {
       lines.push_back(line);
-      line = word;
+      line = piece[0] == ' ' ? piece.substr(1) : piece;
     } else {
       line = trial;
     }
-    i = j + 1;
   }
   if (!line.empty()) lines.push_back(line);
+  for (std::string &l : lines)
+    while (!l.empty() && l.back() == ' ') l.pop_back();
   return lines;
 }
 

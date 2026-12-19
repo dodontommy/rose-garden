@@ -25,13 +25,18 @@ add_executable(RoseGarden WIN32
   src/main.cpp
   src/app.cpp
   src/app_selftest.cpp
+  src/art.cpp
   src/audio.cpp
   src/data_dir.cpp
   src/draw.cpp
+  src/games.cpp
   src/input.cpp
   src/romset.cpp
   src/screens.cpp
+  src/settings.cpp
+  src/strings.cpp
   src/text.cpp
+  src/ui.cpp
 )
 target_include_directories(RoseGarden PRIVATE src third_party/stb)
 target_link_libraries(RoseGarden PRIVATE ibara-machine SDL3::SDL3-static rg-miniz)
@@ -39,8 +44,12 @@ if(MSVC)
   target_compile_options(RoseGarden PRIVATE /W4 /utf-8)
 endif()
 
-# The fonts go beside the program, where it looks for them (assets/fonts).
+# The fonts go beside the program, where it looks for them (assets/fonts), and the licence texts its About page
+# shows (assets/legal: THIRD_PARTY.md and LICENSE from the top of the repository).
 add_custom_command(TARGET RoseGarden POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/assets $<TARGET_FILE_DIR:RoseGarden>/assets
+  COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:RoseGarden>/assets/legal
+  COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/THIRD_PARTY.md ${PROJECT_SOURCE_DIR}/LICENSE
+          $<TARGET_FILE_DIR:RoseGarden>/assets/legal/
   VERBATIM
 )

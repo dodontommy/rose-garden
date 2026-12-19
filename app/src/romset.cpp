@@ -3,50 +3,50 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <map>
 #include <memory>
 #include <optional>
 
 #include "crc32.h"
 #include "miniz.h"
-#include "roms.h"
 #include "utf8.h"
 
 namespace rg {
-
-const char *const kRomNames[4] = {"ibara_u4", "u2", "u23", "u24"};
-
 namespace {
 
-struct Spec {
-  const char *name;
-  size_t size;
-  uint32_t crc;
-};
-
-// MAME 0.289, src/mame/cave/cv1k.cpp, ROM_START( ibara ).
-constexpr Spec kSpecs[4] = {
-    {"ibara_u4", ibara::Roms::kProgramSize, 0xd5fb6657},
-    {"u2", ibara::Roms::kNandSize, 0x55840976},
-    {"u23", ibara::Roms::kSoundHalf, 0xee5e585d},
-    {"u24", ibara::Roms::kSoundHalf, 0xf0aa3cb6},
-};
-
-// Files of the other sets on the same board that share names or slots with ibara's (cv1k.cpp, ROM_START( ibarao ),
-// ( ibarablk ) and ( ibarablka )), so a wrong set can be named.
+// Files of sets on the same board that are not games of their own here (MAME clones and revisions, cv1k.cpp), so a
+// wrong set can still be named.
 struct Other {
   const char *name;
   uint32_t crc;
-  const char *game;
+  const char *game_en, *game_ja;
 };
-constexpr Other kOthers[] = {
-    {"ibarao_u4", 0x8e6c155d, "the older Ibara revision (MAME ibarao)"},
-    {"ibarablk_u4", 0xee1f1f77, "Ibara Kuro Black Label (MAME ibarablk)"},
-    {"ibarablk_u2", 0x5e46be44, "Ibara Kuro Black Label (MAME ibarablk)"},
-    {"u23", 0xa436bb22, "Ibara Kuro Black Label (MAME ibarablk)"},
-    {"u24", 0xd11ab6b6, "Ibara Kuro Black Label (MAME ibarablk)"},
-    {"ibarablka_u4", 0xa9d43839, "Ibara Kuro Black Label (MAME ibarablka)"},
-    {"ibarablka_u2", 0x33400d96, "Ibara Kuro Black Label (MAME ibarablka)"},
+constexpr Other kClones[] = {
+    {"ibarao_u4", 0x8e6c155d, "the older Ibara revision (MAME ibarao)", "鋳薔薇の旧版（MAME ibarao）"},
+    {"ibarablka_u4", 0xa9d43839, "Ibara Kuro Black Label (MAME ibarablka)",
+     "鋳薔薇 黒 ブラックレーベル（MAME ibarablka）"},
+    {"ibarablka_u2", 0x33400d96, "Ibara Kuro Black Label (MAME ibarablka)",
+     "鋳薔薇 黒 ブラックレーベル（MAME ibarablka）"},
 };
+
+std::string game_en(const GameDesc &g) { return std::string(g.title_en) + " (MAME " + g.mame_set + ")"; }
+std::string game_ja(const GameDesc &g) { return std::string(g.title_ja) + "（MAME " + g.mame_set + "）"; }
+
+// Every known file of another game: its name, CRC-32 and the game's name.
+struct Known {
+  std::string name;
+  uint32_t crc;
+  std::string en, ja;
+};
+std::vector<Known> others_of(const GameDesc &game) {
+  std::vector<Known> out;
+  for (const GameDesc &g : games()) {
+    if (&g == &game) continue;
+    for (const RomFileSpec &f : g.files) out.push_back({f.name, f.crc, game_en(g), game_ja(g)});
+  }
+  for (const Other &o : kClones) out.push_back({o.name, o.crc, o.game_en, o.game_ja});
+  return out;
+}
 
 std::string lower(std::string s) {
   std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -67,26 +67,20 @@ std::string grouped(uint64_t n) {
   return out;
 }
 
-std::string hex8(uint32_t v) {
-  char b[9];
-  std::snprintf(b, sizeof b, "%08x", v);
+std::string hex8(uint64_t v) {
+  char b[17];
+  std::snprintf(b, sizeof b, "%08llx", static_cast<unsigned long long>(v));
   return b;
-}
-
-const char *other_game_by_crc(uint32_t crc) {
-  for (const Other &o : kOthers)
-    if (o.crc == crc) return o.game;
-  return nullptr;
 }
 
 // One file the set holds.
 struct Entry {
-  std::string base;            // file name without folders, lower case
-  std::string shown;           // as stored, for messages
+  std::string base;             // file name without folders, lower case
+  std::string shown;            // as stored, for messages
   uint64_t size = 0;
   std::optional<uint32_t> crc;  // known without reading it (a zip's directory)
   unsigned zip_index = 0;
-  std::filesystem::path file;  // a folder's file
+  std::filesystem::path file;   // a folder's file
 };
 
 // The set's files, read from a zip or a folder.
@@ -94,8 +88,8 @@ class Source {
  public:
   virtual ~Source() = default;
   virtual const std::vector<Entry> &entries() const = 0;
-  // Reads the file. Returns an error text, or an empty string with `out` filled.
-  virtual std::string read(const Entry &e, std::vector<uint8_t> &out) = 0;
+  // Reads the file. Returns false with `p` filled (its kind and detail), or true with `out` filled.
+  virtual bool read(const Entry &e, std::vector<uint8_t> &out, RomProblem &p) = 0;
 };
 
 class ZipSource final : public Source {
@@ -103,11 +97,9 @@ class ZipSource final : public Source {
   ~ZipSource() override {
     if (open_) mz_zip_reader_end(&zip_);
   }
-  // Returns an error text, or an empty string.
-  std::string open(const std::filesystem::path &path) {
+  bool open(const std::filesystem::path &path) {
     mz_zip_zero_struct(&zip_);
-    if (!mz_zip_reader_init_file(&zip_, path_to_utf8(path).c_str(), 0))
-      return "cannot be opened as a zip file";
+    if (!mz_zip_reader_init_file(&zip_, path_to_utf8(path).c_str(), 0)) return false;
     open_ = true;
     const mz_uint n = mz_zip_reader_get_num_files(&zip_);
     for (mz_uint i = 0; i < n; ++i) {
@@ -121,20 +113,24 @@ class ZipSource final : public Source {
       e.zip_index = i;
       entries_.push_back(std::move(e));
     }
-    return {};
+    return true;
   }
   const std::vector<Entry> &entries() const override { return entries_; }
-  std::string read(const Entry &e, std::vector<uint8_t> &out) override {
+  bool read(const Entry &e, std::vector<uint8_t> &out, RomProblem &p) override {
     out.assign(static_cast<size_t>(e.size), 0);
     // miniz inflates the file and checks it against the CRC-32 the zip stores.
     if (!mz_zip_reader_extract_to_mem(&zip_, e.zip_index, out.data(), out.size(), 0)) {
       const mz_zip_error err = mz_zip_get_last_error(&zip_);
       out.clear();
-      if (err == MZ_ZIP_CRC_CHECK_FAILED || err == MZ_ZIP_DECOMPRESSION_FAILED)
-        return "is damaged inside the zip (it does not unpack to the CRC-32 the zip gives)";
-      return std::string("could not be unpacked (") + mz_zip_get_error_string(err) + ")";
+      if (err == MZ_ZIP_CRC_CHECK_FAILED || err == MZ_ZIP_DECOMPRESSION_FAILED) {
+        p.kind = RomProblem::Kind::kZipDamaged;
+      } else {
+        p.kind = RomProblem::Kind::kUnpackFailed;
+        p.detail = mz_zip_get_error_string(err);
+      }
+      return false;
     }
-    return {};
+    return true;
   }
 
  private:
@@ -168,32 +164,52 @@ class FolderSource final : public Source {
     }
   }
   const std::vector<Entry> &entries() const override { return entries_; }
-  std::string read(const Entry &e, std::vector<uint8_t> &out) override {
+  bool read(const Entry &e, std::vector<uint8_t> &out, RomProblem &p) override {
     std::FILE *f = nullptr;
 #ifdef _WIN32
     if (_wfopen_s(&f, e.file.c_str(), L"rb") != 0) f = nullptr;
 #else
     f = std::fopen(e.file.c_str(), "rb");
 #endif
-    if (!f) return "could not be opened";
+    if (!f) {
+      p.kind = RomProblem::Kind::kOpenFailed;
+      return false;
+    }
     out.assign(static_cast<size_t>(e.size), 0);
     const size_t got = std::fread(out.data(), 1, out.size(), f);
     std::fclose(f);
     if (got != out.size()) {
       out.clear();
-      return "could not be read";
+      p.kind = RomProblem::Kind::kReadFailed;
+      return false;
     }
-    return {};
+    return true;
   }
 
  private:
   std::vector<Entry> entries_;
 };
 
+// How well the set's files fit a game: a file whose CRC-32 is known (a zip) counts when it is one of the game's,
+// whatever its name; a file whose CRC-32 is not known yet (a folder) counts when its name and size are.
+int score(const GameDesc &g, const std::vector<Entry> &entries) {
+  int n = 0;
+  for (const RomFileSpec &f : g.files) {
+    bool hit = false;
+    for (const Entry &e : entries) {
+      if (e.size != f.size) continue;
+      if (e.crc ? *e.crc == f.crc : e.base == f.name) hit = true;
+    }
+    n += hit;
+  }
+  return n;
+}
+
 }  // namespace
 
 RomSetResult read_rom_set(const std::filesystem::path &path) {
   RomSetResult result;
+  result.game = &default_game();
   const std::string shown = path_to_utf8(path.filename().empty() ? path : path.filename());
   std::error_code ec;
   std::unique_ptr<Source> source;
@@ -201,64 +217,102 @@ RomSetResult read_rom_set(const std::filesystem::path &path) {
     source = std::make_unique<FolderSource>(path);
   } else if (std::filesystem::is_regular_file(path, ec)) {
     auto zip = std::make_unique<ZipSource>();
-    if (std::string e = zip->open(path); !e.empty()) {
-      result.problems.push_back({shown, e});
+    if (!zip->open(path)) {
+      result.problems.push_back({shown, RomProblem::Kind::kNotZip});
       return result;
     }
     source = std::move(zip);
   } else {
-    result.problems.push_back({shown, "was not found"});
+    result.problems.push_back({shown, RomProblem::Kind::kNotFound});
     return result;
   }
 
+  // Which game: the best fit; on a tie, the one listed first (the playable game).
+  int best = 0;
+  for (const GameDesc &g : games()) {
+    const int s = score(g, source->entries());
+    if (s > best) {
+      best = s;
+      result.game = &g;
+    }
+  }
+  const GameDesc &game = *result.game;
+  if (!game.playable) {
+    RomProblem p{shown, RomProblem::Kind::kLaterGame};
+    p.game_en = game.title_en;
+    p.game_ja = game.title_ja;
+    p.other = game.mame_set;
+    result.problems.push_back(p);
+    return result;
+  }
+  const std::vector<Known> others = others_of(game);
+  auto other_game = [&](uint32_t crc) -> const Known * {
+    for (const Known &k : others)
+      if (k.crc == crc) return &k;
+    return nullptr;
+  };
+
   for (int i = 0; i < 4; ++i) {
-    const Spec &spec = kSpecs[i];
+    const RomFileSpec &spec = game.files[i];
     const Entry *pick = nullptr;
     for (const Entry &e : source->entries()) {
       if (e.base != spec.name) continue;
       // A merged set can hold another game's file of the same name: take the one that matches, if any.
       if (!pick || (e.size == spec.size && e.crc == spec.crc)) pick = &e;
     }
+    RomProblem p{spec.name};
     if (!pick) {
-      // Another game's file in the same slot (its name ends the same way, as ibarablk_u4 does ibara_u4) says
-      // which set this is.
-      std::string what = "is missing";
-      const std::string slot = std::string("_") + (i == 0 ? "u4" : spec.name);
+      // Another game's file in the same slot (its name ends the same way, as ibarablk_u4 does ibara_u4) says which
+      // set this is.
+      p.kind = RomProblem::Kind::kMissing;
+      const std::string own = spec.name;
+      const size_t us = own.rfind('_');
+      const std::string slot = "_" + (us == std::string::npos ? own : own.substr(us + 1));
       for (const Entry &e : source->entries())
-        for (const Other &o : kOthers) {
-          const std::string other = o.name;
-          if (e.base == other && other != spec.name && other.size() > slot.size() &&
-              other.compare(other.size() - slot.size(), slot.size(), slot) == 0)
-            what = "is missing; the set holds " + other + ", from " + o.game;
+        for (const Known &k : others) {
+          if (e.base == k.name && k.name != own && k.name.size() > slot.size() &&
+              k.name.compare(k.name.size() - slot.size(), slot.size(), slot) == 0) {
+            p.kind = RomProblem::Kind::kMissingOther;
+            p.other = k.name;
+            p.game_en = k.en;
+            p.game_ja = k.ja;
+          }
         }
-      result.problems.push_back({spec.name, what});
+      result.problems.push_back(p);
       continue;
     }
     if (pick->size != spec.size) {
-      result.problems.push_back(
-          {spec.name, "is " + grouped(pick->size) + " bytes; it should be " + grouped(spec.size)});
+      p.kind = RomProblem::Kind::kWrongSize;
+      p.size = pick->size;
+      p.expected = spec.size;
+      result.problems.push_back(p);
       continue;
     }
+    auto crc_problem = [&](uint32_t crc) {
+      if (const Known *k = other_game(crc)) {
+        p.kind = RomProblem::Kind::kOtherGame;
+        p.game_en = k->en;
+        p.game_ja = k->ja;
+      } else {
+        p.kind = RomProblem::Kind::kBadCrc;
+        p.size = crc;
+        p.expected = spec.crc;
+      }
+      p.other = game.mame_set;
+      result.problems.push_back(p);
+    };
     if (pick->crc && *pick->crc != spec.crc) {
-      const char *game = other_game_by_crc(*pick->crc);
-      result.problems.push_back(
-          {spec.name, game ? std::string("is from ") + game + ", not from ibara"
-                           : "is damaged or from another version: CRC-32 " + hex8(*pick->crc) + ", expected " +
-                                 hex8(spec.crc)});
+      crc_problem(*pick->crc);
       continue;
     }
     std::vector<uint8_t> data;
-    if (std::string e = source->read(*pick, data); !e.empty()) {
-      result.problems.push_back({spec.name, e});
+    if (!source->read(*pick, data, p)) {
+      result.problems.push_back(p);
       continue;
     }
     const uint32_t crc = ibara::crc32(0, data.data(), data.size());
     if (crc != spec.crc) {
-      const char *game = other_game_by_crc(crc);
-      result.problems.push_back(
-          {spec.name, game ? std::string("is from ") + game + ", not from ibara"
-                           : "is damaged or from another version: CRC-32 " + hex8(crc) + ", expected " +
-                                 hex8(spec.crc)});
+      crc_problem(crc);
       continue;
     }
     result.files.data[i] = std::move(data);
@@ -267,9 +321,43 @@ RomSetResult read_rom_set(const std::filesystem::path &path) {
   return result;
 }
 
+std::string describe(const RomProblem &p, Lang lang) {
+  using K = RomProblem::Kind;
+  const bool ja = lang == Lang::kJa;
+  switch (p.kind) {
+    case K::kNotFound: return ja ? "が見つかりません" : "was not found";
+    case K::kNotZip: return ja ? "は zip ファイルとして開けません" : "cannot be opened as a zip file";
+    case K::kMissing: return ja ? "がありません" : "is missing";
+    case K::kMissingOther:
+      return ja ? "がありません。代わりに " + p.game_ja + " の " + p.other + " があります"
+                : "is missing; the set holds " + p.other + ", from " + p.game_en;
+    case K::kWrongSize:
+      return ja ? "の大きさが " + grouped(p.size) + " バイトです（正しくは " + grouped(p.expected) + " バイト）"
+                : "is " + grouped(p.size) + " bytes; it should be " + grouped(p.expected);
+    case K::kOtherGame:
+      return ja ? "は " + p.game_ja + " のファイルです（" + p.other + " のものではありません）"
+                : "is from " + p.game_en + ", not from " + p.other;
+    case K::kBadCrc:
+      return ja ? "が壊れているか別の版です（CRC-32 " + hex8(p.size) + "、正しくは " + hex8(p.expected) + "）"
+                : "is damaged or from another version: CRC-32 " + hex8(p.size) + ", expected " + hex8(p.expected);
+    case K::kZipDamaged:
+      return ja ? "が zip の中で壊れています（zip に記録された CRC-32 と一致しません）"
+                : "is damaged inside the zip (it does not unpack to the CRC-32 the zip gives)";
+    case K::kUnpackFailed:
+      return ja ? "を展開できません（" + p.detail + "）" : "could not be unpacked (" + p.detail + ")";
+    case K::kOpenFailed: return ja ? "を開けません" : "could not be opened";
+    case K::kReadFailed: return ja ? "を読み込めません" : "could not be read";
+    case K::kLaterGame:
+      return ja ? "は " + p.game_ja + "（MAME " + p.other + "）のセットです。今後のリリースで遊べるようになります"
+                : "is the set of " + p.game_en + " (MAME " + p.other +
+                      "), which Rose Garden will play in a later release";
+  }
+  return {};
+}
+
 std::string describe(const std::vector<RomProblem> &problems) {
   std::string out;
-  for (const RomProblem &p : problems) out += "  " + p.file + ": " + p.what + "\n";
+  for (const RomProblem &p : problems) out += "  " + p.file + ": " + describe(p, Lang::kEn) + "\n";
   return out;
 }
 

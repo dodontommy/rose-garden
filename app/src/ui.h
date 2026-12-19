@@ -1,0 +1,160 @@
+// The menus (docs/spec/app.md, "Menus"): the first-start guide, the game-select level, each game's title menu, the
+// pause menu over the frozen game, the settings pages and About. One design for all of them: the game's own art
+// (art.h) composed with the program's restrained drawing and type, the poster's palette with the grey-teal band
+// carrying titles and the selected item, eased motion. Keyboard, pad and mouse all work everywhere.
+#pragma once
+#include <SDL3/SDL.h>
+
+#include <deque>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "art.h"
+#include "audio.h"
+#include "draw.h"
+#include "games.h"
+#include "settings.h"
+#include "strings.h"
+#include "text.h"
+
+namespace rg {
+
+enum class Page { kWelcome, kRomCheck, kOrientation, kControlsIntro, kGameSelect, kTitle, kPause, kSettings, kAbout,
+                  kRestarting };
+
+enum class Nav { kUp, kDown, kLeft, kRight, kConfirm, kBack, kPrevTab, kNextTab, kAlt };
+
+// What the menus ask the program to do.
+enum class Action { kPlay, kResume, kRestartCredit, kQuitToMenu, kQuit, kOperatorMenu, kOpenDataFolder,
+                    kFirstRunDone };
+
+enum class Device { kKeyboard, kPad, kMouse };
+
+// What the program tells the menus each frame.
+struct UiState {
+  const GameDesc *game = nullptr;
+  std::string set_path;          // as given
+  bool machine_running = false;  // a machine exists (the set is good)
+  uint64_t machine_frame = 0;
+  SDL_Texture *game_tex = nullptr;  // the live picture, upright 240 x 320
+  bool game_drawn = false;          // the game has drawn something
+  SDL_FRect game_rect{};            // where the game is drawn when it is on screen
+  float art_progress = -1;          // 0..1 while the art is being made, else -1
+  float restart_progress = 0;       // 0..1 while a credit restarts
+  std::string pad_name;             // the first pad, or empty
+  std::string data_dir;
+};
+
+class Ui {
+ public:
+  Ui(SDL_Renderer *r, Text &text, Backdrop &backdrop, ArtTextures &art, Audio &audio, Settings &settings);
+  Ui(const Ui &) = delete;
+  Ui &operator=(const Ui &) = delete;
+  ~Ui();
+
+  // Loads the licence texts shown on About from `legal_dir` (THIRD_PARTY.md and LICENSE).
+  void load_legal(const std::filesystem::path &legal_dir);
+  bool legal_ok() const { return !legal_.empty(); }
+  const std::string &legal_text() const { return legal_; }
+
+  // The page stack. open() replaces it; push() goes deeper; back() pops (or does the page's own back).
+  void open(Page p);
+  void push(Page p);
+  void back();
+  Page page() const { return stack_.empty() ? Page::kTitle : stack_.back(); }
+  size_t depth() const { return stack_.size(); }
+  bool covers_game() const;  // the pause stack (the machine is frozen)
+
+  void nav(Nav n, Device d);
+  void mouse_move(float x, float y);
+  void mouse_down(float x, float y, int button);
+  void wheel(float dy);
+  Device last_device() const { return device_; }
+
+  // Draws the page over the whole canvas at menu time `now` (seconds).
+  void draw(const UiState &st, int width, int height, float now);
+
+  // The program reads these after each frame.
+  std::deque<Action> actions;
+  bool settings_changed = false;
+  // A short note shown at the foot for a moment (a locked entry chosen).
+  void toast(const std::string &s);
+
+  // The selection on a page (title, pause, settings rows, game cards, orientation), for the self-test and for
+  // remembering where the player was.
+  int selection(Page p) const;
+  void set_selection(Page p, int i);
+  int tab() const { return tab_; }
+  void set_tab(int t);
+  // The value shown for a settings row with this label on the current tab (for the self-test).
+  std::string row_value(S label) const;
+
+ private:
+  struct Item;
+  struct Hit {
+    SDL_FRect r;
+    int kind;  // 0 item, 1 tab, 2 decrease, 3 increase, 4 key cap
+    int index;
+  };
+  std::vector<Item> items(Page p) const;
+  void activate(const Item &it);
+  void adjust(const Item &it, int dir);
+  int count(Page p) const;
+  void move(int delta);
+  void play(UiSound s, float pitch = 1.0f);
+
+  // Drawing (ui.cpp).
+  void draw_backdrop(float dim);
+  void draw_title(const UiState &st);
+  void draw_pause(const UiState &st);
+  void draw_settings(const UiState &st);
+  void draw_about(const UiState &st);
+  void draw_game_select(const UiState &st);
+  void draw_first_run(const UiState &st);
+  void draw_restarting(const UiState &st);
+  void draw_frozen_game(const UiState &st, float dim);
+  void draw_list(const std::vector<Item> &list, Page p, float x, float y, float row_h, float band_w, float px,
+                 bool emblem);
+  void draw_rows(const std::vector<Item> &list, float x, float y, float w, float row_h);
+  // The key hints along the foot; `left` and `gap` in 1080p pixels.
+  void draw_keys(const std::vector<std::pair<std::string, std::string>> &keys, float left = 140, float gap = 46);
+  void draw_note(const std::string &note, float x, float y, float w);
+  void draw_header(const std::string &title, float y);
+  void draw_controls_table(float x, float y, float w, bool with_pad);
+  void draw_pad(float cx, float cy, float alpha);
+  void draw_piece(const char *name, float cx, float top, int scale, float alpha, bool shadow, bool frame = false);
+  float piece_scale(const char *name, float max_w, float max_h) const;
+  std::string cap(Nav n) const;  // the key cap for an action on the device in use
+  float t() const { return now_ - page_t0_; }
+  float s() const { return s_; }
+
+  SDL_Renderer *r_;
+  Text &text_;
+  Backdrop &backdrop_;
+  ArtTextures &art_;
+  Audio &audio_;
+  Settings &set_;
+  std::vector<Page> stack_;
+  std::map<Page, int> sel_;
+  std::map<Page, float> sel_anim_;
+  int tab_ = 1;
+  float now_ = 0, last_now_ = 0, page_t0_ = 0, s_ = 1;
+  int W_ = 1920, H_ = 1080;
+  Device device_ = Device::kKeyboard;
+  std::vector<Hit> hits_;
+  std::string toast_;
+  float toast_t0_ = -10;
+  float shake_t0_ = -10;
+  std::string legal_;
+  std::vector<std::pair<int, std::string>> legal_lines_;  // style (0 body, 1 heading, 2 bullet), text
+  float legal_wrap_w_ = 0;
+  Lang legal_lang_ = Lang::kEn;
+  float scroll_ = 0, scroll_anim_ = 0, scroll_max_ = 0;
+  UiState last_state_{};                 // what the program said at the last draw, kept for the input that follows
+  const UiState *st_ = nullptr;          // null until the first draw, then &last_state_
+  SDL_Texture *blur_small_ = nullptr, *blur_mid_ = nullptr;  // the frozen game, softened
+};
+
+}  // namespace rg

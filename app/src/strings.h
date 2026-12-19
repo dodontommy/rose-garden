@@ -1,0 +1,53 @@
+// The program's words in English and Japanese (docs/spec/app.md, "Menus"). One table, one language at a time.
+#pragma once
+
+namespace rg {
+
+enum class Lang { kEn, kJa };
+
+void set_language(Lang l);
+Lang language();
+
+enum class S {
+  // Common keys and words
+  kSelect, kBack, kNext, kSkip, kChange, kTabs, kQuit, kOn, kOff, kLater, kLaterNote, kLocked, kConfirm, kScroll,
+  kLanguageKey,
+  // Title menu
+  kPlay, kPlayNote, kPractice, kPracticeNote, kReplays, kReplaysNote, kSettings, kSettingsNote, kControls,
+  kControlsNote, kRecords, kRecordsNote, kQuitNote, kGamesKey, kBootingNote, kReadyNote, kArtMaking,
+  // Pause menu
+  kPaused, kResume, kResumeNote, kSaveState, kSaveStateNote, kLoadState, kLoadStateNote, kRestartCredit,
+  kRestartCreditNote, kQuitToMenu, kQuitToMenuNote, kRestarting, kRestartingNote, kFrozen,
+  // Settings tabs
+  kTabDisplay, kTabSound, kTabControls, kTabGame, kTabSystem,
+  // Display
+  kOrientation, kOrientationNote, kRot0, kRot90, kRot180, kRot270, kFullscreen, kFullscreenNote, kScaling,
+  kScalingNote, kSmoothing, kSmoothingNote, kScanlines, kScanlinesNote, kBrightness, kBrightnessNote, kVsync,
+  kVsyncNote, kSidePanels, kSidePanelsNote,
+  // Sound
+  kMasterVolume, kMasterVolumeNote, kLatency, kLatencyNote, kUiSounds, kUiSoundsNote, kMs,
+  // Controls
+  kRebind, kRebindNote, kRapidFire, kRapidFireNote, kFreePlay, kFreePlayNote, kBindingsTitle,
+  // Game
+  kOperatorMenu, kOperatorMenuNote, kOperatorUnavailable, kResetScores, kResetScoresNote,
+  // System
+  kLanguage, kLanguageNote, kDataFolder, kDataFolderNote, kGuideAgain, kGuideAgainNote, kAbout, kAboutNote,
+  // About
+  kAboutTitle, kAboutLead, kAboutBuild, kAboutNoData, kAboutLicences, kAboutMissing,
+  // Game select
+  kChooseGame, kCardReady, kCardLater, kCardNoSet, kCardNote, kCardLaterNote,
+  // First run
+  kStepWelcome, kStepRomSet, kStepScreen, kStepControls, kWelcomeTitle, kWelcomeLead, kWelcomeBody, kWelcomeNoArt,
+  kRomCheckTitle, kRomCheckLead, kRomCheckOk, kRomCheckRevision, kScreenTitle, kScreenLead, kScreenRot0,
+  kScreenRot90, kScreenRot180, kScreenRot270, kPreview, kControlsTitle, kControlsLead, kPadConnected, kNoPad,
+  kKeyboard, kGamepad, kFinish, kActShot, kActBomb, kActC, kActD, kActStart, kActCoin, kActMenu, kActMove,
+  kActService, kActTest, kActFullscreen,
+  // Messages before the game
+  kNoSetTitle, kNoSetLead, kNoSetHow, kWaitingForSet, kBadSetTitle, kBadSetLead, kDropToRetry, kReadingTitle,
+  kReadingLead,
+  kCount
+};
+
+const char *tr(S id);
+
+}  // namespace rg

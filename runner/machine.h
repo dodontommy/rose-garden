@@ -44,6 +44,8 @@ class Machine {
   // Emulates one video frame, up to where MAME's frame-done notification fires (the start of vertical blank).
   void run_frame();
   uint64_t frame() const { return frame_; }
+  // The ROM set it runs (to start another machine from the same set).
+  const Roms &roms() const { return roms_; }
 
   // Whether work RAM is read through the CPU's address space at the end of each frame, as the reference's trace.lua
   // does (on by default; see run_frame). `ibara cputrace`'s MAME run reads no memory there, so an instruction trace
@@ -63,6 +65,9 @@ class Machine {
   const std::vector<uint32_t> &picture() const { return picture_; }
   // The drawing of this frame: what MAME's renderer shows and its snapshots save, in the same form.
   const std::vector<uint32_t> &screen() const { return drawn_; }
+  // The blitter's 8192 x 4096 video RAM as it stands (Cv1kBlitter::vram): the game's uploaded pictures, before they
+  // are drawn onto the screen. Reading it changes nothing.
+  const std::vector<uint32_t> &video_ram() const { return bus_->blitter().vram(); }
 
   // Whether the sound the speaker gets is kept, from power-on (off by default; the chip runs either way). Set before
   // the first frame.

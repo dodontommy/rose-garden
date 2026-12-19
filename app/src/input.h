@@ -5,11 +5,13 @@
 // 6 coin. 9 is the service coin and F2 the test switch.
 // Gamepads: the first one plugged in is player 1, the second player 2. D-pad or left stick, south / east / west /
 // north face buttons for buttons 1-4 (A B X Y on an Xbox pad), Start for start, Back (View, Select, Share, Minus)
-// for a coin; left stick click is the service coin and the guide button the test switch.
+// for a coin; left stick click is the service coin. The guide button and right stick click open the menu (app.cpp),
+// as Esc does on the keyboard; the test switch is F2, or Settings > Game > Operator menu.
 #pragma once
 #include <SDL3/SDL.h>
 
 #include <array>
+#include <string>
 #include <vector>
 
 #include "machine.h"
@@ -31,7 +33,15 @@ class Input {
 
   // The board's buttons as the bindings give them now.
   std::array<bool, static_cast<size_t>(ibara::Button::count)> buttons() const;
-  void apply(ibara::Machine &m) const;
+  // Sets the board's buttons: the player's when `live` (the game is on screen), else none; buttons the program
+  // presses itself (press()) either way.
+  void apply(ibara::Machine &m, bool live) const;
+  // The program presses a button itself (starting a credit for the player, opening the test menu).
+  void press(ibara::Button b, bool down) { forced_[static_cast<size_t>(b)] = down; }
+  void release_forced() { forced_.fill(false); }
+
+  // The first pad's name, or empty.
+  std::string pad_name() const;
 
   // Pads in use, in player order (null for a free slot).
   SDL_Gamepad *pad(int player) const { return players_[player].pad; }
@@ -48,6 +58,7 @@ class Input {
   void remove_pad(SDL_JoystickID id);
 
   std::array<bool, SDL_SCANCODE_COUNT> keys_{};
+  std::array<bool, static_cast<size_t>(ibara::Button::count)> forced_{};
   std::array<Slot, 2> players_{};
   std::vector<SDL_Gamepad *> extra_;  // a third pad and more: opened, not bound
   bool virtual_only_ = false;
