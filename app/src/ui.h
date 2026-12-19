@@ -245,10 +245,18 @@ class Ui {
   void draw_piece(const char *name, float cx, float top, int scale, float alpha, bool shadow, bool frame = false);
   float piece_scale(const char *name, float max_w, float max_h) const;
   // Lettering: in the game's own face `f` at the whole-number scale `k` (1080p; scaled with the screen) when that
-  // face can set every character of `s`, else in the shipped face `w` at `px`. `type_mid` centres the capitals on
-  // `cy`, `type_base` sits them on the baseline `base`. Both return the x after the text.
+  // face can set every character of `s`, else in the shipped face `w` at `px`. `type_mid` centres the line's whole
+  // depth (the capitals' top to the foot of the tails below the line) on `cy`, `type_base` sits the capitals on the
+  // baseline `base`. Both return the x after the text.
   bool game_face(const std::string &s, Face f) const;
   int scale_of(int k) const;
+  // That whole depth in pixels for face `f` at scale `k`, and the part of it below the baseline (0 where the face is
+  // not there).
+  float type_depth(Face f, int k) const;
+  float type_descent(Face f, int k) const;
+  // `row_h`, or deeper where a line of face `f` at scale `k` would come within 3 px of the row's edges (a small
+  // window, where the scale rounds up against the row).
+  float row_for(Face f, int k, float row_h) const;
   // The largest scale up to `k` at which every one of `all` is at most `max_w` wide in `f`.
   int fit_scale(const std::vector<std::string> &all, Face f, int k, float max_w) const;
   // `s` broken at spaces into lines no wider than `max_w` in the game's face at scale k (a word wider than that

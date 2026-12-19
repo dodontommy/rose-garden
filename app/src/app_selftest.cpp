@@ -318,7 +318,9 @@ bool App::type_specimen(const std::string &file, std::string &note) {
     }
     text_.draw(b.title, b.x, b.y - 22, Weight::kRegular, 22, rgb(kCream, 0.75f));
     int want = 0, have = 0;
-    const float pitch_x = static_cast<float>(spec->cell_w * b.k + 10), pitch_y = static_cast<float>(spec->cell_h * b.k + 10);
+    // Each row of cells deep enough for the glyphs set below their cells (the large face's p, q, g, y, j).
+    const float pitch_x = static_cast<float>(spec->cell_w * b.k + 10),
+                pitch_y = static_cast<float>((spec->cell_h + gt.descent(b.f)) * b.k + 10);
     for (int i = 0; i < spec->count; ++i) {
       char32_t code = spec->first + static_cast<char32_t>(i);
       if (code == 0x7f || code == U' ') continue;
@@ -350,7 +352,7 @@ bool App::type_specimen(const std::string &file, std::string &note) {
           const uint32_t px = gt.source_pixel(p.f, p.g->src.x + sx, p.g->src.y + sy);
           if (!(px >> 24)) continue;
           const int cx = static_cast<int>(p.x) + (p.g->offset + sx) * p.k + p.k / 2;
-          const int cy = static_cast<int>(p.y) + sy * p.k + p.k / 2;
+          const int cy = static_cast<int>(p.y) + (sy + (gt.drops() ? p.g->drop : 0)) * p.k + p.k / 2;
           ++checked;
           if (cx < 0 || cy < 0 || cx >= w || cy >= h) {
             ++wrong;
@@ -370,6 +372,170 @@ bool App::type_specimen(const std::string &file, std::string &note) {
   note = counts + "; " + std::to_string(checked) + " glyph pixels checked against the ROM's, " + std::to_string(wrong) +
          " differ" + (wrote ? "" : "; the picture could not be written");
   return all && read && checked > 5000 && wrong == 0 && wrote;
+}
+
+bool App::type_descenders(const std::string &file, std::string &note) {
+  using namespace palette;
+  GameType &gt = art_.type();
+  if (!gt.ok(Face::kLarge)) {
+    note = "the large face is MISSING";
+    return false;
+  }
+  SDL_SetRenderTarget(renderer_, nullptr);
+  if (!ensure_canvas()) return false;
+  SDL_SetRenderTarget(renderer_, canvas_);
+  constexpr uint32_t kGround = 0x150f22, kBand = kTealDark;
+  const SDL_FColor ground = rgb(kGround);
+  SDL_SetRenderDrawColorFloat(renderer_, ground.r, ground.g, ground.b, 1);
+  SDL_RenderClear(renderer_);
+  // The title menu's geometry (ui.cpp, draw_title and draw_list): three times the letters, rows 84 px apart, the band
+  // 6 px inside its row, the line's whole depth (capitals to tails) centred on the row.
+  const float u = static_cast<float>(canvas_h_) / 1080.0f;
+  const int k = std::max(1, static_cast<int>(std::lround(3 * u)));
+  const float row_h = std::round(84 * u), inset = std::round(6 * u), x0 = std::round(150 * u);
+  const std::string line = "Play Replays Settings Display jiggy quay";
+  const float mid = static_cast<float>(gt.cap_top(Face::kLarge) + gt.baseline(Face::kLarge) + gt.descent(Face::kLarge)) / 2;
+  struct Drawn {
+    const GameType::Glyph *g;
+    float x, top;
+    int k;
+    bool dropped;
+  };
+  std::vector<Drawn> drawn;
+  auto set_line = [&](const std::string &s, float x, float top, int kk, bool drops) {
+    gt.use_drops(drops);
+    for (const GameType::Placed &p : gt.layout(s, Face::kLarge))
+      drawn.push_back({p.g, std::round(x) + static_cast<float>(p.x * kk), std::round(top), kk, drops});
+    const float end = gt.draw(s, x, top, Face::kLarge, kk, SDL_FColor{1, 1, 1, 1});
+    gt.use_drops(true);
+    return end;
+  };
+  text_.draw("The score table's face: its p, q, g, y and j set below the line, at the title menu's size and leading",
+             x0, std::round(70 * u), Weight::kBold, 30 * u, rgb(kCream));
+  struct Block {
+    bool drops;
+    float y;
+    const char *caption;
+    float band_w = 0, line_w = 0;
+  };
+  Block blocks[] = {
+      {true, std::round(190 * u), "As Rose Garden sets it: the five letters dropped below the line (the glyphs' pixels as "
+                                  "the game has them), on the title menu's band, and the next row below"},
+      {false, std::round(520 * u), "As the game keeps them, for comparison: standing on the line, read as capitals"},
+  };
+  for (Block &b : blocks) {
+    text_.draw(b.caption, x0, b.y - std::round(16 * u), Weight::kRegular, 22 * u, rgb(kCream, 0.75f));
+    gt.use_drops(b.drops);
+    b.line_w = gt.width(line, Face::kLarge, k);
+    gt.use_drops(true);
+    b.band_w = std::round(x0 + b.line_w + 60 * u);
+    fill_rect(renderer_, {0, b.y + inset, b.band_w, row_h - 2 * inset}, rgb(kBand));
+    fill_rect(renderer_, {b.band_w - 4 * u, b.y + inset, 4 * u, row_h - 2 * inset}, rgb(kCrimson));
+    for (int row = 0; row < 2; ++row) {
+      const float cy = std::round(b.y + row_h * (static_cast<float>(row) + 0.5f));
+      set_line(line, x0, cy - mid * static_cast<float>(k), k, b.drops);
+    }
+  }
+  // Up close: twice the size, set (left) and as kept (right).
+  {
+    const float y = std::round(850 * u);
+    text_.draw("Up close, set and as kept", x0, y - std::round(16 * u), Weight::kRegular, 22 * u, rgb(kCream, 0.75f));
+    set_line("jiggy quay", x0, y + 10 * u, 2 * k, true);
+    set_line("jiggy quay", x0 + std::round(760 * u), y + 10 * u, 2 * k, false);
+  }
+
+  std::vector<uint8_t> px;
+  int w = 0, h = 0;
+  const bool read = read_canvas(px, w, h);
+  auto at = [&](int x, int y) -> uint32_t {
+    if (x < 0 || y < 0 || x >= w || y >= h) return 0;
+    const uint8_t *c = &px[(static_cast<size_t>(y) * w + x) * 3];
+    return (static_cast<uint32_t>(c[0]) << 16) | (static_cast<uint32_t>(c[1]) << 8) | c[2];
+  };
+  // Every opaque pixel of every glyph where it was set: dropped glyphs their drop lower, the others in their cells.
+  size_t checked = 0, wrong = 0;
+  int dropped_set = 0, dropped_kept = 0;
+  std::set<char32_t> letters_dropped;
+  if (read)
+    for (const Drawn &d : drawn) {
+      const int drop = d.dropped ? d.g->drop : 0;
+      if (d.g->drop > 0) {
+        (d.dropped ? dropped_set : dropped_kept)++;
+        if (d.dropped)
+          for (const char32_t c : {U'p', U'q', U'g', U'y', U'j'})
+            if (gt.glyph(Face::kLarge, c) == d.g) letters_dropped.insert(c);
+      }
+      for (int sy = 0; sy < d.g->src.h; ++sy)
+        for (int sx = 0; sx < d.g->src.w; ++sx) {
+          const uint32_t s = gt.source_pixel(Face::kLarge, d.g->src.x + sx, d.g->src.y + sy);
+          if (!(s >> 24)) continue;
+          ++checked;
+          const uint32_t c = at(static_cast<int>(d.x) + (d.g->offset + sx) * d.k + d.k / 2,
+                                static_cast<int>(d.top) + (sy + drop) * d.k + d.k / 2);
+          for (int sh = 0; sh <= 16; sh += 8)
+            if (std::abs(static_cast<int>((c >> sh) & 0xff) - static_cast<int>((s >> sh) & 0xff)) > 1) {
+              ++wrong;
+              break;
+            }
+        }
+    }
+  // The leading, measured on the picture: the clear rows between the ink and the band's top and foot, and between
+  // the first row's tails and the second row's capitals.
+  auto ink_row = [&](int y, int xa, int xb) {
+    for (int x = xa; x < xb; ++x) {
+      const uint32_t c = at(x, y);
+      if (c != kGround && c != kBand && c != (kCrimson & 0xffffff)) return true;
+    }
+    return false;
+  };
+  struct Measure {
+    int top_margin = -1, foot_margin = -1, row_gap = -1, ink_top = 0, ink_foot = 0;
+  };
+  Measure m[2];
+  if (read)
+    for (int i = 0; i < 2; ++i) {
+      const Block &b = blocks[i];
+      const int xa = static_cast<int>(x0) - 8, xb = static_cast<int>(x0 + b.line_w) + 8;
+      const int band0 = static_cast<int>(b.y + inset), band1 = static_cast<int>(b.y + row_h - inset);  // [band0, band1)
+      int top = band1, foot = band0 - 1;
+      for (int y = band0; y < band1; ++y)
+        if (ink_row(y, xa, xb)) {
+          top = std::min(top, y);
+          foot = y;
+        }
+      m[i].ink_top = top;
+      m[i].ink_foot = foot;
+      if (foot < top) continue;
+      m[i].top_margin = top - band0;
+      m[i].foot_margin = band1 - 1 - foot;
+      // Ink in the row's own strip above the band, or right under the band's foot, has crossed its edge.
+      for (int y = static_cast<int>(b.y); y < band0; ++y)
+        if (ink_row(y, xa, xb)) m[i].top_margin = -1;
+      if (ink_row(band1, xa, xb)) m[i].foot_margin = -1;
+      // Clear rows from the first row's last ink down to the second row's first.
+      int y = foot + 1;
+      while (y < foot + 2 * static_cast<int>(row_h) && !ink_row(y, xa, xb)) ++y;
+      m[i].row_gap = y - foot - 1;
+    }
+  const bool wrote = read && write_png(st_->out / file, px, w, h);
+  present();
+  const int below = gt.descent(Face::kLarge);
+  const bool margins_ok = m[0].top_margin >= 4 && m[0].foot_margin >= 4 && m[0].row_gap >= 4;
+  // Both lines are centred alike on their bands: the set one's ink ends lower by the tails' depth.
+  const int lower = m[1].foot_margin - m[0].foot_margin;
+  const bool shifted = m[0].foot_margin >= 0 && lower == below * k;
+  const bool all_letters = letters_dropped.size() == 5;
+  char buf[640];
+  std::snprintf(buf, sizeof buf,
+                "%zu glyph pixels checked where they were set (dropped and kept), %zu differ; %zu of 5 letters (p q g y j) "
+                "set below the line, %d times in the set lines, the same glyphs %d times kept on the line; tails reach "
+                "%d px (%d rows) below the baseline, the set line's ink ends %d px lower than the kept one's; on the "
+                "band: %d px clear above the capitals, %d px below the tails; %d clear rows to the next row's ink",
+                checked, wrong, letters_dropped.size(), dropped_set, dropped_kept, below * k, below,
+                lower, m[0].top_margin, m[0].foot_margin, m[0].row_gap);
+  note = std::string(buf) + (wrote ? "" : "; the picture could not be written");
+  return read && wrote && checked > 3000 && wrong == 0 && all_letters && dropped_set > 0 && dropped_kept > 0 &&
+         below > 0 && shifted && margins_ok;
 }
 
 bool App::title_both_languages(const std::string &file, std::string &note) {
@@ -575,6 +741,12 @@ void App::selftest_begin() {
       std::string note;
       const bool ok = type_specimen("type-game-glyphs.png", note);
       step("type-game-glyphs", ok, "type-game-glyphs.png", note);
+      return true;
+    });
+    S_.push_back([=, this] {
+      std::string note;
+      const bool ok = type_descenders("type-descenders.png", note);
+      step("type-descenders", ok, "type-descenders.png", note);
       return true;
     });
     S_.push_back([=, this] {
@@ -1179,7 +1351,8 @@ void App::add_display_steps() {
     return true;
   });
 
-  // display-side-art: the panels beside the playfield, drawn by the program, and nothing over the game.
+  // display-side-art: the panels beside the playfield, composed from the game's own pictures (the ROM set's art), dim
+  // beside the playfield, not one picture repeated, and nothing over the game.
   S_.push_back([=, this] {
     set_display([](Settings &s) {
       s.filter = Filter::kOff;
@@ -1191,9 +1364,12 @@ void App::add_display_steps() {
     set_display([](Settings &s) { s.side_panels = SidePanels::kArt; });
     read = game_picture(art, w2, h2) && read && w == w2 && h == h2;
     const SDL_FRect f = layout_.footprint;
+    const SidePanelArt *made = screen_.shown_art();
     size_t game_differ = 0, panel_px = 0;
     double panel_diff = 0;
     std::set<uint32_t> colours;
+    std::vector<int> lum_panel, lum_game;
+    auto lum = [](const uint8_t *c) { return (c[0] * 299 + c[1] * 587 + c[2] * 114) / 1000; };
     if (read)
       for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
@@ -1201,21 +1377,107 @@ void App::add_display_steps() {
           const bool in_game = x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h;
           if (in_game) {
             game_differ += art[i] != plain[i] || art[i + 1] != plain[i + 1] || art[i + 2] != plain[i + 2];
+            if ((x + y) % 3 == 0) lum_game.push_back(lum(&art[i]));
           } else {
             ++panel_px;
             for (int c = 0; c < 3; ++c) panel_diff += std::abs(static_cast<int>(art[i + c]) - static_cast<int>(plain[i + c]));
             if ((x + y) % 5 == 0) colours.insert((art[i] << 16) | (art[i + 1] << 8) | art[i + 2]);
+            if ((x + y) % 3 == 0) lum_panel.push_back(lum(&art[i]));
           }
         }
     panel_diff /= static_cast<double>(std::max<size_t>(1, panel_px) * 3);
+    // The brightness beside the game against the game's own: the mean, and the brightest 1% (the playfield's
+    // explosions and texts; the panels' pale rose).
+    auto mean = [](const std::vector<int> &v) {
+      double sum = 0;
+      for (const int l : v) sum += l;
+      return static_cast<float>(sum / static_cast<double>(std::max<size_t>(1, v.size())));
+    };
+    auto top1 = [](std::vector<int> v) {
+      if (v.empty()) return 0;
+      const size_t at = v.size() * 99 / 100;
+      std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(at), v.end());
+      return v[at];
+    };
+    const float mean_panel = mean(lum_panel), mean_game = mean(lum_game);
+    const int top_panel = top1(lum_panel), top_game = top1(lum_game);
+    // What the panels show against the ROM's picture they were made from, sampled the way they say they were: over
+    // the upper half of each panel (the silhouettes stand lower), clear of the shadow along the playfield, in blocks
+    // of 16 x 16 pixels. And the left panel against the right one turned over (the same picture repeated would match).
+    float corr = 0, mad = 0, mirror = 0;
+    int blocks_n = 0;
+    std::string base = made ? made->base : "";
+    const auto piece = made ? st_->art_set.pieces.find(made->base) : st_->art_set.pieces.end();
+    if (read && made && piece != st_->art_set.pieces.end()) {
+      const ArtImage &im = piece->second;
+      const int lw = made->left_w, x1 = static_cast<int>(f.x + f.w), shade = static_cast<int>(70.0f * h / 1080.0f);
+      std::vector<double> got, want;
+      auto block = [&](int sx, int sy, bool right) {
+        double g = 0, e = 0;
+        for (int y = sy; y < sy + 16; ++y)
+          for (int x = sx; x < sx + 16; ++x) {
+            const int cx = right ? lw + (x - x1) : x;  // in the composed picture
+            const float u = (static_cast<float>(cx) + made->ox + 0.5f) / made->scale - 0.5f;
+            const float v = (static_cast<float>(y) + made->oy + 0.5f) / made->scale - 0.5f;
+            const int px = std::clamp(static_cast<int>(std::lround(u)), 0, im.w - 1);
+            const int py = std::clamp(static_cast<int>(std::lround(v)), 0, im.h - 1);
+            const uint32_t p = im.px[static_cast<size_t>(py) * im.w + px];
+            const uint8_t c[3] = {static_cast<uint8_t>(p >> 16), static_cast<uint8_t>(p >> 8), static_cast<uint8_t>(p)};
+            e += lum(c) * side_panel_dim(*made, cx, y);
+            g += lum(&art[(static_cast<size_t>(y) * w + x) * 3]);
+          }
+        got.push_back(g / 256);
+        want.push_back(e / 256);
+      };
+      const int rows = h / 2 / 16;
+      for (int by = 0; by < rows; ++by) {
+        for (int bx = 0; (bx + 1) * 16 <= static_cast<int>(f.x) - shade; ++bx) block(bx * 16, by * 16, false);
+        for (int bx = 0; x1 + shade + (bx + 1) * 16 <= w; ++bx) block(x1 + shade + bx * 16, by * 16, true);
+      }
+      blocks_n = static_cast<int>(got.size());
+      double mg = 0, mw = 0;
+      for (int i = 0; i < blocks_n; ++i) mg += got[i], mw += want[i];
+      mg /= std::max(1, blocks_n);
+      mw /= std::max(1, blocks_n);
+      double sgw = 0, sgg = 0, sww = 0;
+      for (int i = 0; i < blocks_n; ++i) {
+        sgw += (got[i] - mg) * (want[i] - mw);
+        sgg += (got[i] - mg) * (got[i] - mg);
+        sww += (want[i] - mw) * (want[i] - mw);
+        mad += static_cast<float>(std::abs(got[i] - want[i]));
+      }
+      corr = sgg > 0 && sww > 0 ? static_cast<float>(sgw / std::sqrt(sgg * sww)) : 0;
+      mad /= static_cast<float>(std::max(1, blocks_n));
+      // The left panel beside the right one turned over, pixel by pixel from their outer edges.
+      const int pw = std::min(static_cast<int>(f.x), w - x1);
+      size_t n = 0;
+      for (int y = 0; y < h; y += 4)
+        for (int x = 0; x < pw; x += 4, ++n) {
+          const uint8_t *a = &art[(static_cast<size_t>(y) * w + x) * 3];
+          const uint8_t *b = &art[(static_cast<size_t>(y) * w + (w - 1 - x)) * 3];
+          for (int c = 0; c < 3; ++c) mirror += static_cast<float>(std::abs(a[c] - b[c]));
+        }
+      mirror /= static_cast<float>(std::max<size_t>(1, n) * 3);
+    }
     const bool disk = settings_on_disk(opt_.data).side_panels == SidePanels::kArt;
+    const bool from_rom = made && !base.empty() && blocks_n >= 200 && corr > 0.9f && mad < 10;
+    const bool dim = mean_panel < 0.7f * mean_game && top_panel < top_game;
     const bool ok = read && settings_.side_panels == SidePanels::kArt && disk && f.x >= 300 && game_differ == 0 &&
-                    panel_diff > 15 && colours.size() > 1000;
-    const std::string note = "side panels: art (settings.toml " + std::string(disk ? "holds it" : "does NOT hold it") +
-                             "), " + std::to_string(static_cast<int>(f.x)) + " px each side of the playfield; " +
-                             std::to_string(colours.size()) + " colours drawn there, " +
-                             num(static_cast<float>(panel_diff)) + " from the plain panels on average; " +
-                             std::to_string(game_differ) + " pixels of the playfield changed";
+                    panel_diff > 15 && colours.size() > 1000 && from_rom && dim && mirror > 12;
+    const std::string note =
+        "side panels: art (settings.toml " + std::string(disk ? "holds it" : "does NOT hold it") + "), " +
+        std::to_string(static_cast<int>(f.x)) + " px each side of the playfield; " +
+        (made ? "composed from the ROM set's " + base + " at " + num(made->scale) + "x both ways" +
+                    (made->figures_k ? ", the silhouettes at " + std::to_string(made->figures_k) + "x"
+                                     : ", NO silhouettes")
+              : std::string("NO art shown")) +
+        "; over " + std::to_string(blocks_n) + " blocks of the panels' upper half the picture follows that piece " +
+        "(correlation " + num(corr) + ", mean difference " + num(mad) + "); the left panel differs from the right " +
+        "turned over by " + num(mirror) + "; brightness beside the game " + num(mean_panel) + " on average against " +
+        "the playfield's " + num(mean_game) + ", its brightest 1% from " + std::to_string(top_panel) + " against " +
+        std::to_string(top_game) + "; " + std::to_string(colours.size()) + " colours, " +
+        num(static_cast<float>(panel_diff)) + " from the plain panels on average; " + std::to_string(game_differ) +
+        " pixels of the playfield changed";
     const bool wrote = read && write_png(st_->out / "display-side-art.png", art, w, h);
     step("display-side-art", ok && wrote, "display-side-art.png", note);
     // Back to the defaults for what follows.

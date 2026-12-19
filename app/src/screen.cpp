@@ -5,6 +5,7 @@
 #include <cmath>
 #include <vector>
 
+#include "art.h"
 #include "draw.h"
 
 namespace rg {
@@ -51,41 +52,64 @@ void GameScreen::release() {
     if (*t) SDL_DestroyTexture(*t);
     *t = nullptr;
   }
-  for (const Art &a : art_) SDL_DestroyTexture(a.tex);
+  for (const Art &a : art_)
+    if (a.tex) SDL_DestroyTexture(a.tex);
   art_.clear();
   if (job_.valid()) job_.wait();
   job_ = {};
-  mask_w_ = mask_h_ = want_w_ = want_h_ = 0;
+  mask_w_ = mask_h_ = want_l_ = want_r_ = want_h_ = 0;
+  shown_ = false;
   mask_strength_ = -1;
 }
 
-SDL_Texture *GameScreen::art_for(int w, int h) const {
+void GameScreen::set_art(std::shared_ptr<const ArtSet> set) {
+  if (set == set_) return;
+  if (job_.valid()) job_.wait();
+  job_ = {};
   for (const Art &a : art_)
-    if (a.w == w && a.h == h) return a.tex;
+    if (a.tex) SDL_DestroyTexture(a.tex);
+  art_.clear();
+  set_ = std::move(set);
+}
+
+const GameScreen::Art *GameScreen::art_for(int lw, int rw, int h) const {
+  for (const Art &a : art_)
+    if (a.info.left_w == lw && a.info.right_w == rw && a.info.h == h) return &a;
   return nullptr;
 }
 
-bool GameScreen::art_pending() const { return want_w_ > 0 && !art_for(want_w_, want_h_); }
+bool GameScreen::art_pending() const { return set_ && want_h_ > 0 && !art_for(want_l_, want_r_, want_h_); }
+
+const SidePanelArt *GameScreen::shown_art() const {
+  const Art *a = shown_ ? art_for(want_l_, want_r_, want_h_) : nullptr;
+  return a && a->tex ? &a->info : nullptr;
+}
 
 void GameScreen::collect_art(SDL_Renderer *r, bool wait) {
   if (job_.valid() && (wait || job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
-    const std::vector<uint32_t> px = job_.get();
-    if (SDL_Texture *tex = SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STATIC, job_w_, job_h_)) {
-      SDL_UpdateTexture(tex, nullptr, px.data(), job_w_ * 4);
-      SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
-      SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
-      // The sizes a player moves between (orientation, scaling, a window and full screen) stay at hand.
-      if (art_.size() >= 4) {
-        SDL_DestroyTexture(art_.front().tex);
-        art_.erase(art_.begin());
+    Art a{job_.get(), nullptr};
+    const int w = a.info.left_w + a.info.right_w;
+    // A set without the pictures gives no art: kept as such (plain panels), so it is not asked for again.
+    if (a.info.ok()) {
+      a.tex = SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STATIC, w, a.info.h);
+      if (a.tex) {
+        SDL_UpdateTexture(a.tex, nullptr, a.info.px.data(), w * 4);
+        SDL_SetTextureScaleMode(a.tex, SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureBlendMode(a.tex, SDL_BLENDMODE_NONE);
       }
-      art_.push_back({job_w_, job_h_, tex});
     }
+    a.info.px = {};
+    // The sizes a player moves between (orientation, scaling, a window and full screen) stay at hand.
+    if (art_.size() >= 4) {
+      if (art_.front().tex) SDL_DestroyTexture(art_.front().tex);
+      art_.erase(art_.begin());
+    }
+    art_.push_back(std::move(a));
   }
   if (!job_.valid() && art_pending()) {
-    job_w_ = want_w_;
-    job_h_ = want_h_;
-    job_ = std::async(std::launch::async, [w = job_w_, h = job_h_] { return side_panel_art(w, h); });
+    job_ = std::async(std::launch::async, [set = set_, l = want_l_, rr = want_r_, h = want_h_] {
+      return compose_side_panels(*set, l, rr, h);
+    });
   }
 }
 
@@ -155,23 +179,25 @@ void GameScreen::draw_panels(SDL_Renderer *r, const Settings &s, const ScreenLay
   using namespace palette;
   const float left = l.footprint.x, right = static_cast<float>(w) - (l.footprint.x + l.footprint.w);
   const float H = static_cast<float>(h), u = H / 1080.0f;
+  shown_ = false;
   if (s.side_panels == SidePanels::kOff || std::max(left, right) < 8) return;
   const float x1 = l.footprint.x + l.footprint.w;
   SDL_Texture *art = nullptr;
-  int aw = 0;
-  if (s.side_panels == SidePanels::kArt) {
-    aw = static_cast<int>(std::ceil(std::max(left, right)));
-    want_w_ = aw;
+  const int lw = std::max(0, static_cast<int>(std::lround(left))), rw = std::max(0, static_cast<int>(std::lround(right)));
+  if (s.side_panels == SidePanels::kArt && set_) {
+    want_l_ = lw;
+    want_r_ = rw;
     want_h_ = h;
     collect_art(r, false);
-    art = art_for(aw, h);
+    if (const Art *a = art_for(lw, rw, h)) art = a->tex;
   }
+  shown_ = art != nullptr;
   if (art) {
-    // The left panel as drawn, its inner edge against the playfield; the right one mirrored.
-    const SDL_FRect ls{static_cast<float>(aw) - left, 0, left, H}, ld{0, 0, left, H};
-    if (left >= 1) SDL_RenderTexture(r, art, &ls, &ld);
-    const SDL_FRect rs{static_cast<float>(aw) - right, 0, right, H}, rd{x1, 0, right, H};
-    if (right >= 1) SDL_RenderTextureRotated(r, art, &rs, &rd, 0, nullptr, SDL_FLIP_HORIZONTAL);
+    // One picture split by the playfield: its left part in the left panel, the rest in the right one.
+    const SDL_FRect ls{0, 0, static_cast<float>(lw), H}, ld{0, 0, static_cast<float>(lw), H};
+    if (lw >= 1) SDL_RenderTexture(r, art, &ls, &ld);
+    const SDL_FRect rs{static_cast<float>(lw), 0, static_cast<float>(rw), H}, rd{x1, 0, static_cast<float>(rw), H};
+    if (rw >= 1) SDL_RenderTexture(r, art, &rs, &rd);
   } else {
     // Plain: deep navy, a little lighter high up (and so while the art for this size is being drawn).
     fill_gradient_v(r, {0, 0, left, H}, rgb(0x161d3e), rgb(kDeepNavy));

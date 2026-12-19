@@ -106,8 +106,11 @@ constexpr Pair kTable[] = {
     {S::kVsyncNote, "In step with the display, without tearing. The game keeps the board's own speed either way.",
      "ディスプレイと同期し、画面の裂けを防ぎます。ゲームはどちらでも基板本来の速さです。"},
     {S::kSidePanels, "Side panels", "サイドパネル"},
-    {S::kSidePanelsNote, "Beside the playfield on a wide screen: nothing, plain navy, or art Rose Garden draws.",
-     "ワイド画面でプレイ画面の横に：なし、無地、または Rose Garden が描くアート。"},
+    {S::kSidePanelsNote,
+     "Beside the playfield on a wide screen: nothing, plain navy, or Ibara's own art from your ROM set, the title's "
+     "sky and the Rose sisters, kept dim.",
+     "ワイド画面でプレイ画面の横に：なし、無地、または ROM セットから取った鋳薔薇のアート（タイトルの空と薔薇姉妹、"
+     "暗めに）。"},
     {S::kScaleFit, "Fit", "フィット"},
     {S::kScaleInteger, "Whole number", "整数倍"},
     {S::kScaleStretch, "Stretch", "引き伸ばし"},

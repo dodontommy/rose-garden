@@ -339,8 +339,23 @@ The menus are drawn with the game's own pictures, taken from the player's ROM se
   shows the 224 rows below it (frame 1750: the illustration spans screen rows 48-271).
 - **Cost and cache.** The machine runs about 150 frames a second here, so the cut takes some 12 seconds the first
   time; the result is kept in `{data}/ibara/cache/menu-art-<version>.bin` (tied to the set's program and NAND CRCs)
-  and read from there at later starts. The menus draw without the art (the title in type, a drawn rose) until it
+  and read from there at later starts. The menus draw without the art (the title in type, plain colour) until it
   is there.
+- **The side panels (the `art-polish` task).** The panels' "Art" setting used to draw a rose of the program's own;
+  it is now composed from the cut pieces (`app/src/side_art.cpp`) on a worker thread: the title's sky scaled once,
+  the same factor both ways (a cubic B-spline, so the 240 x 240 picture is softened rather than blocky), to cover the
+  two panels side by side and the screen's height, so the left panel shows its left part and the right panel the rest,
+  the playfield standing in front of it (1920 x 1080 fit: 555 px panels, the sky at 4.625x, the rose's left two thirds
+  in the left panel). The silhouettes piece is split at its least-inked column in the middle 40% (column 98 of 220,
+  four pixels, where two outlines touch; those go to the figure they adjoin) and each three stand on the screen's foot at a whole-number scale (3x at
+  1080 rows). The sky is drawn at 42% of its brightness, less toward the outer edges, the top and the foot; the
+  silhouettes at 66%. Measured in the self-test (`display-side-art`, stage 1 at frame ~2440): the panels' mean
+  luminance 43 against the playfield's 104, their brightest 1% at 168 against 237. If the cut lacks the sky, the
+  stage's silver rose (`metal_rose`) is the backdrop instead; with neither, the panels are plain.
+- **Nothing drawn stands in for the art.** Before the art is there the menus' ground is plain colour (a crimson to
+  navy gradient with warm light low in the frame; it used to carry a drawn cloud and rose bloom), the side panels are
+  plain navy, and the title list's selected entry has no drawn emblem in place of the game's. Type stays: the large
+  薔薇 set in Noto where the art will be, and the coming games' cards' 黒 and 桃.
 
 ## The game's lettering (the `menu-type` task, 2026-12-19)
 
@@ -366,10 +381,28 @@ The menus are drawn with the game's own pictures, taken from the player's ROM se
   numerals 1-19, Japanese phrases, the Cave and AMI logos and 鋳薔薇 / IBARA banners. No complete script alphabet and
   no Japanese alphabet exist; the program uses only the three sets above.
 - **How the program sets them.** Integer scales only, nearest-neighbour. Glyphs are spaced by their ink, row by row
-  (the faces are slanted, so fixed cells read loose), numerals in equal columns; both alphabets are set in capitals
-  (the small lower case `g` reads as `8` at menu sizes). Headings, list entries, values and key hints use them;
+  (the faces are slanted, so fixed cells read loose), numerals in equal columns; the small face is set in capitals (its lower case `g` reads as `8` at menu
+  sizes), the large one in mixed case. Headings, list entries, values and key hints use them;
   sentences and every Japanese string keep the shipped Noto Sans JP. The self-test's `type-game-glyphs` step checks
   every drawn glyph pixel against the page's.
+- **The large face's descenders (the `art-polish` task).** The large face's cells are 16 rows deep and every glyph
+  sits whole inside its cell, its small letters standing on row 16 with their tops at row 5 (`a`, `n`, `o`, `u`,
+  `x`). The game's own text has no `p`, `q`, `g`, `y` or `j` in it, and in the cells those five stand on the line
+  like capitals: `p` and `q` start their bodies at row 1 (`q` with a flag at row 0), `g` its bowl at row 1 under an
+  ear at row 0, `y` its arms at rows 2-3, `j` its stem at row 4 under a dot at rows 0-3 (`i`'s stem starts at row 6
+  under its dot at rows 1-4). So set, "Play", "Settings" and "Display" read "PlaY", "SettinGs", "DisPlaY". The
+  program sets them lower without touching their pixels (`GlyphDrop` in `app/src/games.cpp`): `p`, `q`, `g` 4 rows,
+  `y` 3, `j` 2, which brings each body's top to row 5 (`j`'s stem near `i`'s) and hangs the tails 2-4 rows below
+  the line. Beside a dropped glyph the row-by-row spacing compares rows where they land, on their own row
+  only, keeping the bright ink a pixel apart and letting the shaded edge pixels meet: the usual rule (each row also
+  clear of its neighbours) set a dropped `p`'s thin lead-in serif against `s`'s top terminal and left a hole between
+  their bodies ("Dis play"); the new rule sets such pairs one pixel closer, and pairs without a dropped glyph keep
+  the usual rule. A line of that face is then 20 rows deep; the menus centre the whole depth on a row (so a line keeps its
+  place whatever letters it holds; rows elsewhere are deepened where a small window's rounding would bring it within
+  3 px of a row's edge) and the title and pause lists' rows are 84 px (6 px clear above the capitals and
+  below the tails on the band at 3x). Judged on the self-test's `type-descenders` picture at 3x and 6x: all five
+  read as small letters next to their neighbours after the shift; none still reads as a capital. `j` hangs least (2
+  rows), as its hook is short; `g`'s ear stands a row above the small letters' tops, as `q`'s flag does.
 - **Shipped fonts compared** (a scratch script, `local/research/compare_fonts.py`, not kept; 20 OFL faces from
   google/fonts, italic and bold where they exist: Alegreya, Bitter, Bodoni Moda, Cormorant Garamond, Crimson Pro,
   EB Garamond, Gelasio, Libre Baskerville, Lora, Merriweather, Noto Serif, Noto Serif Display, Playfair Display,

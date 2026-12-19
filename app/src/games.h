@@ -45,6 +45,15 @@ struct CodeSwap {
   char32_t shows;  // what the game drew in that cell instead
 };
 
+// A glyph the program sets lower than its cell (docs/notes/findings.md, "The game's lettering"): the score table's
+// face draws its p, q, g, y and j whole inside a 16-pixel cell, so as the game keeps them they stand on the line like
+// capitals. Set `rows` lower (the pixels are not touched), their bodies meet the small letters' height and their tails
+// hang below the line.
+struct GlyphDrop {
+  char32_t code;
+  int rows;  // pixels at scale 1
+};
+
 struct TypeFaceSpec {
   Face face;
   const char *piece;
@@ -57,6 +66,7 @@ struct TypeFaceSpec {
   int gap;              // pixels between two glyphs' ink, at scale 1
   bool shadow;          // the face carries its own black drop shadow (drawn as the game draws it)
   std::span<const CodeSwap> swaps;
+  std::span<const GlyphDrop> drops = {};
 };
 
 struct ArtRecipe {

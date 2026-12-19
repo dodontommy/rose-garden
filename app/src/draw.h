@@ -42,14 +42,9 @@ void stroke_arc(SDL_Renderer *r, float cx, float cy, float radius, float width, 
 
 float ease_out_cubic(float t);
 
-// The art of a side panel beside the playfield, drawn by the program in the poster's terms (no picture of the
-// game's): a crimson sky with dark cloud, one huge pale rose shading to violet on a navy stem, the grey-teal band
-// across it and navy ground with warm gold light low toward the playfield. `w` x `h` pixels, 0xXXRRGGBB, the edge
-// that meets the playfield on the right.
-std::vector<uint32_t> side_panel_art(int w, int h);
-
-// The crimson sky of the poster made by the program: a crimson-to-navy gradient with dark drifting cloud, a soft
-// pale-rose bloom and warm gold light low in the frame. Made once for each output size.
+// The ground before any of the game's art is there (no ROM set yet, or while its art is being cut): plain colour in
+// the poster's terms, crimson high into navy at the foot with warm gold light low in the frame. No picture: nothing
+// the program draws stands in for the game's art. Made once for each output size.
 class Backdrop {
  public:
   Backdrop() = default;

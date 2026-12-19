@@ -43,11 +43,17 @@ constexpr ArtPieceSpec kIbaraPieces[] = {
 // In both faces the cells of $ @ \ ~ hold other signs, as the game's character set has them.
 constexpr CodeSwap kIbaraSwaps[] = {{U'$', U'♪'}, {U'@', U'©'}, {U'\\', U'¥'}, {U'~', U'‾'}};
 
+// The large face's small letters stand on row 16 of their cell with their tops at row 5 (a, n, o, u, x). Its p, q and
+// g start their bodies at row 1, y its arms at row 2 and j its stem at row 4 (i's at row 6, under the same dot): each
+// is set as far down as brings its body to row 5 (j's stem to i's), so the bowls sit on the line and the tails hang
+// below it.
+constexpr GlyphDrop kIbaraLargeDrops[] = {{U'g', 4}, {U'j', 2}, {U'p', 4}, {U'q', 4}, {U'y', 3}};
+
 constexpr TypeFaceSpec kIbaraFaces[] = {
     // 8 x 8 cells, codes 0x20-0x7F in three rows of 32 from upright row 8, white, with a one-pixel black shadow.
     {Face::kSmall, "type", 0, 8, 8, 8, 32, 0x20, 96, 4, 0, true, kIbaraSwaps},
     // 16 x 16 cells, codes 0x20-0x7F in six rows of 16 from upright row 80, chrome.
-    {Face::kLarge, "type", 0, 80, 16, 16, 16, 0x20, 96, 7, 1, false, kIbaraSwaps},
+    {Face::kLarge, "type", 0, 80, 16, 16, 16, 0x20, 96, 7, 1, false, kIbaraSwaps, kIbaraLargeDrops},
     // 16 x 16 cells, 0-9 in one row at upright row 32, gold.
     {Face::kNumerals, "type", 0, 32, 16, 16, 16, U'0', 10, 8, 0, false, {}},
 };

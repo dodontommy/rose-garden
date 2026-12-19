@@ -867,7 +867,21 @@ std::string cased(const std::string &s, Face f) { return f == Face::kLarge ? ini
 
 bool Ui::game_face(const std::string &s, Face f) const { return art_.type().covers(f, cased(s, f)); }
 
+float Ui::row_for(Face f, int k, float row_h) const {
+  return std::max(row_h, std::ceil(type_depth(f, k) + 6 * s_));
+}
+
 int Ui::scale_of(int k) const { return std::max(1, static_cast<int>(std::lround(static_cast<float>(k) * s_))); }
+
+float Ui::type_depth(Face f, int k) const {
+  const GameType &gt = art_.type();
+  if (!gt.ok(f)) return 0;
+  return static_cast<float>((gt.baseline(f) + gt.descent(f) - gt.cap_top(f)) * scale_of(k));
+}
+
+float Ui::type_descent(Face f, int k) const {
+  return art_.type().ok(f) ? static_cast<float>(art_.type().descent(f) * scale_of(k)) : 0.0f;
+}
 
 float Ui::type_width(const std::string &s, Face f, int k, Weight w, float px) const {
   if (game_face(s, f)) return art_.type().width(cased(s, f), f, scale_of(k));
@@ -878,7 +892,10 @@ float Ui::type_mid(const std::string &s, float x, float cy, Face f, int k, Weigh
   if (game_face(s, f)) {
     const GameType &gt = art_.type();
     const int kk = scale_of(k);
-    const float mid = (static_cast<float>(gt.cap_top(f)) + static_cast<float>(gt.baseline(f))) / 2;
+    // The middle of the line's whole depth, from the capitals' top to the foot of the tails below the line, so a
+    // line keeps its place whatever letters it holds and its tails stay as clear of a band's edge as its capitals.
+    const float mid =
+        (static_cast<float>(gt.cap_top(f)) + static_cast<float>(gt.baseline(f) + gt.descent(f))) / 2;
     return art_.type().draw(cased(s, f), x, cy - mid * static_cast<float>(kk), f, kk, c);
   }
   return text_mid(text_, s, x, cy, w, px, c);
@@ -1098,16 +1115,17 @@ void Ui::draw_list(const std::vector<Item> &list, Page p, float x, float y, floa
       const int ke = std::max(1, static_cast<int>(std::floor((row_h - 6 * u) / static_cast<float>(eh))));
       draw_piece("emblem", x - 26 * u - static_cast<float>(ew * ke) / 2, by + (row_h - static_cast<float>(eh * ke)) / 2,
                  ke, e, false);
-    } else if (emblem) {
-      fill_circle(r_, x - 26 * u - 18 * u, by + row_h / 2, 15 * u, rgb(kPaleRose, 0.9f * e));
-      fill_circle(r_, x - 26 * u - 18 * u, by + row_h / 2, 7 * u, rgb(kCrimson, 0.9f * e));
     }
+    // Without the game's emblem (before the art is there) the band alone marks the entry: nothing drawn stands in
+    // for it.
   }
   {
-    // One scale for the whole list, the largest up to `k` at which every entry fits on the band.
+    // One scale for the whole list, the largest up to `k` at which every entry fits on the band: as wide as its room,
+    // and as deep as the band with a margin above the capitals and below the tails.
     std::vector<std::string> labels;
     for (const Item &it : list) labels.push_back(tr(it.label));
     k = fit_scale(labels, Face::kLarge, k, label_w);
+    while (k > 1 && type_depth(Face::kLarge, k) > row_h - 12 * u - 8 * u) --k;
   }
   for (size_t i = 0; i < list.size(); ++i) {
     const Item &it = list[i];
@@ -1189,7 +1207,8 @@ void Ui::draw_title(const UiState &st) {
   }
 
   const std::vector<Item> list = items(Page::kTitle);
-  const float row_h = 72 * u, list_y = std::max(y + 80 * u, 400 * u);
+  // Rows deep enough for the chrome letters' tails below the line (p, y, g) to stay on the band.
+  const float row_h = 84 * u, list_y = std::max(y + 62 * u, 376 * u);
   draw_list(list, Page::kTitle, left + 44 * u, list_y, row_h, left + 560 * u, 3, 42 * u, true, 460 * u);
   draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kGamesKey)}});
 }
@@ -1258,7 +1277,7 @@ void Ui::draw_pause(const UiState &st) {
     fill_rect(r_, {left, by - 35 * u, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * e));
     type_mid("ROSE GARDEN", left + 60 * u, by - 34 * u, Face::kSmall, 2, Weight::kBold, 19 * u, rgb(kCream, 0.8f * e));
   }
-  const float row_h = 72 * u, ly = 290 * u;
+  const float row_h = 84 * u, ly = 280 * u;
   // Without a band reaching past the panel: the band ends at the panel's edge.
   // The selected entry stands 10 px further in; the crimson rule takes the panel's last pixels.
   draw_list(list, Page::kPause, left, ly, row_h, pw - 3 * u, 3, 42 * u, false, pw_full - left - 26 * u);
@@ -1694,8 +1713,11 @@ void Ui::draw_tabs(const std::vector<std::string> &names, int current, float ty,
     const bool on = i == current;
     const float px = 30 * u, tw = type_width(name, Face::kLarge, 2, on ? Weight::kBold : Weight::kRegular, px);
     if (on) {
-      fill_gradient_v(r_, {tx - 18 * u, ty - 28 * u, tw + 36 * u, 58 * u}, rgb(0x7d999b, 0.95f), rgb(kTealDark, 0.95f));
-      fill_rect(r_, {tx - 18 * u, ty + 27 * u, tw + 36 * u, 3 * u}, rgb(kCrimson));
+      // The band about the line's middle, deep enough for its tails (p, y, g) at any size.
+      const float half = std::max(28 * u, std::ceil(type_depth(Face::kLarge, 2) / 2 + 3 * u));
+      fill_gradient_v(r_, {tx - 18 * u, ty - half, tw + 36 * u, 2 * half + 2 * u}, rgb(0x7d999b, 0.95f),
+                      rgb(kTealDark, 0.95f));
+      fill_rect(r_, {tx - 18 * u, ty + half + 2 * u - 3 * u, tw + 36 * u, 3 * u}, rgb(kCrimson));
     }
     type_mid(name, tx, ty, Face::kLarge, 2, on ? Weight::kBold : Weight::kRegular, px,
              on ? SDL_FColor{1, 1, 1, 1} : rgb(kCream, 0.62f));
@@ -1722,7 +1744,8 @@ void Ui::draw_settings(const UiState &st) {
   }
   const std::vector<Item> list = items(Page::kSettings);
   // The Display page has ten rows: set closer, so they stand clear of the keys at the foot.
-  const float pw = std::min(940 * u, W * 0.52f), py = 330 * u, row_h = (tab_ == 0 ? 60 : 70) * u;
+  const float pw = std::min(940 * u, W * 0.52f), py = 330 * u,
+              row_h = row_for(Face::kLarge, 2, (tab_ == 0 ? 60 : 70) * u);
   draw_rows(list, left, py, pw, row_h);
   // Right of the rows: the tab's picture, or the controls, or the screen as it will look.
   const float rx = left + pw + 80 * u, rw = W - rx - 120 * u, ry = 330 * u, rh = H - ry - 130 * u;
@@ -1909,7 +1932,9 @@ void Ui::draw_game_select(const UiState &st) {
       for (const std::string &l : lines) fits = fits && type_width(l, Face::kLarge, 2, Weight::kDisplay, 36 * u) <= room;
       if (!fits) lines.clear();
     }
-    const float extra = 40 * u * static_cast<float>(std::max<int>(0, static_cast<int>(lines.size()) - 2));
+    // The lines' pitch: deep enough that one line's tails (p, y, g) stay clear of the next line's capitals.
+    const float lp = std::max(40 * u, type_depth(Face::kLarge, 2) + 6 * u);
+    const float extra = lp * static_cast<float>(std::max<int>(0, static_cast<int>(lines.size()) - 2));
     const SDL_FRect art{card.x + 30 * u, card.y + 30 * u, cw - 60 * u, 448 * u - extra};
     int w = 0, h = 0;
     if (ready && art_.get("card", &w, &h)) {
@@ -1928,11 +1953,11 @@ void Ui::draw_game_select(const UiState &st) {
     float ty = art.y + art.h + extra + 58 * u;
     const SDL_FColor tc = rgb(kCream, (g.playable ? 1.0f : 0.6f) * e);
     if (!lines.empty()) {
-      ty -= 40 * u * static_cast<float>(lines.size() - 1);
+      ty -= lp * static_cast<float>(lines.size() - 1);
       for (size_t l = 0; l < lines.size(); ++l)
-        type_base(lines[l], card.x + 30 * u, ty + 40 * u * static_cast<float>(l), Face::kLarge, 2, Weight::kDisplay,
+        type_base(lines[l], card.x + 30 * u, ty + lp * static_cast<float>(l), Face::kLarge, 2, Weight::kDisplay,
                   36 * u, tc);
-      ty += 40 * u * static_cast<float>(lines.size() - 1);
+      ty += lp * static_cast<float>(lines.size() - 1);
     } else {
       const float tpx = text_.width(title, Weight::kDisplay, 36 * u) > cw - 60 * u ? 28 * u : 36 * u;
       text_.draw(elide_end(text_, title, Weight::kDisplay, tpx, cw - 60 * u), card.x + 30 * u, ty, Weight::kDisplay,
@@ -1993,8 +2018,10 @@ void Ui::draw_first_run(const UiState &st) {
     // Every page's title at the same scale, three times the chrome letters, broken onto a second line rather than
     // shrunk where it is longer than the column.
     const std::vector<std::string> lines = wrap_type(title, Face::kLarge, 3, cw);
+    // Lines far enough apart that one's tails (p, y, g) stay clear of the next one's capitals.
+    const float pitch = std::max(58 * u, type_depth(Face::kLarge, 3) + 8 * u);
     for (size_t l = 0; l < lines.size(); ++l) {
-      if (l) y += 58 * u;
+      if (l) y += pitch;
       type_base(lines[l], left - (1 - e) * 40 * u, y, Face::kLarge, 3, Weight::kDisplay, 68 * u, rgb(kCream, e));
     }
     y += 70 * u;
@@ -2048,7 +2075,7 @@ void Ui::draw_first_run(const UiState &st) {
     float y = title_block(tr(S::kRomCheckTitle), tr(S::kRomCheckLead), 260 * u);
     y += 30 * u;
     const GameDesc &g = *st.game;
-    const float rh = 64 * u, pad = 22 * u;
+    const float rh = row_for(Face::kLarge, 2, 64 * u), pad = 22 * u;
     fill_rect(r_, {left, y, cw, rh * 4 + 2 * pad}, rgb(kDeepNavy, 0.82f * e));
     fill_rect(r_, {left, y, std::round(5 * u), rh * 4 + 2 * pad}, rgb(kTeal, e));
     for (int i = 0; i < 4; ++i) {
@@ -2497,7 +2524,8 @@ void Ui::draw_controls(const UiState &st) {
 
   // The table: the actions' names, then the keyboard's column, then the pad's.
   const float x = left, y = std::round(320 * u), w = std::round(std::min(1150 * u, W * 0.60f));
-  const float head_h = std::round(58 * u), row_h = std::round(54 * u), pad = 12 * u;
+  // Rows deep enough for the action's name in the chrome letters, tails below the line included, at any size.
+  const float head_h = std::round(58 * u), row_h = row_for(Face::kLarge, 2, std::round(54 * u)), pad = 12 * u;
   const float list_top = y + head_h;
   const int shown = std::min(n, std::max(4, static_cast<int>((H - 140 * u - list_top - pad) / row_h)));
   const float c_key = std::round(x + w * 0.41f), c_pad = std::round(x + w * 0.69f), c_end = x + w - 24 * u;
@@ -3280,7 +3308,7 @@ void Ui::draw_replay_end(const UiState &st) {
   float &anim = sel_anim_.try_emplace(Page::kReplayEnd, static_cast<float>(sel)).first->second;
   const float dt = std::clamp(now_ - last_now_, 0.0f, 0.1f);
   anim += (static_cast<float>(sel) - anim) * (1 - std::exp(-dt * 16));
-  const float row_h = 68 * u, ly = y + 250 * u;
+  const float row_h = row_for(Face::kLarge, 2, 68 * u), ly = y + 250 * u;
   fill_gradient_v(r_, {x + 6 * u, std::round(ly + anim * row_h), cw - 6 * u, row_h}, rgb(0x7d999b, 0.95f * e),
                   rgb(kTealDark, 0.95f * e));
   for (size_t i = 0; i < list.size(); ++i) {

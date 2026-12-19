@@ -3,7 +3,9 @@
 // each glyph is drawn as the game drew it, at a whole-number scale with sharp pixels, tinted like the game tints its
 // text. The faces lean, so letters are spaced row by row: each one is set as close to the one before as their ink
 // allows, `gap` pixels apart at the nearest rows (allowing for the rows above and below); numerals that follow
-// numerals stand in equal columns, as a score is set.
+// numerals stand in equal columns, as a score is set. A glyph the face's spec drops (games.h, GlyphDrop) is set that
+// many rows below its cell, so the large face's p, q, g, y and j hang below the line; a line of such a face is
+// `cell_height + descent` rows deep.
 #pragma once
 #include <SDL3/SDL.h>
 
@@ -27,8 +29,11 @@ class GameType {
     int advance = 0;   // pixels (scale 1)
     bool ink = false;  // false for a space
     bool numeral = false;
+    int drop = 0;      // rows (scale 1) the glyph is set below its cell's place
     // Each row's first and last ink column, relative to src.x (-1: no ink in that row).
     std::array<int8_t, 32> left{}, right{};
+    // The same for the glyph's bright ink only (its shaded edge pixels left out).
+    std::array<int8_t, 32> core_left{}, core_right{};
   };
 
   GameType() = default;
@@ -47,6 +52,11 @@ class GameType {
   // Rows from the cell's top to the capitals' top and to their foot (the baseline), at scale 1.
   int cap_top(Face f) const;
   int baseline(Face f) const;
+  // Rows at scale 1 that a dropped glyph's ink reaches below the cell's foot (0 for a face with none).
+  int descent(Face f) const;
+  // Whether dropped glyphs are set lower (the default) or where the game keeps them, for the self-test's comparison.
+  void use_drops(bool on) { drops_ = on; }
+  bool drops() const { return drops_; }
 
   float width(std::string_view utf8, Face f, int k) const;
   // Draws `utf8` with the cell's top at `top`, starting at `x`, at the whole-number scale `k`, tinted by `tint`
@@ -68,11 +78,13 @@ class GameType {
     std::vector<uint32_t> px;  // the piece
     int piece_w = 0, piece_h = 0;
     SDL_Texture *tex = nullptr;
-    int cell_h = 0, cap_top = 0, baseline = 0, gap = 0, space = 0, tab = 0;
+    int cell_h = 0, cap_top = 0, baseline = 0, gap = 0, space = 0, tab = 0, descent = 0;
     std::unordered_map<char32_t, Glyph> glyphs;
   };
   const FaceData &data(Face f) const { return faces_[static_cast<size_t>(f)]; }
+  int drop_of(const Glyph &g) const { return drops_ ? g.drop : 0; }
   std::array<FaceData, 3> faces_;
+  bool drops_ = true;
 };
 
 }  // namespace rg

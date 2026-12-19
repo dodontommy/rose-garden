@@ -20,6 +20,7 @@ settings-system-about
 setting-persists
 menu-navigation
 type-game-glyphs
+type-descenders
 type-title-menu
 display-fit
 display-integer

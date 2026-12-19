@@ -151,6 +151,10 @@ class App {
   // type-game-glyphs: every alphabet of the game set by GameType on the canvas, each glyph checked against the
   // pixels it was cut from; writes OUT/file. Returns whether every check held.
   bool type_specimen(const std::string &file, std::string &note);
+  // type-descenders: a line in the large face at the title menu's size and leading, with its p, q, g, y and j set
+  // below the line, beside the same line as the game keeps them; every glyph pixel checked where it was set, and the
+  // tails checked clear of the band's edge and of the next row. Writes OUT/file.
+  bool type_descenders(const std::string &file, std::string &note);
   // type-title-menu: the title menu in English and in Japanese side by side; writes OUT/file.
   bool title_both_languages(const std::string &file, std::string &note);
   // Reads the canvas back. Returns false on failure.

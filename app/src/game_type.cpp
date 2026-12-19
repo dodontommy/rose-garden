@@ -54,12 +54,19 @@ void GameType::make(SDL_Renderer *r, const ArtSet &set, const ArtRecipe &recipe)
         g.advance = g.src.w + spec.gap;
         g.ink = true;
         for (int y = 0; y < f.cell_h; ++y) {
-          g.left[y] = g.right[y] = -1;
-          for (int x = left; x <= right; ++x)
-            if (at(cx + x, cy + y) >> 24) {
-              if (g.left[y] < 0) g.left[y] = static_cast<int8_t>(x - left);
-              g.right[y] = static_cast<int8_t>(x - left);
+          g.left[y] = g.right[y] = g.core_left[y] = g.core_right[y] = -1;
+          for (int x = left; x <= right; ++x) {
+            const uint32_t p = at(cx + x, cy + y);
+            if (!(p >> 24)) continue;
+            if (g.left[y] < 0) g.left[y] = static_cast<int8_t>(x - left);
+            g.right[y] = static_cast<int8_t>(x - left);
+            // Bright ink: the letter's body, not the shaded pixels along its edges (red, green and blue weighted
+            // 3:6:1, above 59% of white).
+            if (3 * ((p >> 16) & 0xff) + 6 * ((p >> 8) & 0xff) + (p & 0xff) > 1500) {
+              if (g.core_left[y] < 0) g.core_left[y] = static_cast<int8_t>(x - left);
+              g.core_right[y] = static_cast<int8_t>(x - left);
             }
+          }
         }
       }
       f.glyphs[code] = g;
@@ -75,6 +82,16 @@ void GameType::make(SDL_Renderer *r, const ArtSet &set, const ArtRecipe &recipe)
         it->second.numeral = true;
       }
     f.tab = tab;
+    // Glyphs set lower than their cells, and how far below the cell's foot their ink then reaches.
+    for (const GlyphDrop &d : spec.drops)
+      if (auto it = f.glyphs.find(d.code); it != f.glyphs.end() && it->second.ink) {
+        Glyph &g = it->second;
+        g.drop = std::clamp(d.rows, 0, f.cell_h - 1);
+        int last = -1;
+        for (int y = 0; y < f.cell_h; ++y)
+          if (g.left[y] >= 0) last = y;
+        f.descent = std::max(f.descent, last + 1 + g.drop - f.cell_h);
+      }
     // The capitals' top and foot, from H (or 0 in a face of numerals). A face with its own shadow: its black is not
     // the letter.
     const auto ref = f.glyphs.count(U'H') ? f.glyphs.find(U'H') : f.glyphs.find(U'0');
@@ -123,6 +140,7 @@ bool GameType::covers(Face f, std::string_view utf8) const {
 int GameType::cell_height(Face f) const { return data(f).cell_h; }
 int GameType::cap_top(Face f) const { return data(f).cap_top; }
 int GameType::baseline(Face f) const { return data(f).baseline; }
+int GameType::descent(Face f) const { return drops_ ? data(f).descent : 0; }
 
 std::vector<GameType::Placed> GameType::layout(std::string_view utf8, Face f, int *width) const {
   const FaceData &d = data(f);
@@ -146,14 +164,30 @@ std::vector<GameType::Placed> GameType::layout(std::string_view utf8, Face f, in
       // Equal columns: the column after the one before, the numeral centred in it.
       x = prev_x - prev->offset + d.tab + d.gap + g->offset;
     } else {
-      // As close as the ink allows, row by row, each row also kept clear of the rows beside it.
+      // As close as the ink allows, row by row, each row also kept clear of the rows beside it. Rows are compared
+      // where they land on the line, so a dropped glyph's tail may tuck under the letter before it.
       int need = -1000;
-      for (int y = 0; y < d.cell_h; ++y) {
-        if (g->left[y] < 0) continue;
-        for (int dy = -1; dy <= 1; ++dy) {
-          const int py = y + dy;
-          if (py < 0 || py >= d.cell_h || prev->right[py] < 0) continue;
-          need = std::max(need, prev_x + prev->right[py] + 1 + d.gap - g->left[y]);
+      const int dg = drop_of(*g), dp = drop_of(*prev);
+      if (dg == 0 && dp == 0) {
+        for (int y = 0; y < d.cell_h; ++y) {
+          if (g->left[y] < 0) continue;
+          for (int dy = -1; dy <= 1; ++dy) {
+            const int py = y + dy;
+            if (py < 0 || py >= d.cell_h || prev->right[py] < 0) continue;
+            need = std::max(need, prev_x + prev->right[py] + 1 + d.gap - g->left[y]);
+          }
+        }
+      } else {
+        // Beside a dropped glyph the two meet where its thin lead-in or tail faces the other's edge (a p's
+        // serif against an s's top), and the rule above leaves a hole between their bodies ("Dis play"). There,
+        // rows are compared on their own row only: the bright ink kept `gap` apart, the shaded edge pixels allowed
+        // to meet but never to overlap. That sets such pairs one pixel closer, as evenly as the others read.
+        for (int y = 0; y < d.cell_h; ++y) {
+          const int py = y + dg - dp;
+          if (g->left[y] < 0 || py < 0 || py >= d.cell_h || prev->right[py] < 0) continue;
+          need = std::max(need, prev_x + prev->right[py] + 1 - g->left[y]);
+          if (g->core_left[y] >= 0 && prev->core_right[py] >= 0)
+            need = std::max(need, prev_x + prev->core_right[py] + 1 + d.gap - g->core_left[y]);
         }
       }
       // Glyphs that share no rows (a comma after a capital) still follow each other.
@@ -187,7 +221,8 @@ float GameType::draw(std::string_view utf8, float x, float top, Face f, int k, S
   for (const Placed &p : layout(utf8, f, &w)) {
     const SDL_FRect src{static_cast<float>(p.g->src.x), static_cast<float>(p.g->src.y), static_cast<float>(p.g->src.w),
                         static_cast<float>(p.g->src.h)};
-    const SDL_FRect dst{pen + static_cast<float>(p.x * k), y, src.w * static_cast<float>(k), src.h * static_cast<float>(k)};
+    const SDL_FRect dst{pen + static_cast<float>(p.x * k), y + static_cast<float>(drop_of(*p.g) * k),
+                        src.w * static_cast<float>(k), src.h * static_cast<float>(k)};
     SDL_RenderTexture(r, d.tex, &src, &dst);
   }
   SDL_SetTextureColorModFloat(d.tex, 1, 1, 1);

@@ -41,6 +41,7 @@ add_executable(RoseGarden WIN32
   src/screen.cpp
   src/screens.cpp
   src/settings.cpp
+  src/side_art.cpp
   src/states.cpp
   src/strings.cpp
   src/text.cpp
