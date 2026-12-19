@@ -4,14 +4,18 @@
 // src/mame/cave/cv1k.cpp.
 //
 // Program ROM (ibara_u4, 2 MB, loaded twice into a 4 MB region) at 0, 8 MB of work RAM at 0x0C000000, the CPU's
-// on-chip registers. The NAND, sound chip, clock/EEPROM chip, blitter and the cache area at 0xF0000000 are not
-// modelled yet: reads give 0 (MAME's value for unmapped space) and writes are dropped, and the first accesses are
-// reported on stderr.
+// on-chip registers, the clock/EEPROM chip at 0x10C00000, the blitter's registers at 0x18000000 and its FPGA port on
+// port J, the NAND at 0x10000000 with its ready line on port E, the input ports, and the 16 MB at 0xF0000000 MAME
+// maps as RAM. The sound chip at 0x10400000 is not modelled yet: writes to it are dropped and the first are reported
+// on stderr. Other unmapped reads give 0 (MAME's value for unmapped space) and are reported too.
 #pragma once
 #include <cstdint>
 #include <set>
 #include <vector>
 
+#include "cv1k_blitter.h"
+#include "nand_flash.h"
+#include "rtc9701.h"
 #include "sh3.h"
 #include "sh7709s_onchip.h"
 
@@ -22,10 +26,12 @@ class Cv1kBus final : public Sh3Bus, private Sh3Ports {
   static constexpr uint32_t kRamBase = 0x0C000000;
   static constexpr uint32_t kRamSize = 0x800000;
 
-  // `rom` is ibara_u4 as the SH-3 sees it (big-endian), `ram` the work RAM in address order.
-  Cv1kBus(const std::vector<uint8_t> &rom, std::vector<uint8_t> &ram);
+  // `rom` is ibara_u4 as the SH-3 sees it (big-endian), `ram` the work RAM in address order, `nand` the u2 image
+  // the NAND reads and writes, `clock` the time the clock chip holds at power-on.
+  Cv1kBus(const std::vector<uint8_t> &rom, std::vector<uint8_t> &ram, std::vector<uint8_t> &nand,
+          const RtcTime &clock);
 
-  void reset() { onchip_.reset(); }
+  void reset();
 
   uint8_t read8(uint32_t address) override;
   uint16_t read16(uint32_t address) override;
@@ -34,15 +40,37 @@ class Cv1kBus final : public Sh3Bus, private Sh3Ports {
   void write16(uint32_t address, uint16_t data) override;
   void write32(uint32_t address, uint32_t data) override;
 
+  // The input ports as the game reads them: 1 for a button that is up.
+  void set_inputs(uint8_t port_c, uint8_t port_d, uint8_t port_l) {
+    port_c_ = port_c;
+    port_d_ = port_d;
+    port_l_ = port_l;
+  }
+
+  Sh7709sOnChip &onchip() { return onchip_; }
+  Rtc9701 &rtc() { return rtc_; }
+
  private:
   uint8_t read_port(char port) override;
+  void write_port(char port, uint8_t data) override;
   uint32_t read_other(uint32_t address, int size);
   void write_other(uint32_t address, int size, uint32_t data);
+  uint8_t read_device_byte(uint32_t address);
+  void write_device_byte(uint32_t address, uint8_t data);
+  void eeprom_out_w(uint8_t data);
   void report(const char *what, uint32_t address);
 
   const std::vector<uint8_t> &rom_;
   std::vector<uint8_t> &ram_;
+  std::vector<uint8_t> cache_ram_;  // map(0xf0000000, 0xf0ffffff).ram()
   Sh7709sOnChip onchip_;
+  Rtc9701 rtc_;
+  NandFlash nand_;
+  Cv1kBlitter blitter_;
+  // The EEPROMOUT port's three output lines as MAME's ioport last passed them to the chip (data, clock, chip
+  // select); a line's handler runs only when its value changes.
+  int eeprom_lines_[3] = {0, 0, 1};
+  uint8_t port_c_ = 0xff, port_d_ = 0xff, port_l_ = 0xff;
   std::set<uint32_t> reported_;
   uint32_t reported_ports_ = 0;
 };

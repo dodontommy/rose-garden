@@ -6,6 +6,11 @@
 //
 // Cycles are charged exactly as MAME charges them: one per instruction from the execute loop, plus the extra
 // cycles each instruction takes off MAME's icount (docs/notes/findings.md, "How MAME charges cycles").
+//
+// Interrupts are MAME's SH-3 model (sh4comn.cpp: sh4_exception_request, sh4_exception_recompute, sh4_exception,
+// execute_set_input; sh4.h: sh4_check_pending_irq): each source has a request flag and a priority, and after each
+// instruction outside a delay slot the CPU takes the highest one if SR lets it through. Only the sources the board
+// and the game use so far are wired up (the IRL lines and the TMU's underflows).
 #pragma once
 #include <cstdint>
 #include <cstdio>
@@ -27,16 +32,63 @@ class Sh3Bus {
 
 class Sh3 {
  public:
+  // Interrupt and exception sources, numbered as MAME's SH4_INTC_* (sh4.h).
+  static constexpr int kIntcNmi = 23;
+  static constexpr int kIntcIrln0 = 24;
+  static constexpr int kIntcIrl0 = 39;  // IRL0-IRL3: 39-42
+  static constexpr int kIntcHudi = 43;
+  static constexpr int kIntcTuni0 = 56;  // TUNI0-TUNI2: 56-58
+  static constexpr int kIntcTicpi2 = 59;
+  static constexpr int kIntcAti = 60, kIntcPri = 61, kIntcCui = 62;
+  static constexpr int kIntcCount = 74;  // SH4_INTC_ROVI + 1
+
   explicit Sh3(Sh3Bus &bus) : bus_(bus) {}
 
-  // MAME's sh34_base_device::device_reset: PC 0xA0000000, R15 from the long word at 4, SR 0x700000F0.
+  // MAME's sh34_base_device::device_reset: PC 0xA0000000, R15 from the long word at 4, SR 0x700000F0, default
+  // interrupt priorities, no request pending.
   void reset();
 
   // Runs instructions while fewer than `target` cycles have been charged since reset, as MAME's execute loop does
   // when the scheduler hands it the cycles up to `target`: an instruction that starts before `target` runs to its
-  // end, so the count may pass `target`.
+  // end, so the count may pass `target`. It returns early, after the instruction in progress, once
+  // abort_timeslice() is called.
   void run_until(uint64_t target);
   uint64_t cycles() const { return cycles_; }
+  // The CPU's time in cycles as a device it is accessing sees it (MAME's local_time): the cycles charged so far,
+  // including those of the instruction in progress taken before the access.
+  uint64_t now() const;
+  // MAME's abort_timeslice: the scheduler has a new earliest event, so stop after the instruction in progress.
+  void abort_timeslice();
+  bool timeslice_aborted() const { return aborted_; }
+
+  // An external interrupt line, 0-3 (IRL0-IRL3; execute_set_input). A held line (MAME's HOLD_LINE) is cleared when
+  // the CPU takes its interrupt (standard_irq_callback).
+  void set_irq_line(int line, bool asserted);
+  void hold_irq_line(int line);
+  // An on-chip source starts or stops requesting (sh4_exception_request / sh4_exception_unrequest).
+  void exception_request(int exception);
+  void exception_unrequest(int exception);
+  // The priority level (0-15) the interrupt controller gives a source (INTPRI), as IPRA-IPRC writes set them.
+  void set_exception_priority(int exception, int level);
+  void exception_recompute();
+
+  // execute_set_input alone, without changing what MAME's device_input holds for the line (IRR0 writes do this).
+  void execute_set_input(int line, bool asserted);
+
+  // The exception registers the CPU writes when it takes an exception: INTEVT2 (0x04000000), INTEVT, EXPEVT, TRA.
+  uint32_t intevt2() const { return intevt2_; }
+  void set_intevt2(uint32_t v) { intevt2_ = v; }
+  uint32_t intevt() const { return intevt_; }
+  void set_intevt(uint32_t v) { intevt_ = v; }
+  uint32_t expevt() const { return expevt_; }
+  void set_expevt(uint32_t v) { expevt_ = v; }
+  uint32_t tra() const { return tra_; }
+  void set_tra(uint32_t v) { tra_ = v; }
+
+  // The CPU's program space, as the on-chip DMA controller reaches it.
+  Sh3Bus &bus() { return bus_; }
+
+  static constexpr int kIntcDmte0 = 45;  // DMTE0-DMTE3: 45-48
 
   // When set, one line per instruction before it executes: PC R0-R15 PR SR GBR VBR MACH MACL, 8 hex digits and a
   // space each, as `ibara cputrace` writes them up to its `|`.
@@ -56,6 +108,11 @@ class Sh3 {
 
   void trace_line();
   void report_unimplemented(uint16_t opcode);
+  void default_exception_priorities();
+  void check_pending_irq();
+  void exception(int exception);
+  void exception_process(uint32_t vector);
+  void irq_acknowledge(int line);
 
   uint8_t read_byte(uint32_t a);
   uint16_t read_word(uint32_t a);
@@ -218,7 +275,18 @@ class Sh3 {
   State s_;
   int icount_ = 0;
   uint64_t cycles_ = 0;
-  uint32_t tra_ = 0, expevt_ = 0;
+  // The timeslice in progress: cycles at its start, the cycles it was given, the cycles an abort took back.
+  bool running_ = false, aborted_ = false;
+  uint64_t slice_start_ = 0;
+  int slice_budget_ = 0, slice_stolen_ = 0;
+  uint32_t tra_ = 0, expevt_ = 0, intevt_ = 0, intevt2_ = 0;
+  // Interrupt controller (sh34_base_device): full priority words as MAME's EXPPRI/INTPRI build them.
+  uint32_t exception_priority_[kIntcCount] = {};
+  bool exception_requesting_[kIntcCount] = {};
+  int pending_irq_ = 0;
+  bool test_irq_ = false;
+  bool irq_line_state_[5] = {};
+  bool irq_line_held_[5] = {};  // MAME's device_input m_curstate == HOLD_LINE
   std::FILE *trace_ = nullptr;
   bool trace_failed_ = false;
   bool reported_unimplemented_ = false;

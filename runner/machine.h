@@ -1,5 +1,6 @@
 // The CV1000 board as the runner models it: the SH-3, its bus, inputs, and one video frame per step.
-// The blitter, NAND, clock/EEPROM chip and sound chip are added behind this object.
+// The devices sit behind this object (cv1k_bus.h); the machine runs the CPU between the events MAME's scheduler
+// would stop it for.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -32,8 +33,8 @@ class Machine {
   static constexpr int kScreenWidth = 320;   // the board's own orientation, before the 270 degree rotation
   static constexpr int kScreenHeight = 240;
 
-  // Power-on state. Takes the ROM set it runs.
-  explicit Machine(Roms roms);
+  // Power-on state. Takes the ROM set it runs and the time the clock chip holds at power-on.
+  Machine(Roms roms, const RtcTime &clock);
   Machine(const Machine &) = delete;
   Machine &operator=(const Machine &) = delete;
 
@@ -65,6 +66,7 @@ class Machine {
   std::unique_ptr<Sh3> cpu_;
   std::array<bool, static_cast<size_t>(Button::count)> buttons_{};
   uint64_t frame_ = 0;
+  uint64_t rtc_ticks_ = 0;  // seconds the clock chip has counted since power-on
 };
 
 }  // namespace ibara

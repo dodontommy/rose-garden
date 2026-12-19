@@ -5,6 +5,7 @@
 #include "sh3.h"
 
 #include <cstdio>
+#include <iterator>
 
 namespace ibara {
 namespace {
@@ -32,6 +33,41 @@ constexpr uint32_t sext16(uint32_t v) {
 }
 constexpr uint32_t bit31(uint32_t v) { return v >> 31; }
 
+// sh4comn.h: the priority word of an exception. Higher compares first; bits 8-15 are the interrupt level.
+constexpr uint32_t EXPPRI(uint32_t pl, uint32_t po, uint32_t p, uint32_t n) {
+  return ((4 - pl) << 24) | ((15 - po) << 16) | (p << 8) | (255 - n);
+}
+constexpr uint32_t INTPRI(uint32_t p, uint32_t n) { return EXPPRI(4, 2, p, n); }
+
+// sh4comn.cpp exception_priority_default, up to the NMI.
+constexpr uint32_t kExceptionPriorityDefault[] = {
+    EXPPRI(1, 1, 0, 0),  EXPPRI(1, 2, 0, 1),  EXPPRI(1, 1, 0, 2),  EXPPRI(1, 3, 0, 3),  EXPPRI(1, 4, 0, 4),
+    EXPPRI(2, 0, 0, 5),  EXPPRI(2, 1, 0, 6),  EXPPRI(2, 2, 0, 7),  EXPPRI(2, 3, 0, 8),  EXPPRI(2, 4, 0, 9),
+    EXPPRI(2, 4, 0, 10), EXPPRI(2, 4, 0, 11), EXPPRI(2, 4, 0, 12), EXPPRI(2, 5, 0, 13), EXPPRI(2, 5, 0, 14),
+    EXPPRI(2, 6, 0, 15), EXPPRI(2, 6, 0, 16), EXPPRI(2, 7, 0, 17), EXPPRI(2, 7, 0, 18), EXPPRI(2, 8, 0, 19),
+    EXPPRI(2, 9, 0, 20), EXPPRI(2, 4, 0, 21), EXPPRI(2, 10, 0, 22), EXPPRI(3, 0, 16, Sh3::kIntcNmi),
+};
+static_assert(std::size(kExceptionPriorityDefault) == Sh3::kIntcNmi + 1);
+
+// sh4comn.cpp exception_codes (EXPEVT) and sh3_intevt2_exception_codes (INTEVT2) for the sources the runner can
+// request: IRL0-IRL3, DMTE0-DMTE3 and TUNI0-TUNI2. -1 where MAME stops with a fatal error.
+int expevt_code(int e) {
+  if (e >= Sh3::kIntcIrl0 && e <= Sh3::kIntcIrl0 + 3) {
+    constexpr int codes[] = {0x240, 0x2a0, 0x300, 0x360};
+    return codes[e - Sh3::kIntcIrl0];
+  }
+  if (e >= Sh3::kIntcDmte0 && e <= Sh3::kIntcDmte0 + 3) return 0x640 + 0x20 * (e - Sh3::kIntcDmte0);
+  if (e >= Sh3::kIntcTuni0 && e <= Sh3::kIntcTuni0 + 2) return 0x400 + 0x20 * (e - Sh3::kIntcTuni0);
+  return -1;
+}
+
+int intevt2_code(int e) {
+  if (e >= Sh3::kIntcIrl0 && e <= Sh3::kIntcIrl0 + 3) return 0x600 + 0x20 * (e - Sh3::kIntcIrl0);
+  if (e >= Sh3::kIntcDmte0 && e <= Sh3::kIntcDmte0 + 3) return 0x800 + 0x20 * (e - Sh3::kIntcDmte0);
+  if (e >= Sh3::kIntcTuni0 && e <= Sh3::kIntcTuni0 + 2) return 0x400 + 0x20 * (e - Sh3::kIntcTuni0);
+  return -1;
+}
+
 }  // namespace
 
 // sh34_base_device::device_reset, for the state the interpreter uses.
@@ -43,21 +79,175 @@ void Sh3::reset() {
   s_.sleep_mode = 0;
   tra_ = 0;
   expevt_ = 0;
+  intevt_ = 0;
+  intevt2_ = 0;
   icount_ = 0;
   cycles_ = 0;
+  running_ = aborted_ = false;
+  pending_irq_ = 0;
+  test_irq_ = false;
+  for (bool &r : exception_requesting_) r = false;
+  for (bool &l : irq_line_state_) l = false;
+  for (bool &h : irq_line_held_) h = false;
+  default_exception_priorities();
+}
+
+// sh4_default_exception_priorities
+void Sh3::default_exception_priorities() {
+  for (int a = 0; a < kIntcCount; ++a) exception_priority_[a] = 0;
+  for (int a = 0; a <= kIntcNmi; a++) exception_priority_[a] = kExceptionPriorityDefault[a];
+  for (int a = kIntcIrln0; a < kIntcIrl0; a++)
+    exception_priority_[a] = INTPRI(static_cast<uint32_t>(15 - (a - kIntcIrln0)), static_cast<uint32_t>(a));
+  exception_priority_[kIntcIrl0 + 0] = INTPRI(13, kIntcIrl0 + 0);
+  exception_priority_[kIntcIrl0 + 1] = INTPRI(10, kIntcIrl0 + 1);
+  exception_priority_[kIntcIrl0 + 2] = INTPRI(7, kIntcIrl0 + 2);
+  exception_priority_[kIntcIrl0 + 3] = INTPRI(4, kIntcIrl0 + 3);
+  for (int a = kIntcHudi; a < kIntcCount; a++) exception_priority_[a] = INTPRI(0, static_cast<uint32_t>(a));
+}
+
+void Sh3::set_exception_priority(int exception, int level) {
+  exception_priority_[exception] = INTPRI(static_cast<uint32_t>(level), static_cast<uint32_t>(exception));
+}
+
+// sh4_exception_recompute: whether a request is pending that SR lets through, to be checked after the next
+// instruction.
+void Sh3::exception_recompute() {
+  test_irq_ = false;
+  if (!pending_irq_ || ((s_.sr & BL) && !exception_requesting_[kIntcNmi])) return;
+  const int z = (s_.sr >> 4) & 15;
+  for (int a = 0; a < kIntcCount; a++) {
+    if (exception_requesting_[a]) {
+      const int pri = static_cast<int>(exception_priority_[a] >> 8) & 255;
+      if (pri > z) {
+        test_irq_ = true;
+        break;
+      }
+    }
+  }
+}
+
+void Sh3::exception_request(int exception) {
+  if (!exception_requesting_[exception]) {
+    exception_requesting_[exception] = true;
+    pending_irq_++;
+    exception_recompute();
+  }
+}
+
+void Sh3::exception_unrequest(int exception) {
+  if (exception_requesting_[exception]) {
+    exception_requesting_[exception] = false;
+    pending_irq_--;
+    exception_recompute();
+  }
+}
+
+// execute_set_input, SH-3 branch: unlike the SH-4's, it does not look for the interrupt at once; the CPU does after
+// its next instruction.
+void Sh3::execute_set_input(int line, bool asserted) {
+  if (irq_line_state_[line] == asserted) return;
+  irq_line_state_[line] = asserted;
+  if (asserted)
+    exception_request(kIntcIrl0 + line);
+  else
+    exception_unrequest(kIntcIrl0 + line);
+}
+
+// device_input::empty_event_queue: the line's state, then execute_set_input.
+void Sh3::set_irq_line(int line, bool asserted) {
+  irq_line_held_[line] = false;  // m_curstate is ASSERT_LINE or CLEAR_LINE
+  execute_set_input(line, asserted);
+}
+
+void Sh3::hold_irq_line(int line) {
+  irq_line_held_[line] = true;  // m_curstate is HOLD_LINE, which asserts the line
+  execute_set_input(line, true);
+}
+
+// standard_irq_callback -> device_input::default_irq_callback: a held line is cleared when acknowledged.
+void Sh3::irq_acknowledge(int line) {
+  if (!irq_line_held_[line]) return;
+  irq_line_held_[line] = false;
+  execute_set_input(line, false);
+}
+
+// sh4_check_pending_irq: the requesting source with the highest priority word.
+void Sh3::check_pending_irq() {
+  int irq = 0;
+  int64_t z = -1;
+  for (int a = 0; a < kIntcCount; a++) {
+    if (exception_requesting_[a] && static_cast<int64_t>(exception_priority_[a]) > z) {
+      z = exception_priority_[a];
+      irq = a;
+    }
+  }
+  if (z >= 0) exception(irq);
+}
+
+// sh4_exception, SH-3 branch, for interrupt sources (MAME ignores exceptions below the NMI and the NMI itself here).
+void Sh3::exception(int e) {
+  if (e <= kIntcNmi) return;
+  if (s_.sr & BL) return;
+  if (static_cast<int>((exception_priority_[e] >> 8) & 255) <= static_cast<int>((s_.sr >> 4) & 15)) return;
+
+  // standard_irq_callback: line 0-3 for IRL0-IRL3, line 4 (SH4_IRLn, never held here) for the rest.
+  if (e >= kIntcIrl0 && e <= kIntcIrl0 + 3) irq_acknowledge(e - kIntcIrl0);
+
+  const int code2 = intevt2_code(e);
+  if (code2 < 0) {
+    std::fprintf(stderr, "ibara-headless: interrupt source %d has no INTEVT2 code (MAME stops here)\n", e);
+    return;
+  }
+  intevt2_ = static_cast<uint32_t>(code2);
+  expevt_ = static_cast<uint32_t>(expevt_code(e));
+  if (code2 >= 0x600)
+    intevt_ = 0x3e0 - ((exception_priority_[e] >> 8) & 255) * 0x20;
+  else
+    intevt_ = static_cast<uint32_t>(code2);
+  // sh4_exception_process starts with sh4_exception_checkunrequest: a DMA end stops requesting once taken.
+  if (e >= kIntcDmte0 && e <= kIntcDmte0 + 3) exception_unrequest(e);
+  exception_process(0x600);
+}
+
+// sh4_exception_process, after sh4_exception_checkunrequest.
+void Sh3::exception_process(uint32_t vector) {
+  s_.spc = s_.pc;
+  s_.ssr = s_.sr;
+  s_.sgr = s_.r[15];
+  s_.sr |= MD;
+  if (!(s_.sr & sRB)) change_register_bank(1);
+  s_.sr |= sRB;
+  s_.sr |= BL;
+  exception_recompute();
+  s_.pc = s_.vbr + vector;
+  if (s_.sleep_mode == 1) s_.sleep_mode = 2;  // wake up if a sleep opcode is triggered
+}
+
+uint64_t Sh3::now() const {
+  if (!running_) return cycles_;
+  return slice_start_ + static_cast<uint64_t>(static_cast<int64_t>(slice_budget_) - slice_stolen_ - icount_);
+}
+
+// device_execute_interface::abort_timeslice: swallow the remaining cycles.
+void Sh3::abort_timeslice() {
+  if (!running_) return;
+  const int delta = icount_;
+  slice_stolen_ += delta;
+  icount_ -= delta;
+  aborted_ = true;
 }
 
 // sh34_base_device::execute_run (interpreter). The scheduler side is MAME's device_scheduler::timeslice: the CPU
-// is given the whole cycles up to the next event and runs while icount > 0; what it ran past is kept.
-//
-// Not modelled yet: interrupts and exceptions (MAME checks m_test_irq after each instruction outside a delay slot).
-// MAME asserts IRQ2 (HOLD_LINE) at every vertical blank from the end of frame 1, so the request is pending while
-// SR.BL masks it; the runner does not carry that request, and will part from MAME the first time the game unmasks
-// it (docs/notes/findings.md, "The runner (milestone 1)"). In frames 1-3 SR stays 0x700000F0.
+// is given the whole cycles up to the next event and runs while icount > 0; what it ran past is kept
+// (ran = cycles given - icount - cycles stolen by an abort).
 void Sh3::run_until(uint64_t target) {
+  aborted_ = false;
   if (cycles_ >= target) return;
-  const uint64_t budget = target - cycles_;
-  icount_ = static_cast<int>(budget);
+  slice_start_ = cycles_;
+  slice_budget_ = static_cast<int>(target - cycles_);
+  slice_stolen_ = 0;
+  icount_ = slice_budget_;
+  running_ = true;
   do {
     if (trace_) trace_line();
     const uint16_t opcode = bus_.read16(s_.pc & SH34_AM);
@@ -68,9 +258,11 @@ void Sh3::run_until(uint64_t target) {
       s_.pc += 2;
     }
     execute_one(opcode);
+    if (test_irq_ && !s_.delay) check_pending_irq();
     icount_--;
   } while (icount_ > 0);
-  cycles_ = target + static_cast<uint64_t>(static_cast<int64_t>(-icount_));
+  running_ = false;
+  cycles_ = slice_start_ + static_cast<uint64_t>(static_cast<int64_t>(slice_budget_) - icount_ - slice_stolen_);
 }
 
 void Sh3::trace_line() {
@@ -989,6 +1181,7 @@ void Sh3::LDCSR(uint16_t opcode) {
   uint32_t reg = s_.r[REG_N(opcode)];
   if ((s_.r[REG_N(opcode)] & sRB) != (s_.sr & sRB)) change_register_bank(s_.r[REG_N(opcode)] & sRB ? 1 : 0);
   s_.sr = reg & SH34_FLAGS;
+  exception_recompute();
 }
 
 void Sh3::LDCMSR(uint16_t opcode) {
@@ -998,6 +1191,7 @@ void Sh3::LDCMSR(uint16_t opcode) {
   if ((old & sRB) != (s_.sr & sRB)) change_register_bank(s_.sr & sRB ? 1 : 0);
   s_.r[REG_N(opcode)] += 4;
   icount_ -= 2;
+  exception_recompute();
 }
 
 void Sh3::RTE() {
@@ -1005,6 +1199,7 @@ void Sh3::RTE() {
   if ((s_.ssr & sRB) != (s_.sr & sRB)) change_register_bank(s_.ssr & sRB ? 1 : 0);
   s_.sr = s_.ssr;
   icount_--;
+  exception_recompute();
 }
 
 void Sh3::TRAPA(uint32_t i) {
@@ -1017,6 +1212,7 @@ void Sh3::TRAPA(uint32_t i) {
   if (!(s_.sr & sRB)) change_register_bank(1);
   s_.sr |= sRB;
   s_.sr |= BL;
+  exception_recompute();
   expevt_ = 0x00000160;
   s_.pc = s_.vbr + 0x00000100;
   icount_ -= 7;

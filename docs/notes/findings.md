@@ -101,16 +101,70 @@ Each entry says how it was checked. Add to this file; do not restate it elsewher
   0x0C04A0AC, then returns the RAM. It is installed on the address space, so the interpreter (`-nodrc`) has it too.
   That spin changes how many cycles the CPU runs in a frame once the game reaches its idle loop. Not modelled yet:
   the runner reads that RAM as plain memory, and it needs a model of MAME's suspend-until-time in the scheduler.
-  Read in cv1k.cpp (2026-12-18); not reached by frame 3.
+  Read in cv1k.cpp (2026-12-18). Not reached by frame 60: the reference cputrace has no instruction at
+  0x0C04A0AA or 0x0C04A0AC in any of frames 33-60, and its instruction count equals the runner's in each of
+  those frames (1,367,866 in frame 33, 1,365,158 to 1,365,184 in frames 34-60; `local/` scripts that ran
+  `ibara cputrace` one frame at a time, 2026-12-18). Frames 33 and 60 also match instruction by instruction.
 - MAME's driver asserts IRQ2 with HOLD_LINE at every vertical blank (`set_vblank_int("screen", irq2_line_hold)`),
-  so from the end of frame 1 the reference CPU has the request pending while SR.BL masks it. Not modelled yet: the
-  runner carries no interrupt request and will miss the interrupt the first time the game unmasks it.
-- Not modelled yet: interrupts and exceptions other than TRAPA, floating-point
-  instructions (reported once on stderr, then do nothing), and every device. Reads of anything not modelled give 0,
-  MAME's value for unmapped space, writes are dropped, and the first accesses are reported on stderr.
-- Right after the copy (frame 4) the game touches what is not modelled yet: it reads 0xA4000000 (INTEVT2) and
-  0xFFFFFFEC (CCR), writes 0xA4000016 (IPRC), 0xA4000130 (port J data: the blitter), 0x18000000 and 0x18000010
-  (the blitter) and 0x10C00002 (the clock/EEPROM chip). Seen from the runner's stderr, 900 frames of
-  `scenarios/attract.toml`; from frame 5 the runner's RAM hash no longer changes.
+  so from the end of frame 1 the reference CPU has the request pending while SR.BL masks it. The runner now holds
+  it too (`Machine::run_frame` calls `Sh3::hold_irq_line(2)` at the end of each frame); see below.
+- Not modelled yet: floating-point instructions (reported once on stderr, then do nothing), the sound chip
+  (writes at 0x10400000 are reported and dropped; the game writes 0x10400000/1 before frame 60), the blitter's
+  drawing (a write to its execute register is reported), MAME's idle-loop speedup above, and device-requested
+  DMA (DMAC RS 2-3, reported). Reads of anything not modelled give 0, MAME's value for unmapped space, writes are
+  dropped, and the first accesses are reported on stderr.
+- Right after the copy (frame 4) the game reads 0xA4000000 (INTEVT2) and 0xFFFFFFEC (CCR), writes 0xA4000016
+  (IPRC), 0xA4000130 (port J data: the blitter's FPGA), 0x18000000 and 0x18000010 (the blitter) and 0x10C00002
+  (the clock/EEPROM chip). Seen from the runner's stderr, 900 frames of `scenarios/attract.toml`.
+
+### Boot to the clock read (frames 4-60), as MAME 0.289 models it
+
+Everything here was read in MAME 0.289's source (cv1k.cpp, cv1k_v.cpp, rtc9701.cpp, dirtc.cpp, nandflash.cpp,
+sh3comn.cpp, sh4.cpp, sh4tmu.cpp, sh4dmac.cpp, sh.cpp, emu/schedule.cpp) and is verified together by
+`m1/boot-devices-to-clock-read` passing (RAM over frames 1-60) and by the runner's `--cputrace 33 33` equalling
+the reference cputrace of frame 33 in all 1,367,866 instruction lines (2026-12-18). Frames 1-32 matched before any
+of it existed: the game spends frames 4-32 uploading the blitter's FPGA, which does not touch RAM.
+
+- **Blitter FPGA upload (port J, frames 4-33).** The game bit-bangs the configuration through port J data
+  (0xA4000130) and polls it in a loop at 0x0C04A3FE until a bit reads 1. cv1k.cpp's `fpga_r` returns 0xFF always;
+  `fpga_w` accumulates bits into a firmware checksum (`runner/cv1k_blitter.cpp`). With port J reading 0 the runner
+  stayed in that loop forever (the first divergence, frame 33).
+- **Port data registers.** PADR-PLDR (0x04000120-0x04000134, every other byte; no port I) all read the board's
+  port and write it (sh3comn.cpp `padr_r`..`pldr_r`). cv1k.cpp's port map has readers for C, D, F and L (the
+  cv1ks input ports, active low, 0xFF idle), E (NAND ready) and J (the FPGA); the other ports read 0, MAME's
+  unmapped value. SCPDR (0x04000136) only keeps what is written. Read in the source; the game reads none of the
+  input ports by frame 60 (no report on the runner's stderr before they were mapped).
+- **Blitter registers** 0x18000000-0x18000057 (`runner/cv1k_blitter.cpp`): 0x10 reads 0x10 (ready), 0x24 and 0x28
+  read 0xFFFFFFFF, 0x50 reads the DIP switches (0 in cv1ks). Writes are only stored before frame 60.
+- **Interrupts (`runner/sh3.cpp`).** MAME's SH-3 interrupt controller: per-source priorities from IPRA/IPRB/IPRC
+  (`sh3comn.cpp`), the request list recomputed after LDC SR, LDC.L SR, RTE and TRAPA, and the check made after each
+  instruction that is not in a delay slot. IRQ2 (HOLD_LINE) is taken at 0x0C04A0C4 in frame 33, right after the
+  game's LDC SR lowers the mask: INTEVT2 = 0x640, the handler at VBR + 0x600, register bank 1, SR.BL set, and the
+  hold is dropped when the CPU takes it (`standard_irq_callback`). IRR0 (0xA4000004) writes clear the lines whose
+  bits are 0. Without this the runner kept running the main code past that point.
+- **TRAPA** stores its code in TRA (0xFFFFFFD0) and EXPEVT = 0x160; the game's trap handler reads EXPEVT. CCR
+  (0xFFFFFFEC) and TEA (0xFFFFFFFC) only keep what is written.
+- **TMU (`runner/sh7709s_onchip.cpp`).** The peripheral clock is 25.6 MHz, 4 CPU cycles a tick: a channel underflows
+  after 4 x divider x (TCNT + 1) cycles, reloads TCOR, sets UNF and requests TUNIn if UNIE. A TCNT read is
+  MAME's `(remaining time x 25.6e6) / divider - 1` in doubles, truncated to 32 bits. GUESS: the runner casts
+  through int64 so a negative value wraps like MAME's conversion on x86-64.
+- **DMAC.** With DE and DME set and RS 4-6 (auto-request), a CHCR or DMAOR write copies the whole block at once;
+  SAR/DAR/DMATCR are not written back. An end timer fires 2 x count + 1 cycles later and sets TE, zeroes DMATCR
+  and requests DMTEn if IE. Transfer size 16 bytes copies nothing (as in MAME).
+- **Scheduler.** Arming an on-chip timer aborts the CPU's timeslice (`emu_timer::adjust` makes it the head), so
+  the CPU stops at the instruction after the register write and the timer fires at the floor of its due cycle.
+  `Machine::run_frame` fires vblank, the clock chip's 1 Hz tick and the on-chip timers in time order.
+- **NAND (`runner/nand_flash.cpp`).** Samsung K9F1G08U0M as cv1k.cpp configures it: READ ID returns EC F1 00 15,
+  2048 + 64 byte pages, 65536 pages, 2 column + 2 row address cycles, never busy (port E bit 0x20 always 1). The
+  game reads the ID in frame 33 and checks EC F1. Data comes from `u2`.
+- **RTC9701 (`runner/rtc9701.cpp`).** A byte written at 0x10C00001 goes to EEPROMOUT (`serial_rtc_eeprom_w`
+  offset 1): bit 0 data, bit 1 clock, bit 2 chip select (active low); reads of 0x10C00001 give 0xFE | data bit,
+  other offsets read 0. A write at 0x10C00003 is the NAND's chip enable, which MAME ignores; writes at other
+  offsets (0x10C00002 among them) only log. MAME calls each line's handler only when the bit
+  changes, starting from data 0, clock 0, select 1. The time starts at `IBARA_CLOCK` (`runner/main.cpp`), BCD,
+  year modulo 100, weekday 1 = Sunday, and ticks every 102,400,000 CPU cycles. The EEPROM starts all 0xFFFF.
+  GUESS: a read with a negative bit position shifts by `(pos - 1) & 31`, which is what x86-64 does with MAME's
+  undefined shift.
+- GUESS: the 16 MB cache RAM at 0xF0000000 (cv1k.cpp maps it as RAM) is zero at power-on, like work RAM.
 - `--cputrace FIRST LAST FILE` lines are LF-terminated; the reference's are CRLF on Windows. Compare the reference
   cut at its `|` (`cut -d'|' -f1`) with the runner's file.

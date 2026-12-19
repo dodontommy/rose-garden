@@ -8,6 +8,9 @@ add_executable(ibara-headless
   cv1k_bus.cpp
   sh3.cpp
   sh7709s_onchip.cpp
+  rtc9701.cpp
+  cv1k_blitter.cpp
+  nand_flash.cpp
 )
 if(MSVC)
   target_compile_options(ibara-headless PRIVATE /W4 /utf-8)
