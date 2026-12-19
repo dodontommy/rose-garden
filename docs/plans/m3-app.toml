@@ -39,7 +39,14 @@ Entries whose feature comes in a later task or milestone are shown as locked,
 not hidden. Wire up what already exists: Play, Resume, Restart credit, Quit, master volume, language, About and
 licences (from THIRD_PARTY.md and LICENSE).
 
-Self-test steps, each with a picture: `title-menu`, `title-menu-japanese`, `pause-menu`, `settings-sound`,
+Also in this task, from the spec's "The bar, and what is coming": the game descriptor table with detection of the
+set from its contents, per-game data folders (move what app-shell put in `saves/` to `ibara/saves/`, carrying an
+existing file over), the game-select level above the game's menu (one card today), and the first-run flow.
+
+Self-test steps, each with a picture: `first-run-welcome`, `first-run-orientation`, `first-run-controls`,
+`first-run-once` (not shown at the second start), `game-select` (forced visible), `no-romset-screen` (started
+without --game), `data-per-game` (the EEPROM is saved under ibara/saves and an old saves/ file is carried over),
+`title-menu`, `title-menu-japanese`, `pause-menu`, `settings-sound`,
 `settings-system-about`, `setting-persists` (a changed volume is written to settings.toml and read back at the next
 start), `menu-navigation` (synthetic pad input moves the selection and enters and leaves a page)."""
 allowed_paths = ["app/**", "runner/**", "THIRD_PARTY.md", "docs/notes/findings.md"]
