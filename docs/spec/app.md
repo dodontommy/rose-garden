@@ -49,24 +49,26 @@ are bindable so the operator menu can be reached. Free-play coin on start is an 
 
 ## Menus
 
-One look for the title menu, the pause menu and settings, and it is the look of Ibara and Pink Sweets themselves
-(decided by the owner 2026-12-18): the menus should feel drawn by the same hand as the game's character art, title
-logo, score table and banners. Study it before drawing anything: `uv run ibara snap` gives reference pictures of the
-title screen, the "Today's Heroes" score table, the ship select and the stage banners.
+One design for the title menu, the pause menu and settings (decided by the owner 2026-12-18): **our own modern
+menu, built from the game's art.** Not a recreation of an old console menu and not imitation ornament: a current,
+well-made game menu whose pictures are Ibara's own.
 
-- The vocabulary: gothic-lolita and rococo ornament over steampunk machinery. Roses, thorned vines, lace, ribbons,
-  frills, cameo and scroll frames in gilt, quilted and rose-lattice backgrounds, brass pipes and rivets at the edges.
-  Deep rose pink, magenta and violet with gold and cream; black only as an accent. Flowing script lettering for
-  headings (as in "Today's Heroes"), the kanji 鋳薔薇 in the heavy brushed style of the logo, an ornate serif for
-  body text. Soft, glossy and lush, never flat or minimal.
-- Motion in keeping: petals drifting, vines growing along frames as a page opens, ribbons unrolling, a gentle shine
-  passing over gilt. No glitch or scanline effects, no military or computer-terminal styling.
-- The game's own art is the best source and the player owns it: the program may show the running game (attract
-  mode, the score table) behind and inside its menus, and may decode pictures from the player's ROM set at run time
-  for frames, portraits and backgrounds. Nothing from the ROMs is ever stored in the repository or the release;
-  ornament the program ships is drawn by it (shapes, shaders, its own vector or procedural art) in the same style.
-- Never the flat rounded grey of a generic tool window, never helper quips. English and Japanese UI text. Every
-  screen works with keyboard or pad alone; mouse also works.
+- Modern means: clear hierarchy and generous spacing, large confident type, smooth eased motion and layered depth
+  (parallax, soft blur and dimming behind panels), one accent colour system taken from the art (rose pink, violet,
+  gold, cream), crisp at any resolution, instantly responsive. Think of the menus of a current well-reviewed console
+  re-release of an arcade game, not of a 2005 options screen and not of a tool window.
+- The art is the game's: the title logo, the character illustrations and portraits, the roses and frames, the stage
+  backgrounds. The player owns it in their ROM set, so the program takes it from there at run time: decode it from
+  the ROM files, or run the machine and take it from the blitter's texture memory or the finished picture. Cut it
+  out cleanly, scale it well (the art is low resolution: use it at integer scales, as framed panels, or softened as
+  backdrops, never smeared across the screen), and compose with it. Nothing from the ROMs is stored in the
+  repository or the release. Before the ROM set is supplied, the menu uses plain colour and type in the same layout.
+- What the program draws itself (panels, type, highlights, motion) is modern and restrained so the art carries the
+  character. Fonts: a clean modern face with Japanese coverage, and one display face that suits the logo (OFL or
+  similar). English and Japanese UI text.
+- Study the game first: `uv run ibara snap` gives reference pictures of the title screen, the score table, the ship
+  select and the stage banners.
+- Never helper quips. Every screen works with keyboard or pad alone; mouse also works.
 
 - Title menu: Play, Practice (later), Replays, Settings, Controls, Records (later: achievements and leaderboards),
   Quit. The game's attract mode may run behind it.
