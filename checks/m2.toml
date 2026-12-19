@@ -1,0 +1,18 @@
+# Milestone 2: the YMZ770 sound chip. The runner's sound (--wav) must equal MAME's speaker output sample for sample,
+# while work RAM and the framebuffer still match: the chip must not change what the game reads.
+
+# Coin, start, pick the ship, hold fire into stage 1. The attract sequence is silent; the first sound is the coin at
+# about frame 1508, then the start jingle, the ship select and the stage 1 music and effects.
+[[case]]
+id = "sound-coin-start"
+scenario = "scenarios/coin-start.toml"
+frames = [1, 3600]
+compare = ["ram", "fb", "audio"]
+
+# Five minutes: a credit played through stages 1 to 3 to game over, name entry, then the title screen, attract demos
+# and the score table, with all their music and effects.
+[[case]]
+id = "sound-long-play"
+scenario = "scenarios/long-play.toml"
+frames = [1, 18000]
+compare = ["ram", "fb", "audio"]
