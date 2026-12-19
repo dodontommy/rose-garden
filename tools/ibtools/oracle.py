@@ -22,6 +22,9 @@ MAME_FLAGS = ("-nodrc", "-video", "none", "-sound", "none", "-nothrottle", "-ski
 # into this PC's local time, so traces are only comparable between machines in the same time zone.
 CLOCK = 1111492800
 
+# The reference sound: MAME's -wavwrite at the sound chip's own rate (16.384 MHz / 1024), 16-bit mono.
+WAV_RATE = 16000
+
 # button -> (port, field) as MAME's cv1k driver names them
 BUTTONS = {
     "coin1": (":PORT_C", "Coin 1"),
@@ -119,7 +122,7 @@ def _mame_version(mame: Path) -> str:
 
 
 def run_mame(sc: Scenario, out: Path, snaps: dict[int, Path] | None = None,
-             cpu: tuple[int, int, Path] | None = None) -> None:
+             cpu: tuple[int, int, Path] | None = None, wav: Path | None = None) -> None:
     """One fresh MAME run of the scenario (new NVRAM, the reference clock), writing the trace to ``out``.
 
     Two passes, because the game copies the clock chip's time into its memory and MAME starts that chip from the PC's
@@ -159,7 +162,8 @@ def run_mame(sc: Scenario, out: Path, snaps: dict[int, Path] | None = None,
             if r.returncode != 0 or not cpu_out.is_file():
                 raise home.InfraError(f"MAME did not write the CPU trace (exit {r.returncode})")
             return
-        r = mame("nvram2", "-playback", "run.inp", "-autoboot_script", str(t / "trace.lua"))
+        sound = () if wav is None else ("-wavwrite", str(t / "run.wav"), "-samplerate", str(WAV_RATE))
+        r = mame("nvram2", "-playback", "run.inp", "-autoboot_script", str(t / "trace.lua"), *sound)
         text = raw.read_text(encoding="utf-8") if raw.is_file() else ""
         if r.returncode != 0 or not text.endswith("# end\n"):
             raise home.InfraError(f"MAME did not finish the trace (exit {r.returncode}): {r.stderr.strip()[-400:]}")
@@ -167,16 +171,33 @@ def run_mame(sc: Scenario, out: Path, snaps: dict[int, Path] | None = None,
         part = out.with_name(f"{out.name}.{os.getpid()}.part")
         part.write_text(text, encoding="utf-8")
         os.replace(part, out)
+        if wav is not None:
+            if not (t / "run.wav").is_file():
+                raise home.InfraError("MAME did not write the sound")
+            shutil.copyfile(t / "run.wav", part)
+            os.replace(part, wav)
+
+
+def _key(sc: Scenario) -> str:
+    cfg = home.local()
+    lua = "".join((Path(__file__).parent / n).read_text(encoding="utf-8") for n in ("record.lua", "trace.lua"))
+    return hashlib.sha256("\n".join(
+        [_mame_version(cfg.mame), " ".join(MAME_FLAGS), _sha(cfg.romset), lua, str(CLOCK), time.strftime("%z"),
+         str(sc.frames), sc.flat()]
+    ).encode()).hexdigest()[:24]
+
+
+def reference_wav(sc: Scenario) -> Path:
+    """The cached reference sound of the scenario (WAV_RATE, 16-bit mono), made on first use."""
+    path = home.cache_dir() / f"{_key(sc)}.wav"
+    if not path.is_file():
+        run_mame(sc, home.cache_dir() / f"{_key(sc)}.trace", wav=path)
+    return path
 
 
 def reference(sc: Scenario) -> Path:
     """The cached reference trace of the scenario, made on first use."""
-    cfg = home.local()
-    lua = "".join((Path(__file__).parent / n).read_text(encoding="utf-8") for n in ("record.lua", "trace.lua"))
-    key = hashlib.sha256("\n".join(
-        [_mame_version(cfg.mame), " ".join(MAME_FLAGS), _sha(cfg.romset), lua, str(CLOCK), time.strftime("%z"),
-         str(sc.frames), sc.flat()]
-    ).encode()).hexdigest()[:24]
+    key = _key(sc)
     path = home.cache_dir() / f"{key}.trace"
     if not path.is_file():
         run_mame(sc, path)

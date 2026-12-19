@@ -21,7 +21,7 @@ the game, the board and MAME: `docs/notes/findings.md`. Work runs through forema
   adapted from.
 - **A guess is marked as one.** Hardware behaviour that is not taken from MAME's source or measured gets a comment
   starting `GUESS:` and a line in `docs/notes/findings.md`.
-- **Locked, changed only by Tommy:** `foreman.toml`, `tools/ibtools/**`, `checks/harness.toml`, `docs/foreman/**`,
+- **Locked, changed only by the owner:** `foreman.toml`, `tools/ibtools/**`, `checks/harness.toml`, `docs/foreman/**`,
   `docs/spec/**`, `docs/plans/**`, `CLAUDE.md`, `pyproject.toml`, `CMakeLists.txt`.
 
 ## Commands
@@ -35,4 +35,4 @@ the game, the board and MAME: `docs/notes/findings.md`. Work runs through forema
 - `uv run ibara build`: MSVC + Ninja into `build/release`.
 
 Background jobs use at most half the cores, at low priority. Never start MAME or the game with a window without
-asking Tommy first.
+asking the owner first.

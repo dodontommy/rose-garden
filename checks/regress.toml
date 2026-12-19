@@ -1,0 +1,17 @@
+# Cases the runner already met when they were written (2026-12-18, at 74fc2f6), so they were never red. They are kept
+# so that later work cannot break what plays today. Written by the conductor, not by a worker.
+
+# Coin, start, pick the ship, hold fire into stage 1.
+[[case]]
+id = "play-a-credit"
+scenario = "scenarios/coin-start.toml"
+frames = [1, 3600]
+compare = ["ram", "fb"]
+
+# Five minutes: a credit played with random movement, fire and bombs through stages 1 to 3 to game over, then the
+# title screen, attract demos and the score table.
+[[case]]
+id = "long-play"
+scenario = "scenarios/long-play.toml"
+frames = [1, 18000]
+compare = ["ram", "fb"]
