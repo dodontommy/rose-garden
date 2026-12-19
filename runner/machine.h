@@ -71,6 +71,16 @@ class Machine {
   // each (Ymz770::speaker). Brings the sound chip's stream up to date first: through the sample the end of the frame
   // falls in, as MAME's stream update at that time would.
   const std::vector<int16_t> &sound();
+  // The same samples for a player: brings the stream up to date as sound() does, appends what was made since the
+  // last call to `out` and forgets it. The samples do not depend on when they are taken: they are made the same
+  // whether the stream is brought up to date here or only at the chip's next write (ymz770.h).
+  void take_sound(std::vector<int16_t> &out);
+
+  // The clock chip's EEPROM (the game's settings, bookkeeping and high scores), as MAME saves it in its NVRAM file.
+  // Set it before the first frame to start from a saved one instead of a factory-fresh chip.
+  static constexpr size_t kEepromWords = Rtc9701::kEepromWords;
+  std::array<uint16_t, kEepromWords> eeprom() const;
+  void set_eeprom(const std::array<uint16_t, kEepromWords> &words);
 
   // The hashes a trace line carries (docs/spec/trace-format.md).
   uint32_t ram_crc() const;

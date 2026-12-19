@@ -6,11 +6,6 @@
 namespace ibara {
 namespace {
 
-// Sizes as MAME's ROM_START( ibara ) loads them (docs/notes/findings.md).
-constexpr size_t kProgramSize = 0x200000;  // ibara_u4
-constexpr size_t kNandSize = 0x8400000;    // u2
-constexpr size_t kSoundHalf = 0x400000;    // u23, u24
-
 std::vector<uint8_t> read_exact(const std::filesystem::path &dir, const char *name, size_t size) {
   const std::filesystem::path path = dir / name;
   std::error_code ec;
@@ -35,17 +30,34 @@ std::vector<uint8_t> read_exact(const std::filesystem::path &dir, const char *na
   return data;
 }
 
+void check_size(const std::vector<uint8_t> &data, const char *name, size_t size) {
+  if (data.size() != size)
+    throw RomError(std::string("ROM file ") + name + " is " + std::to_string(data.size()) + " bytes, expected " +
+                   std::to_string(size));
+}
+
 }  // namespace
 
 Roms Roms::load(const std::filesystem::path &dir) {
-  Roms r;
-  r.program = read_exact(dir, "ibara_u4", kProgramSize);
-  // MAME loads it with ROM_LOAD16_WORD_SWAP: swap each byte pair to get the big-endian program.
-  for (size_t i = 0; i + 1 < r.program.size(); i += 2) std::swap(r.program[i], r.program[i + 1]);
-  r.nand = read_exact(dir, "u2", kNandSize);
-  // u23 then u24 into one 8 MB region, each with ROM_LOAD16_WORD_SWAP like ibara_u4 (MAME's ROM_START( ibara )).
+  std::vector<uint8_t> u4 = read_exact(dir, "ibara_u4", kProgramSize);
+  std::vector<uint8_t> u2 = read_exact(dir, "u2", kNandSize);
   std::vector<uint8_t> u23 = read_exact(dir, "u23", kSoundHalf);
   std::vector<uint8_t> u24 = read_exact(dir, "u24", kSoundHalf);
+  return from_files(std::move(u4), std::move(u2), std::move(u23), u24);
+}
+
+Roms Roms::from_files(std::vector<uint8_t> ibara_u4, std::vector<uint8_t> u2, std::vector<uint8_t> u23,
+                      const std::vector<uint8_t> &u24) {
+  check_size(ibara_u4, "ibara_u4", kProgramSize);
+  check_size(u2, "u2", kNandSize);
+  check_size(u23, "u23", kSoundHalf);
+  check_size(u24, "u24", kSoundHalf);
+  Roms r;
+  r.program = std::move(ibara_u4);
+  // MAME loads it with ROM_LOAD16_WORD_SWAP: swap each byte pair to get the big-endian program.
+  for (size_t i = 0; i + 1 < r.program.size(); i += 2) std::swap(r.program[i], r.program[i + 1]);
+  r.nand = std::move(u2);
+  // u23 then u24 into one 8 MB region, each with ROM_LOAD16_WORD_SWAP like ibara_u4 (MAME's ROM_START( ibara )).
   r.sound = std::move(u23);
   r.sound.insert(r.sound.end(), u24.begin(), u24.end());
   for (size_t i = 0; i + 1 < r.sound.size(); i += 2) std::swap(r.sound[i], r.sound[i + 1]);

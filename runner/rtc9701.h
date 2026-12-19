@@ -19,8 +19,17 @@ struct RtcTime {
 
 class Rtc9701 {
  public:
+  static constexpr int kEepromWords = 0x100;
+
   // Power-on: the clock at `now`, factory-fresh EEPROM (every word 0xFFFF, nvram_default).
   explicit Rtc9701(const RtcTime &now);
+
+  // The EEPROM's 256 words. MAME keeps them as NVRAM: nvram_write writes these 0x200 bytes as they lie in memory
+  // (little-endian words on x86), and nvram_read reads them back in place of nvram_default before the machine runs.
+  const uint16_t *eeprom() const { return data_; }
+  void set_eeprom(const uint16_t (&words)[kEepromWords]) {
+    for (int i = 0; i < kEepromWords; ++i) data_[i] = words[i];
+  }
 
   void write_bit(int state);
   int read_bit() const;
@@ -49,7 +58,7 @@ class Rtc9701 {
   int current_address_ = 0;
   uint16_t current_data_ = 0;
   int data_pos_ = 0;
-  uint16_t data_[0x100];
+  uint16_t data_[kEepromWords];
   Regs rtc_{};
 };
 

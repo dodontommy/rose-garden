@@ -172,6 +172,24 @@ const std::vector<int16_t> &Machine::sound() {
   return chip.speaker();
 }
 
+void Machine::take_sound(std::vector<int16_t> &out) {
+  sound();
+  bus_->sound().take_speaker(out);
+}
+
+std::array<uint16_t, Machine::kEepromWords> Machine::eeprom() const {
+  std::array<uint16_t, kEepromWords> words{};
+  const uint16_t *data = bus_->rtc().eeprom();
+  for (size_t i = 0; i < kEepromWords; ++i) words[i] = data[i];
+  return words;
+}
+
+void Machine::set_eeprom(const std::array<uint16_t, kEepromWords> &words) {
+  uint16_t data[kEepromWords];
+  for (size_t i = 0; i < kEepromWords; ++i) data[i] = words[i];
+  bus_->rtc().set_eeprom(data);
+}
+
 uint32_t Machine::ram_crc() const { return crc32(0, work_ram_.data(), work_ram_.size()); }
 
 uint32_t Machine::picture_crc() const {

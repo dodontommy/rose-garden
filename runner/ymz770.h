@@ -46,6 +46,12 @@ class Ymz770 {
   // What the mono speaker got from power-on, one 16-bit sample each as MAME's sound manager puts it in its
   // recording (sound_manager::output_push).
   const std::vector<int16_t> &speaker() const { return speaker_; }
+  // Appends the speaker's kept samples to `out` and forgets them, so a program that plays the sound as it is made
+  // does not keep it all. The samples still made are not affected.
+  void take_speaker(std::vector<int16_t> &out) {
+    out.insert(out.end(), speaker_.begin(), speaker_.end());
+    speaker_.clear();
+  }
   // Samples produced so far.
   uint64_t samples_done() const { return next_sample_; }
 

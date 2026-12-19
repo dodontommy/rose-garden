@@ -275,3 +275,33 @@ still matching, and m0, m1 and regress still passing (2026-12-18).
 - The decoder's arithmetic is in doubles, including a cosine table from the C library's `cos`; the runner is built
   with `/fp:precise` (no fused multiply-adds). MSVC's results equalled MAME's build for every sample of both
   scenarios; that they are bit-equal for every possible input was not shown.
+
+## The program (milestone 3, RoseGarden.exe)
+
+- **ROM set check.** MAME 0.289's `ROM_START( ibara )` (cv1k.cpp, fetched with `ibara mame-source`): `ibara_u4`
+  0x200000 bytes CRC-32 d5fb6657, `u2` 0x8400000 55840976, `u23` 0x400000 ee5e585d, `u24` 0x400000 f0aa3cb6. The
+  owner's `ibara.zip` holds exactly these (its zip directory, 2026-12-19). The other sets on the board that share
+  names or slots, used to name a wrong set: `ibarao_u4` 8e6c155d (ibarao, with ibara's u2/u23/u24), `ibarablk_u4`
+  ee1f1f77, `ibarablk_u2` 5e46be44, `u23` a436bb22 and `u24` d11ab6b6 (ibarablk and ibarablka), `ibarablka_u4`
+  a9d43839, `ibarablka_u2` 33400d96 (`app/src/romset.cpp`).
+- **The EEPROM as NVRAM.** MAME's `rtc9701_device::nvram_read`/`nvram_write` (src/devices/machine/rtc9701.cpp) read
+  and write the chip's 256 words as 0x200 bytes as they lie in memory, so little-endian words on x86; cv1k.cpp
+  names the device `eeprom`, so MAME's file is `nvram/ibara/eeprom`. The program keeps the same bytes in
+  `saves/eeprom.nv` and loads them before the first frame, in place of the factory-fresh 0xFFFF words. Measured:
+  with a fresh data folder, the coin-start run (`--selftest`) leaves 234 of the 256 words changed by frame 2400.
+- **Sound taken at each frame's end changes nothing.** The program brings the sound chip's stream up to date at the
+  end of every frame (`Machine::take_sound`), as MAME's periodic stream updates do; the chip's next write then finds
+  its sample already made and makes no more, which gives the same samples as making it at the write
+  (`runner/ymz770.h`). The headless runner does not do this, so the reference cases are untouched.
+- **The game's on-screen text in work RAM.** The texts the game shows over the picture (the stage name, `CREDIT n`,
+  `1P` and `2P` scores, `TOP`) are kept one character per 32-bit word, ASCII in the word's low byte (address + 3,
+  big-endian), from about 0x0C21F3B0 on. Seen in RAM dumps of the coin-start inputs (a `local/` build of the
+  machine, 2026-12-19): at frame 1950 the words read `PORTTOWN` (stage 1, as the reference picture of frame 1900
+  shows), `CREDIT  0`, `1P      0`, `TOP1000000`, `2P      0`; at 2400 `1P   1930`; with no inputs the attract demo
+  shows `GARDEN` there instead. The self-test's `coin-start-play` step reads them; their exact address is not relied
+  on (it searches work RAM for the stage name).
+- **A saved EEPROM changes what the game does.** Booted with the EEPROM a first run left behind (coin-start
+  inputs, frames 1-2400), the attract sequence is no longer silent (57,343 non-zero samples before the coin at frame
+  1500, against none from a factory-fresh chip) and at frame 2400 the text objects read `PLEASE!` `INSERT COIN` where
+  a fresh board shows `CREDIT  0` (`--selftest` on a reused data folder, 2026-12-19). So the self-test runs from a
+  fresh chip in its own folder (`selftest-run` inside `--data`).

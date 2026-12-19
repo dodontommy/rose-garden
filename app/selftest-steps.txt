@@ -1,0 +1,6 @@
+boot-picture
+coin-start-play
+sound-plays
+eeprom-roundtrip
+bad-romset-message
+bad-romset-many-problems

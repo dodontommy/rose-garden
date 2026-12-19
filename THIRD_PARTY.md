@@ -7,4 +7,18 @@ Rose Garden contains no game data and no code from the game.
   copyright holders. MAME as a whole is GPL-2.0-or-later; only its BSD-3-Clause files are used.
 - The blitter's timing follows "CV1000 Blitter Research" by buffi, through MAME's implementation of it.
 
-Libraries are added here as the port takes them on.
+## Libraries of the program (`app/`)
+
+- **SDL 3.4.22** (https://github.com/libsdl-org/SDL), zlib licence. Window, drawing, input and sound. Not stored in
+  the repository: CMake fetches the release archive `SDL3-3.4.22.tar.gz` (SHA-256 pinned in `app/CMakeLists.txt`)
+  and links it statically into RoseGarden.exe.
+- **miniz 3.1.2** (https://github.com/richgel999/miniz), MIT licence. Reads the zipped ROM set and writes the
+  self-test's PNG pictures. Vendored in `app/third_party/miniz/` (`miniz.c`, `miniz.h` from the release's
+  amalgamation), with its `LICENSE`.
+- **stb_truetype.h** (https://github.com/nothings/stb, commit 9f755b604db3492df2cbeb39bf84b81e3e3932e3) by Sean
+  Barrett, MIT licence or public domain (the choice is the user's; the text is at the end of the file). Draws the
+  type. Vendored in `app/third_party/stb/`.
+- **Noto Sans JP** Regular and Bold (https://github.com/notofonts/noto-cjk, commit
+  165c01b46ea533872e002e0785ff17e44f6d97d8, `Sans/SubsetOTF/JP`), copyright 2014-2021 Adobe; Noto is a trademark of
+  Google Inc. SIL Open Font Licence 1.1. The program's type, Latin and Japanese. In `app/assets/fonts/` with the
+  licence as `OFL.txt`.
