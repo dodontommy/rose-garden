@@ -52,9 +52,42 @@ start), `menu-navigation` (synthetic pad input moves the selection and enters an
 allowed_paths = ["app/**", "runner/**", "THIRD_PARTY.md", "docs/notes/findings.md"]
 
 [[task]]
-id = "display-options"
+id = "menu-type"
 kind = "app"
 depends_on = ["menu"]
+goal = """The menus' lettering is Ibara's own, and the screens stop reading as machine-made.
+
+The owner on the first menu pictures: great as a first pass, but "a little too obviously done by AI"; change the
+font "to something a bit more Ibara-ish", and only if it can be done accurately. So accuracy decides everything:
+
+1. Find the game's own lettering in the player's ROM set, the way the logo and illustration were found: the slanted
+   serif capitals and numerals of the play screen (score, CREDIT, the stage name), the script of the score table's
+   "Today's Heroes" banner, the ranking numerals, and any other alphabets. Record in findings.md which complete
+   alphabets exist and at what pixel size.
+2. Use the game's own glyphs wherever a complete alphabet exists and the size suits: headings, the selected item,
+   numerals, short labels, at integer scales with the same care as the logo. This is the accurate answer and comes
+   first.
+3. For running text, Japanese and anything the game's alphabets cannot set, choose shipped fonts (OFL or similar)
+   by measurement, not by taste: render each candidate's capitals and numerals at the game's size and compare them
+   with the game's glyphs (slant, serif shape, stroke contrast, proportions), in a script under local/, and record
+   the comparison in findings.md. If no candidate is a close match, say so in findings.md and keep a quiet neutral
+   face for running text rather than a near-miss imitation; the game's glyphs still carry the headings.
+4. Remove what makes the screens read as generated: the rounded pill badges and rounded key caps, the explanatory
+   sentence under every menu and item, the status dot and line in the corner, the evenly soft purple blur as the
+   only background. Locked entries are simply dim with a small lock. Key hints take the game's lettering. The
+   backdrop takes the poster's crimson sky and dark cloud (docs/spec/app.md) from the title screen's art, kept
+   recognisable rather than blurred to fog. Fill the pause menu's empty right side with something of the game's
+   (the current stage's name and the credit's score in the game's own lettering, or art), or narrow the layout.
+
+Every existing self-test step keeps passing with new pictures. New steps: `type-game-glyphs` (a picture of every
+game alphabet found, set as a specimen by the program's own text drawing), `type-title-menu` (the title menu in
+both languages side by side)."""
+allowed_paths = ["app/**", "runner/**", "THIRD_PARTY.md", "docs/notes/findings.md"]
+
+[[task]]
+id = "display-options"
+kind = "app"
+depends_on = ["menu-type"]
 goal = """Display settings: rotation, scaling, filters, window modes, side panels.
 
 Everything under "The game on screen" in docs/spec/app.md, each as a setting on the Display page that applies at
