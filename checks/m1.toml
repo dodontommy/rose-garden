@@ -6,3 +6,12 @@ id = "boot-copy-to-ram"
 scenario = "scenarios/attract.toml"
 frames = [1, 3]
 compare = ["ram"]
+
+# Between the end of the ROM copy and frame 60 the game drives the SH7709S's on-chip timers, interrupt controller and
+# ports and the board's devices, and around frame 33 copies the clock chip's time into RAM at 0x0C286500. Work RAM at
+# the end of each frame shows whether each device it touches behaves as MAME models it.
+[[case]]
+id = "boot-devices-to-clock-read"
+scenario = "scenarios/attract.toml"
+frames = [1, 60]
+compare = ["ram"]
