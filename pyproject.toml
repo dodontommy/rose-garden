@@ -3,7 +3,9 @@ name = "ibtools"
 version = "0.1.0"
 description = "Ibara port: gate and reference tooling"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "numpy>=2.5.5",
+]
 
 [project.scripts]
 ibara = "ibtools.cli:main"

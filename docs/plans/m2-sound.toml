@@ -1,0 +1,25 @@
+# Milestone 2: the sound chip. Milestone 1 ended with the machine matching MAME's work RAM and picture over a played
+# credit and a five-minute session (checks/regress.toml) with the sound chip's writes dropped.
+
+[[task]]
+id = "sound"
+kind = "port"
+goal = """The runner's sound equals MAME's, sample for sample.
+
+Model the YMZ770 (the board's sound chip at 0x10400000, sound data in ROMs `u23` and `u24`) by adapting MAME 0.289's
+src/devices/sound/ymz770.cpp (BSD-3-Clause; keep its header) and the way src/mame/cave/cv1k.cpp wires and mixes it.
+Give the runner `--wav OUT` as docs/spec/trace-format.md ("Sound") describes: 16000 Hz, 16-bit, mono, from power-on
+to the end of the last frame. When the chip's samples are produced relative to the CPU's writes is part of the
+behaviour: follow how MAME's sound stream is brought up to date before each register write.
+
+Add cases to checks/m2.toml comparing `ram`, `fb` and `audio`: all of scenarios/coin-start.toml (the first sound is
+the coin at about frame 1508), and all of scenarios/long-play.toml. The attract sequence is silent in the reference.
+The cases in checks/regress.toml and checks/m1.toml must keep passing: the chip must not change what the game reads.
+
+The reference file is MAME's speaker output at 16000 Hz. If MAME's own mixing or resampling between the chip and
+that file cannot be reproduced exactly, do not approximate and do not loosen anything: write blocked.json with the
+evidence (which samples, by how much, and the MAME source lines that cause it).
+
+Record in findings.md what was learned about the chip and about MAME's output path."""
+allowed_paths = ["runner/**", "docs/notes/findings.md"]
+test_paths = ["checks/m2.toml"]

@@ -40,3 +40,12 @@ One `F` line per video frame, written when the frame ends (where MAME's frame-do
 MAME 0.289, SH-3 interpreter (`-nodrc`), fresh NVRAM, the scenario's inputs, and the clock chip started at
 2005-03-22 12:00:00 UTC (MAME gives the chip this PC's local time for that instant). `tools/ibtools/oracle.py` is the
 definition.
+
+## Sound
+
+A case may also compare `audio`. The runner then gets `--wav OUT` and writes everything the sound chip put out from
+power-on to the end of the last frame: a WAV file, 16000 Hz (the YMZ770's own rate, 16.384 MHz / 1024), 16-bit signed,
+mono, with the levels MAME's `cv1k` driver gives the speaker. The reference is MAME's own recording of the same run
+(`-wavwrite`, `-samplerate 16000`). Every sample in the case's frames must be equal. MAME's file does not start at
+power-on, so the comparer first finds the constant offset (at most 800 samples) at which the first sound lines up,
+and holds it for the whole comparison. A case whose frames are silent in the reference is an error, not a pass.

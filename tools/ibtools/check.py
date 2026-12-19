@@ -10,14 +10,21 @@ import os
 import subprocess
 import tempfile
 import tomllib
+import wave
 from dataclasses import dataclass
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
+
+import numpy as np
 
 from ibtools import build, oracle
 
 KINDS = ("runner", "reference-repeats", "detects-corruption")
 FIELDS = ("ram", "fb")
+COMPARE = (*FIELDS, "audio")
+# Sound samples in one frame: the sample rate over the frame rate (6.4 MHz pixel clock, 407 x 262 pixels a frame).
+SAMPLES_PER_FRAME = oracle.WAV_RATE * 407 * 262 / 6_400_000
+SLACK = 800  # samples (three frames): how far the two recordings' starts may be apart
 
 
 class CaseError(ValueError):
@@ -71,8 +78,10 @@ def load_cases(root: Path) -> list[Case]:
             if not 1 <= first <= last <= sc.frames:
                 raise CaseError(f"{path}: {cid}: frames must lie within 1..{sc.frames}")
             compare = tuple(item.get("compare", FIELDS))
-            if not compare or any(c not in FIELDS for c in compare):
-                raise CaseError(f"{path}: {cid}: compare takes {', '.join(FIELDS)}")
+            if not compare or any(c not in COMPARE for c in compare):
+                raise CaseError(f"{path}: {cid}: compare takes {', '.join(COMPARE)}")
+            if "audio" in compare and kind != "runner":
+                raise CaseError(f"{path}: {cid}: only a runner case compares audio")
             cases.append(Case(path.stem, cid, kind, scenario, first, last, compare))
     return cases
 
@@ -99,12 +108,58 @@ def first_difference(ref: dict[int, dict[str, str]], got: dict[int, dict[str, st
         if frame not in got:
             return f"frame {frame}: missing from the trace under test"
         for f in case.compare:
+            if f == "audio":
+                continue
             if ref[frame][f] != got[frame][f]:
                 return f"frame {frame}: {f} is {got[frame][f]}, the reference has {ref[frame][f]}"
     return None
 
 
-def runner_trace(tree: Path, sc: oracle.Scenario, out: Path) -> str | None:
+def read_wav(path: Path) -> np.ndarray:
+    try:
+        with wave.open(str(path), "rb") as w:
+            if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (oracle.WAV_RATE, 1, 2):
+                raise CaseError(f"{path.name} is not {oracle.WAV_RATE} Hz 16-bit mono")
+            return np.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
+    except (wave.Error, EOFError, OSError) as e:
+        raise CaseError(f"{path.name} is not a WAV file: {e}") from e
+
+
+def audio_difference(ref: np.ndarray, got: np.ndarray, case: Case) -> str | None:
+    """Sample-exact comparison over the case's frames. The two recordings may start a constant number of samples
+    apart (MAME's file does not start at power-on); the offset that fits the first sound is found, then held."""
+    lo = int((case.first - 1) * SAMPLES_PER_FRAME)
+    hi = min(int(case.last * SAMPLES_PER_FRAME), len(ref) - SLACK)
+    loud = np.flatnonzero(ref[lo:hi])
+    if len(loud) == 0:
+        raise CaseError("the reference is silent over these frames: nothing to compare")
+    a = lo + int(loud[0])
+    probe = ref[a:min(a + 16000, hi)]
+    best, best_len = 0, -1
+    for off in range(-SLACK, SLACK + 1):
+        if a + off < 0 or a + off + len(probe) > len(got):
+            continue
+        bad = np.flatnonzero(got[a + off:a + off + len(probe)] != probe)
+        n = int(bad[0]) if len(bad) else len(probe)
+        if n > best_len:
+            best, best_len = off, n
+    if best_len < 0:
+        return f"audio: the recording under test has {len(got)} samples, the reference {len(ref)}"
+    g_lo, g_hi = lo + best, hi + best
+    if g_lo < 0:
+        lo, g_lo = lo - g_lo, 0
+    if g_hi > len(got):
+        return f"audio: the recording under test ends at sample {len(got)}, before frame {case.last}"
+    bad = np.flatnonzero(got[g_lo:g_hi] != ref[lo:hi])
+    if len(bad) == 0:
+        return None
+    i = lo + int(bad[0])
+    return (f"audio: sample {i} (about frame {int(i / SAMPLES_PER_FRAME) + 1}) is {int(got[i + best])}, the reference "
+            f"has {int(ref[i])}; {len(bad)} of {hi - lo} samples differ, with the recording under test taken "
+            f"{best} samples later than the reference")
+
+
+def runner_trace(tree: Path, sc: oracle.Scenario, out: Path, wav: Path | None = None) -> str | None:
     """Run the built headless runner on the scenario. Returns an error text, or None with the trace in ``out``."""
     exe = build.runner_exe(tree)
     if not exe.is_file():
@@ -113,6 +168,8 @@ def runner_trace(tree: Path, sc: oracle.Scenario, out: Path) -> str | None:
     inputs.write_text(sc.flat(), encoding="utf-8")
     cmd = [str(exe), "--rom-dir", str(oracle.unpack_roms()), "--inputs", str(inputs),
            "--frames", str(sc.frames), "--trace", str(out)]
+    if wav is not None:
+        cmd += ["--wav", str(wav)]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=300 + sc.frames,
                            env={**os.environ, "IBARA_CLOCK": oracle.clock_text()},
@@ -131,11 +188,16 @@ def run_case(tree: Path, case: Case, tmp: Path) -> Result:
     ref = read_trace(oracle.reference(sc))
     if case.kind == "runner":
         out = tmp / f"{case.id}.trace"
-        error = runner_trace(tree, sc, out)
+        wav = tmp / f"{case.id}.wav" if "audio" in case.compare else None
+        error = runner_trace(tree, sc, out, wav)
         if error is not None:
             return Result(case, False, error)
         try:
             diff = first_difference(ref, read_trace(out), case)
+            if diff is None and wav is not None:
+                if not wav.is_file():
+                    return Result(case, False, "the runner wrote no sound (--wav)")
+                diff = audio_difference(read_wav(oracle.reference_wav(sc)), read_wav(wav), case)
         except CaseError as e:
             return Result(case, False, str(e))
         return Result(case, diff is None, diff or f"matches the reference over {what}", n)
