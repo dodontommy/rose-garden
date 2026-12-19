@@ -36,11 +36,35 @@ struct ArtPieceSpec {
   int fade = 0;        // upright pixels over which a picture cut square at its left, right and top edges fades out
 };
 
+// The game's own lettering (docs/notes/findings.md, "The game's lettering"): an alphabet is a grid of equal cells in
+// one of the art pieces (upright), one character code a cell, row by row, as the game itself keeps it.
+enum class Face { kSmall, kLarge, kNumerals };
+
+struct CodeSwap {
+  char32_t code;   // the character code whose cell it is
+  char32_t shows;  // what the game drew in that cell instead
+};
+
+struct TypeFaceSpec {
+  Face face;
+  const char *piece;
+  int x, y;             // the first cell's top-left, upright, in the piece
+  int cell_w, cell_h;
+  int cols;             // cells a row
+  char32_t first;       // the first cell's code
+  int count;            // cells
+  int space;            // a space's advance, pixels at scale 1
+  int gap;              // pixels between two glyphs' ink, at scale 1
+  bool shadow;          // the face carries its own black drop shadow (drawn as the game draws it)
+  std::span<const CodeSwap> swaps;
+};
+
 struct ArtRecipe {
   std::span<const ArtInput> inputs;
   uint32_t capture_frame = 0;
   std::span<const ArtPieceSpec> pieces;
   uint32_t version = 0;  // part of the cache's name: a change of recipe makes it again
+  std::span<const TypeFaceSpec> faces;
 };
 
 struct GameDesc {

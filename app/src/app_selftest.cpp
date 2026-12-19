@@ -19,6 +19,7 @@
 #include <string_view>
 
 #include "app.h"
+#include "hud.h"
 #include "miniz.h"
 #include "selftest_state.h"
 #include "utf8.h"
@@ -60,50 +61,6 @@ size_t distinct_colours(const uint32_t *px, size_t n, size_t stop_at) {
   std::set<uint32_t> seen;
   for (size_t i = 0; i < n && seen.size() < stop_at; ++i) seen.insert(px[i] & 0xffffff);
   return seen.size();
-}
-
-// What the game's on-screen text objects say. The game keeps each text it shows (the stage name, CREDIT, the
-// players' scores, TOP) in work RAM one character per 32-bit word, in the word's low byte (docs/notes/findings.md).
-struct HudText {
-  bool found = false;
-  std::string around;  // the characters near the stage name, for the note
-  long long score1 = -1;
-  int credit = -1;
-};
-
-HudText read_hud(const std::vector<uint8_t> &ram, std::string_view stage) {
-  HudText hud;
-  for (size_t phase = 0; phase < 4 && !hud.found; ++phase) {
-    std::string cells;
-    cells.reserve(ram.size() / 4);
-    for (size_t a = phase; a < ram.size(); a += 4) cells.push_back(static_cast<char>(ram[a]));
-    const size_t at = cells.find(stage);
-    if (at == std::string::npos) continue;
-    hud.found = true;
-    const size_t lo = at > 400 ? at - 400 : 0, hi = std::min(cells.size(), at + 400);
-    std::string near;
-    for (size_t i = lo; i < hi; ++i) {
-      const unsigned char c = static_cast<unsigned char>(cells[i]);
-      near.push_back(c >= 0x20 && c < 0x7f ? static_cast<char>(c) : '|');
-    }
-    auto number_after = [&](std::string_view label) -> long long {
-      const size_t p = near.find(label);
-      if (p == std::string::npos) return -1;
-      size_t i = p + label.size();
-      while (i < near.size() && near[i] == ' ') ++i;
-      if (i >= near.size() || near[i] < '0' || near[i] > '9') return -1;
-      return std::strtoll(near.c_str() + i, nullptr, 10);
-    };
-    hud.score1 = number_after("1P");
-    hud.credit = static_cast<int>(number_after("CREDIT"));
-    std::string squeezed;
-    for (const char c : near)
-      if (!(c == '|' && !squeezed.empty() && squeezed.back() == '|') &&
-          !(c == ' ' && !squeezed.empty() && squeezed.back() == ' '))
-        squeezed.push_back(c);
-    hud.around = squeezed;
-  }
-  return hud;
 }
 
 void push_key(SDL_Window *window, SDL_Scancode sc, bool down) {
@@ -194,6 +151,156 @@ bool App::shoot(const std::string &file, std::string &note) {
     st_->title_h = h;
   }
   return ok;
+}
+
+bool App::type_specimen(const std::string &file, std::string &note) {
+  using namespace palette;
+  if (!game_ || game_->art.faces.empty()) {
+    note = "the game has no lettering in its recipe";
+    return false;
+  }
+  GameType &gt = art_.type();
+  SDL_SetRenderTarget(renderer_, nullptr);
+  if (!ensure_canvas()) return false;
+  SDL_SetRenderTarget(renderer_, canvas_);
+  SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+  SDL_SetRenderDrawColor(renderer_, 0x16, 0x10, 0x24, 255);
+  SDL_RenderClear(renderer_);
+  struct Block {
+    Face f;
+    int k;
+    float x, y;
+    int cols;
+    const char *title;
+    const char *sample;
+    SDL_FColor tint;
+  };
+  const Block blocks[] = {
+      {Face::kSmall, 4, 120, 150, 32, "Small face: 8 x 8 cells, the play screen's (the score, CREDIT, the stage name), at 4x",
+       "1P   1930   TOP 1000000   CREDIT  0   PORTTOWN", rgb(kGold)},
+      {Face::kLarge, 3, 120, 480, 16, "Large face: 16 x 16 cells, the score table's, at 3x", "Today's Heroes  1000000 - CAV",
+       rgb(kCream)},
+      {Face::kNumerals, 4, 1160, 480, 10, "Numerals: 16 x 16 cells, gold, at 4x", "1930", SDL_FColor{1, 1, 1, 1}},
+  };
+  text_.draw("Ibara's own lettering, cut from the ROM set's video RAM and set by Rose Garden", 120, 80, Weight::kBold,
+             30, rgb(kCream));
+  struct Placed {
+    Face f;
+    const GameType::Glyph *g;
+    float x, y;
+    int k;
+  };
+  std::vector<Placed> placed;
+  std::string counts;
+  bool all = true;
+  for (const Block &b : blocks) {
+    const TypeFaceSpec *spec = nullptr;
+    for (const TypeFaceSpec &s : game_->art.faces)
+      if (s.face == b.f) spec = &s;
+    if (!spec || !gt.ok(b.f)) {
+      all = false;
+      counts += std::string(counts.empty() ? "" : "; ") + "a face is MISSING";
+      continue;
+    }
+    text_.draw(b.title, b.x, b.y - 22, Weight::kRegular, 22, rgb(kCream, 0.75f));
+    int want = 0, have = 0;
+    const float pitch_x = static_cast<float>(spec->cell_w * b.k + 10), pitch_y = static_cast<float>(spec->cell_h * b.k + 10);
+    for (int i = 0; i < spec->count; ++i) {
+      char32_t code = spec->first + static_cast<char32_t>(i);
+      if (code == 0x7f || code == U' ') continue;
+      for (const CodeSwap &s : spec->swaps)
+        if (s.code == code) code = s.shows;
+      ++want;
+      const GameType::Glyph *g = gt.glyph(b.f, code);
+      if (!g || !g->ink) continue;
+      ++have;
+      const float x = b.x + static_cast<float>(i % b.cols) * pitch_x, y = b.y + static_cast<float>(i / b.cols) * pitch_y;
+      gt.draw(utf8_of(code), x, y, b.f, b.k, SDL_FColor{1, 1, 1, 1});
+      placed.push_back({b.f, g, x, y, b.k});
+    }
+    const int rows = (spec->count + b.cols - 1) / b.cols;
+    gt.draw(b.sample, b.x, b.y + static_cast<float>(rows) * pitch_y + 30, b.f, b.k, b.tint);
+    all = all && have == want;
+    counts += std::string(counts.empty() ? "" : "; ") + std::to_string(have) + " of " + std::to_string(want) + " " +
+              (b.f == Face::kSmall ? "small" : b.f == Face::kLarge ? "large" : "numeral") + " glyphs";
+  }
+  // Every opaque pixel of every glyph, as the game has it, must be on the canvas where the glyph was set.
+  std::vector<uint8_t> rgb;
+  int w = 0, h = 0;
+  const bool read = read_canvas(rgb, w, h);
+  size_t checked = 0, wrong = 0;
+  if (read)
+    for (const Placed &p : placed)
+      for (int sy = 0; sy < p.g->src.h; ++sy)
+        for (int sx = 0; sx < p.g->src.w; ++sx) {
+          const uint32_t px = gt.source_pixel(p.f, p.g->src.x + sx, p.g->src.y + sy);
+          if (!(px >> 24)) continue;
+          const int cx = static_cast<int>(p.x) + (p.g->offset + sx) * p.k + p.k / 2;
+          const int cy = static_cast<int>(p.y) + sy * p.k + p.k / 2;
+          ++checked;
+          if (cx < 0 || cy < 0 || cx >= w || cy >= h) {
+            ++wrong;
+            continue;
+          }
+          const uint8_t *c = &rgb[(static_cast<size_t>(cy) * w + cx) * 3];
+          const int want_rgb[3] = {static_cast<int>((px >> 16) & 0xff), static_cast<int>((px >> 8) & 0xff),
+                                   static_cast<int>(px & 0xff)};
+          for (int k = 0; k < 3; ++k)
+            if (std::abs(c[k] - want_rgb[k]) > 1) {
+              ++wrong;
+              break;
+            }
+        }
+  const bool wrote = read && write_png(st_->out / file, rgb, w, h);
+  present();
+  note = counts + "; " + std::to_string(checked) + " glyph pixels checked against the ROM's, " + std::to_string(wrong) +
+         " differ" + (wrote ? "" : "; the picture could not be written");
+  return all && read && checked > 5000 && wrong == 0 && wrote;
+}
+
+bool App::title_both_languages(const std::string &file, std::string &note) {
+  const Lang keep = language();
+  std::vector<uint8_t> en, ja;
+  int w = 0, h = 0, w2 = 0, h2 = 0;
+  set_language(Lang::kEn);
+  render();
+  bool read = read_canvas(en, w, h);
+  present();
+  set_language(Lang::kJa);
+  render();
+  read = read && read_canvas(ja, w2, h2) && w == w2 && h == h2;
+  present();
+  // What each language's entries are set in: English in the game's own chrome letters, Japanese in the shipped face
+  // (which must have every glyph).
+  const S labels[] = {S::kPlay, S::kPractice, S::kReplays, S::kSettings, S::kControls, S::kRecords, S::kQuit};
+  int game_set = 0, shipped_ok = 0;
+  set_language(Lang::kEn);
+  for (const S l : labels) game_set += art_.type().covers(Face::kLarge, tr(l));
+  set_language(Lang::kJa);
+  for (const S l : labels)
+    shipped_ok += !art_.type().covers(Face::kLarge, tr(l)) && text_.missing_glyphs(tr(l), Weight::kBold).empty() &&
+                  text_.missing_glyphs(tr(l), Weight::kRegular).empty();
+  set_language(keep);
+  float diff = 0;
+  bool wrote = false;
+  if (read) {
+    const int x0 = 150, y0 = 400, bw = 700, bh = 520;
+    diff = mean_abs_diff(blocks(en, w, x0, y0, bw, bh, 70, 52), blocks(ja, w, x0, y0, bw, bh, 70, 52));
+    std::vector<uint8_t> both(static_cast<size_t>(w) * 2 * h * 3);
+    for (int y = 0; y < h; ++y) {
+      std::copy_n(&en[static_cast<size_t>(y) * w * 3], static_cast<size_t>(w) * 3, &both[static_cast<size_t>(y) * w * 6]);
+      std::copy_n(&ja[static_cast<size_t>(y) * w * 3], static_cast<size_t>(w) * 3,
+                  &both[static_cast<size_t>(y) * w * 6 + static_cast<size_t>(w) * 3]);
+    }
+    wrote = write_png(st_->out / file, both, w * 2, h);
+  }
+  char d[32];
+  std::snprintf(d, sizeof d, "%.1f", diff);
+  note = std::string(ui_->page() == Page::kTitle ? "the title menu" : "NOT the title menu") + ", English beside Japanese; " +
+         std::to_string(game_set) + " of 7 English entries in the game's chrome letters, " + std::to_string(shipped_ok) +
+         " of 7 Japanese ones in the shipped face with every glyph; the entries differ by " + d + " on average" +
+         (wrote ? "" : "; the picture could not be written");
+  return ui_->page() == Page::kTitle && read && game_set == 7 && shipped_ok == 7 && diff > 1.0f && wrote;
 }
 
 void App::selftest_begin() {
@@ -350,6 +457,18 @@ void App::selftest_begin() {
       step("title-menu", ok && wrote, "title-menu.png", note);
       return true;
     });
+    S_.push_back([=, this] {
+      std::string note;
+      const bool ok = type_specimen("type-game-glyphs.png", note);
+      step("type-game-glyphs", ok, "type-game-glyphs.png", note);
+      return true;
+    });
+    S_.push_back([=, this] {
+      std::string note;
+      const bool ok = title_both_languages("type-title-menu.png", note);
+      step("type-title-menu", ok, "type-title-menu.png", note);
+      return true;
+    });
     // menu-navigation: the pad moves down to Settings, enters it, and leaves it again.
     pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
     pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
@@ -409,11 +528,20 @@ void App::selftest_begin() {
     S_.push_back(wait(30));
     S_.push_back([=, this] {
       const bool frozen = machine_->frame() == st_->paused_frame;
-      const bool ok = ui_->page() == Page::kPause && mode_ == Mode::kMenu && frozen;
+      // The right side shows the stage and the score the game shows: found without knowing the stage, they must
+      // equal what a search for stage 1's name finds.
+      const HudText known = read_hud(machine_->work_ram(), "PORTTOWN");
+      const bool hud_ok = known.found && hud_.found && hud_.stage == "PORTTOWN" && hud_.score1 == known.score1 &&
+                          hud_.score1 > 0 && hud_.top == known.top;
+      const bool ok = ui_->page() == Page::kPause && mode_ == Mode::kMenu && frozen && hud_ok;
       std::string note = std::string(ui_->page() == Page::kPause ? "Escape opened the pause menu" : "NO pause menu") +
                          "; the board " + (frozen ? "stays at frame " + std::to_string(st_->paused_frame)
                                                   : "KEPT RUNNING") +
-                         " behind it";
+                         " behind it; beside it the stage " + (hud_.stage.empty() ? "NOT FOUND" : hud_.stage) +
+                         ", score " + std::to_string(hud_.score1) + ", top " + std::to_string(hud_.top) +
+                         (hud_ok ? " (as the game's texts say)" : " (the game's texts say " + known.stage + " " +
+                                                                     std::to_string(known.score1) + "; around: " +
+                                                                     hud_.around.substr(0, 60) + ")");
       const bool wrote = shoot("pause-menu.png", note);
       step("pause-menu", ok && wrote, "pause-menu.png", note);
       return true;

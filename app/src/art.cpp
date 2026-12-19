@@ -245,11 +245,12 @@ void ArtTextures::release() {
   for (auto &[name, t] : tex_)
     if (t.t) SDL_DestroyTexture(t.t);
   tex_.clear();
-  if (sky_blur_) SDL_DestroyTexture(sky_blur_);
-  sky_blur_ = nullptr;
+  if (sky_soft_) SDL_DestroyTexture(sky_soft_);
+  sky_soft_ = nullptr;
+  type_.release();
 }
 
-void ArtTextures::make(SDL_Renderer *r, const ArtSet &set) {
+void ArtTextures::make(SDL_Renderer *r, const ArtSet &set, const ArtRecipe &recipe) {
   release();
   for (const auto &[name, im] : set.pieces) {
     Tex t;
@@ -273,56 +274,17 @@ void ArtTextures::make(SDL_Renderer *r, const ArtSet &set) {
                     static_cast<float>(sum[2] / n / 255), 1};
     tex_[name] = t;
   }
-  // The sky blurred: the middle of the 240 x 240 picture cropped to 16:9, sampled down, then three box blurs (close
-  // to a Gaussian). Drawn stretched with smoothing it is a soft field of the same colours, not a smeared picture.
+  // The sky for the backdrop: the same pixels, smoothed when scaled up.
   const auto sky = set.pieces.find("sky");
   if (sky != set.pieces.end()) {
     const ArtImage &im = sky->second;
-    std::vector<float> c(static_cast<size_t>(kBlurW) * kBlurH * 3);
-    const float cw = static_cast<float>(im.w), ch = cw * 9 / 16, y0 = (static_cast<float>(im.h) - ch) * 0.35f;
-    for (int y = 0; y < kBlurH; ++y)
-      for (int x = 0; x < kBlurW; ++x) {
-        const int sx = std::clamp(static_cast<int>((x + 0.5f) * cw / kBlurW), 0, im.w - 1);
-        const int sy = std::clamp(static_cast<int>(y0 + (y + 0.5f) * ch / kBlurH), 0, im.h - 1);
-        const uint32_t p = im.px[static_cast<size_t>(sy) * im.w + sx];
-        float *o = &c[(static_cast<size_t>(y) * kBlurW + x) * 3];
-        o[0] = static_cast<float>((p >> 16) & 0xff);
-        o[1] = static_cast<float>((p >> 8) & 0xff);
-        o[2] = static_cast<float>(p & 0xff);
-      }
-    auto box = [&](int rad, bool horizontal) {
-      std::vector<float> out(c.size());
-      const int n = horizontal ? kBlurW : kBlurH, lines = horizontal ? kBlurH : kBlurW;
-      for (int l = 0; l < lines; ++l)
-        for (int i = 0; i < n; ++i) {
-          float s[3] = {0, 0, 0};
-          int cnt = 0;
-          for (int k = -rad; k <= rad; ++k) {
-            const int j = std::clamp(i + k, 0, n - 1);
-            const size_t at = horizontal ? (static_cast<size_t>(l) * kBlurW + j) : (static_cast<size_t>(j) * kBlurW + l);
-            for (int q = 0; q < 3; ++q) s[q] += c[at * 3 + q];
-            ++cnt;
-          }
-          const size_t at = horizontal ? (static_cast<size_t>(l) * kBlurW + i) : (static_cast<size_t>(i) * kBlurW + l);
-          for (int q = 0; q < 3; ++q) out[at * 3 + q] = s[q] / static_cast<float>(cnt);
-        }
-      c.swap(out);
-    };
-    for (int pass = 0; pass < 3; ++pass) {
-      box(4, true);
-      box(4, false);
-    }
-    std::vector<uint32_t> px(static_cast<size_t>(kBlurW) * kBlurH);
-    for (size_t i = 0; i < px.size(); ++i) {
-      auto q = [&](int k) { return static_cast<uint32_t>(std::clamp(c[i * 3 + k], 0.0f, 255.0f)); };
-      px[i] = 0xff000000u | (q(0) << 16) | (q(1) << 8) | q(2);
-    }
-    sky_blur_ = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, kBlurW, kBlurH);
-    if (sky_blur_) {
-      SDL_UpdateTexture(sky_blur_, nullptr, px.data(), kBlurW * 4);
-      SDL_SetTextureScaleMode(sky_blur_, SDL_SCALEMODE_LINEAR);
+    sky_soft_ = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, im.w, im.h);
+    if (sky_soft_) {
+      SDL_UpdateTexture(sky_soft_, nullptr, im.px.data(), im.w * 4);
+      SDL_SetTextureScaleMode(sky_soft_, SDL_SCALEMODE_LINEAR);
     }
   }
+  type_.make(r, set, recipe);
 }
 
 SDL_Texture *ArtTextures::get(const std::string &name, int *w, int *h) const {

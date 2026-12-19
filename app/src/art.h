@@ -15,6 +15,7 @@
 #include <thread>
 #include <vector>
 
+#include "game_type.h"
 #include "games.h"
 #include "roms.h"
 
@@ -64,8 +65,9 @@ class ArtJob {
   std::string problem_;
 };
 
-// The pieces as textures, made on the render thread, plus what the menus derive from them: the sky blurred into a
-// soft backdrop. A missing piece gives a null texture; the menus then draw without it.
+// The pieces as textures, made on the render thread, plus what the menus derive from them: the sky as a backdrop
+// (smoothed when scaled, not blurred: the rose and the cloud stay recognisable) and the game's lettering. A missing
+// piece gives a null texture; the menus then draw without it.
 class ArtTextures {
  public:
   ArtTextures() = default;
@@ -73,17 +75,18 @@ class ArtTextures {
   ArtTextures &operator=(const ArtTextures &) = delete;
   ~ArtTextures() { release(); }
   void release();
-  void make(SDL_Renderer *r, const ArtSet &set);
+  void make(SDL_Renderer *r, const ArtSet &set, const ArtRecipe &recipe);
   bool ok() const { return !tex_.empty(); }
   // The piece's texture and its size, or null.
   SDL_Texture *get(const std::string &name, int *w = nullptr, int *h = nullptr) const;
-  // The sky, blurred: `kBlurW` x `kBlurH`, to be drawn stretched over the screen with smoothing.
-  SDL_Texture *sky_blur() const { return sky_blur_; }
+  // The title's sky, 240 x 240, with smoothing when it is scaled: the menus' backdrop.
+  SDL_Texture *sky_soft() const { return sky_soft_; }
+  // The game's own alphabets (game_type.h).
+  GameType &type() { return type_; }
+  const GameType &type() const { return type_; }
   // The piece's average colour, for tinting the program's own drawing to match.
   SDL_FColor average(const std::string &name) const;
   float appeared_at = 0;  // menu time when the art arrived, for its fade-in
-
-  static constexpr int kBlurW = 192, kBlurH = 108;
 
  private:
   struct Tex {
@@ -92,7 +95,8 @@ class ArtTextures {
     SDL_FColor avg{};
   };
   std::map<std::string, Tex> tex_;
-  SDL_Texture *sky_blur_ = nullptr;
+  SDL_Texture *sky_soft_ = nullptr;
+  GameType type_;
 };
 
 }  // namespace rg

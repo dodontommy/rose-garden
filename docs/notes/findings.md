@@ -337,6 +337,51 @@ The menus are drawn with the game's own pictures, taken from the player's ROM se
   and read from there at later starts. The menus draw without the art (the title in type, a drawn rose) until it
   is there.
 
+## The game's lettering (the `menu-type` task, 2026-12-19)
+
+- **Where it is.** Whole video-RAM dumps (the headless runner's `--vram FRAME FILE`, added for this: 8192 x 4096
+  32-bit pens, little-endian, written at the end of the frame; it reads the machine and changes nothing) of the
+  attract run (frames 700, 1350, 3960) and the coin run (1770, 2400) show one page of lettering at video RAM 1536,
+  0, 256 x 256, identical from frame 1350 to 3960 and so present at the art cut's frame 1770. It is read upright
+  like the other pieces (the `type` piece; art cache version 3).
+- **Three complete sets on that page** (upright pixel positions within the page):
+  - *Small face*, 8 x 8 px cells, rows of 32 from y 8: every code 0x20-0x7E (ASCII; 0x7F is empty). Grey-white
+    capitals and lower case with a 1 px black shadow baked in, slightly slanted. It is the play
+    screen's lettering: the HUD's `1P`, the score, `TOP`, `CREDIT`, `2P` and the stage name are this face tinted
+    (red, magenta, blue, yellow, white).
+  - *Gold numerals*, 16 x 16 px cells from y 32: 0-9 only, slanted, gold with a dark edge (the score's large
+    figures).
+  - *Large face*, 16 x 16 px cells, rows of 16 from y 80: every code 0x20-0x7E. Chrome-shaded slanted serif
+    capitals with swash forms, lower case, full-width lining numerals, no shadow. It is the
+    score table's ("Today's Heroes") lettering.
+  - In both alphabets four cells hold other signs: `$` is ♪, `@` is ©, `\` is ¥, `~` is an overline.
+- **Pictures, not alphabets.** Elsewhere the lettering is pictures of whole words: the item and option labels
+  (`PLAYER`, `3WAY`, `BOMB`… near video RAM 2560, 512), and on the page at 3328, 1792 (512 x 256) the "Today's
+  Heroes" and "Heroes' Histories" banners in script with their mode subtitles, the rank badges 1st-10th, pink
+  numerals 1-19, Japanese phrases, the Cave and AMI logos and 鋳薔薇 / IBARA banners. No complete script alphabet and
+  no Japanese alphabet exist; the program uses only the three sets above.
+- **How the program sets them.** Integer scales only, nearest-neighbour. Glyphs are spaced by their ink, row by row
+  (the faces are slanted, so fixed cells read loose), numerals in equal columns; both alphabets are set in capitals
+  (the small lower case `g` reads as `8` at menu sizes). Headings, list entries, values and key hints use them;
+  sentences and every Japanese string keep the shipped Noto Sans JP. The self-test's `type-game-glyphs` step checks
+  every drawn glyph pixel against the page's.
+- **Shipped fonts compared** (a scratch script, `local/research/compare_fonts.py`, not kept; 20 OFL faces from
+  google/fonts, italic and bold where they exist: Alegreya, Bitter, Bodoni Moda, Cormorant Garamond, Crimson Pro,
+  EB Garamond, Gelasio, Libre Baskerville, Lora, Merriweather, Noto Serif, Noto Serif Display, Playfair Display,
+  Shippori Mincho, Sorts Mill Goudy, Source Serif 4, Spectral, Zen Antique). Each was rendered at the game's cell
+  size and measured for slant, width, numeral width, ink weight, stem width and serif spread, and compared glyph by
+  glyph (overlap of ink, IoU). The large face measures slant 9.0°, width 0.92 of cap height, numeral width 0.91,
+  weight 0.50, stem 0.19, serif 1.62. The best shape overlap was 0.58 (Alegreya, Bitter, Crimson Pro); Source
+  Serif 4 0.55, Noto Serif Display 0.43. Every candidate's numerals are 0.53-0.79 of cap height wide against the
+  game's 0.91, and none has the swash capitals. The small face's best overlap was 0.61 (Alegreya, Spectral
+  ExtraBold, Noto Serif); its slant cannot be measured reliably at 8 px. **No shipped face is a close match**, so
+  none was added: the game's own glyphs carry the lettering where they cover it, and running text stays in the
+  quiet Noto Sans JP.
+- **The pause menu's stage and score.** At the self-test's pause (frame 2402, coin-start inputs) the HUD's text
+  words in work RAM read `PORTTOWN | CREDIT 0 |1P 2140|TOP1000000|2P 0` (observed). `find_hud` finds `TOP` and its
+  digits, `1P` before it, `CREDIT` before that, and takes the stage name as the nearest run of three or more
+  capitals before `CREDIT`; it does not know an address.
+
 ## The data folder and the menus (the `menu` task)
 
 - **Per game.** Each game keeps its files in `{data}/<game id>/` (`saves`, `states`, `replays`, `screenshots`,

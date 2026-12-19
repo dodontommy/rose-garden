@@ -144,8 +144,8 @@ bool draw_message(SDL_Renderer *r, Text &text, Backdrop &backdrop, int width, in
       panel_h += pad - gap;
       if (draw) {
         const SDL_FRect panel{left, y, content_w, panel_h};
-        fill_rounded(r, panel, 16.0f * u, ink(kDeepNavy, 0.80f));
-        fill_rounded(r, {panel.x, panel.y, 6.0f * u, panel.h}, 3.0f * u, ink(kCrimson, 1.0f));
+        fill_rect(r, panel, ink(kDeepNavy, 0.80f));
+        fill_rect(r, {panel.x, panel.y, std::round(5.0f * u), panel.h}, ink(kCrimson, 1.0f));
         float ry = y + pad + text.ascent(Weight::kBold, name_px) * 0.82f;
         for (size_t i = 0; i < m.rows.size(); ++i) {
           if (i != 0) fill_rect(r, {left + pad, ry - line_h * 0.95f, content_w - 2 * pad, 1.0f}, ink(kCream, 0.10f));
@@ -183,7 +183,8 @@ bool draw_message(SDL_Renderer *r, Text &text, Backdrop &backdrop, int width, in
                                                                   content_w),
                                                      Weight::kRegular, 26.0f * s * k) <= content_w);
 
-  // Keys along the foot: a key cap on the band's teal, then what it does.
+  // Keys along the foot: the key's name in gold, then what it does (as the menus set them; the game's own letters
+  // are not there before a ROM set is).
   float kx = left;
   for (const auto &[key, what] : m.keys) {
     if (key.empty()) {  // a hint with no key
@@ -191,13 +192,10 @@ bool draw_message(SDL_Renderer *r, Text &text, Backdrop &backdrop, int width, in
       kx = text.draw(what, kx, lb, Weight::kRegular, label_px, ink(kCream, 0.62f)) + 54.0f * s;
       continue;
     }
-    const float cw = std::max(58.0f * s, text.width(key, Weight::kBold, cap_px) + 30.0f * s), ch = 46.0f * s;
-    fill_rounded(r, {kx, ky - ch / 2, cw, ch}, 9.0f * s, ink(kTeal, 0.95f));
     const float cb = ky + (text.ascent(Weight::kBold, cap_px) - text.descent(Weight::kBold, cap_px)) / 2;
-    text.draw(key, kx + (cw - text.width(key, Weight::kBold, cap_px)) / 2, cb, Weight::kBold, cap_px,
-              ink(kCream, 1.0f));
+    const float after = text.draw(key, kx, cb, Weight::kBold, cap_px, ink(kGold, 1.0f));
     const float lb = ky + (text.ascent(Weight::kRegular, label_px) - text.descent(Weight::kRegular, label_px)) / 2;
-    kx = text.draw(what, kx + cw + 16.0f * s, lb, Weight::kRegular, label_px, ink(kCream, 0.80f)) + 54.0f * s;
+    kx = text.draw(what, after + 14.0f * s, lb, Weight::kRegular, label_px, ink(kCream, 0.85f)) + 54.0f * s;
   }
   return fits && kx - 54.0f * s <= W;
 }

@@ -15,6 +15,7 @@
 #include "data_dir.h"
 #include "draw.h"
 #include "games.h"
+#include "hud.h"
 #include "input.h"
 #include "machine.h"
 #include "romset.h"
@@ -112,6 +113,11 @@ class App {
   void selftest_finish();
   int selftest_bad_set_exit();
   bool shoot(const std::string &file, std::string &note);  // renders, reads the canvas back, writes OUT/file
+  // type-game-glyphs: every alphabet of the game set by GameType on the canvas, each glyph checked against the
+  // pixels it was cut from; writes OUT/file. Returns whether every check held.
+  bool type_specimen(const std::string &file, std::string &note);
+  // type-title-menu: the title menu in English and in Japanese side by side; writes OUT/file.
+  bool title_both_languages(const std::string &file, std::string &note);
   // Reads the canvas back. Returns false on failure.
   bool read_canvas(std::vector<uint8_t> &rgb, int &w, int &h);
   bool write_png(const std::filesystem::path &path, const std::vector<uint8_t> &rgb, int w, int h);
@@ -145,6 +151,8 @@ class App {
   std::vector<int16_t> sound_;
   std::optional<Eeprom> saved_eeprom_;  // what <game>/saves/eeprom.nv holds, as far as this run knows
   uint64_t frames_since_save_check_ = 0;
+
+  HudText hud_;  // what the play screen's texts said when the game was paused
 
   Mode mode_ = Mode::kMessage;
   Message message_;

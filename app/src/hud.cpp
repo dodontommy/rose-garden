@@ -1,0 +1,110 @@
+#include "hud.h"
+
+#include <algorithm>
+#include <cstdlib>
+
+namespace rg {
+namespace {
+
+// Work RAM's low bytes, one each 32-bit word, starting at byte `phase`; anything not printable becomes '|'.
+std::string cells_of(const std::vector<uint8_t> &ram, size_t phase) {
+  std::string cells;
+  cells.reserve(ram.size() / 4);
+  for (size_t a = phase; a < ram.size(); a += 4) {
+    const unsigned char c = ram[a];
+    cells.push_back(c >= 0x20 && c < 0x7f ? static_cast<char>(c) : '|');
+  }
+  return cells;
+}
+
+// The number after `label` at `at` (spaces allowed between), or -1.
+long long number_at(const std::string &s, size_t at, size_t label_len) {
+  size_t i = at + label_len;
+  while (i < s.size() && s[i] == ' ') ++i;
+  if (i >= s.size() || s[i] < '0' || s[i] > '9') return -1;
+  return std::strtoll(s.c_str() + i, nullptr, 10);
+}
+
+long long number_after(const std::string &near, std::string_view label) {
+  const size_t p = near.find(label);
+  return p == std::string::npos ? -1 : number_at(near, p, label.size());
+}
+
+std::string squeeze(const std::string &near) {
+  std::string out;
+  for (const char c : near)
+    if (!(c == '|' && !out.empty() && out.back() == '|') && !(c == ' ' && !out.empty() && out.back() == ' '))
+      out.push_back(c);
+  return out;
+}
+
+bool stage_like(const std::string &t) {
+  if (t.size() < 3 || t.find("CREDIT") != std::string::npos || t.find("COIN") != std::string::npos) return false;
+  return std::all_of(t.begin(), t.end(), [](char c) { return (c >= 'A' && c <= 'Z') || c == ' '; });
+}
+
+}  // namespace
+
+HudText read_hud(const std::vector<uint8_t> &ram, std::string_view stage) {
+  HudText hud;
+  for (size_t phase = 0; phase < 4 && !hud.found; ++phase) {
+    const std::string cells = cells_of(ram, phase);
+    const size_t at = cells.find(stage);
+    if (at == std::string::npos) continue;
+    hud.found = true;
+    hud.stage = std::string(stage);
+    const size_t lo = at > 400 ? at - 400 : 0, hi = std::min(cells.size(), at + 400);
+    const std::string near = cells.substr(lo, hi - lo);
+    hud.score1 = number_after(near, "1P");
+    hud.top = number_after(near, "TOP");
+    hud.credit = static_cast<int>(number_after(near, "CREDIT"));
+    hud.around = squeeze(near);
+  }
+  return hud;
+}
+
+HudText find_hud(const std::vector<uint8_t> &ram) {
+  HudText hud;
+  for (size_t phase = 0; phase < 4 && !hud.found; ++phase) {
+    const std::string cells = cells_of(ram, phase);
+    for (size_t top = cells.find("TOP"); top != std::string::npos && !hud.found; top = cells.find("TOP", top + 3)) {
+      const long long best = number_at(cells, top, 3);
+      if (best < 0) continue;
+      // The 1P score just before TOP.
+      const size_t from = top > 64 ? top - 64 : 0;
+      const size_t p1 = cells.rfind("1P", top);
+      if (p1 == std::string::npos || p1 < from) continue;
+      const long long score = number_at(cells, p1, 2);
+      if (score < 0) continue;
+      hud.found = true;
+      hud.score1 = score;
+      hud.top = best;
+      // The stage's name: the nearest text of capitals before CREDIT (or before 1P when the credit line says
+      // something else).
+      const size_t win = p1 > 96 ? p1 - 96 : 0;
+      size_t credit = cells.rfind("CREDIT", p1);
+      if (credit != std::string::npos && credit >= win) hud.credit = static_cast<int>(number_at(cells, credit, 6));
+      const size_t end = credit != std::string::npos && credit >= win ? credit : p1;
+      const std::string before = cells.substr(win, end - win);
+      size_t stop = before.size();
+      while (stop > 0) {
+        const size_t bar = before.rfind('|', stop - 1);
+        const size_t start = bar == std::string::npos ? 0 : bar + 1;
+        std::string token = before.substr(start, stop - start);
+        while (!token.empty() && token.back() == ' ') token.pop_back();
+        while (!token.empty() && token.front() == ' ') token.erase(0, 1);
+        if (stage_like(token)) {
+          hud.stage = token;
+          break;
+        }
+        if (bar == std::string::npos) break;
+        stop = bar;
+      }
+      const size_t lo = win, hi = std::min(cells.size(), top + 32);
+      hud.around = squeeze(cells.substr(lo, hi - lo));
+    }
+  }
+  return hud;
+}
+
+}  // namespace rg

@@ -1,5 +1,5 @@
 // ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--cputrace FIRST LAST FILE]
-//                [--snap FRAME FILE.png]... [--wav OUT.wav]
+//                [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--wav OUT.wav]
 // Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
 // --wav also writes what the sound chip gave the speaker from power-on to the end of frame N: 16,000 Hz, 16-bit
 // signed, mono (docs/spec/trace-format.md, "Sound").
@@ -11,6 +11,10 @@
 // --snap, which may be given more than once, writes the picture drawn at the end of FRAME as a 320 x 240 PNG in the
 // board's own orientation (MAME shows it turned 270 degrees). It is the picture MAME's snapshot of that frame shows
 // (`ibara snap`); the trace's `fb` for a frame hashes the one before (Machine::picture).
+// --vram, which may be given more than once, writes the blitter's whole video RAM at the end of FRAME: 8192 x 4096
+// pens row by row, each 32 bits little-endian (bit 29 the opaque bit, then 8-bit R, G, B with the 5 bits on top). A
+// research aid: the game keeps its pictures and its fonts there as textures (docs/notes/findings.md, "The menu's art"
+// and "The game's lettering"). It reads the machine and changes nothing.
 // Exit 0 when frame N is written, 2 for a bad command line or ROM set, 1 if a trace, picture or sound file cannot be
 // written.
 #include <charconv>
@@ -40,7 +44,7 @@ namespace {
 
 constexpr const char *kUsage =
     "usage: ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--cputrace FIRST LAST FILE] "
-    "[--snap FRAME FILE.png]... [--wav OUT.wav]";
+    "[--snap FRAME FILE.png]... [--vram FRAME FILE]... [--wav OUT.wav]";
 
 struct Options {
   std::filesystem::path rom_dir, inputs, trace;
@@ -48,6 +52,7 @@ struct Options {
   uint64_t cpu_first = 0, cpu_last = 0;  // 0: no instruction trace
   std::filesystem::path cpu_trace;
   std::multimap<uint64_t, std::filesystem::path> snaps;  // frame -> PNG file
+  std::multimap<uint64_t, std::filesystem::path> vrams;  // frame -> raw video RAM file
   std::filesystem::path wav;                             // empty: no sound file
 };
 
@@ -116,6 +121,14 @@ std::string parse_options(int argc, char **argv, Options &out) {
       i += 2;
       continue;
     }
+    if (name == "--vram") {
+      if (i + 2 >= argc) return "option --vram needs FRAME FILE";
+      const auto frame = parse_count(argv[i + 1]);
+      if (!frame) return std::string("--vram takes a frame number, not `") + argv[i + 1] + "`";
+      out.vrams.emplace(*frame, std::filesystem::path(argv[i + 2]));
+      i += 2;
+      continue;
+    }
     if (name != "--rom-dir" && name != "--inputs" && name != "--frames" && name != "--trace" && name != "--wav")
       return "unknown option `" + name + "`; " + kUsage;
     if (given.count(name)) return "option " + name + " given twice";
@@ -129,6 +142,8 @@ std::string parse_options(int argc, char **argv, Options &out) {
   out.frames = *frames;
   if (!out.snaps.empty() && out.snaps.rbegin()->first > out.frames)
     return "--snap asks for frame " + std::to_string(out.snaps.rbegin()->first) + ", past --frames";
+  if (!out.vrams.empty() && out.vrams.rbegin()->first > out.frames)
+    return "--vram asks for frame " + std::to_string(out.vrams.rbegin()->first) + ", past --frames";
   out.rom_dir = std::filesystem::path(given["--rom-dir"]);
   out.inputs = std::filesystem::path(given["--inputs"]);
   if (given.count("--wav")) out.wav = std::filesystem::path(given["--wav"]);
@@ -194,6 +209,13 @@ int run(int argc, char **argv) {
       if (!ibara::write_png(it->second, machine.screen(), ibara::Machine::kScreenWidth,
                             ibara::Machine::kScreenHeight))
         return fail(1, "cannot write the picture " + it->second.string());
+    const auto [vfirst, vlast] = opt.vrams.equal_range(frame);
+    for (auto it = vfirst; it != vlast; ++it) {
+      const std::vector<uint32_t> &vram = machine.video_ram();
+      std::ofstream out(it->second, std::ios::binary | std::ios::trunc);
+      out.write(reinterpret_cast<const char *>(vram.data()), static_cast<std::streamsize>(vram.size() * 4));
+      if (!out) return fail(1, "cannot write the video RAM " + it->second.string());
+    }
   }
   machine.set_cpu_trace(nullptr);
   if (!trace.finish()) return fail(1, "writing the trace " + opt.trace.string() + " failed");

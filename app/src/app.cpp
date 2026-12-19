@@ -274,6 +274,8 @@ void App::set_fullscreen(bool on) {
 
 void App::pause() {
   mode_ = Mode::kMenu;
+  // The stage and the score the game shows, for the pause menu (read once: the board is stopped under it).
+  hud_ = machine_ ? find_hud(machine_->work_ram()) : HudText{};
   ui_->open(Page::kPause);
   input_.release_keys();
   SDL_ShowCursor();
@@ -494,6 +496,9 @@ UiState App::ui_state() const {
                                                      static_cast<float>(std::max<uint64_t>(1, restart_.show_at))
                                                : 0.0f;
   s.pad_name = input_.pad_name();
+  s.stage = hud_.stage;
+  s.score = hud_.found ? hud_.score1 : -1;
+  s.top = hud_.found ? hud_.top : -1;
   s.data_dir = path_to_utf8(opt_.data);
   return s;
 }
@@ -560,11 +565,11 @@ void App::present() {
 }
 
 void App::collect_art() {
-  if (!art_job_.done() || art_.ok()) return;
+  if (!art_job_.done() || art_.ok() || !game_) return;
   ArtSet set = art_job_.take();
   if (!art_job_.problem().empty()) warn(art_job_.problem());
   if (set.pieces.empty()) return;
-  art_.make(renderer_, set);
+  art_.make(renderer_, set, game_->art);
   art_.appeared_at = ui_now();
   if (st_) {
     st_->art_pieces = set.pieces.size();

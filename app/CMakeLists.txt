@@ -29,7 +29,9 @@ add_executable(RoseGarden WIN32
   src/audio.cpp
   src/data_dir.cpp
   src/draw.cpp
+  src/game_type.cpp
   src/games.cpp
+  src/hud.cpp
   src/input.cpp
   src/romset.cpp
   src/screens.cpp

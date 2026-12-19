@@ -44,6 +44,8 @@ struct UiState {
   float art_progress = -1;          // 0..1 while the art is being made, else -1
   float restart_progress = 0;       // 0..1 while a credit restarts
   std::string pad_name;             // the first pad, or empty
+  std::string stage;                // under the pause menu: the stage's name as the game shows it, or empty
+  long long score = -1, top = -1;   // and the 1P score and the top score, or -1
   std::string data_dir;
 };
 
@@ -115,17 +117,34 @@ class Ui {
   void draw_first_run(const UiState &st);
   void draw_restarting(const UiState &st);
   void draw_frozen_game(const UiState &st, float dim);
-  void draw_list(const std::vector<Item> &list, Page p, float x, float y, float row_h, float band_w, float px,
-                 bool emblem);
+  // `label_w`: the room for an entry's words (the scale is fitted to it).
+  void draw_list(const std::vector<Item> &list, Page p, float x, float y, float row_h, float band_w, int k,
+                 float px, bool emblem, float label_w);
   void draw_rows(const std::vector<Item> &list, float x, float y, float w, float row_h);
   // The key hints along the foot; `left` and `gap` in 1080p pixels.
-  void draw_keys(const std::vector<std::pair<std::string, std::string>> &keys, float left = 140, float gap = 46);
-  void draw_note(const std::string &note, float x, float y, float w);
+  // `max_w`: the room they have (0: the screen's); they are set smaller where they would not fit.
+  void draw_keys(const std::vector<std::pair<std::string, std::string>> &keys, float left = 140, float gap = 46,
+                 float max_w = 0);
   void draw_header(const std::string &title, float y);
   void draw_controls_table(float x, float y, float w, bool with_pad);
   void draw_pad(float cx, float cy, float alpha);
   void draw_piece(const char *name, float cx, float top, int scale, float alpha, bool shadow, bool frame = false);
   float piece_scale(const char *name, float max_w, float max_h) const;
+  // Lettering: in the game's own face `f` at the whole-number scale `k` (1080p; scaled with the screen) when that
+  // face can set every character of `s`, else in the shipped face `w` at `px`. `type_mid` centres the capitals on
+  // `cy`, `type_base` sits them on the baseline `base`. Both return the x after the text.
+  bool game_face(const std::string &s, Face f) const;
+  int scale_of(int k) const;
+  // The largest scale up to `k` at which every one of `all` is at most `max_w` wide in `f`.
+  int fit_scale(const std::vector<std::string> &all, Face f, int k, float max_w) const;
+  // `s` broken at spaces into lines no wider than `max_w` in the game's face at scale k (a word wider than that
+  // stands alone); one line where the game's face cannot set it.
+  std::vector<std::string> wrap_type(const std::string &s, Face f, int k, float max_w) const;
+  float type_width(const std::string &s, Face f, int k, Weight w, float px) const;
+  float type_mid(const std::string &s, float x, float cy, Face f, int k, Weight w, float px, SDL_FColor c);
+  float type_base(const std::string &s, float x, float base, Face f, int k, Weight w, float px, SDL_FColor c);
+  // Arrow keys, drawn: two chevrons, up and down or left and right. Returns the x after them.
+  float draw_arrows(float x, float cy, bool vertical, SDL_FColor c);
   std::string cap(Nav n) const;  // the key cap for an action on the device in use
   float t() const { return now_ - page_t0_; }
   float s() const { return s_; }
