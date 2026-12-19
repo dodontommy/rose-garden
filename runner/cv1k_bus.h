@@ -9,6 +9,7 @@
 // maps as RAM, with init_ibara's idle-loop speedup over 0x0C0022F0-0x0C0022F7, and the YMZ770 sound chip
 // (write-only) at 0x10400000. Unmapped reads give 0 (MAME's value for unmapped space) and are reported on stderr.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <set>
 #include <vector>
@@ -51,6 +52,8 @@ class Cv1kBus final : public Sh3Bus, private Sh3Ports {
     port_d_ = port_d;
     port_l_ = port_l;
   }
+  // The ports as set last: C, D, L.
+  std::array<uint8_t, 3> inputs() const { return {port_c_, port_d_, port_l_}; }
 
   Sh7709sOnChip &onchip() { return onchip_; }
   Rtc9701 &rtc() { return rtc_; }

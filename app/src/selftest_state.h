@@ -57,10 +57,44 @@ struct App::SelfTest {
   bool rebind_waiting = false, rebind_fits = false, rebind_refused = false, rebind_shot = false;
   int nav_selection = -1;
   bool entered_settings = false;
+  // settings-controls: what the page showed and wrote, whether Tab cleared a key, the picture written.
+  bool ctl_ok = false, ctl_cleared = false, ctl_shot = false;
+  std::string ctl_note;
+  // The rebound key and the old one as the game's input port saw them (pressed or not).
+  bool new_key_presses = false, old_key_presses = true;
+  // rapid-fire-rate: frames counted with the rapid button held, the shot input's presses and frames down then.
+  int rapid_frames = -1, rapid_presses = 0, rapid_down = 0;
+  bool rapid_last = false;
+  // fast-forward: the frame it was pressed at, the loops held, the frames run, the most sound queued meanwhile.
+  uint64_t ff_from = 0, ff_back = 0, ff_ran = 0;
+  int ff_loops = 0, ff_sound = 0;
+  // pad-hotplug: a second virtual pad plugged in and pulled out during play; the pads' players after each swap.
+  SDL_JoystickID pad2_id = 0, pad1_id = 0;
+  int pad2_player = -1;
+  std::string pad2_note;
+  bool swapped = false, swapped_back = false, swap_written = false;
+  // controls-add-input: the selected row and column with the d-pad still held after binding it, and Button D's cells.
+  int add_row = -1, add_col = -1;
+  std::vector<std::string> add_keys, add_pad;
+  // controls-rate-mouse: Rapid shot's rate after a click on each chevron, and whether the chevron was drawn.
+  int rate_lowered = -1, rate_raised = -1;
+  bool rate_left_found = false, rate_right_found = false;
+  // pad-inputs: each probe's outcome (true: it pressed its own bit on the board's port and nothing else), and the
+  // ports before it.
+  std::vector<bool> probe_ok;
+  std::array<uint8_t, 3> probe_before{};
+  // free-play-start: the frame Start was pressed, the program's coin and Start on the board's port, the stage
+  // reached.
+  uint64_t free_start_frame = 0;
+  int free_coin_frames = 0, free_start_frames = 0;
+  uint64_t free_first_coin = 0, free_first_start = 0;
+  bool free_reached = false;
+  HudText free_hud;
 
   ~SelfTest() {
     if (pad) SDL_CloseJoystick(pad);
     if (pad_id) SDL_DetachVirtualJoystick(pad_id);
+    if (pad2_id) SDL_DetachVirtualJoystick(pad2_id);
   }
 };
 

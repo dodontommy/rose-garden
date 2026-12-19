@@ -30,7 +30,14 @@ enum class S {
   // Sound
   kMasterVolume, kMasterVolumeNote, kLatency, kLatencyNote, kUiSounds, kUiSoundsNote, kMs,
   // Controls
-  kRebind, kRebindNote, kRapidFire, kRapidFireNote, kFreePlay, kFreePlayNote, kBindingsTitle,
+  kRebind, kRebindNote, kRapidFire, kRapidFireNote, kFreePlay, kFreePlayNote, kBindingsTitle, kCtlPlayer1,
+  kCtlPlayer2, kCtlSystem, kActUp, kActDown, kActLeft, kActRight, kActRapidShot, kActRapidBomb, kActRapidC,
+  kActRapidD, kActPause, kActFastForward, kNoteMove, kNoteShot, kNoteBomb, kNoteC, kNoteD, kNoteStart, kNoteCoin,
+  kNoteService, kNoteTest, kNotePause, kNoteFastForward, kSwapPads, kSwapPadsNote, kSwapPadsNone, kResetPage,
+  kResetPageNote, kResetAll, kResetAllNote, kControlsReset, kBind, kClear, kAddInput, kFaster, kSlower, kColumn, kPerSecond,
+  kRate, kConflictTitle, kConflictNote, kKeyReserved, kPadsTitle, kPadNotConnected, kPadWaiting, kAnyPad, kPadJoined,
+  kPadExtra, kPadLost, kPadLostPaused, kCancelCapture, kPlayerN, kPadsSwapped, kWaiting,
+  kCaptureFor,
   // Game
   kOperatorMenu, kOperatorMenuNote, kOperatorUnavailable, kResetScores, kResetScoresNote,
   // System

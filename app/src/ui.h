@@ -5,6 +5,7 @@
 #pragma once
 #include <SDL3/SDL.h>
 
+#include <array>
 #include <deque>
 #include <filesystem>
 #include <map>
@@ -22,13 +23,14 @@
 namespace rg {
 
 enum class Page { kWelcome, kRomCheck, kOrientation, kControlsIntro, kGameSelect, kTitle, kPause, kSettings, kAbout,
-                  kRestarting };
+                  kRestarting, kControls };
 
-enum class Nav { kUp, kDown, kLeft, kRight, kConfirm, kBack, kPrevTab, kNextTab, kAlt };
+// kAdd: on the Controls page, bind a further input to a cell, keeping the one it has.
+enum class Nav { kUp, kDown, kLeft, kRight, kConfirm, kBack, kPrevTab, kNextTab, kAlt, kAdd };
 
 // What the menus ask the program to do.
 enum class Action { kPlay, kResume, kRestartCredit, kQuitToMenu, kQuit, kOperatorMenu, kOpenDataFolder,
-                    kFirstRunDone };
+                    kFirstRunDone, kSwapPads };
 
 enum class Device { kKeyboard, kPad, kMouse };
 
@@ -49,6 +51,9 @@ struct UiState {
   float art_progress = -1;          // 0..1 while the art is being made, else -1
   float restart_progress = 0;       // 0..1 while a credit restarts
   std::string pad_name;             // the first pad, or empty
+  std::array<std::string, 2> pads;  // each player's pad by name, or empty
+  std::array<SDL_GamepadType, 2> pad_types{SDL_GAMEPAD_TYPE_UNKNOWN, SDL_GAMEPAD_TYPE_UNKNOWN};
+  int pads_waiting = 0;             // pads connected beyond the two players'
   std::string stage;                // under the pause menu: the stage's name as the game shows it, or empty
   long long score = -1, top = -1;   // and the 1P score and the top score, or -1
   std::string data_dir;
@@ -79,6 +84,9 @@ class Ui {
   void mouse_down(float x, float y, int button);
   void wheel(float dy);
   Device last_device() const { return device_; }
+  // The centre of the last drawn mouse target of `kind` (2 a decrease chevron, 3 an increase chevron) for row
+  // `index`: false when there is none. For the self-test's clicks.
+  bool target(int kind, int index, float &x, float &y) const;
 
   // Draws the page over the whole canvas at menu time `now` (seconds).
   void draw(const UiState &st, int width, int height, float now);
@@ -101,14 +109,24 @@ class Ui {
   // The Display page shows the screen as the game would: the program makes the picture for it before each draw.
   bool wants_screen_preview() const { return page() == Page::kSettings && tab_ == 0; }
 
-  // Binding the screenshot button: after its row is chosen the menu waits for a key or a pad button (the program
-  // sends it here rather than as navigation). A key or button the game uses is refused with a note.
+  // Binding: after a binding's cell (or the Display page's screenshot row) is chosen the menu waits for a key or a
+  // pad input (the program sends it here, by SDL's name, rather than as navigation). The Display page's row refuses
+  // an input another action has; the Controls page takes it and shows the two as sharing it. Inputs kept for the
+  // menus are refused with a note.
   bool capturing() const { return capture_; }
+  // Whether the wait is the Display page's (strict): a pad's B then cancels rather than binds.
+  bool capture_strict() const { return capture_strict_; }
   // The prompt drawn last while waiting stood clear of the row's name.
   bool capture_fits() const { return capture_fits_; }
-  void capture_key(SDL_Scancode sc);
-  void capture_pad(SDL_GamepadButton b);
+  void capture_input(const std::string &name, bool pad);
   void cancel_capture();
+
+  // The Controls page: its tab (0 player 1, 1 player 2, 2 system), and the binding and column (0 rate, 1 keys,
+  // 2 pad) selected, for the self-test; -1 when the selected row is not a binding.
+  int controls_tab() const { return ctl_tab_; }
+  void set_controls_tab(int t);
+  int controls_binding() const;
+  int controls_column() const;
 
  private:
   struct Item;
@@ -152,6 +170,20 @@ class Ui {
                  float max_w = 0);
   void draw_header(const std::string &title, float y);
   void draw_controls_table(float x, float y, float w, bool with_pad);
+  // The Controls page (ui_controls in ui.cpp).
+  struct CtlRow;
+  std::vector<CtlRow> ctl_rows() const;
+  void ctl_nav(Nav n);
+  void ctl_activate(const CtlRow &row, int col, bool alt);
+  void ctl_rate(int bind, int dir);
+  void draw_controls(const UiState &st);
+  // A key or pad input drawn as a cap (a key's name in a frame, a face button in its colour, a d-pad or stick
+  // drawn), its left edge at x and its middle at cy. Returns its width; draws nothing when `draw` is false.
+  float input_cap(const std::string &name, bool pad, SDL_GamepadType type, float x, float cy, float a, bool lit,
+                  bool clash, bool draw);
+  // The tabs along a rule at `ty`, the one at `current` on the band, with the keys that change them; `kind` is the
+  // tabs' hit kind.
+  void draw_tabs(const std::vector<std::string> &names, int current, float ty, int kind);
   void draw_pad(float cx, float cy, float alpha);
   void draw_piece(const char *name, float cx, float top, int scale, float alpha, bool shadow, bool frame = false);
   float piece_scale(const char *name, float max_w, float max_h) const;
@@ -199,8 +231,12 @@ class Ui {
   UiState last_state_{};                 // what the program said at the last draw, kept for the input that follows
   const UiState *st_ = nullptr;          // null until the first draw, then &last_state_
   SDL_Texture *blur_small_ = nullptr, *blur_mid_ = nullptr;  // the frozen game, softened
-  bool capture_ = false, capture_fits_ = false;
+  bool capture_ = false, capture_fits_ = false, capture_strict_ = false;
+  bool capture_add_ = false;  // the input waited for joins the cell's (Nav::kAdd) rather than replacing them
   float capture_t0_ = 0;
+  int capture_bind_ = -1, capture_col_ = 0;  // the binding waited for, and its keys (0) or pad inputs (1)
+  int ctl_tab_ = 0, ctl_col_ = 1;
+  float ctl_scroll_ = 0;  // the first row shown, eased
 };
 
 }  // namespace rg

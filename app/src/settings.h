@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <string>
 
+#include "controls.h"
 #include "strings.h"
 
 namespace rg {
@@ -35,10 +36,8 @@ struct Settings {
   int master_volume = 80;  // percent
   int latency_ms = 50;     // the sound kept queued: 30, 50, 80 or 120
   bool interface_sounds = true;
-  // [controls]: the screenshot button, by SDL's names (SDL_GetScancodeName, SDL_GetGamepadStringForButton); an
-  // empty name is no binding.
-  std::string screenshot_key = "F12";
-  std::string screenshot_pad = "misc1";  // the pad's Share or Capture button
+  // [controls]: every binding by SDL's names (controls.h), rapid fire's rates, free play, the players' pads.
+  Controls controls = default_controls();
   // [menu]: where the player was
   int title_index = 0;
   int settings_tab = 1;

@@ -4,9 +4,10 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <iterator>
 
-#include "input.h"
+#include "controls.h"
 #include "utf8.h"
 
 namespace rg {
@@ -21,7 +22,7 @@ enum Id {
   kIdRotation, kIdWindow, kIdScaling, kIdSmoothing, kIdFilter, kIdStrength, kIdBrightness, kIdVsync, kIdSide,
   kIdShotKey,
   kIdVolume, kIdLatency, kIdUiSounds,
-  kIdRebind, kIdRapid, kIdFreePlay,
+  kIdRebind, kIdFreePlay, kIdSwapPads, kIdResetAll, kIdResetPage,
   kIdOperator, kIdResetScores,
   kIdLanguage, kIdDataFolder, kIdGuide, kIdAbout,
 };
@@ -39,18 +40,6 @@ const S kPanelNames[3] = {S::kPanelsOff, S::kPanelsPlain, S::kPanelsArt};
 template <typename E>
 E step3(E e, int dir) {
   return static_cast<E>(((static_cast<int>(e) + dir) % 3 + 3) % 3);
-}
-
-// A pad button as its label reads on the common pads (SDL's name otherwise).
-std::string pad_label(const std::string &name) {
-  if (name == "misc1") return "Share";
-  if (name == "leftshoulder") return "LB";
-  if (name == "rightshoulder") return "RB";
-  if (name == "touchpad") return "Touchpad";
-  if (name.rfind("paddle", 0) == 0) return "P" + name.substr(6);
-  std::string s = name;
-  if (!s.empty() && s[0] >= 'a' && s[0] <= 'z') s[0] = static_cast<char>(s[0] - 'a' + 'A');
-  return s;
 }
 
 float clamp01(float v) { return std::clamp(v, 0.0f, 1.0f); }
@@ -124,6 +113,14 @@ struct Ui::Item {
   K kind;
 };
 
+// A row of the Controls page: a binding, or an entry as on the settings pages.
+struct Ui::CtlRow {
+  int bind;  // a binding, or -1
+  int id;    // else the entry
+  S label, note;
+  K kind;
+};
+
 Ui::Ui(SDL_Renderer *r, Text &text, Backdrop &backdrop, ArtTextures &art, Audio &audio, Settings &settings)
     : r_(r), text_(text), backdrop_(backdrop), art_(art), audio_(audio), set_(settings) {
   tab_ = std::clamp(settings.settings_tab, 0, 4);
@@ -188,9 +185,10 @@ std::vector<Ui::Item> Ui::items(Page p) const {
                   {kIdLatency, S::kLatency, S::kLatencyNote, K::kChoice},
                   {kIdUiSounds, S::kUiSounds, S::kUiSoundsNote, K::kToggle}};
         case 2:
-          return {{kIdRebind, S::kRebind, S::kRebindNote, K::kLocked},
-                  {kIdRapid, S::kRapidFire, S::kRapidFireNote, K::kLocked},
-                  {kIdFreePlay, S::kFreePlay, S::kFreePlayNote, K::kLocked}};
+          return {{kIdRebind, S::kRebind, S::kRebindNote, K::kLink},
+                  {kIdFreePlay, S::kFreePlay, S::kFreePlayNote, K::kToggle},
+                  {kIdSwapPads, S::kSwapPads, S::kSwapPadsNote, K::kAction},
+                  {kIdResetAll, S::kResetAll, S::kResetAllNote, K::kAction}};
         case 3:
           return {{kIdOperator, S::kOperatorMenu, S::kOperatorMenuNote, K::kAction},
                   {kIdResetScores, S::kResetScores, S::kResetScoresNote, K::kLocked}};
@@ -208,6 +206,7 @@ int Ui::count(Page p) const {
   switch (p) {
     case Page::kGameSelect: return static_cast<int>(games().size());
     case Page::kOrientation: return 4;
+    case Page::kControls: return static_cast<int>(ctl_rows().size());
     default: return static_cast<int>(items(p).size());
   }
 }
@@ -254,6 +253,7 @@ void Ui::push(Page p) {
   page_t0_ = now_;
   if (p == Page::kAbout) scroll_ = scroll_anim_ = 0;
   if (p == Page::kSettings) sel_[Page::kSettings] = 0;
+  if (p == Page::kControls) ctl_col_ = 1;
 }
 
 void Ui::back() {
@@ -291,7 +291,7 @@ void Ui::move(int delta) {
   const int n = count(p);
   if (n <= 0) return;
   int i = selection(p) + delta;
-  if (p == Page::kSettings || p == Page::kGameSelect || p == Page::kOrientation)
+  if (p == Page::kSettings || p == Page::kGameSelect || p == Page::kOrientation || p == Page::kControls)
     i = std::clamp(i, 0, n - 1);
   else
     i = ((i % n) + n) % n;
@@ -321,8 +321,10 @@ std::string Ui::row_value(S label) const {
       case kIdWindow: return tr(kWindowNames[static_cast<int>(set_.window)]);
       case kIdSide: return tr(kPanelNames[static_cast<int>(set_.side_panels)]);
       case kIdShotKey: {
-        std::string v = set_.screenshot_key;
-        if (!set_.screenshot_pad.empty()) v += (v.empty() ? "" : " / ") + pad_label(set_.screenshot_pad);
+        const Binding &b = set_.controls.bind[bind_index(Sys::kScreenshot)];
+        std::string v;
+        for (const std::string &k : b.keys) v += (v.empty() ? "" : " / ") + key_label(k);
+        for (const std::string &k : b.pad) v += (v.empty() ? "" : " / ") + pad_label(k);
         return v.empty() ? tr(S::kKeyNone) : v;
       }
       case kIdLatency: return std::to_string(set_.latency_ms) + " " + tr(S::kMs);
@@ -361,33 +363,34 @@ bool Ui::toggle_on(int id) const {
   switch (id) {
     case kIdSmoothing: return set_.smoothing;
     case kIdVsync: return set_.vsync;
+    case kIdFreePlay: return set_.controls.free_play;
     default: return set_.interface_sounds;
   }
 }
 
-void Ui::capture_key(SDL_Scancode sc) {
-  const char *name = SDL_GetScancodeName(sc);
-  if (Input::key_in_use(sc) || !name || !*name) {
+void Ui::capture_input(const std::string &name, bool pad) {
+  if (!capture_ || capture_bind_ < 0 || name.empty()) return;
+  const std::string label = pad ? pad_label(name) : key_label(name);
+  auto refuse = [&](S why) {
     play(UiSound::kLocked);
     shake_t0_ = now_;
-    toast(fmt(tr(S::kKeyTaken), name && *name ? name : "?"));
-    return;
+    toast(fmt(tr(why), label));
+  };
+  if (pad ? reserved_pad(name) : reserved_key(name)) return refuse(S::kKeyReserved);
+  // The Display page's row takes only an input no other action has; the Controls page takes any and shows the
+  // actions that share it.
+  if (capture_strict_ &&
+      (pad ? pad_owner(set_.controls, name, capture_bind_) : key_owner(set_.controls, name, capture_bind_)) >= 0)
+    return refuse(S::kKeyTaken);
+  Binding &b = set_.controls.bind[static_cast<size_t>(capture_bind_)];
+  std::vector<std::string> &cell = pad ? b.pad : b.keys;
+  if (!capture_add_ || cell.empty()) {
+    cell = {name};
+  } else if (std::find(cell.begin(), cell.end(), name) == cell.end()) {
+    // Joins the cell's first input; a cell holds kMaxInputs, so a further one takes the last place.
+    if (static_cast<int>(cell.size()) >= kMaxInputs) cell.resize(static_cast<size_t>(kMaxInputs - 1));
+    cell.push_back(name);
   }
-  set_.screenshot_key = name;
-  capture_ = false;
-  play(UiSound::kAdjust);
-  settings_changed = true;
-}
-
-void Ui::capture_pad(SDL_GamepadButton b) {
-  const char *name = SDL_GetGamepadStringForButton(b);
-  if (Input::pad_in_use(b) || !name) {
-    play(UiSound::kLocked);
-    shake_t0_ = now_;
-    toast(fmt(tr(S::kKeyTaken), name ? pad_label(name) : "?"));
-    return;
-  }
-  set_.screenshot_pad = name;
   capture_ = false;
   play(UiSound::kAdjust);
   settings_changed = true;
@@ -421,6 +424,7 @@ void Ui::adjust(const Item &it, int dir) {
       set_.latency_ms = Settings::kLatencies[i];
       break;
     }
+    case kIdFreePlay: set_.controls.free_play = !set_.controls.free_play; break;
     case kIdUiSounds:
       set_.interface_sounds = !set_.interface_sounds;
       audio_.set_ui_enabled(set_.interface_sounds);
@@ -455,17 +459,41 @@ void Ui::activate(const Item &it) {
       push(Page::kSettings);
       return;
     case kIdControls:
+    case kIdRebind:
       play(UiSound::kConfirm);
-      tab_ = 2;
-      push(Page::kSettings);
+      push(Page::kControls);
       return;
     case kIdAbout: play(UiSound::kConfirm); push(Page::kAbout); return;
     case kIdShotKey:
       play(UiSound::kConfirm);
       capture_ = true;
+      capture_strict_ = true;
+      capture_add_ = false;
+      capture_bind_ = bind_index(Sys::kScreenshot);
       capture_fits_ = false;  // until the prompt is drawn
       capture_t0_ = now_;
       return;
+    case kIdSwapPads:
+      if (st_ && st_->pads[0].empty() && st_->pads[1].empty()) {
+        play(UiSound::kLocked);
+        shake_t0_ = now_;
+        toast(tr(S::kSwapPadsNone));
+        return;
+      }
+      play(UiSound::kConfirm);
+      actions.push_back(Action::kSwapPads);
+      return;
+    case kIdResetAll: {
+      // Every binding and rate; free play is a setting and the pads stay where they are.
+      Controls fresh = default_controls();
+      fresh.free_play = set_.controls.free_play;
+      fresh.pad_guid = set_.controls.pad_guid;
+      set_.controls = fresh;
+      play(UiSound::kConfirm);
+      toast(tr(S::kControlsReset));
+      settings_changed = true;
+      return;
+    }
     case kIdDataFolder: play(UiSound::kConfirm); actions.push_back(Action::kOpenDataFolder); return;
     case kIdGuide: play(UiSound::kConfirm); open(Page::kWelcome); return;
     case kIdOperator:
@@ -483,11 +511,15 @@ void Ui::activate(const Item &it) {
 }
 
 void Ui::nav(Nav n, Device d) {
-  if (capture_) return;  // waiting for the screenshot's button (capture_key)
+  if (capture_) return;  // waiting for a key or a pad input (capture_input)
   if (d != Device::kMouse) device_ = d;
   const Page p = page();
   if (n == Nav::kBack) {
     back();
+    return;
+  }
+  if (p == Page::kControls) {
+    ctl_nav(n);
     return;
   }
   switch (p) {
@@ -573,6 +605,21 @@ void Ui::mouse_move(float x, float y) {
   for (const Hit &h : hits_) {
     if (!inside(h.r, x, y)) continue;
     device_ = Device::kMouse;
+    if (h.kind == 7) {  // a cell of the Controls page
+      if (h.index / 3 != selection(Page::kControls) || h.index % 3 != ctl_col_) play(UiSound::kMove);
+      sel_[Page::kControls] = h.index / 3;
+      ctl_col_ = h.index % 3;
+      return;
+    }
+    if ((h.kind == 2 || h.kind == 3) && page() == Page::kControls) {  // a rate's chevron: its row's rate cell
+      const auto rows = ctl_rows();
+      if (h.index < static_cast<int>(rows.size()) && rows[static_cast<size_t>(h.index)].bind >= 0) {
+        if (h.index != selection(Page::kControls) || ctl_col_ != 0) play(UiSound::kMove);
+        sel_[Page::kControls] = h.index;
+        ctl_col_ = 0;
+      }
+      return;
+    }
     if (h.kind == 0 || h.kind == 6) {
       const Page p = page();
       if (h.index != selection(p)) {
@@ -586,6 +633,16 @@ void Ui::mouse_move(float x, float y) {
     }
     return;
   }
+}
+
+bool Ui::target(int kind, int index, float &x, float &y) const {
+  for (const Hit &h : hits_)
+    if (h.kind == kind && h.index == index) {
+      x = h.r.x + h.r.w / 2;
+      y = h.r.y + h.r.h / 2;
+      return true;
+    }
+  return false;
 }
 
 void Ui::mouse_down(float x, float y, int button) {
@@ -615,11 +672,29 @@ void Ui::mouse_down(float x, float y, int button) {
         nav(Nav::kConfirm, Device::kMouse);
         break;
       case 1:
-        set_tab(h.index);
+        if (p == Page::kControls)
+          set_controls_tab(h.index);
+        else
+          set_tab(h.index);
         play(UiSound::kPage);
         break;
+      case 7: {  // a cell of the Controls page
+        const auto rows = ctl_rows();
+        sel_[p] = h.index / 3;
+        ctl_col_ = h.index % 3;
+        if (h.index / 3 < static_cast<int>(rows.size())) ctl_activate(rows[static_cast<size_t>(h.index / 3)], ctl_col_, false);
+        break;
+      }
       case 2:
       case 3: {
+        if (p == Page::kControls) {
+          const auto rows = ctl_rows();
+          sel_[p] = h.index;
+          if (h.index < static_cast<int>(rows.size()) && rows[static_cast<size_t>(h.index)].bind >= 0) ctl_col_ = 0;
+          if (h.index < static_cast<int>(rows.size()))
+            ctl_activate(rows[static_cast<size_t>(h.index)], 0, h.kind == 2);  // a rate's chevrons, or a toggle's
+          break;
+        }
         const auto list = items(p);
         sel_[p] = h.index;
         if (h.index < static_cast<int>(list.size())) adjust(list[static_cast<size_t>(h.index)], h.kind == 2 ? -1 : 1);
@@ -893,6 +968,7 @@ std::string Ui::cap(Nav n) const {
     case Nav::kPrevTab: return pad ? "LB" : "Q";
     case Nav::kNextTab: return pad ? "RB" : "E";
     case Nav::kAlt: return pad ? "Y" : "Tab";
+    case Nav::kAdd: return pad ? "X" : "Shift+Enter";
     case Nav::kUp:
     case Nav::kDown: return "↑↓";
     case Nav::kLeft:
@@ -922,7 +998,7 @@ void Ui::draw_keys(const std::vector<std::pair<std::string, std::string>> &keys,
       if (draw) {
         // The key and its words are a button for the mouse.
         Nav which = Nav::kConfirm;
-        for (const Nav n : {Nav::kConfirm, Nav::kBack, Nav::kPrevTab, Nav::kNextTab, Nav::kAlt})
+        for (const Nav n : {Nav::kConfirm, Nav::kBack, Nav::kPrevTab, Nav::kNextTab, Nav::kAlt, Nav::kAdd})
           if (cap(n) == key) which = n;
         if (!arrows) hits_.push_back({{kx, ky - 22 * u, end - kx, 44 * u}, 4, static_cast<int>(which)});
       }
@@ -1243,19 +1319,21 @@ void Ui::draw_rows(const std::vector<Item> &list, float x, float y, float w, flo
           type_mid(v, rx + 6 * u - vw, cy, Face::kSmall, k, Weight::kBold, px, rgb(kGold, e));
           capture_fits_ = vw <= room;
         } else {
-          const std::string key = set_.screenshot_key, pad = set_.screenshot_pad.empty() ? "" : pad_label(set_.screenshot_pad);
+          const Binding &b = set_.controls.bind[bind_index(Sys::kScreenshot)];
+          std::vector<std::string> shown;
+          for (const std::string &k : b.keys) shown.push_back(key_label(k));
+          for (const std::string &k : b.pad) shown.push_back(pad_label(k));
           float vx = rx + 6 * u;
-          for (const std::string &v : {pad, key}) {
-            if (v.empty()) continue;
-            const float vw = type_width(v, Face::kSmall, 3, Weight::kBold, 24 * u);
+          for (auto v = shown.rbegin(); v != shown.rend(); ++v) {
+            const float vw = type_width(*v, Face::kSmall, 3, Weight::kBold, 24 * u);
             vx -= vw;
             // A keycap: a thin cream frame around the name.
             stroke_rect(r_, {std::round(vx - 12 * u), cy - std::round(20 * u), std::round(vw + 24 * u), std::round(40 * u)},
                         std::max(1.0f, std::round(1.5f * u)), rgb(kCream, (on ? 0.55f : 0.3f) * e));
-            type_mid(v, vx, cy, Face::kSmall, 3, Weight::kBold, 24 * u, rgb(kGold, (on ? 1.0f : 0.8f) * e));
+            type_mid(*v, vx, cy, Face::kSmall, 3, Weight::kBold, 24 * u, rgb(kGold, (on ? 1.0f : 0.8f) * e));
             vx -= 44 * u;
           }
-          if (key.empty() && pad.empty()) {
+          if (shown.empty()) {
             const std::string v = tr(S::kKeyNone);
             type_mid(v, rx - type_width(v, Face::kLarge, 2, Weight::kBold, vpx), cy, Face::kLarge, 2, Weight::kBold, vpx, ink);
           }
@@ -1421,19 +1499,56 @@ void Ui::draw_controls_table(float x, float y, float w, bool with_pad) {
     std::vector<std::string> keys;
     std::vector<std::string> pad;
   };
-  std::vector<std::string> shot_key, shot_pad;
-  if (!set_.screenshot_key.empty()) shot_key.push_back(set_.screenshot_key);
-  if (!set_.screenshot_pad.empty()) shot_pad.push_back(pad_label(set_.screenshot_pad));
+  // The bindings as they are now: player 1's, the menu and the screenshot; player 2's in a note below.
+  const Controls &c = set_.controls;
+  auto keys_of = [&](int i) {  // the first key: a summary (the Controls page has them all)
+    std::vector<std::string> v;
+    for (const std::string &k : c.bind[static_cast<size_t>(i)].keys) v.push_back(key_label(k));
+    if (v.size() > 1) v.resize(1);
+    return v;
+  };
+  auto pad_of = [&](int i) {
+    std::vector<std::string> v;
+    for (const std::string &k : c.bind[static_cast<size_t>(i)].pad) v.push_back(pad_label(k));
+    return v;
+  };
+  std::vector<std::string> move_keys, move_pad;
+  {
+    // The arrow keys drawn, the d-pad and the left stick named, as they come; else each direction's first input.
+    const Act dirs[4] = {Act::kUp, Act::kDown, Act::kLeft, Act::kRight};
+    const char *arrows[4] = {"Up", "Down", "Left", "Right"};
+    const char *dpad[4] = {"dpup", "dpdown", "dpleft", "dpright"};
+    const char *stick[4] = {"lefty-", "lefty+", "leftx-", "leftx+"};
+    bool are_arrows = true, has_dpad = true, has_stick = true;
+    for (int d = 0; d < 4; ++d) {
+      const Binding &b = c.bind[static_cast<size_t>(bind_index(0, dirs[d]))];
+      are_arrows = are_arrows && !b.keys.empty() && b.keys[0] == arrows[d];
+      has_dpad = has_dpad && std::find(b.pad.begin(), b.pad.end(), dpad[d]) != b.pad.end();
+      has_stick = has_stick && std::find(b.pad.begin(), b.pad.end(), stick[d]) != b.pad.end();
+    }
+    for (int d = 0; d < 4 && !are_arrows; ++d) {
+      const auto k = keys_of(bind_index(0, dirs[d]));
+      if (!k.empty()) move_keys.push_back(k[0]);
+    }
+    if (are_arrows) move_keys = {"↑↓←→"};
+    if (has_dpad) move_pad.push_back(L("D-pad", "十字キー"));
+    if (has_stick) move_pad.push_back(L("L stick", "左スティック"));
+    for (int d = 0; d < 4 && !has_dpad && !has_stick; ++d) {
+      const auto k = pad_of(bind_index(0, dirs[d]));
+      if (!k.empty()) move_pad.push_back(k[0]);
+    }
+  }
   const Row rows[] = {
-      {S::kActMove, {"↑↓←→"}, {L("D-pad", "十字キー"), L("L stick", "左スティック")}},
-      {S::kActShot, {"Z"}, {"A"}},
-      {S::kActBomb, {"X"}, {"B"}},
-      {S::kActC, {"C"}, {"X"}},
-      {S::kActD, {"V"}, {"Y"}},
-      {S::kActStart, {"1"}, {"Start"}},
-      {S::kActCoin, {"5"}, {"Back"}},
-      {S::kActMenu, {"Esc"}, {L("Guide", "ガイド"), "R3"}},
-      {S::kActScreenshot, shot_key, shot_pad},
+      {S::kActMove, move_keys, move_pad},
+      {S::kActShot, keys_of(bind_index(0, Act::kA)), pad_of(bind_index(0, Act::kA))},
+      {S::kActBomb, keys_of(bind_index(0, Act::kB)), pad_of(bind_index(0, Act::kB))},
+      {S::kActC, keys_of(bind_index(0, Act::kC)), pad_of(bind_index(0, Act::kC))},
+      {S::kActD, keys_of(bind_index(0, Act::kD)), pad_of(bind_index(0, Act::kD))},
+      {S::kActStart, keys_of(bind_index(0, Act::kStart)), pad_of(bind_index(0, Act::kStart))},
+      {S::kActCoin, keys_of(bind_index(0, Act::kCoin)), pad_of(bind_index(0, Act::kCoin))},
+      {S::kActRapidShot, keys_of(bind_index(0, Act::kRapidA)), pad_of(bind_index(0, Act::kRapidA))},
+      {S::kActMenu, keys_of(bind_index(Sys::kPause)), pad_of(bind_index(Sys::kPause))},
+      {S::kActScreenshot, keys_of(bind_index(Sys::kScreenshot)), pad_of(bind_index(Sys::kScreenshot))},
   };
   // The columns: the actions' names, then the keys from where the longest name ends, then the pad's buttons.
   const float row_h = 50 * u, c1 = x + 30 * u;
@@ -1442,8 +1557,20 @@ void Ui::draw_controls_table(float x, float y, float w, bool with_pad) {
   const float c2 = std::round(std::max(x + w * 0.38f, c1 + 10 * u + longest + 34 * u));
   const float c3 = std::round(std::max(x + w * 0.60f, c2 + 150 * u));
   // Player 2's keys as a note at the foot of the same panel, so it reads over the art behind.
-  const std::string p2 = L("Player 2: R F D G to move, A S Q W, 2 start, 6 coin, or the second pad. F11 full screen.",
-                           "2P：R F D G で移動、A S Q W、2 でスタート、6 でコイン、または 2 台目のパッド。F11 でフルスクリーン。");
+  auto first_keys = [&](std::initializer_list<Act> acts) {
+    std::string out;
+    for (const Act a : acts) {
+      const auto k = keys_of(bind_index(1, a));
+      out += (out.empty() ? "" : " ") + (k.empty() ? std::string("-") : k[0]);
+    }
+    return out;
+  };
+  std::string p2 = L("Player 2: %s to move, %s, %s start, %s coin, or the second pad. F11 full screen.",
+                     "2P：%s で移動、%s、%s でスタート、%s でコイン、または 2 台目のパッド。F11 でフルスクリーン。");
+  p2 = fmt(p2.c_str(), first_keys({Act::kUp, Act::kDown, Act::kLeft, Act::kRight}));
+  p2 = fmt(p2.c_str(), first_keys({Act::kA, Act::kB, Act::kC, Act::kD}));
+  p2 = fmt(p2.c_str(), first_keys({Act::kStart}));
+  p2 = fmt(p2.c_str(), first_keys({Act::kCoin}));
   const std::vector<std::string> note = text_.wrap(p2, Weight::kRegular, 21 * u, w - 60 * u);
   const float note_h = 20 * u + 32 * u * static_cast<float>(note.size());
   fill_rect(r_, {x, yy, w, row_h * (std::size(rows) + 1) + 30 * u + note_h}, rgb(kDeepNavy, 0.84f * e));
@@ -1483,6 +1610,36 @@ void Ui::draw_controls_table(float x, float y, float w, bool with_pad) {
   }
 }
 
+void Ui::draw_tabs(const std::vector<std::string> &names, int current, float ty, int kind) {
+  // The tabs, on a rule; the current one on the grey-teal band with a crimson foot.
+  const float u = s_, left = std::round(140 * u);
+  float tx = left;
+  const std::string lb = cap(Nav::kPrevTab), rb = cap(Nav::kNextTab);
+  fill_rect(r_, {left - 18 * u, ty + 30 * u, static_cast<float>(W_) - 2 * left + 18 * u, 1}, rgb(kCream, 0.18f));
+  // Which keys change the page: one before the tabs, one after, in gold.
+  {
+    const float kw = type_width(lb, Face::kSmall, 3, Weight::kBold, 20 * u);
+    type_mid(lb, tx - 36 * u - kw, ty, Face::kSmall, 3, Weight::kBold, 20 * u, rgb(kGold, 0.9f));
+    hits_.push_back({{tx - 44 * u - kw, ty - 20 * u, kw + 16 * u, 40 * u}, 4, static_cast<int>(Nav::kPrevTab)});
+  }
+  for (int i = 0; i < static_cast<int>(names.size()); ++i) {
+    const std::string &name = names[static_cast<size_t>(i)];
+    const bool on = i == current;
+    const float px = 30 * u, tw = type_width(name, Face::kLarge, 2, on ? Weight::kBold : Weight::kRegular, px);
+    if (on) {
+      fill_gradient_v(r_, {tx - 18 * u, ty - 28 * u, tw + 36 * u, 58 * u}, rgb(0x7d999b, 0.95f), rgb(kTealDark, 0.95f));
+      fill_rect(r_, {tx - 18 * u, ty + 27 * u, tw + 36 * u, 3 * u}, rgb(kCrimson));
+    }
+    type_mid(name, tx, ty, Face::kLarge, 2, on ? Weight::kBold : Weight::kRegular, px,
+             on ? SDL_FColor{1, 1, 1, 1} : rgb(kCream, 0.62f));
+    hits_.push_back({{tx - 18 * u, ty - 28 * u, tw + 36 * u, 58 * u}, kind, i});
+    tx += tw + 62 * u;
+  }
+  const float kw = type_width(rb, Face::kSmall, 3, Weight::kBold, 20 * u);
+  type_mid(rb, tx - 26 * u, ty, Face::kSmall, 3, Weight::kBold, 20 * u, rgb(kGold, 0.9f));
+  hits_.push_back({{tx - 34 * u, ty - 20 * u, kw + 16 * u, 40 * u}, 4, static_cast<int>(Nav::kNextTab)});
+}
+
 void Ui::draw_settings(const UiState &st) {
   const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
   if (covers_game())
@@ -1491,34 +1648,10 @@ void Ui::draw_settings(const UiState &st) {
     draw_backdrop(0.18f);
   const float left = std::round(140 * u);
   draw_header(tr(S::kSettings), 170 * u);
-  // The tabs, on a rule; the current one on the grey-teal band with a crimson foot.
-  float tx = left;
-  const float ty = std::round(250 * u);
   {
-    const std::string lb = cap(Nav::kPrevTab), rb = cap(Nav::kNextTab);
-    fill_rect(r_, {left - 18 * u, ty + 30 * u, W - 2 * left + 18 * u, 1}, rgb(kCream, 0.18f));
-    // Which keys change the page: one before the tabs, one after, in gold.
-    {
-      const float kw = type_width(lb, Face::kSmall, 3, Weight::kBold, 20 * u);
-      type_mid(lb, tx - 36 * u - kw, ty, Face::kSmall, 3, Weight::kBold, 20 * u, rgb(kGold, 0.9f));
-      hits_.push_back({{tx - 44 * u - kw, ty - 20 * u, kw + 16 * u, 40 * u}, 4, static_cast<int>(Nav::kPrevTab)});
-    }
-    for (int i = 0; i < 5; ++i) {
-      const std::string name = tr(kTabs[i]);
-      const bool on = i == tab_;
-      const float px = 30 * u, tw = type_width(name, Face::kLarge, 2, on ? Weight::kBold : Weight::kRegular, px);
-      if (on) {
-        fill_gradient_v(r_, {tx - 18 * u, ty - 28 * u, tw + 36 * u, 58 * u}, rgb(0x7d999b, 0.95f), rgb(kTealDark, 0.95f));
-        fill_rect(r_, {tx - 18 * u, ty + 27 * u, tw + 36 * u, 3 * u}, rgb(kCrimson));
-      }
-      type_mid(name, tx, ty, Face::kLarge, 2, on ? Weight::kBold : Weight::kRegular, px,
-               on ? SDL_FColor{1, 1, 1, 1} : rgb(kCream, 0.62f));
-      hits_.push_back({{tx - 18 * u, ty - 28 * u, tw + 36 * u, 58 * u}, 1, i});
-      tx += tw + 62 * u;
-    }
-    const float kw = type_width(rb, Face::kSmall, 3, Weight::kBold, 20 * u);
-    type_mid(rb, tx - 26 * u, ty, Face::kSmall, 3, Weight::kBold, 20 * u, rgb(kGold, 0.9f));
-    hits_.push_back({{tx - 34 * u, ty - 20 * u, kw + 16 * u, 40 * u}, 4, static_cast<int>(Nav::kNextTab)});
+    std::vector<std::string> names;
+    for (const S tab : kTabs) names.push_back(tr(tab));
+    draw_tabs(names, tab_, std::round(250 * u), 1);
   }
   const std::vector<Item> list = items(Page::kSettings);
   // The Display page has ten rows: set closer, so they stand clear of the keys at the foot.
@@ -1996,12 +2129,537 @@ void Ui::draw(const UiState &st, int width, int height, float now) {
       case Page::kAbout: draw_about(st); break;
       case Page::kGameSelect: draw_game_select(st); break;
       case Page::kRestarting: draw_restarting(st); break;
+      case Page::kControls: draw_controls(st); break;
       default: draw_first_run(st); break;
     }
   } else {
     backdrop_.draw(r_, width, height);
   }
   last_now_ = now;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The Controls page: every binding of player 1, player 2 and the system, a key column and a pad column, the
+// rapid-fire buttons' rates; the pads connected and what the selected binding does beside it.
+
+namespace {
+
+constexpr float kCaptureSeconds = 5.0f;  // a wait for a key with nothing pressed ends by itself
+
+const S kActLabels[kActs] = {S::kActUp,    S::kActDown,  S::kActLeft,      S::kActRight,      S::kActShot,
+                             S::kActBomb,  S::kActC,     S::kActD,         S::kActStart,      S::kActCoin,
+                             S::kActRapidShot, S::kActRapidBomb, S::kActRapidC, S::kActRapidD};
+const S kActNotes[kActs] = {S::kNoteMove, S::kNoteMove, S::kNoteMove,  S::kNoteMove,     S::kNoteShot,
+                            S::kNoteBomb, S::kNoteC,    S::kNoteD,     S::kNoteStart,    S::kNoteCoin,
+                            S::kRapidFireNote, S::kRapidFireNote, S::kRapidFireNote, S::kRapidFireNote};
+const S kSysLabels[kSystems] = {S::kActService, S::kActTest, S::kActPause, S::kActFastForward, S::kActScreenshot};
+const S kSysNotes[kSystems] = {S::kNoteService, S::kNoteTest, S::kNotePause, S::kNoteFastForward,
+                               S::kScreenshotKeyNote};
+
+S bind_label(int i) { return is_system(i) ? kSysLabels[i - 2 * kActs] : kActLabels[i % kActs]; }
+
+// Who a binding belongs to and what it is, as a line: "Player 2 · Shot".
+std::string bind_title(int i) {
+  const std::string who = is_system(i) ? tr(S::kCtlSystem) : fmt(tr(S::kPlayerN), std::to_string(player_of(i) + 1));
+  return who + " · " + tr(bind_label(i));
+}
+
+// A warm red for what clashes, light enough to read on navy.
+constexpr uint32_t kClash = 0xe0566e;
+
+}  // namespace
+
+std::vector<Ui::CtlRow> Ui::ctl_rows() const {
+  std::vector<CtlRow> rows;
+  if (ctl_tab_ < 2) {
+    for (int a = 0; a < kActs; ++a)
+      rows.push_back({bind_index(ctl_tab_, static_cast<Act>(a)), -1, kActLabels[a], kActNotes[a], K::kKey});
+  } else {
+    for (int s = 0; s < kSystems; ++s)
+      rows.push_back({bind_index(static_cast<Sys>(s)), -1, kSysLabels[s], kSysNotes[s], K::kKey});
+    rows.push_back({-1, kIdFreePlay, S::kFreePlay, S::kFreePlayNote, K::kToggle});
+    rows.push_back({-1, kIdSwapPads, S::kSwapPads, S::kSwapPadsNote, K::kAction});
+  }
+  rows.push_back({-1, kIdResetPage, S::kResetPage, S::kResetPageNote, K::kAction});
+  return rows;
+}
+
+void Ui::set_controls_tab(int t) {
+  t = ((t % 3) + 3) % 3;
+  if (t == ctl_tab_) return;
+  ctl_tab_ = t;
+  sel_[Page::kControls] = 0;
+  sel_anim_.erase(Page::kControls);
+  ctl_col_ = 1;
+}
+
+int Ui::controls_binding() const {
+  const auto rows = ctl_rows();
+  const int sel = selection(Page::kControls);
+  return sel >= 0 && sel < static_cast<int>(rows.size()) ? rows[static_cast<size_t>(sel)].bind : -1;
+}
+
+int Ui::controls_column() const {
+  const int b = controls_binding();
+  return b < 0 ? 1 : ctl_col_ == 0 && !is_rapid(b) ? 1 : ctl_col_;
+}
+
+void Ui::ctl_rate(int bind, int dir) {
+  int &rate = set_.controls.bind[static_cast<size_t>(bind)].rate;
+  int at = 0;
+  for (int k = 0; k < static_cast<int>(std::size(kRates)); ++k)
+    if (std::abs(kRates[k] - rate) < std::abs(kRates[at] - rate)) at = k;
+  const int next = std::clamp(at + dir, 0, static_cast<int>(std::size(kRates)) - 1);
+  if (kRates[next] == rate) {
+    play(UiSound::kLocked);
+    shake_t0_ = now_;
+    return;
+  }
+  rate = kRates[next];
+  play(UiSound::kAdjust, 0.8f + 0.07f * static_cast<float>(next));
+  settings_changed = true;
+}
+
+void Ui::ctl_activate(const CtlRow &row, int col, bool alt) {
+  if (row.bind >= 0) {
+    if (col == 0 && is_rapid(row.bind)) return ctl_rate(row.bind, alt ? -1 : +1);
+    std::vector<std::string> &inputs =
+        col == 2 ? set_.controls.bind[static_cast<size_t>(row.bind)].pad : set_.controls.bind[static_cast<size_t>(row.bind)].keys;
+    if (alt) {  // clear the cell
+      if (inputs.empty()) {
+        play(UiSound::kLocked);
+        shake_t0_ = now_;
+        return;
+      }
+      inputs.clear();
+      play(UiSound::kBack);
+      settings_changed = true;
+      return;
+    }
+    play(UiSound::kConfirm);
+    capture_ = true;
+    capture_strict_ = false;
+    capture_add_ = false;
+    capture_bind_ = row.bind;
+    capture_col_ = col == 2 ? 1 : 0;
+    capture_t0_ = now_;
+    return;
+  }
+  switch (row.id) {
+    case kIdFreePlay:
+      set_.controls.free_play = !set_.controls.free_play;
+      play(UiSound::kAdjust);
+      settings_changed = true;
+      return;
+    case kIdResetPage:
+      for (int i = 0; i < kBinds; ++i)
+        if (ctl_tab_ == 2 ? is_system(i) : player_of(i) == ctl_tab_)
+          set_.controls.bind[static_cast<size_t>(i)] = default_binding(i);
+      play(UiSound::kConfirm);
+      toast(tr(S::kControlsReset));
+      settings_changed = true;
+      return;
+    default: activate({row.id, row.label, row.note, row.kind}); return;
+  }
+}
+
+void Ui::ctl_nav(Nav n) {
+  const auto rows = ctl_rows();
+  const int sel = std::clamp(selection(Page::kControls), 0, static_cast<int>(rows.size()) - 1);
+  const CtlRow &row = rows[static_cast<size_t>(sel)];
+  const int col = controls_column();
+  switch (n) {
+    case Nav::kUp: move(-1); return;
+    case Nav::kDown: move(+1); return;
+    case Nav::kPrevTab:
+    case Nav::kNextTab:
+      set_controls_tab(ctl_tab_ + (n == Nav::kPrevTab ? -1 : 1));
+      play(UiSound::kPage);
+      return;
+    case Nav::kLeft:
+    case Nav::kRight: {
+      const int dir = n == Nav::kLeft ? -1 : 1;
+      if (row.kind == K::kToggle) return ctl_activate(row, 0, false);
+      if (row.bind < 0) return;
+      const int c = std::clamp(col + dir, is_rapid(row.bind) ? 0 : 1, 2);
+      if (c != col) {
+        ctl_col_ = c;
+        play(UiSound::kMove, c == 2 ? 1.06f : 1.0f);
+      }
+      return;
+    }
+    case Nav::kConfirm: return ctl_activate(row, col, false);
+    case Nav::kAlt: return ctl_activate(row, col, true);
+    case Nav::kAdd:
+      // Binds a further input to the cell, keeping the one it has (a key cell, or a pad cell; not a rate).
+      if (row.bind < 0 || col == 0) return;
+      ctl_activate(row, col, false);
+      capture_add_ = capture_;
+      return;
+    default: return;
+  }
+}
+
+float Ui::input_cap(const std::string &name, bool pad, SDL_GamepadType type, float x, float cy, float a, bool lit,
+                    bool clash, bool draw) {
+  const float u = s_, h = std::round(40 * u), top = std::round(cy - h / 2);
+  const float line = std::max(1.0f, std::round(1.5f * u)), lw = std::max(2.0f, 3 * u);
+  const SDL_FColor gold = rgb(clash ? kCream : kGold, (lit ? 1.0f : 0.85f) * a);
+  // A frame around a key's name (the keyboard's keys, the pad's named buttons): red ground where it clashes.
+  auto framed = [&](float w, const std::function<void(float)> &inside) {
+    if (!draw) return w;
+    const SDL_FRect r{std::round(x), top, std::round(w), h};
+    if (clash) fill_rect(r_, r, rgb(kCrimson, 0.92f * a));
+    stroke_rect(r_, r, line, rgb(clash ? kClash : kCream, (clash ? 1.0f : lit ? 0.6f : 0.32f) * a));
+    inside(std::round(x));
+    return w;
+  };
+  auto text_cap = [&](const std::string &label) {
+    const float tw = type_width(label, Face::kSmall, 2, Weight::kBold, 20 * u);
+    return framed(tw + 24 * u, [&](float x0) { type_mid(label, x0 + 12 * u, cy, Face::kSmall, 2, Weight::kBold, 20 * u, gold); });
+  };
+  if (!pad) {
+    // The arrow keys drawn as arrows.
+    const char *arrows[4] = {"Up", "Down", "Left", "Right"};
+    for (int d = 0; d < 4; ++d) {
+      if (name != arrows[d]) continue;
+      return framed(44 * u, [&](float x0) {
+        const float mx = x0 + 22 * u, s = 8 * u;
+        const float dx = d == 2 ? -1.0f : d == 3 ? 1.0f : 0.0f, dy = d == 0 ? -1.0f : d == 1 ? 1.0f : 0.0f;
+        thick_line(r_, mx - dx * s, cy - dy * s, mx + dx * s, cy + dy * s, lw, gold);
+        thick_line(r_, mx + dx * s, cy + dy * s, mx + dx * s * 0.1f - dy * s * 0.8f, cy + dy * s * 0.1f - dx * s * 0.8f, lw,
+                   gold);
+        thick_line(r_, mx + dx * s, cy + dy * s, mx + dx * s * 0.1f + dy * s * 0.8f, cy + dy * s * 0.1f + dx * s * 0.8f, lw,
+                   gold);
+      });
+    }
+    return text_cap(key_label(name));
+  }
+  // The face buttons as on the pad: a round button in the colour of its place (as the pad is drawn on the first-run
+  // page), with its letter or its PlayStation shape.
+  const SDL_GamepadButton b = SDL_GetGamepadButtonFromString(name.c_str());
+  if (b == SDL_GAMEPAD_BUTTON_SOUTH || b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_WEST ||
+      b == SDL_GAMEPAD_BUTTON_NORTH) {
+    const float w = 40 * u;
+    if (!draw) return w;
+    const uint32_t colour = b == SDL_GAMEPAD_BUTTON_SOUTH ? kCrimson : b == SDL_GAMEPAD_BUTTON_EAST ? 0xc08a2e
+                            : b == SDL_GAMEPAD_BUTTON_WEST ? kTealDark : kViolet;
+    const float mx = std::round(x + w / 2), rad = 17 * u;
+    if (clash) fill_circle(r_, mx, cy, rad + 4 * u, rgb(kClash, a));
+    fill_circle(r_, mx, cy, rad, rgb(colour, a));
+    const SDL_FColor ink = rgb(kCream, a);
+    switch (SDL_GetGamepadButtonLabelForType(type, b)) {
+      case SDL_GAMEPAD_BUTTON_LABEL_CROSS:
+        thick_line(r_, mx - 6 * u, cy - 6 * u, mx + 6 * u, cy + 6 * u, lw * 0.8f, ink);
+        thick_line(r_, mx + 6 * u, cy - 6 * u, mx - 6 * u, cy + 6 * u, lw * 0.8f, ink);
+        break;
+      case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: stroke_arc(r_, mx, cy, 7 * u, lw * 0.75f, 0, 6.2832f, ink); break;
+      case SDL_GAMEPAD_BUTTON_LABEL_SQUARE: stroke_rect(r_, {mx - 6 * u, cy - 6 * u, 12 * u, 12 * u}, lw * 0.7f, ink); break;
+      case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE:
+        thick_line(r_, mx, cy - 7 * u, mx + 7 * u, cy + 5 * u, lw * 0.7f, ink);
+        thick_line(r_, mx + 7 * u, cy + 5 * u, mx - 7 * u, cy + 5 * u, lw * 0.7f, ink);
+        thick_line(r_, mx - 7 * u, cy + 5 * u, mx, cy - 7 * u, lw * 0.7f, ink);
+        break;
+      default: {
+        const SDL_GamepadButtonLabel l = SDL_GetGamepadButtonLabelForType(type, b);
+        const std::string letter = l == SDL_GAMEPAD_BUTTON_LABEL_B   ? "B"
+                                   : l == SDL_GAMEPAD_BUTTON_LABEL_X ? "X"
+                                   : l == SDL_GAMEPAD_BUTTON_LABEL_Y ? "Y"
+                                   : l == SDL_GAMEPAD_BUTTON_LABEL_A ? "A"
+                                                                     : pad_label(name);
+        type_mid(letter, mx - type_width(letter, Face::kSmall, 2, Weight::kBold, 18 * u) / 2, cy, Face::kSmall, 2,
+                 Weight::kBold, 18 * u, ink);
+      }
+    }
+    return w;
+  }
+  // The d-pad: a cross with the arm pressed lit.
+  const char *dpad[4] = {"dpup", "dpdown", "dpleft", "dpright"};
+  for (int d = 0; d < 4; ++d) {
+    if (name != dpad[d]) continue;
+    return framed(44 * u, [&](float x0) {
+      const float mx = x0 + 22 * u, arm = 10 * u, t = 9 * u;
+      const SDL_FColor dim = rgb(kCream, 0.30f * a);
+      fill_rect(r_, {mx - t / 2, cy - arm - t / 2, t, 2 * arm + t}, dim);
+      fill_rect(r_, {mx - arm - t / 2, cy - t / 2, 2 * arm + t, t}, dim);
+      const float ox = d == 2 ? -arm : d == 3 ? arm : 0, oy = d == 0 ? -arm : d == 1 ? arm : 0;
+      fill_rect(r_, {std::round(mx + ox - t / 2), std::round(cy + oy - t / 2), t, t}, gold);
+    });
+  }
+  // A stick leaning: its ring, the way it leans as a dot, and L or R.
+  for (const char *side : {"left", "right"})
+    for (const char *ax : {"x-", "x+", "y-", "y+"}) {
+      if (name != std::string(side) + ax) continue;
+      const std::string letter = side[0] == 'l' ? "L" : "R";
+      const float tw = type_width(letter, Face::kSmall, 2, Weight::kBold, 20 * u);
+      return framed(46 * u + tw, [&](float x0) {
+        const float mx = x0 + 24 * u, rad = 10 * u;
+        stroke_arc(r_, mx, cy, rad, std::max(1.5f, 2 * u), 0, 6.2832f, rgb(kCream, 0.45f * a));
+        const float dx = ax[0] == 'x' ? (ax[1] == '-' ? -1.0f : 1.0f) : 0.0f;
+        const float dy = ax[0] == 'y' ? (ax[1] == '-' ? -1.0f : 1.0f) : 0.0f;
+        fill_circle(r_, mx + dx * rad * 0.75f, cy + dy * rad * 0.75f, 4.5f * u, gold);
+        type_mid(letter, x0 + 40 * u, cy, Face::kSmall, 2, Weight::kBold, 20 * u, gold);
+      });
+    }
+  return text_cap(pad_label(name));
+}
+
+void Ui::draw_controls(const UiState &st) {
+  const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
+  if (covers_game())
+    draw_frozen_game(st, 1.0f), fill_rect(r_, {0, 0, W, H}, rgb(kDeepNavy, 0.35f));
+  else
+    draw_backdrop(0.18f);
+  if (capture_ && !capture_strict_ && now_ - capture_t0_ > kCaptureSeconds) cancel_capture();
+  const float left = std::round(140 * u);
+  draw_header(tr(S::kControls), 170 * u);
+  draw_tabs({tr(S::kCtlPlayer1), tr(S::kCtlPlayer2), tr(S::kCtlSystem)}, ctl_tab_, std::round(250 * u), 1);
+
+  const std::vector<CtlRow> rows = ctl_rows();
+  const int n = static_cast<int>(rows.size());
+  const int sel = std::clamp(selection(Page::kControls), 0, n - 1);
+  const int col = controls_column();
+  const Controls &c = set_.controls;
+  const SDL_GamepadType type = ctl_tab_ < 2 ? st.pad_types[static_cast<size_t>(ctl_tab_)]
+                               : st.pads[0].empty() ? st.pad_types[1] : st.pad_types[0];
+  const float dt = std::clamp(now_ - last_now_, 0.0f, 0.1f);
+
+  // The table: the actions' names, then the keyboard's column, then the pad's.
+  const float x = left, y = std::round(320 * u), w = std::round(std::min(1150 * u, W * 0.60f));
+  const float head_h = std::round(58 * u), row_h = std::round(54 * u), pad = 12 * u;
+  const float list_top = y + head_h;
+  const int shown = std::min(n, std::max(4, static_cast<int>((H - 140 * u - list_top - pad) / row_h)));
+  const float c_key = std::round(x + w * 0.41f), c_pad = std::round(x + w * 0.69f), c_end = x + w - 24 * u;
+  const float e = ease(t() / 0.45f);
+  fill_rect(r_, {x, y, w, head_h + row_h * static_cast<float>(shown) + pad}, rgb(kDeepNavy, 0.82f));
+  {
+    const float hy = y + head_h / 2 + 2 * u;
+    type_mid(tr(S::kKeyboard), c_key, hy, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kCream, 0.7f));
+    const float pe = type_mid(tr(S::kGamepad), c_pad, hy, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kCream, 0.7f));
+    // Whose pad this column is: the player's pad by name, or every pad for the system's bindings.
+    const std::string who = ctl_tab_ == 2 ? tr(S::kAnyPad)
+                            : st.pads[static_cast<size_t>(ctl_tab_)].empty() ? tr(S::kPadNotConnected)
+                                                                               : st.pads[static_cast<size_t>(ctl_tab_)];
+    const bool none = ctl_tab_ < 2 && st.pads[static_cast<size_t>(ctl_tab_)].empty();
+    text_mid(text_, elide_end(text_, who, Weight::kRegular, 19 * u, c_end - pe - 22 * u), pe + 16 * u, hy,
+             Weight::kRegular, 19 * u, rgb(none ? kGold : kCream, none ? 0.8f : 0.55f));
+    if (ctl_tab_ < 2) {
+      const std::string rate = tr(S::kRate);
+      type_mid(rate, c_key - 40 * u - type_width(rate, Face::kSmall, 2, Weight::kBold, 20 * u), hy, Face::kSmall, 2,
+               Weight::kBold, 20 * u, rgb(kCream, 0.7f));
+    }
+    fill_rect(r_, {x + 24 * u, list_top - 1, w - 48 * u, 1}, rgb(kCream, 0.14f));
+  }
+  // The rows, scrolled so the selected one stays near the middle.
+  const float target = static_cast<float>(std::clamp(sel - (shown - 1) / 2, 0, n - shown));
+  ctl_scroll_ += (target - ctl_scroll_) * (1 - std::exp(-dt * 14));
+  if (std::abs(target - ctl_scroll_) < 0.002f) ctl_scroll_ = target;
+  float &anim = sel_anim_.try_emplace(Page::kControls, static_cast<float>(sel)).first->second;
+  anim += (static_cast<float>(sel) - anim) * (1 - std::exp(-dt * 16));
+  const SDL_Rect clip{static_cast<int>(x), static_cast<int>(list_top), static_cast<int>(w),
+                      static_cast<int>(row_h * static_cast<float>(shown))};
+  SDL_SetRenderClipRect(r_, &clip);
+  {
+    const float by = std::round(list_top + (anim - ctl_scroll_) * row_h);
+    fill_gradient_v(r_, {x, by, w, row_h}, rgb(0x7d999b, 0.92f), rgb(kTealDark, 0.92f));
+    fill_rect(r_, {x, by, 5 * u, row_h}, rgb(kCrimson, 1));
+  }
+  const float shake = now_ - shake_t0_ < 0.3f ? std::sin((now_ - shake_t0_) * 60) * 6 * u * (1 - (now_ - shake_t0_) / 0.3f) : 0;
+  for (int i = 0; i < n; ++i) {
+    const float ry = std::round(list_top + (static_cast<float>(i) - ctl_scroll_) * row_h), cy = std::round(ry + row_h / 2);
+    if (ry + row_h < list_top || ry > list_top + row_h * static_cast<float>(shown)) continue;
+    const CtlRow &row = rows[static_cast<size_t>(i)];
+    const bool on = i == sel;
+    const float ei = ease((t() - 0.02f * static_cast<float>(i)) / 0.4f);
+    const float a = (on ? 1.0f : 0.84f) * ei;
+    const SDL_FColor ink = on ? SDL_FColor{1, 1, 1, a} : rgb(kCream, a);
+    if (i) fill_rect(r_, {x + 24 * u, ry, w - 48 * u, 1}, rgb(kCream, 0.07f));
+    type_mid(tr(row.label), x + 40 * u, cy, Face::kLarge, 2, on ? Weight::kBold : Weight::kRegular, 30 * u, ink);
+    hits_.push_back({{x, ry, c_key - x - 20 * u, row_h}, 0, i});
+    if (row.bind >= 0) {
+      const Binding &b = c.bind[static_cast<size_t>(row.bind)];
+      if (is_rapid(row.bind)) {
+        // The rate, between chevrons, at the right of the action's column.
+        const std::string v = std::to_string(b.rate) + "/s";
+        const float vw = type_width(v, Face::kSmall, 2, Weight::kBold, 20 * u);
+        const float vr = c_key - 40 * u, vx = vr - vw;
+        const bool focus = on && col == 0;
+        if (focus) {
+          const SDL_FRect plate{std::round(vx - 40 * u), cy - std::round(21 * u), std::round(vw + 68 * u), std::round(42 * u)};
+          fill_rect(r_, plate, rgb(kDeepNavy, 0.94f * ei));
+          stroke_rect(r_, plate, std::max(1.0f, std::round(1.5f * u)), rgb(kGold, ei));
+        }
+        const float ca = (focus ? 1.0f : on ? 0.55f : 0.3f) * ei;
+        chevron(r_, vx - 16 * u, cy, 7 * u, std::max(2.0f, 2.5f * u), -1, rgb(kGold, ca));
+        type_mid(v, vx + (focus ? shake : 0.0f), cy, Face::kSmall, 2, Weight::kBold, 20 * u,
+                 rgb(focus ? kGold : kCream, (focus ? 1.0f : 0.8f) * ei));
+        chevron(r_, vr + 14 * u, cy, 7 * u, std::max(2.0f, 2.5f * u), +1, rgb(kGold, ca));
+        // The chevrons first: a hit list is searched in order, and the cell's own hit covers them.
+        hits_.push_back({{vx - 44 * u, ry, 30 * u, row_h}, 2, i});
+        hits_.push_back({{vr, ry, 30 * u, row_h}, 3, i});
+        hits_.push_back({{vx - 44 * u, ry, vw + 72 * u, row_h}, 7, i * 3});
+      }
+      for (int k = 1; k <= 2; ++k) {
+        const float cx0 = k == 1 ? c_key : c_pad, cw = (k == 1 ? c_pad : c_end) - cx0 - 18 * u;
+        const bool focus = on && col == k;
+        const bool waiting = capture_ && !capture_strict_ && capture_bind_ == row.bind && capture_col_ == k - 1;
+        const std::vector<std::string> &inputs = k == 1 ? b.keys : b.pad;
+        hits_.push_back({{cx0 - 14 * u, ry, cw + 14 * u, row_h}, 7, i * 3 + k});
+        if (focus) {
+          // The cell in hand on a dark plate with a gold frame; while it waits, the frame pulses and a bar runs out.
+          const SDL_FRect plate{cx0 - std::round(12 * u), cy - std::round(23 * u), std::round(cw + 6 * u), std::round(46 * u)};
+          fill_rect(r_, plate, rgb(kDeepNavy, 0.95f * ei));
+          const float pulse = waiting ? 0.55f + 0.45f * std::cos((now_ - capture_t0_) * 6.0f) : 1.0f;
+          stroke_rect(r_, plate, std::max(1.0f, std::round((waiting ? 2.0f : 1.5f) * u)), rgb(kGold, pulse * ei));
+          if (waiting) {
+            const float left_frac = clamp01(1 - (now_ - capture_t0_) / kCaptureSeconds);
+            fill_rect(r_, {plate.x, plate.y + plate.h - std::round(3 * u), std::round(plate.w * left_frac), std::round(3 * u)},
+                      rgb(kGold, 0.8f * ei));
+            const std::string v = tr(S::kWaiting);
+            const float dots = std::fmod(now_ - capture_t0_, 1.2f);
+            const float end = type_mid(v, cx0 + shake, cy, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kGold, ei));
+            for (int d = 0; d < 3; ++d)
+              if (dots > 0.3f * static_cast<float>(d))
+                fill_rect(r_, {std::round(end + (6 + 10 * static_cast<float>(d)) * u), cy + std::round(4 * u),
+                               std::round(4 * u), std::round(4 * u)},
+                          rgb(kGold, ei));
+            continue;
+          }
+        }
+        float cx = cx0 + (focus ? shake : 0);
+        if (inputs.empty()) {
+          fill_rect(r_, {cx, cy - std::max(1.0f, std::round(u)), std::round(22 * u), std::max(2.0f, std::round(2 * u))},
+                    rgb(kCream, (focus ? 0.6f : 0.28f) * ei));
+          continue;
+        }
+        // Each input as a cap; one that another binding shares, in red.
+        float need = 0;
+        for (const std::string &s : inputs) need += input_cap(s, k == 2, type, 0, cy, 1, false, false, false) + 10 * u;
+        const size_t fit = need - 10 * u <= cw ? inputs.size() : 1;
+        for (size_t q = 0; q < fit; ++q) {
+          const bool clash = shared_input(c, row.bind, inputs[q], k - 1);
+          cx += input_cap(inputs[q], k == 2, type, cx, cy, ei, focus, clash, true) + 10 * u;
+        }
+        if (fit < inputs.size())
+          type_mid("+" + std::to_string(inputs.size() - fit), cx, cy, Face::kSmall, 2, Weight::kBold, 20 * u,
+                   rgb(kCream, 0.7f * ei));
+      }
+    } else if (row.kind == K::kToggle) {
+      const std::string v = tr(toggle_on(row.id) ? S::kOn : S::kOff);
+      const float vw = type_width(v, Face::kLarge, 2, Weight::kBold, 28 * u), rx = c_end - 16 * u;
+      const float arrows = on ? 1.0f : 0.35f;
+      chevron(r_, rx - vw - 34 * u, cy, 9 * u, std::max(2.0f, 3 * u), -1, rgb(kGold, arrows * ei));
+      type_mid(v, rx - vw - 16 * u, cy, Face::kLarge, 2, Weight::kBold, 28 * u, ink);
+      chevron(r_, rx + 6 * u, cy, 9 * u, std::max(2.0f, 3 * u), +1, rgb(kGold, arrows * ei));
+      hits_.push_back({{x, ry, w, row_h}, 0, i});
+    } else {
+      chevron(r_, c_end - 10 * u, cy, 11 * u, std::max(2.0f, 3 * u), +1, rgb(kGold, (on ? 1.0f : 0.5f) * ei));
+      hits_.push_back({{x, ry, w, row_h}, 0, i});
+    }
+  }
+  SDL_SetRenderClipRect(r_, nullptr);
+  // More rows than fit: a slim scroll bar outside the panel's right edge, the part shown in gold.
+  if (n > shown) {
+    const float track = row_h * static_cast<float>(shown), bx = std::round(x + w + 14 * u), bw = std::round(4 * u);
+    const float thumb = track * static_cast<float>(shown) / static_cast<float>(n);
+    const float at = list_top + (track - thumb) * ctl_scroll_ / static_cast<float>(n - shown);
+    fill_rect(r_, {bx, list_top, bw, track}, rgb(kCream, 0.14f * e));
+    fill_rect(r_, {bx, std::round(at), bw, std::round(thumb)}, rgb(kGold, 0.9f * e));
+  }
+
+  // Right: the pads connected, then what the selected row does.
+  const float px0 = x + w + 60 * u, pw = W - px0 - 120 * u;
+  const float panel_bottom = list_top + row_h * static_cast<float>(shown) + pad;
+  const float er = ease((t() - 0.1f) / 0.5f);
+  float py = y;
+  {
+    const float lines = 2 + (st.pads_waiting > 0 ? 0.8f : 0.0f);
+    const float ph = std::round(74 * u + 52 * u * lines + 14 * u);
+    fill_rect(r_, {px0, py, pw, ph}, rgb(kDeepNavy, 0.82f * er));
+    type_mid(tr(S::kPadsTitle), px0 + 30 * u, py + 36 * u, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kGold, er));
+    fill_rect(r_, {px0 + 30 * u, py + 58 * u, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.9f * er));
+    float ly = py + 74 * u + 26 * u;
+    for (int p = 0; p < 2; ++p) {
+      const bool mine = ctl_tab_ == p;
+      const std::string &name = st.pads[static_cast<size_t>(p)];
+      if (mine) fill_rect(r_, {px0, ly - 22 * u, std::round(4 * u), 44 * u}, rgb(kCrimson, er));
+      type_mid(std::to_string(p + 1) + "P", px0 + 30 * u, ly, Face::kSmall, 3, Weight::kBold, 24 * u,
+               rgb(kGold, (mine ? 1.0f : 0.7f) * er));
+      const std::string shown_name = name.empty() ? tr(S::kPadNotConnected) : name;
+      text_mid(text_, elide_end(text_, shown_name, Weight::kRegular, 22 * u, pw - 130 * u), px0 + 100 * u, ly,
+               Weight::kRegular, 22 * u, rgb(kCream, (name.empty() ? 0.45f : mine ? 0.95f : 0.75f) * er));
+      ly += 52 * u;
+    }
+    if (st.pads_waiting > 0)
+      text_mid(text_, fmt(tr(S::kPadWaiting), std::to_string(st.pads_waiting)), px0 + 30 * u, ly - 8 * u,
+               Weight::kRegular, 20 * u, rgb(kCream, 0.6f * er));
+    py += ph + 24 * u;
+  }
+  {
+    const CtlRow &row = rows[static_cast<size_t>(sel)];
+    fill_rect(r_, {px0, py, pw, panel_bottom - py}, rgb(kDeepNavy, 0.82f * er));
+    const float tx = px0 + 30 * u, tw = pw - 60 * u;
+    float ty = py + 44 * u;
+    type_mid(tr(row.label), tx, ty, Face::kLarge, 2, Weight::kBold, 30 * u, rgb(kCream, er));
+    ty += 30 * u;
+    fill_rect(r_, {tx, ty, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * er));
+    ty += 42 * u;
+    auto para = [&](const std::string &s, float px, SDL_FColor colour, Weight wt = Weight::kRegular) {
+      for (const std::string &l : text_.wrap(s, wt, px, tw)) {
+        text_.draw(l, tx, ty, wt, px, colour);
+        ty += px * 1.5f;
+      }
+    };
+    if (capture_ && !capture_strict_ && capture_bind_ == row.bind) {
+      para(tr(S::kCaptureFor), 22 * u, rgb(kGold, er), Weight::kBold);
+    } else {
+      std::string note = tr(row.note);
+      if (row.bind >= 0 && is_rapid(row.bind)) {
+        const S own[4] = {S::kActShot, S::kActBomb, S::kActC, S::kActD};
+        note = fmt(note.c_str(), tr(own[static_cast<int>(act_of(row.bind)) - static_cast<int>(Act::kRapidA)]));
+      }
+      para(note, 22 * u, rgb(kCream, 0.8f * er));
+      if (row.bind >= 0 && is_rapid(row.bind)) {
+        ty += 6 * u;
+        para(fmt(tr(S::kPerSecond), std::to_string(c.bind[static_cast<size_t>(row.bind)].rate)), 24 * u, rgb(kGold, er),
+             Weight::kBold);
+      }
+      if (row.bind >= 0) {
+        // What shares an input with it, by column.
+        std::vector<int> shared = conflicts(c, row.bind, 0);
+        for (const int j : conflicts(c, row.bind, 1))
+          if (std::find(shared.begin(), shared.end(), j) == shared.end()) shared.push_back(j);
+        if (!shared.empty()) {
+          ty += 14 * u;
+          type_mid(tr(S::kConflictTitle), tx, ty, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kClash, er));
+          ty += 38 * u;
+          for (const int j : shared) {
+            fill_rect(r_, {tx, ty - 9 * u, std::round(6 * u), std::round(6 * u)}, rgb(kClash, er));
+            text_.draw(bind_title(j), tx + 20 * u, ty, Weight::kBold, 22 * u, rgb(kCream, 0.92f * er));
+            ty += 33 * u;
+          }
+          ty += 6 * u;
+          para(tr(S::kConflictNote), 20 * u, rgb(kCream, 0.62f * er));
+        }
+      }
+    }
+  }
+
+  // The keys along the foot, for what the selected cell does.
+  std::vector<std::pair<std::string, std::string>> keys;
+  if (capture_ && !capture_strict_) {
+    keys = {{"Esc", tr(S::kCancelCapture)}};
+  } else if (rows[static_cast<size_t>(sel)].bind >= 0) {
+    const bool rate = col == 0;
+    keys = {{cap(Nav::kConfirm), tr(rate ? S::kFaster : S::kBind)},
+            {cap(Nav::kAlt), tr(rate ? S::kSlower : S::kClear)}};
+    if (!rate) keys.push_back({cap(Nav::kAdd), tr(S::kAddInput)});
+    keys.push_back({cap(Nav::kLeft), tr(S::kColumn)});
+    keys.push_back({cap(Nav::kBack), tr(S::kBack)});
+  } else {
+    keys = {{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kBack)}};
+  }
+  draw_keys(keys);
 }
 
 }  // namespace rg

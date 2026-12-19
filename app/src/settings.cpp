@@ -5,6 +5,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <sstream>
+#include <vector>
 
 #include "utf8.h"
 
@@ -17,35 +18,56 @@ std::string trim(std::string s) {
   return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
 }
 
-// A TOML value of the kinds settings.toml uses: a basic string, an integer or a boolean.
+// A TOML value of the kinds settings.toml uses: a basic string, an integer, a boolean or an array of strings.
 struct Value {
-  enum class Type { kNone, kString, kInt, kBool } type = Type::kNone;
+  enum class Type { kNone, kString, kInt, kBool, kList } type = Type::kNone;
   std::string s;
   long long i = 0;
   bool b = false;
+  std::vector<std::string> list;  // an array of strings
 };
+
+// A basic string starting at t[at] (the opening quote). Returns the index after its closing quote, or npos.
+size_t parse_string(const std::string &t, size_t at, std::string &out) {
+  out.clear();
+  for (size_t k = at + 1; k < t.size(); ++k) {
+    const char c = t[k];
+    if (c == '"') return k + 1;
+    if (c == '\\' && k + 1 < t.size()) {
+      const char e = t[++k];
+      out += e == 'n' ? '\n' : e == 't' ? '\t' : e;
+    } else {
+      out += c;
+    }
+  }
+  return std::string::npos;
+}
 
 Value parse_value(const std::string &raw) {
   Value v;
   std::string t = trim(raw);
   if (t.empty()) return v;
-  if (t[0] == '"') {
-    std::string out;
-    for (size_t k = 1; k < t.size(); ++k) {
-      const char c = t[k];
-      if (c == '"') {
-        v.type = Value::Type::kString;
-        v.s = out;
+  if (t[0] == '[') {
+    // An array of basic strings, on one line: ["Z", "Left Ctrl"].
+    size_t k = 1;
+    for (;;) {
+      while (k < t.size() && (t[k] == ' ' || t[k] == '\t')) ++k;
+      if (k < t.size() && t[k] == ']') {
+        v.type = Value::Type::kList;
         return v;
       }
-      if (c == '\\' && k + 1 < t.size()) {
-        const char e = t[++k];
-        out += e == 'n' ? '\n' : e == 't' ? '\t' : e;
-      } else {
-        out += c;
-      }
+      if (k >= t.size() || t[k] != '"') return Value{};
+      std::string item;
+      k = parse_string(t, k, item);
+      if (k == std::string::npos) return Value{};
+      v.list.push_back(item);
+      while (k < t.size() && (t[k] == ' ' || t[k] == '\t')) ++k;
+      if (k < t.size() && t[k] == ',') ++k;
     }
-    return v;  // unterminated
+  }
+  if (t[0] == '"') {
+    if (parse_string(t, 0, v.s) != std::string::npos) v.type = Value::Type::kString;  // else unterminated
+    return v;
   }
   const size_t hash = t.find('#');
   if (hash != std::string::npos) t = trim(t.substr(0, hash));
@@ -74,6 +96,46 @@ std::string quoted(const std::string &s) {
     out += c;
   }
   return out + "\"";
+}
+
+std::string quoted_list(const std::vector<std::string> &v) {
+  std::string out = "[";
+  for (size_t i = 0; i < v.size(); ++i) out += (i ? ", " : "") + quoted(v[i]);
+  return out + "]";
+}
+
+// A binding's inputs as read: at most kMaxInputs, none empty, none twice.
+std::vector<std::string> inputs_of(const std::vector<std::string> &list) {
+  std::vector<std::string> out;
+  for (const std::string &s : list)
+    if (!s.empty() && std::find(out.begin(), out.end(), s) == out.end() && out.size() < kMaxInputs) out.push_back(s);
+  return out;
+}
+
+// `key` names a binding's keys, pad inputs or rate in [controls] ("p1_shot_keys"): sets `index` and `part`
+// (0 keys, 1 pad, 2 rate).
+bool binding_key(const std::string &key, int &index, int &part) {
+  static const char *const kParts[] = {"_keys", "_pad", "_rate"};
+  for (int p = 0; p < 3; ++p) {
+    const std::string suffix = kParts[p];
+    if (key.size() <= suffix.size() || key.compare(key.size() - suffix.size(), suffix.size(), suffix) != 0) continue;
+    const std::string name = key.substr(0, key.size() - suffix.size());
+    for (int i = 0; i < kBinds; ++i)
+      if (bind_key(i) == name) {
+        index = i;
+        part = p;
+        return true;
+      }
+  }
+  return false;
+}
+
+// The rate in kRates nearest `v`.
+int nearest_rate(long long v) {
+  int best = kRates[0];
+  for (const int r : kRates)
+    if (std::llabs(r - v) < std::llabs(best - v)) best = r;
+  return best;
 }
 
 // The index of `s` in `names`, or -1.
@@ -143,9 +205,21 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
     } else if (key == "display.side_panels" && v.type == T::kString && pick(v.s, {"off", "plain", "art"}) >= 0) {
       s.side_panels = static_cast<SidePanels>(pick(v.s, {"off", "plain", "art"}));
     } else if (key == "controls.screenshot_key" && v.type == T::kString) {
-      s.screenshot_key = v.s;
+      // The first versions' one screenshot key (and pad button, below): kept for a file they wrote.
+      s.controls.bind[bind_index(Sys::kScreenshot)].keys = inputs_of({v.s});
     } else if (key == "controls.screenshot_pad" && v.type == T::kString) {
-      s.screenshot_pad = v.s;
+      s.controls.bind[bind_index(Sys::kScreenshot)].pad = inputs_of({v.s});
+    } else if (key == "controls.free_play" && v.type == T::kBool) {
+      s.controls.free_play = v.b;
+    } else if ((key == "controls.pad_p1" || key == "controls.pad_p2") && v.type == T::kString) {
+      s.controls.pad_guid[key.back() == '1' ? 0 : 1] = v.s;
+    } else if (int index = 0, part = 0;
+               section == "controls" && binding_key(key.substr(9), index, part) &&
+               (part == 2 ? v.type == T::kInt && is_rapid(index) : v.type == T::kList)) {
+      Binding &b = s.controls.bind[static_cast<size_t>(index)];
+      if (part == 0) b.keys = inputs_of(v.list);
+      if (part == 1) b.pad = inputs_of(v.list);
+      if (part == 2) b.rate = nearest_rate(v.i);
     } else if (key == "sound.master_volume" && v.type == T::kInt) {
       s.master_volume = static_cast<int>(std::clamp<long long>(v.i, 0, 100));
     } else if (key == "sound.latency_ms" && v.type == T::kInt) {
@@ -199,8 +273,20 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   o << "latency_ms = " << s.latency_ms << "  # 30, 50, 80 or 120\n";
   o << "interface_sounds = " << (s.interface_sounds ? "true" : "false") << "\n\n";
   o << "[controls]\n";
-  o << "screenshot_key = " << quoted(s.screenshot_key) << "  # SDL's name for the key; \"\" for none\n";
-  o << "screenshot_pad = " << quoted(s.screenshot_pad) << "  # SDL's name for the pad button; \"\" for none\n\n";
+  o << "# Each action's keys (SDL's key names) and pad inputs (SDL's button names; a stick's axis with + or -, as\n"
+       "# \"lefty-\" for the left stick up; \"lefttrigger\"), two at most; [] for none. Rapid-fire buttons have a rate\n"
+       "# in presses a second: 5, 6, 8, 10, 12, 15, 20 or 30.\n";
+  o << "free_play = " << (s.controls.free_play ? "true" : "false") << "  # Start puts a coin in first\n";
+  o << "pad_p1 = " << quoted(s.controls.pad_guid[0]) << "  # the pad each player chose (SDL's GUID); \"\": the first plugged in\n";
+  o << "pad_p2 = " << quoted(s.controls.pad_guid[1]) << "\n";
+  for (int i = 0; i < kBinds; ++i) {
+    const Binding &b = s.controls.bind[static_cast<size_t>(i)];
+    const std::string name = bind_key(i);
+    o << name << "_keys = " << quoted_list(b.keys) << "\n";
+    o << name << "_pad = " << quoted_list(b.pad) << "\n";
+    if (is_rapid(i)) o << name << "_rate = " << b.rate << "\n";
+  }
+  o << "\n";
   o << "[menu]\n";
   o << "title_index = " << s.title_index << "\n";
   o << "settings_tab = " << s.settings_tab << "\n";

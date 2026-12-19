@@ -29,3 +29,12 @@ display-side-art
 settings-display
 screenshot-native
 screenshot-rebind
+settings-controls
+controls-add-input
+controls-rate-mouse
+pad-inputs
+rebind-persists
+rapid-fire-rate
+fast-forward
+free-play-start
+pad-hotplug

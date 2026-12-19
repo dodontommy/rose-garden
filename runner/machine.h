@@ -40,6 +40,9 @@ class Machine {
 
   // Held from now on until released; the game sees it in the next frame emulated.
   void set_button(Button b, bool down) { buttons_[static_cast<size_t>(b)] = down; }
+  // The input ports the game read in the last frame emulated: PORT_C (service, test, coins, starts), PORT_D
+  // (player 1) and PORT_L (player 2), active low (run_frame). Reading them changes nothing.
+  std::array<uint8_t, 3> input_ports() const { return bus_->inputs(); }
 
   // Emulates one video frame, up to where MAME's frame-done notification fires (the start of vertical blank).
   void run_frame();

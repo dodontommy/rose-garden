@@ -44,6 +44,9 @@ struct SelftestLog {
   std::optional<Eeprom> saved_at_exit;  // the EEPROM the first start saved as it ended
   int volume_written = -1;              // the master volume the first start set and wrote
   bool first_start_per_game = false;    // its EEPROM in <data>/ibara/saves and not in <data>/saves
+  // rebind-persists: what the first start saw of its rebinding in play (the second start reads it back).
+  bool rebind_drives_port = false;
+  std::string rebind_note;
 };
 
 struct Options {
@@ -120,6 +123,10 @@ class App {
   struct SelfTest;
   void selftest_begin();
   void add_display_steps();  // the display settings and the screenshot, during play
+  // The Controls page from the pause menu, a rebinding and rapid fire in play, a pad plugged in and pulled out;
+  // ends on the pause menu.
+  void add_controls_steps();
+  void add_free_play_steps();  // the second start: free play turned on, a credit begun with Start alone
   void selftest_tick();  // once a loop, before the frame
   void selftest_after_frame(uint64_t frame);
   void selftest_finish();
@@ -156,8 +163,16 @@ class App {
 
   // Screenshots: asked for by the key, taken after the next render; a note on screen says where it went.
   bool shot_wanted_ = false;
-  std::string shot_note_;
-  uint64_t shot_note_ns_ = 0;
+  // A note shown for a moment over the window (present()): a screenshot taken, a pad come or gone.
+  std::string note_;
+  uint64_t note_ns_ = 0;
+  void show_note(const std::string &text);
+  // A pad plugged in or pulled out: the input takes it, a note says whose it is, and play pauses for a player's
+  // pad pulled out.
+  void pad_event(const SDL_Event &e);
+  // Fast-forward held in play: the board runs kFastForward times as fast, silent.
+  bool fast_ = false;
+  static constexpr int kFastForward = 3;
   // The PNGs are made and written on worker threads, so play does not wait for them; the note follows.
   struct ShotDone {
     bool ok = false;
@@ -201,6 +216,7 @@ class App {
   uint64_t start_ns_ = 0, ui_frames_ = 0;
   int held_dir_ = -1;
   float held_next_ = 0;
+  bool dir_latched_ = false;  // a pad direction still held from binding it moves nothing until let go
   int test_frames_ = 0;  // frames left of the test switch held for the operator menu
   struct Restart {
     bool on = false;

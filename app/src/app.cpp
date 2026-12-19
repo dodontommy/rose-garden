@@ -151,6 +151,7 @@ void App::apply_settings(bool first) {
   audio_.set_master(static_cast<float>(settings_.master_volume) / 100.0f);
   audio_.set_ui_enabled(settings_.interface_sounds);
   queue_target_ = settings_.latency_ms * 16.0;
+  input_.set_controls(settings_.controls);
   if (!first) apply_window();
   if (mode_ == Mode::kMessage && message_make_) message_ = message_make_();
 }
@@ -312,31 +313,52 @@ void App::pause() {
   SDL_ShowCursor();
 }
 
-bool App::screenshot_key(const SDL_Event &e) const {
-  if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && !settings_.screenshot_key.empty())
-    return e.key.scancode == SDL_GetScancodeFromName(settings_.screenshot_key.c_str());
-  if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && !settings_.screenshot_pad.empty())
-    return e.gbutton.button == SDL_GetGamepadButtonFromString(settings_.screenshot_pad.c_str());
-  return false;
+bool App::screenshot_key(const SDL_Event &e) const { return input_.presses(e, Sys::kScreenshot); }
+
+void App::show_note(const std::string &text) {
+  note_ = text;
+  note_ns_ = SDL_GetTicksNS();
+}
+
+void App::pad_event(const SDL_Event &e) {
+  // Pads coming and going while the program runs: a note says which player's pad it is; a player's pad pulled out
+  // in play pauses the game, so the player is not left without one.
+  if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
+    const int player = input_.player_of_pad(e.gdevice.which);
+    input_.handle(e);
+    if (player < 0) return;
+    const std::string who = std::to_string(player + 1);
+    if (mode_ == Mode::kGame) {
+      pause();
+      show_note(fmt_one(tr(S::kPadLostPaused), who));
+    } else {
+      show_note(fmt_one(tr(S::kPadLost), who));
+    }
+    audio_.ui(UiSound::kBack);
+    return;
+  }
+  input_.handle(e);
+  const int player = input_.player_of_pad(e.gdevice.which);
+  const char *name = SDL_GetGamepadNameForID(e.gdevice.which);
+  const std::string shown = name && *name ? name : tr(S::kGamepad);
+  if (player >= 0)
+    show_note(fmt_one(fmt_one(tr(S::kPadJoined), std::to_string(player + 1)).c_str(), shown));
+  else if (input_.waiting_pads() > 0)
+    show_note(fmt_one(tr(S::kPadExtra), shown));
 }
 
 void App::menu_event(const SDL_Event &e) {
   if (ui_->capturing()) {
-    // The menu waits for the screenshot's new key or pad button: Esc, B or a click lets it be.
-    if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
-      if (e.key.scancode == SDL_SCANCODE_ESCAPE)
-        ui_->cancel_capture();
-      else
-        ui_->capture_key(e.key.scancode);
-    } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-      const auto b = static_cast<SDL_GamepadButton>(e.gbutton.button);
-      if (b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_GUIDE)
-        ui_->cancel_capture();
-      else
-        ui_->capture_pad(b);
-    } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+    // The menu waits for a key or a pad input to bind: Esc, a pad's Guide button or a click lets it be (and B, on
+    // the Display page's screenshot row, where it cannot be bound).
+    bool pad = false;
+    const std::string name = input_.pressed_name(e, pad);
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || (!pad && name == "Escape") || (pad && name == "guide") ||
+        (pad && name == "b" && ui_->capture_strict()))
       ui_->cancel_capture();
-    }
+    else if (!name.empty())
+      ui_->capture_input(name, pad);
+    dir_latched_ = true;  // poll_pad_directions: what ended the wait moves nothing while held
     return;
   }
   switch (e.type) {
@@ -350,7 +372,8 @@ void App::menu_event(const SDL_Event &e) {
         case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_D: n = Nav::kRight; break;
         case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: case SDL_SCANCODE_Z:
           if (e.key.repeat) return;
-          n = Nav::kConfirm;
+          n = (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER) && (e.key.mod & SDL_KMOD_SHIFT) ? Nav::kAdd
+                                                                                                       : Nav::kConfirm;
           break;
         case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_X:
           if (e.key.repeat) return;
@@ -375,6 +398,7 @@ void App::menu_event(const SDL_Event &e) {
         case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: n = Nav::kPrevTab; break;
         case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: n = Nav::kNextTab; break;
         case SDL_GAMEPAD_BUTTON_NORTH: n = Nav::kAlt; break;
+        case SDL_GAMEPAD_BUTTON_WEST: n = Nav::kAdd; break;
         default: return;  // directions are polled (poll_pad_directions), so they repeat when held
       }
       ui_->nav(n, Device::kPad);
@@ -402,6 +426,13 @@ void App::poll_pad_directions() {
   int dir = -1;
   for (int p = 0; p < 2 && dir < 0; ++p) dir = pad_direction(input_.pad(p));
   const Nav n[4] = {Nav::kUp, Nav::kDown, Nav::kLeft, Nav::kRight};
+  // A direction bound on the Controls page is still held when the binding ends: it moves nothing until let go.
+  if (ui_->capturing()) dir_latched_ = true;
+  if (dir_latched_) {
+    if (dir < 0 && !ui_->capturing()) dir_latched_ = false;
+    held_dir_ = dir;
+    return;
+  }
   if (dir != held_dir_) {
     held_dir_ = dir;
     held_next_ = now + 0.38f;
@@ -431,28 +462,29 @@ void App::pump_events() {
           save_settings_now();
           break;
         }
-        // Keys and pads always reach the input (pads come and go; a key let go in a menu is let go in the game).
-        const bool key_down = e.type == SDL_EVENT_KEY_DOWN;
-        if (mode_ == Mode::kGame) {
-          if (screenshot_key(e)) {
-            shot_wanted_ = true;
-            break;
-          }
-          const bool menu_key = key_down && e.key.scancode == SDL_SCANCODE_ESCAPE && !e.key.repeat;
-          const bool menu_pad = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
-                                (e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE ||
-                                 e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK);
-          if (menu_key || menu_pad) {
-            pause();
-            break;
-          }
-          input_.handle(e);
+        if (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED) {
+          pad_event(e);
           break;
         }
+        // Keys and pads always reach the input (a key let go in a menu is let go in the game), after what reads
+        // what the event newly presses.
+        const bool key_down = e.type == SDL_EVENT_KEY_DOWN;
+        if (mode_ == Mode::kGame) {
+          // The screenshot, and the pause menu: its binding, and always Esc and a pad's Guide button.
+          const bool shot = screenshot_key(e);
+          const bool menu = (key_down && e.key.scancode == SDL_SCANCODE_ESCAPE && !e.key.repeat) ||
+                            (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) ||
+                            input_.presses(e, Sys::kPause);
+          if (!key_down || !(shot || menu)) input_.handle(e);  // a key that does these is not the game's
+          if (shot)
+            shot_wanted_ = true;
+          else if (menu)
+            pause();
+          break;
+        }
+        if (mode_ == Mode::kMenu) menu_event(e);
         if (!key_down) input_.handle(e);
-        if (mode_ == Mode::kMenu) {
-          menu_event(e);
-        } else if (key_down && !e.key.repeat) {
+        if (mode_ == Mode::kMessage && key_down && !e.key.repeat) {
           if (e.key.scancode == SDL_SCANCODE_ESCAPE) quit_ = true;
           if (e.key.scancode == SDL_SCANCODE_TAB) {
             settings_.language = settings_.language == Lang::kJa ? Lang::kEn : Lang::kJa;
@@ -468,12 +500,19 @@ void App::pump_events() {
 }
 
 int App::frames_due() {
-  if (selftest_mode()) return 1;  // as fast as it goes: nobody is watching
+  if (selftest_mode()) return fast_ ? kFastForward : 1;  // as fast as it goes: nobody is watching
   const uint64_t now = SDL_GetTicksNS();
   double dt = static_cast<double>(now - last_tick_ns_) / 1e9;
   last_tick_ns_ = now;
   if (dt > 0.25) dt = 1.0 / kFrameRate;  // after a stall (a dragged window), carry on rather than catch up
   double rate = kFrameRate;
+  if (fast_) {
+    // Fast-forward: three frames for each of the board's, without sound (run_frame).
+    frame_credit_ += dt * rate * kFastForward;
+    const int n = std::min(static_cast<int>(frame_credit_), 4 * kFastForward);
+    frame_credit_ -= static_cast<int>(frame_credit_);
+    return n;
+  }
   if (audio_.ok()) {
     const int queued = audio_.queued();
     if (queued > 6 * queue_target_) {
@@ -503,7 +542,10 @@ void App::run_frame(bool live) {
   machine_->run_frame();
   sound_.clear();
   machine_->take_sound(sound_);
-  if (!audio_.push(sound_) && st_) st_->push_failed = true;
+  if (fast_)
+    audio_.clear();  // fast-forward is silent
+  else if (!audio_.push(sound_) && st_)
+    st_->push_failed = true;
   if (selftest_mode() && audio_.queued() > 16000) audio_.clear();  // the dummy device plays in real time
   if (++frames_since_save_check_ >= 300) {  // the scores, a few seconds after the game writes them
     frames_since_save_check_ = 0;
@@ -562,6 +604,12 @@ UiState App::ui_state() const {
                                                      static_cast<float>(std::max<uint64_t>(1, restart_.show_at))
                                                : 0.0f;
   s.pad_name = input_.pad_name();
+  for (int p = 0; p < 2; ++p) {
+    s.pads[static_cast<size_t>(p)] = input_.pad(p) ? input_.pad_name(p) : std::string();
+    if (input_.pad(p) && s.pads[static_cast<size_t>(p)].empty()) s.pads[static_cast<size_t>(p)] = tr(S::kGamepad);
+    s.pad_types[static_cast<size_t>(p)] = input_.pad_type(p);
+  }
+  s.pads_waiting = input_.waiting_pads();
   s.stage = hud_.stage;
   s.score = hud_.found ? hud_.score1 : -1;
   s.top = hud_.found ? hud_.top : -1;
@@ -628,20 +676,23 @@ void App::present() {
       SDL_RenderTexture(renderer_, canvas_, nullptr, &dst);
     }
   }
-  // A screenshot's note, a moment at the foot of the screen (over the window, never in the picture taken).
-  const float age = static_cast<float>(static_cast<double>(SDL_GetTicksNS() - shot_note_ns_) / 1e9);
-  if (!shot_note_.empty() && age < 2.8f && text_.ok()) {
+  // A note (a screenshot taken, a pad come or gone) for a moment over the window, never in a picture taken: at the
+  // foot of the screen in play, at the top right over the menus (whose keys are at the foot).
+  const float age = static_cast<float>(static_cast<double>(SDL_GetTicksNS() - note_ns_) / 1e9);
+  if (!note_.empty() && age < 2.8f && text_.ok()) {
     using namespace palette;
     int w = 0, h = 0;
     SDL_GetCurrentRenderOutputSize(renderer_, &w, &h);
     const float u = static_cast<float>(h) / 1080.0f, a = std::clamp(age / 0.12f, 0.0f, 1.0f) * std::clamp((2.8f - age) / 0.5f, 0.0f, 1.0f);
-    const float px = 22 * u, tw = text_.width(shot_note_, Weight::kRegular, px);
-    const SDL_FRect plate{std::round(36 * u), std::round(static_cast<float>(h) - 92 * u), std::round(tw + 72 * u),
-                          std::round(56 * u)};
+    const float px = 22 * u, tw = text_.width(note_, Weight::kRegular, px);
+    const bool play = mode_ == Mode::kGame;
+    const float pw = std::round(tw + 72 * u);
+    const SDL_FRect plate{std::round(play ? 36 * u : static_cast<float>(w) - pw - 36 * u),
+                          std::round(play ? static_cast<float>(h) - 92 * u : 36 * u), pw, std::round(56 * u)};
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
     fill_rect(renderer_, plate, rgb(kDeepNavy, 0.9f * a));
     fill_rect(renderer_, {plate.x, plate.y, std::round(4 * u), plate.h}, rgb(kGold, a));
-    text_.draw(shot_note_, plate.x + 36 * u, plate.y + plate.h / 2 + 8 * u, Weight::kRegular, px, rgb(kCream, a));
+    text_.draw(note_, plate.x + 36 * u, plate.y + plate.h / 2 + 8 * u, Weight::kRegular, px, rgb(kCream, a));
   }
   SDL_RenderPresent(renderer_);
 }
@@ -699,13 +750,12 @@ void App::collect_screenshots() {
     const ShotDone d = shot_jobs_.front().get();
     shot_jobs_.pop_front();
     if (d.ok) {
-      shot_note_ = fmt_one(tr(S::kShotSaved), d.base + ".png");
+      show_note(fmt_one(tr(S::kShotSaved), d.base + ".png"));
       audio_.ui(UiSound::kConfirm, 1.35f);
     } else {
-      shot_note_ = fmt_one(tr(S::kShotFailed), path_to_utf8(d.dir));
+      show_note(fmt_one(tr(S::kShotFailed), path_to_utf8(d.dir)));
       warn("cannot write a screenshot into " + path_to_utf8(d.dir));
     }
-    shot_note_ns_ = SDL_GetTicksNS();
     if (st_) {
       st_->shot_native = d.native;
       st_->shot_shown = d.shown;
@@ -772,6 +822,14 @@ void App::handle_actions() {
           if (!SDL_OpenURL(url.c_str())) warn(std::string("cannot open the data folder: ") + SDL_GetError());
         }
         break;
+      case Action::kSwapPads:
+        // Each pad keeps the place it has now whenever it is plugged in again.
+        input_.swap_players();
+        settings_.controls.pad_guid = {input_.pad_guid(0), input_.pad_guid(1)};
+        input_.set_controls(settings_.controls);
+        save_settings_now();
+        show_note(tr(S::kPadsSwapped));
+        break;
       case Action::kFirstRunDone:
         settings_.first_run_done = true;
         save_settings_now();
@@ -832,6 +890,12 @@ int App::run() {
           ui_->actions.push_back(Action::kPlay);
         }
       } else if (!frozen && !(st_ && st_->hold_machine())) {
+        const bool was_fast = fast_;
+        fast_ = live && input_.held(Sys::kFastForward);
+        if (was_fast && !fast_) {
+          last_tick_ns_ = SDL_GetTicksNS();  // back to the board's rate from now, the sound queue refilling
+          queued_avg_ = queue_target_;
+        }
         for (int n = frames_due(); n > 0; --n, ++ran) run_frame(live);
       }
       if (ran) update_picture();

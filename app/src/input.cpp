@@ -1,51 +1,20 @@
 #include "input.h"
 
 #include <algorithm>
-#include <initializer_list>
+#include <cstdlib>
 
 namespace rg {
 namespace {
 
 using B = ibara::Button;
 
-struct KeyBinding {
-  SDL_Scancode key;
-  B button;
-};
+// How far a stick must lean to press a direction: half its travel; a trigger, a third of its travel.
+constexpr int kStickThreshold = 16384;
+constexpr int kTriggerThreshold = 11000;
 
-constexpr KeyBinding kKeys[] = {
-    {SDL_SCANCODE_UP, B::p1_up},       {SDL_SCANCODE_DOWN, B::p1_down},   {SDL_SCANCODE_LEFT, B::p1_left},
-    {SDL_SCANCODE_RIGHT, B::p1_right}, {SDL_SCANCODE_Z, B::p1_b1},        {SDL_SCANCODE_X, B::p1_b2},
-    {SDL_SCANCODE_C, B::p1_b3},        {SDL_SCANCODE_V, B::p1_b4},        {SDL_SCANCODE_LCTRL, B::p1_b1},
-    {SDL_SCANCODE_SPACE, B::p1_b3},    {SDL_SCANCODE_LSHIFT, B::p1_b4},
-    {SDL_SCANCODE_1, B::start1},       {SDL_SCANCODE_5, B::coin1},        {SDL_SCANCODE_R, B::p2_up},
-    {SDL_SCANCODE_F, B::p2_down},      {SDL_SCANCODE_D, B::p2_left},      {SDL_SCANCODE_G, B::p2_right},
-    {SDL_SCANCODE_A, B::p2_b1},        {SDL_SCANCODE_S, B::p2_b2},        {SDL_SCANCODE_Q, B::p2_b3},
-    {SDL_SCANCODE_W, B::p2_b4},        {SDL_SCANCODE_2, B::start2},       {SDL_SCANCODE_6, B::coin2},
-    {SDL_SCANCODE_9, B::service1},     {SDL_SCANCODE_F2, B::test},
-};
-
-struct PadBinding {
-  SDL_GamepadButton pad;
-  B p1, p2;
-};
-
-constexpr PadBinding kPadButtons[] = {
-    {SDL_GAMEPAD_BUTTON_DPAD_UP, B::p1_up, B::p2_up},
-    {SDL_GAMEPAD_BUTTON_DPAD_DOWN, B::p1_down, B::p2_down},
-    {SDL_GAMEPAD_BUTTON_DPAD_LEFT, B::p1_left, B::p2_left},
-    {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, B::p1_right, B::p2_right},
-    {SDL_GAMEPAD_BUTTON_SOUTH, B::p1_b1, B::p2_b1},
-    {SDL_GAMEPAD_BUTTON_EAST, B::p1_b2, B::p2_b2},
-    {SDL_GAMEPAD_BUTTON_WEST, B::p1_b3, B::p2_b3},
-    {SDL_GAMEPAD_BUTTON_NORTH, B::p1_b4, B::p2_b4},
-    {SDL_GAMEPAD_BUTTON_START, B::start1, B::start2},
-    {SDL_GAMEPAD_BUTTON_BACK, B::coin1, B::coin2},
-    {SDL_GAMEPAD_BUTTON_LEFT_STICK, B::service1, B::service1},
-};
-
-// How far a stick must lean to press a direction: half its travel.
-constexpr Sint16 kStickThreshold = 16384;
+// Free play: the coin is held for the first 6 frames after Start, Start itself for 6 frames from frame 30, once the
+// game has counted the coin (findings.md, "Free play").
+constexpr int kFreeCoinFrames = 6, kFreeStartAt = 30, kFreeStartFrames = 6;
 
 }  // namespace
 
@@ -57,26 +26,85 @@ void Input::close() {
   extra_.clear();
 }
 
+Input::PadInput Input::resolve_pad(const std::string &name) {
+  PadInput in;
+  const SDL_GamepadButton b = SDL_GetGamepadButtonFromString(name.c_str());
+  if (b != SDL_GAMEPAD_BUTTON_INVALID) {
+    in.code = b;
+    return in;
+  }
+  std::string axis = name;
+  if (!axis.empty() && (axis.back() == '+' || axis.back() == '-')) {
+    in.dir = axis.back() == '-' ? -1 : 1;
+    axis.pop_back();
+  }
+  const SDL_GamepadAxis a = SDL_GetGamepadAxisFromString(axis.c_str());
+  if (a != SDL_GAMEPAD_AXIS_INVALID) {
+    in.axis = true;
+    in.code = a;
+  }
+  return in;
+}
+
+bool Input::axis_on(int axis, int dir, int value) {
+  if (axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) return value > kTriggerThreshold;
+  return dir < 0 ? value < -kStickThreshold : value > kStickThreshold;
+}
+
+void Input::set_controls(const Controls &c) {
+  controls_ = c;
+  for (int i = 0; i < kBinds; ++i) {
+    const Binding &b = c.bind[static_cast<size_t>(i)];
+    auto &keys = keys_of_[static_cast<size_t>(i)];
+    auto &pads = pad_of_[static_cast<size_t>(i)];
+    keys.clear();
+    pads.clear();
+    for (const std::string &k : b.keys)
+      if (const SDL_Scancode sc = SDL_GetScancodeFromName(k.c_str()); sc != SDL_SCANCODE_UNKNOWN) keys.push_back(sc);
+    for (const std::string &p : b.pad)
+      if (const PadInput in = resolve_pad(p); in.code >= 0) pads.push_back(in);
+  }
+}
+
+std::string Input::pad_guid(int player) const {
+  SDL_Gamepad *p = pad(player);
+  if (!p) return {};
+  char text[64];
+  SDL_GUIDToString(SDL_GetGamepadGUIDForID(SDL_GetGamepadID(p)), text, sizeof text);
+  return text;
+}
+
 void Input::add_pad(SDL_JoystickID id) {
   for (const Slot &s : players_)
     if (s.pad && s.id == id) return;
+  for (SDL_Gamepad *p : extra_)
+    if (SDL_GetGamepadID(p) == id) return;
   if (virtual_only_ && !SDL_IsJoystickVirtual(id)) return;
   SDL_Gamepad *pad = SDL_OpenGamepad(id);
   if (!pad) return;
-  for (Slot &s : players_)
-    if (!s.pad) {
-      s = {id, pad};
+  char text[64];
+  SDL_GUIDToString(SDL_GetGamepadGUIDForID(id), text, sizeof text);
+  // The pad a player chose goes to that player, before any other; else the first free place.
+  for (size_t p = 0; p < 2; ++p)
+    if (!players_[p].pad && !controls_.pad_guid[p].empty() && controls_.pad_guid[p] == text) {
+      players_[p] = {id, pad};
+      return;
+    }
+  for (size_t p = 0; p < 2; ++p)
+    if (!players_[p].pad) {
+      players_[p] = {id, pad};
       return;
     }
   extra_.push_back(pad);
 }
 
 void Input::remove_pad(SDL_JoystickID id) {
+  for (auto it = axis_.begin(); it != axis_.end();) it = it->first.first == id ? axis_.erase(it) : std::next(it);
   for (Slot &s : players_)
     if (s.pad && s.id == id) {
       SDL_CloseGamepad(s.pad);
       s = {};
-      // A pad waiting without a player takes the free slot.
+      // A pad waiting without a player takes the free place.
       if (!extra_.empty()) {
         s = {SDL_GetGamepadID(extra_.front()), extra_.front()};
         extra_.erase(extra_.begin());
@@ -91,12 +119,15 @@ void Input::remove_pad(SDL_JoystickID id) {
     }
 }
 
+void Input::swap_players() { std::swap(players_[0], players_[1]); }
+
 bool Input::handle(const SDL_Event &e) {
   switch (e.type) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
       if (e.key.scancode < SDL_SCANCODE_COUNT) keys_[e.key.scancode] = e.type == SDL_EVENT_KEY_DOWN;
       return true;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION: axis_[{e.gaxis.which, e.gaxis.axis}] = e.gaxis.value; return true;
     case SDL_EVENT_GAMEPAD_ADDED: add_pad(e.gdevice.which); return true;
     case SDL_EVENT_GAMEPAD_REMOVED: remove_pad(e.gdevice.which); return true;
     case SDL_EVENT_WINDOW_FOCUS_LOST: release_keys(); return false;
@@ -104,54 +135,130 @@ bool Input::handle(const SDL_Event &e) {
   }
 }
 
-std::array<bool, static_cast<size_t>(ibara::Button::count)> Input::buttons() const {
-  std::array<bool, static_cast<size_t>(B::count)> on{};
-  auto press = [&](B b) { on[static_cast<size_t>(b)] = true; };
-  for (const KeyBinding &k : kKeys)
-    if (keys_[k.key]) press(k.button);
-  for (int player = 0; player < 2; ++player) {
-    SDL_Gamepad *pad = players_[player].pad;
-    if (!pad) continue;
-    for (const PadBinding &p : kPadButtons)
-      if (SDL_GetGamepadButton(pad, p.pad)) press(player == 0 ? p.p1 : p.p2);
-    const Sint16 x = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
-    const Sint16 y = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
-    if (y < -kStickThreshold) press(player == 0 ? B::p1_up : B::p2_up);
-    if (y > kStickThreshold) press(player == 0 ? B::p1_down : B::p2_down);
-    if (x < -kStickThreshold) press(player == 0 ? B::p1_left : B::p2_left);
-    if (x > kStickThreshold) press(player == 0 ? B::p1_right : B::p2_right);
-  }
-  return on;
+bool Input::pad_input_held(SDL_Gamepad *pad, const PadInput &in) const {
+  if (!pad) return false;
+  if (in.axis) return axis_on(in.code, in.dir, SDL_GetGamepadAxis(pad, static_cast<SDL_GamepadAxis>(in.code)));
+  return SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(in.code));
 }
 
-void Input::apply(ibara::Machine &m, bool live) const {
+bool Input::held(int i) const {
+  for (const SDL_Scancode sc : keys_of_[static_cast<size_t>(i)])
+    if (keys_[sc]) return true;
+  const auto &pads = pad_of_[static_cast<size_t>(i)];
+  if (pads.empty()) return false;
+  auto on_pad = [&](SDL_Gamepad *p) {
+    for (const PadInput &in : pads)
+      if (pad_input_held(p, in)) return true;
+    return false;
+  };
+  if (!is_system(i)) return on_pad(pad(player_of(i)));
+  for (const Slot &s : players_)
+    if (on_pad(s.pad)) return true;
+  for (SDL_Gamepad *p : extra_)
+    if (on_pad(p)) return true;
+  return false;
+}
+
+std::string Input::pressed_name(const SDL_Event &e, bool &is_pad) const {
+  is_pad = false;
+  if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+    const char *n = SDL_GetScancodeName(e.key.scancode);
+    return n ? n : "";
+  }
+  is_pad = true;
+  if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+    const char *n = SDL_GetGamepadStringForButton(static_cast<SDL_GamepadButton>(e.gbutton.button));
+    return n ? n : "";
+  }
+  if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+    const int dir = e.gaxis.value < 0 ? -1 : 1;
+    const auto it = axis_.find({e.gaxis.which, e.gaxis.axis});
+    const int before = it == axis_.end() ? 0 : it->second;
+    if (!axis_on(e.gaxis.axis, dir, e.gaxis.value) || axis_on(e.gaxis.axis, dir, before)) return {};
+    const char *n = SDL_GetGamepadStringForAxis(static_cast<SDL_GamepadAxis>(e.gaxis.axis));
+    if (!n) return {};
+    const bool trigger = e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+    return std::string(n) + (trigger ? "" : dir < 0 ? "-" : "+");
+  }
+  return {};
+}
+
+bool Input::presses(const SDL_Event &e, Sys s) const {
+  bool is_pad = false;
+  const std::string name = pressed_name(e, is_pad);
+  if (name.empty()) return false;
+  const Binding &b = controls_.bind[static_cast<size_t>(bind_index(s))];
+  if (!is_pad) {
+    for (const std::string &k : b.keys)
+      if (SDL_GetScancodeFromName(k.c_str()) == e.key.scancode) return true;
+    return false;
+  }
+  return std::find(b.pad.begin(), b.pad.end(), name) != b.pad.end();
+}
+
+void Input::apply(ibara::Machine &m, bool live) {
   std::array<bool, static_cast<size_t>(B::count)> on{};
-  if (live) on = buttons();
+  auto set = [&](B b) { on[static_cast<size_t>(b)] = true; };
+  for (int i = 0; i < kBinds; ++i) {
+    ibara::Button b;
+    if (!live || is_rapid(i) || !board_button(i, b)) continue;
+    if (held(i)) set(b);
+  }
+  for (int p = 0; p < 2; ++p) {
+    // Rapid fire: pressed while (frames held x rate x 2 / 60) is even.
+    for (int r = 0; r < 4; ++r) {
+      const int i = bind_index(p, static_cast<Act>(static_cast<int>(Act::kRapidA) + r));
+      int &frames = rapid_frames_[static_cast<size_t>(p)][static_cast<size_t>(r)];
+      if (!live || !held(i)) {
+        frames = 0;
+        continue;
+      }
+      const int rate = std::clamp(controls_.bind[static_cast<size_t>(i)].rate, 1, kRapidFrameRate / 2);
+      ibara::Button b;
+      if (board_button(i, b) && (frames * rate * 2 / kRapidFrameRate) % 2 == 0) set(b);
+      ++frames;
+    }
+    // Free play: Start becomes a coin, then Start.
+    const B start = p == 0 ? B::start1 : B::start2, coin = p == 0 ? B::coin1 : B::coin2;
+    const bool down = on[static_cast<size_t>(start)];
+    int &at = free_play_at_[static_cast<size_t>(p)];
+    if (!controls_.free_play) {
+      at = -1;
+    } else {
+      if (down && !start_was_[static_cast<size_t>(p)] && at < 0) at = 0;
+      if (at >= 0) {
+        on[static_cast<size_t>(start)] = at >= kFreeStartAt && at < kFreeStartAt + kFreeStartFrames;
+        if (at < kFreeCoinFrames) set(coin);
+        if (++at >= kFreeStartAt + kFreeStartFrames) at = -1;
+      }
+    }
+    start_was_[static_cast<size_t>(p)] = down;
+  }
   for (size_t i = 0; i < on.size(); ++i) m.set_button(static_cast<B>(i), on[i] || forced_[i]);
 }
 
-bool Input::key_in_use(SDL_Scancode sc) {
-  if (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_F11) return true;  // the menu, and full screen
-  for (const KeyBinding &k : kKeys)
-    if (k.key == sc) return true;
-  return false;
+std::string Input::pad_name(int player) const {
+  SDL_Gamepad *p = pad(player);
+  if (!p) return {};
+  const char *n = SDL_GetGamepadName(p);
+  return n ? n : "";
 }
 
-bool Input::pad_in_use(SDL_GamepadButton b) {
-  // The guide button and the right stick's click open the menu (app.cpp).
-  if (b == SDL_GAMEPAD_BUTTON_GUIDE || b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) return true;
-  for (const PadBinding &p : kPadButtons)
-    if (p.pad == b) return true;
-  return false;
+SDL_GamepadType Input::pad_type(int player) const {
+  SDL_Gamepad *p = pad(player);
+  return p ? SDL_GetGamepadType(p) : SDL_GAMEPAD_TYPE_UNKNOWN;
 }
 
 std::string Input::pad_name() const {
-  for (const Slot &s : players_)
-    if (s.pad) {
-      const char *n = SDL_GetGamepadName(s.pad);
-      return n ? n : "";
-    }
+  for (int p = 0; p < 2; ++p)
+    if (pad(p)) return pad_name(p);
   return {};
+}
+
+int Input::player_of_pad(SDL_JoystickID id) const {
+  for (int p = 0; p < 2; ++p)
+    if (players_[static_cast<size_t>(p)].pad && players_[static_cast<size_t>(p)].id == id) return p;
+  return -1;
 }
 
 }  // namespace rg

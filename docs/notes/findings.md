@@ -397,3 +397,23 @@ The menus are drawn with the game's own pictures, taken from the player's ROM se
 - **SDL drops a pad's presses when the window has no focus** (`SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS`, off by
   default): the state does not change either. The self-test's window is hidden, so it sets the hint for its virtual
   pad.
+
+## Controls (the `controls` task, 2026-12-19)
+
+- **Free play is the program's, not the board's.** With it on, a Start press with nothing else going on drives the
+  coin line (port C bit 2, active low) for 6 frames, then Start (bit 4) for 6 frames from frame +30; the player's own
+  Start is held off meanwhile. GUESS: 6 frames down and a 30-frame gap are long enough for the game's coin and start
+  debouncing; measured in the self-test (`free-play-start`): from a saved EEPROM the credit begins and stage 1
+  (PORTTOWN) starts. The game's own coin settings are untouched.
+- **Rapid fire** toggles the bound button every 60/(2 x rate) frames of the board's 60 Hz while held (down the first
+  half of each period); the rates offered are 5, 6, 8, 10, 12, 15, 20 and 30 a second (30 = every other frame). It is
+  the program's, applied to the input ports; the board knows nothing of it.
+- **The HUD's CREDIT text** is absent once the game has a saved EEPROM from an earlier run in some states (the second
+  self-test start shows "INSERT COIN PLEASE!" in its place), so `free-play-start` reads the stage name and score
+  rather than the credit count.
+- **Fast forward** runs the board 3 frames a loop with the sound dropped (no samples queued), as the self-test's
+  `fast-forward` step measures.
+- **Pads** are given to players in order of connection; a pad's GUID chosen by Swap is kept in `settings.toml`
+  (`pad_p1`, `pad_p2`) and wins its slot when it comes back. A third pad waits until a slot is free. Pulling out a
+  player's pad in play pauses the game. Bindings are per Ibara only (no per-game overrides yet: the program runs one
+  game).
