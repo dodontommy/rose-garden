@@ -32,3 +32,15 @@ Each entry says how it was checked. Add to this file; do not restate it elsewher
   the clock is pinned; the reference pins it by playing back an input recording whose start time is fixed.
 - With the clock pinned, two runs give identical RAM and picture hashes for 900 frames (`checks/harness.toml`).
 - Inputs set from a script at the end of frame N are seen by the game during frame N+1.
+
+## The runner (milestone 0)
+
+- GUESS: work RAM and the picture are all zero at power-on (`runner/machine.cpp`). Not read from MAME's source
+  (the session that wrote it could not fetch it). With no CPU the runner's `fb` is the CRC-32 of 320 x 240 x 3 zero
+  bytes every frame; case `m0/blank-screen-before-first-picture` (frames 1-537) checks that against the reference.
+  That session also could not run the check or `ibara snap`, so frame 538 as the first drawn frame still rests
+  only on the measurement above.
+- ROM file sizes the runner requires: `ibara_u4` 0x200000, `u2` 0x8400000, `u23` and `u24` 0x400000 each. These
+  are the sizes in the first section, in hex; not yet read again from MAME's `ROM_START( ibara )`.
+- GUESS: the runner keeps `u23` then `u24` with their bytes as dumped (`runner/roms.cpp`). MAME may load them with
+  `ROM_LOAD16_WORD_SWAP`, as it does `ibara_u4`. Check `ROM_START( ibara )` before the sound chip uses them.
