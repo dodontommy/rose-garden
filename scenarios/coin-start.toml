@@ -1,0 +1,14 @@
+# Power on, insert a coin, start a 1-player game and hold fire.
+frames = 2400
+[[input]]
+frame = 900
+button = "coin1"
+hold = 6
+[[input]]
+frame = 960
+button = "start1"
+hold = 6
+[[input]]
+frame = 1100
+button = "p1_b1"
+hold = 1200

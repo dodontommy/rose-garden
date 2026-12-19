@@ -1,0 +1,96 @@
+"""The `ibara` command. Gate machinery: locked, changed only by a person."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from ibtools import build, check, home, oracle
+
+MAX_BYTES = 400_000  # nothing this repository should hold is larger; ROMs and generated code are
+DATA_SUFFIXES = {".bin", ".zip", ".chd", ".rom", ".trace", ".inp", ".sta", ".nv", ".7z"}
+
+
+def _git(tree: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=tree, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace").stdout
+
+
+def nodata(tree: Path) -> int:
+    """No game data, traces or generated code among the files git would take."""
+    bad = []
+    for name in _git(tree, "ls-files", "-co", "--exclude-standard", "-z").split("\0"):
+        p = tree / name
+        if not name or not p.is_file():
+            continue
+        if p.suffix.lower() in DATA_SUFFIXES or p.stat().st_size > MAX_BYTES or name.startswith(("gen/", "corpus/")):
+            bad.append(name)
+    for name in bad:
+        print(f"not allowed in the repository: {name}")
+    return 1 if bad else 0
+
+
+def review_context(tree: Path) -> int:
+    """The reviewer's whole input: the task's diff against the integration branch, and the gate's evidence."""
+    base = _git(tree, "merge-base", "HEAD", "integration").strip() or _git(tree, "merge-base", "HEAD", "main").strip()
+    print("## Diff of the task\n")
+    print(_git(tree, "diff", base, "--", "."))
+    for name in _git(tree, "ls-files", "-o", "--exclude-standard", "-z").split("\0"):
+        if name and (tree / name).is_file():
+            print(f"\n## New file {name}\n")
+            print((tree / name).read_text(encoding="utf-8", errors="replace")[:60_000])
+    evidence = tree / "local" / "evidence.json"
+    print("\n## Evidence of the last gate run (case, frames compared, result)\n")
+    print(evidence.read_text(encoding="utf-8") if evidence.is_file() else "none recorded")
+    return 0
+
+
+def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+    p = argparse.ArgumentParser(prog="ibara")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("check", help="run the comparison cases")
+    c.add_argument("--junit", type=Path)
+    c.add_argument("--counterexample", type=Path)
+    c.add_argument("files", nargs="*", help="only the cases of these checks files")
+    o = sub.add_parser("reference", help="make (or find) the reference trace of a scenario")
+    o.add_argument("scenario", type=Path)
+    s = sub.add_parser("snap", help="PNGs of the reference at the given frames")
+    s.add_argument("scenario", type=Path)
+    s.add_argument("out", type=Path)
+    s.add_argument("frames", type=int, nargs="+")
+    sub.add_parser("build", help="build the C++ tree")
+    sub.add_parser("nodata", help="refuse game data in the repository")
+    sub.add_parser("review-context", help="print the reviewer's input")
+    a = p.parse_args()
+    try:
+        tree = home.tree()
+        if a.cmd == "check":
+            return check.run(tree, a.junit, a.counterexample, a.files)
+        if a.cmd == "reference":
+            print(oracle.reference(oracle.load_scenario(a.scenario)))
+            return 0
+        if a.cmd == "snap":
+            a.out.mkdir(parents=True, exist_ok=True)
+            sc = oracle.load_scenario(a.scenario)
+            snaps = {f: (a.out / f"reference-{f:06d}.png").resolve() for f in a.frames}
+            oracle.run_mame(sc, a.out / "snap.trace", snaps)
+            print("\n".join(str(v) for v in snaps.values()))
+            return 0
+        if a.cmd == "build":
+            return 0 if build.build(tree) else 1
+        if a.cmd == "nodata":
+            return nodata(tree)
+        if os.environ.get("FOREMAN_WORKTREE"):
+            tree = Path(os.environ["FOREMAN_WORKTREE"])
+        return review_context(tree)
+    except home.InfraError as e:
+        print(f"infra: {e}", file=sys.stderr)
+        return home.INFRA
+    except (check.CaseError, oracle.ScenarioError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1

@@ -1,0 +1,58 @@
+"""Where things are. Gate machinery: locked, changed only by a person."""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+INFRA = 3  # exit code: MAME, the ROM set or the toolchain is missing, so the gate cannot judge the change
+
+
+class InfraError(Exception):
+    pass
+
+
+def tree() -> Path:
+    """The checkout the command runs in (a foreman worktree, or the main working tree)."""
+    here = Path.cwd().resolve()
+    for d in (here, *here.parents):
+        if (d / "pyproject.toml").is_file() and (d / "tools" / "ibtools").is_dir():
+            return d
+    raise InfraError("not inside an ibara checkout")
+
+
+def main_tree() -> Path:
+    """The main working tree, which holds the uncommitted local config, the corpus and the trace cache."""
+    root = os.environ.get("FOREMAN_REPO_ROOT")
+    return Path(root).resolve() if root else tree()
+
+
+@dataclass(frozen=True)
+class Local:
+    mame: Path
+    romset: Path
+
+
+def local() -> Local:
+    path = main_tree() / "ibara.local.toml"
+    if not path.is_file():
+        raise InfraError(f"{path} is missing (copy ibara.local.example.toml)")
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    cfg = Local(Path(data["mame"]), Path(data["romset"]))
+    for p in (cfg.mame, cfg.romset):
+        if not p.is_file():
+            raise InfraError(f"{p} not found (ibara.local.toml)")
+    return cfg
+
+
+def cache_dir() -> Path:
+    d = main_tree() / "corpus" / "traces"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def rom_dir() -> Path:
+    """The ROM set unpacked, for the runner (files as MAME names them)."""
+    return main_tree() / "corpus" / "ibara"

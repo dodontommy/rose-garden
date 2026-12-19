@@ -1,0 +1,7 @@
+corpus/
+build/
+local/
+.foreman/
+.venv/
+__pycache__/
+ibara.local.toml

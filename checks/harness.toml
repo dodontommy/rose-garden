@@ -1,0 +1,12 @@
+# The harness checks itself. These must always pass; they are locked.
+[[case]]
+id = "reference-repeats"
+kind = "reference-repeats"
+scenario = "scenarios/attract.toml"
+frames = [1, 900]
+
+[[case]]
+id = "comparer-names-the-frame"
+kind = "detects-corruption"
+scenario = "scenarios/attract.toml"
+frames = [1, 900]

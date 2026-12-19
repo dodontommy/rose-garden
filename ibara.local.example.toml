@@ -1,0 +1,3 @@
+# Copy to ibara.local.toml and fill in. You supply MAME and your own ROM set.
+mame = "C:/Tools/mame/mame.exe"
+romset = "C:/Tools/mame/roms/ibara.zip"
