@@ -168,3 +168,46 @@ Self-test steps: `display-side-art` (as before, now with the ROM's art), `type-d
 "Play Replays Settings Display jiggy quay" in the large face at the title menu's size, beside the same line
 without the shift), and every existing picture step still passes."""
 allowed_paths = ["app/**", "THIRD_PARTY.md", "docs/notes/findings.md"]
+
+[[task]]
+id = "launcher-polish"
+kind = "app"
+depends_on = ["art-polish"]
+goal = """Game data panel, update check, translations, idle redraw.
+
+Five additions to the launcher side of the program. They follow the look and the lettering already in place.
+
+1. Game data panel. On the game-select screen each game that has a ROM set gets a "Game data" panel (a button on
+   the card, pad and keyboard reachable): where the ROM set is, its size, "Check ROM set" (the per-file CRC check,
+   with the result shown per file when something is wrong), "Change location" (the same picker as first run),
+   "Open data folder" (the game's folder under the data directory, in the system's file manager), and "Forget
+   ROM set" (asks first; settings, scores, states and replays are kept). A game with no ROM set offers "Choose
+   ROM set" there.
+
+2. Update check. System settings get "Check for updates at start" (on by default) and "Check for updates now".
+   The check asks GitHub for the latest release of dodontommy/rose-garden with one request carrying only a
+   generic User-Agent ("RoseGarden/<version>"), never blocks or delays starting, and fails silently when
+   offline. A newer version shows a small dialog: "Open release page", "Later", "Skip this version". Nothing is
+   downloaded or installed. Skipped when RECOMPLAUNCHER_DATA is set (the launcher updates the program then) and
+   under --selftest (no network in the self-test; the dialog is shown from a planted answer).
+
+3. Translations as files. Every string the program itself shows moves to language files beside the program
+   (`lang/en.toml`, `lang/ja.toml`; plain UTF-8, one key per string), chosen by System > Language (Auto follows
+   the system). A key missing from a language falls back to English. The game's own lettering is used where the
+   text is in its alphabet, the bundled font otherwise, as now. A person can add a language by adding a file.
+
+4. Idle redraw. In menus with nothing animating the program does not redraw or spin a core: it waits for input
+   or the next animation frame. Measure the menu's CPU time over ten idle seconds before and after and write
+   both in docs/notes/findings.md.
+
+5. MAME score import. The game data panel offers "Import MAME scores": pick MAME's nvram file or folder for the
+   game, check it is the right size and form for the game's EEPROM, ask before replacing existing scores, and
+   keep the replaced file as a backup beside it. "Export" writes the same form back.
+
+Self-test steps: `game-data-panel` (picture), `game-data-check-bad` (picture of the per-file result for a planted
+bad set), `update-dialog` (picture, from a planted answer), `update-skipped` (a skipped version is not offered
+again), `language-files` (title menu pictured in both languages from the files; a planted missing key falls back
+to English), `idle-redraw` (frames drawn over three idle seconds in the title menu, at most a handful),
+`mame-import-roundtrip` (export, import, the game's EEPROM bytes are equal; a wrong-size file is refused with a
+message)."""
+allowed_paths = ["app/**", "THIRD_PARTY.md", "docs/notes/findings.md"]
