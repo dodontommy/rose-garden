@@ -35,6 +35,10 @@ is built yet; tasks cite this file.
 - Submit at recomplauncher.com/submit; a developer account (GitHub sign-in at recompstore.com/hub) claims the page.
 - Later: Recomp Achievements (clears, 1CC, score leaderboards).
 
-## Not decided yet
+## Decided 2026-12-18
 
-The project's name (repo, exe, window title), its licence, and the GitHub account it is published from.
+- Name: **Rose Garden**. Repository `dodontommy/rose-garden` (private until the first release), program
+  `RoseGarden.exe`, window title "Rose Garden". "Rosegarden" is also a Linux music program: always two words or
+  `rose-garden` in ids.
+- Licence: BSD-3-Clause, the same as the MAME files it adapts.
+- `recomplauncher.json` at the repository's top is the draft; the release zip carries it beside the exe.

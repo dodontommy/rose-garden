@@ -1,0 +1,18 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Rose Garden",
+  "repo": "dodontommy/rose-garden",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Ibara arcade ROM set, as the .zip MAME calls ibara (ibara.zip).",
+      "formats": [{ "type": "file", "extensions": ["zip"] }]
+    }
+  ],
+  "start": {
+    "program": ["RoseGarden.exe"],
+    "args": ["--game", "{input:game}", "--data", "{data}"]
+  },
+  "saves": ["{data}/saves"]
+}
