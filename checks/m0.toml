@@ -1,0 +1,8 @@
+# Milestone 0: the runner writes a well-formed trace of the power-on picture.
+# No CPU runs yet, so only `fb` can match, and only before the game first draws. With the interpreter the first
+# picture appears at frame 538 (docs/notes/findings.md, "MAME as a reference"), so the case ends at frame 537.
+[[case]]
+id = "blank-screen-before-first-picture"
+scenario = "scenarios/attract.toml"
+frames = [1, 537]
+compare = ["fb"]
