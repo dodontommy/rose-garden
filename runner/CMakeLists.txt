@@ -2,6 +2,8 @@
 # (app/, RoseGarden.exe) both link this one library, so they compute the same thing.
 add_library(ibara-machine STATIC
   machine.cpp
+  machine_state.cpp
+  state.cpp
   roms.cpp
   power_on_clock.cpp
   trace.cpp

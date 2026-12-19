@@ -90,6 +90,28 @@ struct App::SelfTest {
   uint64_t free_first_coin = 0, free_first_start = 0;
   bool free_reached = false;
   HudText free_hud;
+  // Save states: the trouble met, the size of the last machine state, and state-exact's two runs (the frame saved
+  // at, and the RAM and picture CRCs 300 frames on, the first time and after the load).
+  std::string state_error;
+  size_t state_bytes = 0;
+  uint64_t state_saved_at = 0, state_loaded_at = 0;
+  uint32_t state_ram[2]{}, state_pic[2]{};
+  bool state_noted[2]{};
+  bool state_page_shot = false;
+  std::optional<Eeprom> eeprom_since;  // the EEPROM written to saves/ after the save, before the load
+  HudText state_hud;  // the game's texts when the state was saved
+  // slow-motion and frame-advance: frames run over a number of loops.
+  uint64_t speed_from = 0, slow_ran = 0, normal_ran = 0, step_still = 0, step_ran = 0;
+  bool slow_on = false, slow_off = false, casual_before_slow = true, casual_after_slow = false;
+  bool step_on = false, casual_after_step = false, step_from_pause = false, slow_shot = false, step_shot = false;
+  // Replays: the trouble met writing one, and where the replay watched ended.
+  std::string replay_error;
+  uint64_t replay_end_frame = 0;
+  uint32_t replay_end_ram = 0, replay_end_picture = 0;
+  uint64_t replay_frames = 0;  // the file's length
+  int replay_index = -1;
+  uint64_t replay_ff_from = 0, replay_ff_ran = 0;
+  bool replay_fast_seen = false, replay_play_shot = false, replay_paused = false;
 
   ~SelfTest() {
     if (pad) SDL_CloseJoystick(pad);

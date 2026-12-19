@@ -8,9 +8,13 @@
 // erases change the loaded ROM image in memory only. MAME's model is never busy: every operation completes at once.
 #pragma once
 #include <cstdint>
+#include <map>
 #include <vector>
 
 namespace ibara {
+
+class StateWriter;
+class StateReader;
 
 class NandFlash {
  public:
@@ -24,7 +28,17 @@ class NandFlash {
   void address_w(uint8_t data);
   void data_w(uint8_t data);
 
+  // Save states (state.h, machine_state.cpp). The chip's 132 MB are not written whole: the chip keeps what each
+  // page held before it was first programmed or erased, and a state holds only those pages as they are now. Loading
+  // one puts every other page the chip has changed back as it was.
+  void save(StateWriter &w) const;
+  void load(StateReader &r);
+
  private:
+  // Keeps page `page`'s bytes as they are, the first time it is about to change.
+  void keep_original(uint32_t page);
+  std::map<uint32_t, std::vector<uint8_t>> original_;  // page -> its bytes before the first change
+
   enum class Mode : uint8_t {
     INIT, READ, PROGRAM, ERASE, READSTATUS, READID, M30, RANDOM_DATA_INPUT, RANDOM_DATA_OUTPUT
   };

@@ -20,6 +20,9 @@
 
 namespace ibara {
 
+class StateWriter;
+class StateReader;
+
 // What the CPU sees on its bus: MAME's AS_PROGRAM address space, after the CPU's own address translation
 // (addresses at 0xE0000000 and above unchanged, the rest masked to 29 bits).
 class Sh3Bus {
@@ -110,6 +113,10 @@ class Sh3 {
   // space each, as `ibara cputrace` writes them up to its `|`.
   void set_trace(std::FILE *file) { trace_ = file; }
   bool trace_failed() const { return trace_failed_; }
+
+  // Save states (state.h, machine_state.cpp): every field that decides what the CPU does next.
+  void save(StateWriter &w) const;
+  void load(StateReader &r);
 
  private:
   struct State {

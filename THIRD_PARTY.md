@@ -12,8 +12,8 @@ Rose Garden contains no game data and no code from the game.
 - **SDL 3.4.22** (https://github.com/libsdl-org/SDL), zlib licence. Window, drawing, input and sound. Not stored in
   the repository: CMake fetches the release archive `SDL3-3.4.22.tar.gz` (SHA-256 pinned in `app/CMakeLists.txt`)
   and links it statically into RoseGarden.exe.
-- **miniz 3.1.2** (https://github.com/richgel999/miniz), MIT licence. Reads the zipped ROM set and writes the
-  self-test's PNG pictures. Vendored in `app/third_party/miniz/` (`miniz.c`, `miniz.h` from the release's
+- **miniz 3.1.2** (https://github.com/richgel999/miniz), MIT licence. Reads the zipped ROM set, writes the
+  PNG pictures (screenshots, replays' last pictures, the self-test's) and compresses save states. Vendored in `app/third_party/miniz/` (`miniz.c`, `miniz.h` from the release's
   amalgamation), with its `LICENSE`.
 - **stb_truetype.h** (https://github.com/nothings/stb, commit 9f755b604db3492df2cbeb39bf84b81e3e3932e3) by Sean
   Barrett, MIT licence or public domain (the choice is the user's; the text is at the end of the file). Draws the

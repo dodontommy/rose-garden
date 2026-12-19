@@ -11,7 +11,8 @@ using B = ibara::Button;
 
 const char *const kActNames[kActs] = {"up",    "down", "left", "right", "shot",        "bomb",        "c",
                                       "d",     "start", "coin", "rapid_shot", "rapid_bomb", "rapid_c", "rapid_d"};
-const char *const kSysNames[kSystems] = {"service", "test", "pause", "fast_forward", "screenshot"};
+const char *const kSysNames[kSystems] = {"service",     "test",          "pause",     "fast_forward",
+                                         "slow_motion", "frame_advance", "screenshot"};
 
 bool has(const std::vector<std::string> &v, const std::string &s) { return std::find(v.begin(), v.end(), s) != v.end(); }
 
@@ -25,6 +26,8 @@ Binding default_binding(int i) {
       case Sys::kTest: b = {{"F2"}, {}}; break;
       case Sys::kPause: b = {{"Escape"}, {"guide", "rightstick"}}; break;
       case Sys::kFastForward: b = {{"Insert"}, {}}; break;
+      case Sys::kSlowMotion: b = {{"Delete"}, {}}; break;
+      case Sys::kFrameAdvance: b = {{"End"}, {}}; break;
       case Sys::kScreenshot: b = {{"F12"}, {"misc1"}}; break;
       case Sys::kCount: break;
     }

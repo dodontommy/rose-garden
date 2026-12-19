@@ -16,7 +16,8 @@ FetchContent_Declare(SDL3
 )
 FetchContent_MakeAvailable(SDL3)
 
-# miniz 3.1.2 (MIT), vendored: reads the zipped ROM set and writes the self-test's PNGs.
+# miniz 3.1.2 (MIT), vendored: reads the zipped ROM set, writes the PNGs (screenshots, replays' pictures, the
+# self-test's) and compresses save states.
 add_library(rg-miniz STATIC third_party/miniz/miniz.c)
 target_include_directories(rg-miniz PUBLIC third_party/miniz)
 target_compile_definitions(rg-miniz PUBLIC MINIZ_NO_ARCHIVE_WRITING_APIS)
@@ -24,6 +25,7 @@ target_compile_definitions(rg-miniz PUBLIC MINIZ_NO_ARCHIVE_WRITING_APIS)
 add_executable(RoseGarden WIN32
   src/main.cpp
   src/app.cpp
+  src/app_records.cpp
   src/app_selftest.cpp
   src/art.cpp
   src/audio.cpp
@@ -34,10 +36,12 @@ add_executable(RoseGarden WIN32
   src/games.cpp
   src/hud.cpp
   src/input.cpp
+  src/replay.cpp
   src/romset.cpp
   src/screen.cpp
   src/screens.cpp
   src/settings.cpp
+  src/states.cpp
   src/strings.cpp
   src/text.cpp
   src/ui.cpp

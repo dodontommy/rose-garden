@@ -91,8 +91,11 @@ HudText find_hud(const std::vector<uint8_t> &ram) {
         const size_t bar = before.rfind('|', stop - 1);
         const size_t start = bar == std::string::npos ? 0 : bar + 1;
         std::string token = before.substr(start, stop - start);
-        while (!token.empty() && token.back() == ' ') token.pop_back();
         while (!token.empty() && token.front() == ' ') token.erase(0, 1);
+        // GUESS: the other player's message can follow the name in the next cells ("PORTTOWN  TO PLAY" was seen
+        // while 2P's PUSH START blinked); the name ends at the first two spaces (findings.md).
+        if (const size_t gap = token.find("  "); gap != std::string::npos) token.erase(gap);
+        while (!token.empty() && token.back() == ' ') token.pop_back();
         if (stage_like(token)) {
           hud.stage = token;
           break;

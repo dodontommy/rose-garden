@@ -55,6 +55,11 @@ class Ymz770 {
   // Samples produced so far.
   uint64_t samples_done() const { return next_sample_; }
 
+  // Save states (state.h, machine_state.cpp): the registers, channels, sequences and decoders, and the stream's
+  // position. The speaker's kept samples are output, not state: a load leaves them as they are.
+  void save(StateWriter &w) const;
+  void load(StateReader &r);
+
  private:
   struct ymz_voice_params {
     uint8_t pan;

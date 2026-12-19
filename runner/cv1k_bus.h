@@ -66,6 +66,10 @@ class Cv1kBus final : public Sh3Bus, private Sh3Ports {
   // `now`, as a Lua script's read_range does: its only effect is that of reading 0x0C0022F0-0x0C0022F7 (speedup_r).
   void read_work_ram_outside_cpu(When now);
 
+  // Save states (state.h, machine_state.cpp): the 16 MB at 0xF0000000, the ports and lines, and every device.
+  void save(StateWriter &w) const;
+  void load(StateReader &r);
+
  private:
   void speedup(When now);
   uint8_t read_port(char port) override;

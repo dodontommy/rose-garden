@@ -2,6 +2,7 @@
 #pragma once
 #include <SDL3/SDL.h>
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -21,10 +22,12 @@
 #include "hud.h"
 #include "input.h"
 #include "machine.h"
+#include "replay.h"
 #include "romset.h"
 #include "screen.h"
 #include "screens.h"
 #include "settings.h"
+#include "states.h"
 #include "text.h"
 #include "ui.h"
 
@@ -47,6 +50,11 @@ struct SelftestLog {
   // rebind-persists: what the first start saw of its rebinding in play (the second start reads it back).
   bool rebind_drives_port = false;
   std::string rebind_note;
+  // casual-flag: what the first start saw (the second start adds a fresh credit of its own).
+  bool casual_after_load = false, casual_before_load = true, casual_replay_marked = false, casual_after_quit = true;
+  std::string casual_note;
+  std::filesystem::path first_replay;  // the replay the first start's credit left
+  bool replays_empty_shown = false;    // the first start showed the empty Replays page before its credit
 };
 
 struct Options {
@@ -127,6 +135,14 @@ class App {
   // ends on the pause menu.
   void add_controls_steps();
   void add_free_play_steps();  // the second start: free play turned on, a credit begun with Start alone
+  // Save states from the pause menu (the slots, a state saved and loaded back exactly); starts and ends on the pause
+  // menu.
+  void add_states_steps();
+  // The second start: the Replays page, the first start's credit played back exactly with fast-forward; starts and
+  // ends on the title menu.
+  void add_replay_steps();
+  // The second start, in its free-play credit: the credit plain, then slow motion and frame advance.
+  void add_speed_steps();
   void selftest_tick();  // once a loop, before the frame
   void selftest_after_frame(uint64_t frame);
   void selftest_finish();
@@ -173,6 +189,44 @@ class App {
   // Fast-forward held in play: the board runs kFastForward times as fast, silent.
   bool fast_ = false;
   static constexpr int kFastForward = 3;
+  // Slow motion (toggled): the board at half its rate, its sound an octave down. Frame advance: the board stopped,
+  // `steps_` frames asked for by presses since. Either makes the credit casual.
+  bool slow_ = false, stepping_ = false, slow_phase_ = false;
+  int steps_ = 0;
+  void play_speed_key(Sys s);
+
+  // Replays: this credit's recording from power-on; a replay playing instead (its file, its head, its inputs).
+  Replay rec_;
+  std::optional<ReplayPlayer> player_;
+  Replay playing_;
+  std::filesystem::path playing_file_;
+  bool replay_done_ = false, replay_exact_ = false;
+  bool eeprom_from_state_ = false;  // a state was loaded since power-on: its EEPROM is not written to saves/
+  std::vector<ReplayEntry> replays_;
+  SDL_Texture *replay_tex_ = nullptr;
+  int replay_tex_for_ = -1;  // the replay the texture shows
+  std::filesystem::path last_replay_;  // the replay written last
+  // Keeps the credit that ends as a replay, if it was one (a coin or Start was pressed).
+  void finish_credit();
+  void refresh_replays();
+  void update_replay_picture();
+  // Plays the replay from power-on on a board of its own. Returns false (with a note) when it cannot be read.
+  bool watch_replay(const std::filesystem::path &file);
+  void end_replay();   // played to its last frame
+  void stop_replay();  // back to a board of the player's own, and the list
+
+  // Save states: the slots' heads and pictures, and the state being written.
+  std::array<StateHead, kStateSlots> slot_heads_{};
+  std::array<SDL_Texture *, kStateSlots> slot_tex_{};
+  std::future<std::string> save_job_;
+  int save_job_slot_ = -1;
+  void refresh_slots();
+  void set_slot_picture(int slot);
+  void save_state(int slot);
+  bool load_state(int slot);
+  void collect_save_job(bool wait);
+  // A 240 x 320 texture holding `upright` (made, or reused).
+  SDL_Texture *picture_texture(SDL_Texture *&tex, const std::vector<uint32_t> &upright);
   // The PNGs are made and written on worker threads, so play does not wait for them; the note follows.
   struct ShotDone {
     bool ok = false;

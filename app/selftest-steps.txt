@@ -38,3 +38,10 @@ rapid-fire-rate
 fast-forward
 free-play-start
 pad-hotplug
+state-exact
+state-slots
+replay-exact
+replays-page
+casual-flag
+slow-motion
+frame-advance

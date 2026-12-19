@@ -15,6 +15,12 @@ NandFlash::NandFlash(std::vector<uint8_t> &data) : data_(data), pagereg_(kPageTo
   reset();
 }
 
+void NandFlash::keep_original(uint32_t page) {
+  if (original_.count(page)) return;
+  const auto at = data_.begin() + static_cast<std::ptrdiff_t>(size_t{page} * kPageTotalSize);
+  original_.emplace(page, std::vector<uint8_t>(at, at + kPageTotalSize));
+}
+
 // device_reset
 void NandFlash::reset() {
   mode_ = Mode::INIT;
@@ -60,6 +66,7 @@ void NandFlash::command_w(uint8_t data) {
       } else {
         status_ = static_cast<uint8_t>((status_ & 0x80) | accumulated_status_);
         if (page_addr_ < kNumPages) {
+          keep_original(page_addr_);
           for (uint32_t i = 0; i < kPageTotalSize; i++) data_[page_addr_ * kPageTotalSize + i] &= pagereg_[i];
         } else {
           std::fprintf(stderr, "ibara-headless: NAND program of page %08X, past the chip\n", page_addr_);
@@ -81,6 +88,7 @@ void NandFlash::command_w(uint8_t data) {
         status_ &= 0x80;
         const uint32_t first = page_addr_ & (~0u << kLog2PagesPerBlock);
         if (first < kNumPages) {
+          for (uint32_t p = 0; p < (1u << kLog2PagesPerBlock); ++p) keep_original(first + p);
           auto begin = data_.begin() + static_cast<std::ptrdiff_t>(size_t{first} * kPageTotalSize);
           std::fill(begin, begin + (std::ptrdiff_t{1} << kLog2PagesPerBlock) * kPageTotalSize, uint8_t{0xff});
         } else {

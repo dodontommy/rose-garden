@@ -300,6 +300,11 @@ still matching, and m0, m1 and regress still passing (2026-12-18).
   shows), `CREDIT  0`, `1P      0`, `TOP1000000`, `2P      0`; at 2400 `1P   1930`; with no inputs the attract demo
   shows `GARDEN` there instead. The self-test's `coin-start-play` step reads them; their exact address is not relied
   on (it searches work RAM for the stage name).
+- **GUESS: the stage name ends at two spaces.** Saving a state at frame 2797 of the self-test's credit (fire held
+  from 1900, 2026-12-19) the cells before `CREDIT` read `PORTTOWN  TO PLAY`: 2P's blinking message sits in the cells
+  after the name. `find_hud` (app/src/hud.cpp) cuts the name at the first two spaces. A stage whose name holds two
+  spaces would be cut short; none is known. At frame 3100 of the same credit no name was found at all, so the
+  program keeps the last name it read for the credit's replay.
 - **A saved EEPROM changes what the game does.** Booted with the EEPROM a first run left behind (coin-start
   inputs, frames 1-2400), the attract sequence is no longer silent (57,343 non-zero samples before the coin at frame
   1500, against none from a factory-fresh chip) and at frame 2400 the text objects read `PLEASE!` `INSERT COIN` where

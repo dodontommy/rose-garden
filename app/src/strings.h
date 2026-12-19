@@ -55,6 +55,18 @@ enum class S {
   // Messages before the game
   kNoSetTitle, kNoSetLead, kNoSetHow, kWaitingForSet, kBadSetTitle, kBadSetLead, kDropToRetry, kReadingTitle,
   kReadingLead,
+  // Play speed
+  kActSlowMotion, kActFrameAdvance, kNoteSlowMotion, kNoteFrameAdvance, kBadgeCasual, kBadgeSlow, kBadgeStep,
+  kBadgeStepHint, kBadgeReplay, kBadgeFast, kBadgeFastHint,
+  // Save states
+  kSlotN, kSlotEmpty, kSlotEmptyLoad, kSlotSaveHere, kSlotOverwrite, kSlotSaved, kSlotLoaded, kSlotReadFailed,
+  kSlotWriteFailed, kSlotDeleteConfirm, kSlotDeleted, kSavedOn, kStatesCasual, kDelete, kSaveKey, kLoadKey,
+  kNoSlots, kSaving, kStatesTitle,
+  // Replays
+  kReplaysEmptyTitle, kReplaysEmptyBody, kReplayLength, kReplayRecorded, kReplayCasualNote, kReplayPlainNote,
+  kWatch, kReplayReadFailed, kReplayDeleted, kReplayEndTitle, kReplayExact, kReplayDiffers, kWatchAgain,
+  kWatchAgainNote, kBackToReplays, kBackToReplaysNote, kStopReplay, kStopReplayNote, kRestartReplay,
+  kRestartReplayNote, kReplayCount, kReplayStage, kReplayScore, kReplayFrames,
   kCount
 };
 

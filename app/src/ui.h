@@ -22,15 +22,43 @@
 
 namespace rg {
 
+// kStates: the save-state slots (saving or loading, as two tabs); kReplays: the recorded credits; kReplayEnd: over
+// the last frame of a replay played to its end.
 enum class Page { kWelcome, kRomCheck, kOrientation, kControlsIntro, kGameSelect, kTitle, kPause, kSettings, kAbout,
-                  kRestarting, kControls };
+                  kRestarting, kControls, kStates, kReplays, kReplayEnd };
 
 // kAdd: on the Controls page, bind a further input to a cell, keeping the one it has.
 enum class Nav { kUp, kDown, kLeft, kRight, kConfirm, kBack, kPrevTab, kNextTab, kAlt, kAdd };
 
-// What the menus ask the program to do.
+// What the menus ask the program to do. The save-state and replay actions name their slot or replay in
+// Ui::action_index.
 enum class Action { kPlay, kResume, kRestartCredit, kQuitToMenu, kQuit, kOperatorMenu, kOpenDataFolder,
-                    kFirstRunDone, kSwapPads };
+                    kFirstRunDone, kSwapPads, kSaveState, kLoadState, kDeleteState, kListReplays, kWatchReplay,
+                    kDeleteReplay, kRestartReplay, kStopReplay };
+
+// A save-state slot as the menus show it.
+struct SlotView {
+  bool used = false;
+  std::string saved;          // when, as shown
+  std::string saved_date, saved_clock;  // the same in two parts: "19 Dec 2026", "14:32"
+  std::string stage;
+  long long score = -1;
+  bool casual = false;
+  std::string problem;        // the file cannot be read
+  SDL_Texture *picture = nullptr;  // upright 240 x 320, or null
+};
+
+// A recorded credit as the menus show it.
+struct ReplayView {
+  std::string recorded;  // when, as shown
+  std::string recorded_date, recorded_clock;  // the same in two parts
+  std::string length;    // "4:07"
+  std::string stage;
+  long long score = -1;
+  uint64_t frames = 0;
+  bool casual = false;
+  std::string problem;   // the file cannot be read
+};
 
 enum class Device { kKeyboard, kPad, kMouse };
 
@@ -57,6 +85,20 @@ struct UiState {
   std::string stage;                // under the pause menu: the stage's name as the game shows it, or empty
   long long score = -1, top = -1;   // and the 1P score and the top score, or -1
   std::string data_dir;
+  // Save states and replays.
+  std::vector<SlotView> slots;      // kStateSlots of them, from the game's states folder
+  bool saving = false;              // a state is being written
+  std::vector<ReplayView> replays;  // newest first
+  SDL_Texture *replay_picture = nullptr;  // the selected replay's last picture, or null
+  bool casual = false;              // this credit is casual (a state loaded, slow motion, frame advance)
+  bool replay = false;              // a replay is playing (the pause menu is the replay's)
+  bool replay_exact = false;        // the replay played to its end matched the recording
+  std::string replay_when;          // the replay playing, recorded when (as shown)
+  float replay_progress = 0;        // 0..1 through it
+  // Play speed, for the marks over the game: slow motion, frame advance (stepping), fast-forward held; the keys
+  // that do them, as shown.
+  bool slow = false, stepping = false, fast = false;
+  std::string step_key, fast_key;
 };
 
 class Ui {
@@ -90,10 +132,17 @@ class Ui {
 
   // Draws the page over the whole canvas at menu time `now` (seconds).
   void draw(const UiState &st, int width, int height, float now);
+  // In play, over the screen beside the game: a replay playing and its progress, slow motion, frame advance,
+  // fast-forward, and the casual mark, small.
+  void draw_play_marks(const UiState &st, int width, int height, float now);
 
   // The program reads these after each frame.
   std::deque<Action> actions;
+  int action_index = -1;  // the slot or the replay the last save-state or replay action is for
   bool settings_changed = false;
+  // The save-state page's tab: saving (true) or loading.
+  bool states_saving() const { return states_save_; }
+  void set_states_saving(bool save);
   // A short note shown at the foot for a moment (a locked entry chosen).
   void toast(const std::string &s);
 
@@ -151,6 +200,14 @@ class Ui {
   void draw_game_select(const UiState &st);
   void draw_first_run(const UiState &st);
   void draw_restarting(const UiState &st);
+  // Save states and replays (at the end of ui.cpp).
+  void states_nav(Nav n);
+  void replays_nav(Nav n);
+  void draw_states(const UiState &st);
+  void draw_replays(const UiState &st);
+  void draw_replay_end(const UiState &st);
+  // A picture of the game (upright 240 x 320) in a deep mat with a thin rule, `w` wide, its top-left at x, y.
+  void draw_picture(SDL_Texture *tex, float x, float y, float w, float alpha, bool smooth);
   void draw_frozen_game(const UiState &st, float dim);
   // `label_w`: the room for an entry's words (the scale is fitted to it).
   void draw_list(const std::vector<Item> &list, Page p, float x, float y, float row_h, float band_w, int k,
@@ -237,6 +294,15 @@ class Ui {
   int capture_bind_ = -1, capture_col_ = 0;  // the binding waited for, and its keys (0) or pad inputs (1)
   int ctl_tab_ = 0, ctl_col_ = 1;
   float ctl_scroll_ = 0;  // the first row shown, eased
+  // Save states and replays: the tab, and an entry asked about once (save over it, delete it) that a second press
+  // of the same key does.
+  bool states_save_ = true;
+  enum class Armed { kNone, kOverwrite, kDelete };
+  Armed armed_ = Armed::kNone;
+  int armed_index_ = -1;
+  float armed_t0_ = 0;
+  float replay_scroll_ = 0;  // the first replay row shown, eased
+  float states_ax_ = -1, states_ay_ = 0;  // the selected slot's frame, gliding: column and row
 };
 
 }  // namespace rg

@@ -13,6 +13,7 @@
 #include "cv1k_bus.h"
 #include "roms.h"
 #include "sh3.h"
+#include "state.h"
 
 namespace ibara {
 
@@ -40,6 +41,8 @@ class Machine {
 
   // Held from now on until released; the game sees it in the next frame emulated.
   void set_button(Button b, bool down) { buttons_[static_cast<size_t>(b)] = down; }
+  // Whether it is held now (what the next frame emulated will see).
+  bool button(Button b) const { return buttons_[static_cast<size_t>(b)]; }
   // The input ports the game read in the last frame emulated: PORT_C (service, test, coins, starts), PORT_D
   // (player 1) and PORT_L (player 2), active low (run_frame). Reading them changes nothing.
   std::array<uint8_t, 3> input_ports() const { return bus_->inputs(); }
@@ -93,6 +96,16 @@ class Machine {
   // The hashes a trace line carries (docs/spec/trace-format.md).
   uint32_t ram_crc() const;
   uint32_t picture_crc() const;
+
+  // Save states (state.h): everything the machine goes on from, between two frames: the CPU, the devices, the
+  // memories, both screen bitmaps, the buttons held, the frame count and the clock chip's seconds. Restored, the
+  // machine runs on exactly as the one that was saved. A state is for this build of the machine and this ROM set
+  // (its program ROM's CRC-32 is in it). Settings of the run (sound recording, the frame-end RAM read, a CPU trace)
+  // are not state.
+  std::vector<uint8_t> save_state() const;
+  // Throws StateError, leaving the machine as it was, for a state that is damaged, from another version of the
+  // machine or from another ROM set.
+  void load_state(const std::vector<uint8_t> &state);
 
  private:
   Roms roms_;

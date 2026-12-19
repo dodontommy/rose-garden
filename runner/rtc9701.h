@@ -11,6 +11,9 @@
 
 namespace ibara {
 
+class StateWriter;
+class StateReader;
+
 // A calendar time as MAME's device_rtc_interface hands it to the chip: full year, month 1-12, day 1-31,
 // day of week 1-7 with Sunday 1, hour 0-23, minute, second.
 struct RtcTime {
@@ -38,6 +41,10 @@ class Rtc9701 {
 
   // timer_callback: one second has passed.
   void tick();
+
+  // Save states (state.h, machine_state.cpp).
+  void save(StateWriter &w) const;
+  void load(StateReader &r);
 
  private:
   enum class State : uint8_t { CMD_WAIT, RTC_READ, RTC_WRITE, EEPROM_READ, EEPROM_WRITE, AFTER_WRITE_ENABLE };

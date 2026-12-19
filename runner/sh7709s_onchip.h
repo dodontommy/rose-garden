@@ -21,6 +21,9 @@
 
 namespace ibara {
 
+class StateWriter;
+class StateReader;
+
 // The SH-3's I/O ports as the board wires them (MAME's AS_IO space of the CPU).
 class Sh3Ports {
  public:
@@ -52,6 +55,10 @@ class Sh7709sOnChip {
   static constexpr int kTimerCount = 7;
   std::optional<uint64_t> timer_expiry(int timer) const;
   void timer_fire(int timer);
+
+  // Save states (state.h, machine_state.cpp).
+  void save(StateWriter &w) const;
+  void load(StateReader &r);
 
  private:
   static constexpr size_t kPlainRegCount = 29;  // the table in sh7709s_onchip.cpp

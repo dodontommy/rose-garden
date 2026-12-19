@@ -17,6 +17,9 @@
 
 namespace ibara {
 
+class StateWriter;
+class StateReader;
+
 class mpeg_audio {
 public:
 	// Accepted layers.  Beware that AMM is incompatible with L2 (and
@@ -61,6 +64,11 @@ public:
 
 	// Clear audio buffer
 	void clear();
+
+	// Save states (runner/state.h, machine_state.cpp): the decoder's state between buffers. Its ROM, its format and
+	// its cosine table are set when it is made and stay.
+	void save(StateWriter &w) const;
+	void load(StateReader &r);
 
 private:
 	struct limit_hit {};

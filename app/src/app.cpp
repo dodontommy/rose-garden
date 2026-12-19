@@ -71,9 +71,13 @@ App::App(Options options) : opt_(std::move(options)) {}
 App::~App() {
   // Everything made from SDL goes before the renderer, and the renderer before SDL itself.
   art_job_.cancel();
+  if (save_job_.valid()) save_job_.wait();  // a state being written is finished
   st_.reset();
   ui_.reset();
   machine_.reset();
+  for (SDL_Texture *&t : slot_tex_)
+    if (t) SDL_DestroyTexture(t), t = nullptr;
+  if (replay_tex_) SDL_DestroyTexture(replay_tex_);
   input_.close();
   audio_.close();
   text_.release();
@@ -265,7 +269,12 @@ void App::start_machine(ibara::Roms roms) {
   machine_->set_sound_recording(true);
   saved_eeprom_ = startup_eeprom();
   if (saved_eeprom_) machine_->set_eeprom(*saved_eeprom_);
+  eeprom_from_state_ = false;
   if (st_) st_->eeprom_at_start = saved_eeprom_;
+  // A fresh credit's recording, from power-on: plain until a state is loaded or the speed is changed.
+  rec_.begin(game_id(), clock, machine_->eeprom());
+  slow_ = stepping_ = false;
+  steps_ = 0;
   frames_since_save_check_ = 0;
   std::fill(upright_.begin(), upright_.end(), 0u);
   SDL_UpdateTexture(game_tex_, nullptr, upright_.data(), kGameWidth * 4);
@@ -280,6 +289,7 @@ void App::start_machine(ibara::Roms roms) {
 
 void App::restart_machine() {
   if (!machine_) return;
+  finish_credit();
   save_eeprom_now();
   ibara::Roms roms = machine_->roms();
   machine_.reset();
@@ -287,7 +297,10 @@ void App::restart_machine() {
 }
 
 void App::save_eeprom_now() {
-  if (!machine_) return;
+  if (!machine_ || player_) return;  // a replay's board keeps its scores to itself
+  // After a state load the board holds the EEPROM the state was saved with, perhaps weeks old: writing it would undo
+  // every score and operator setting kept since. The casual credit keeps its scores to itself until the next power-on.
+  if (eeprom_from_state_) return;
   const Eeprom e = machine_->eeprom();
   if (saved_eeprom_ && *saved_eeprom_ == e) return;
   if (std::string err = save_eeprom(eeprom_path(opt_.data, game_id()), e); !err.empty()) {
@@ -300,6 +313,8 @@ void App::save_eeprom_now() {
 
 void App::shutdown_game() {
   if (!machine_) return;
+  collect_save_job(true);
+  finish_credit();
   save_eeprom_now();
   if (st_) st_->saved_at_exit = saved_eeprom_;
 }
@@ -308,6 +323,10 @@ void App::pause() {
   mode_ = Mode::kMenu;
   // The stage and the score the game shows, for the pause menu (read once: the board is stopped under it).
   hud_ = machine_ ? find_hud(machine_->work_ram()) : HudText{};
+  if (!player_) {
+    if (rec_.credit && !hud_.stage.empty()) rec_.stage = hud_.stage;  // the credit's replay keeps the last one read
+    refresh_slots();
+  }
   ui_->open(Page::kPause);
   input_.release_keys();
   SDL_ShowCursor();
@@ -360,6 +379,26 @@ void App::menu_event(const SDL_Event &e) {
       ui_->capture_input(name, pad);
     dir_latched_ = true;  // poll_pad_directions: what ended the wait moves nothing while held
     return;
+  }
+  if (ui_->page() == Page::kPause && machine_ && !replay_done_) {
+    // While paused, frame advance runs the board one frame and keeps it stopped; slow motion lets it go on at half
+    // its rate.
+    const bool step = input_.presses(e, Sys::kFrameAdvance), slow = input_.presses(e, Sys::kSlowMotion);
+    if (step || slow) {
+      mode_ = Mode::kGame;
+      audio_.set_game_level(1);
+      input_.release_keys();
+      if (fullscreen_) SDL_HideCursor();
+      stepping_ = step;
+      steps_ = step ? 1 : 0;
+      slow_ = slow;
+      if (!player_) rec_.casual = true;
+      last_tick_ns_ = SDL_GetTicksNS();
+      frame_credit_ = 0;
+      queued_avg_ = queue_target_;
+      audio_.ui(UiSound::kMove, 0.8f);
+      return;
+    }
   }
   switch (e.type) {
     case SDL_EVENT_KEY_DOWN: {
@@ -475,11 +514,14 @@ void App::pump_events() {
           const bool menu = (key_down && e.key.scancode == SDL_SCANCODE_ESCAPE && !e.key.repeat) ||
                             (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) ||
                             input_.presses(e, Sys::kPause);
-          if (!key_down || !(shot || menu)) input_.handle(e);  // a key that does these is not the game's
+          const bool slow = input_.presses(e, Sys::kSlowMotion), step = input_.presses(e, Sys::kFrameAdvance);
+          if (!key_down || !(shot || menu || slow || step)) input_.handle(e);  // a key that does these is not the game's
           if (shot)
             shot_wanted_ = true;
           else if (menu)
             pause();
+          else if (slow || step)
+            play_speed_key(slow ? Sys::kSlowMotion : Sys::kFrameAdvance);
           break;
         }
         if (mode_ == Mode::kMenu) menu_event(e);
@@ -500,12 +542,24 @@ void App::pump_events() {
 }
 
 int App::frames_due() {
-  if (selftest_mode()) return fast_ ? kFastForward : 1;  // as fast as it goes: nobody is watching
+  const bool slow = slow_ && !fast_ && mode_ == Mode::kGame;
+  if (selftest_mode()) {
+    // As fast as it goes, nobody watching: one frame a loop, three fast-forwarded, one every other in slow motion.
+    if (slow) return (slow_phase_ = !slow_phase_) ? 1 : 0;
+    return fast_ ? kFastForward : 1;
+  }
   const uint64_t now = SDL_GetTicksNS();
   double dt = static_cast<double>(now - last_tick_ns_) / 1e9;
   last_tick_ns_ = now;
   if (dt > 0.25) dt = 1.0 / kFrameRate;  // after a stall (a dragged window), carry on rather than catch up
   double rate = kFrameRate;
+  if (slow) {
+    // Half the board's rate; each sample is played twice (run_frame), so the sound keeps its pace an octave down.
+    frame_credit_ += dt * rate * 0.5;
+    const int n = std::min(static_cast<int>(frame_credit_), 2);
+    frame_credit_ -= static_cast<int>(frame_credit_);
+    return n;
+  }
   if (fast_) {
     // Fast-forward: three frames for each of the board's, without sound (run_frame).
     frame_credit_ += dt * rate * kFastForward;
@@ -538,19 +592,31 @@ void App::run_frame(bool live) {
     input_.press(B::coin1, f >= restart_.coin_at && f < restart_.coin_at + 6);
     input_.press(B::start1, f >= restart_.start_at && f < restart_.start_at + 6);
   }
-  input_.apply(*machine_, live);
+  if (player_) {
+    player_->apply(*machine_);  // a replay: the inputs it recorded, not the player's
+  } else {
+    input_.apply(*machine_, live);
+    rec_.note(*machine_);  // what the board is given, frame by frame, for the credit's replay
+  }
   machine_->run_frame();
   sound_.clear();
   machine_->take_sound(sound_);
-  if (fast_)
-    audio_.clear();  // fast-forward is silent
-  else if (!audio_.push(sound_) && st_)
+  const bool slow = slow_ && !fast_ && live;
+  if (fast_ || (stepping_ && live)) {
+    audio_.clear();  // fast-forward and frame advance are silent
+  } else if (slow) {
+    std::vector<int16_t> twice(sound_.size() * 2);
+    for (size_t i = 0; i < sound_.size(); ++i) twice[2 * i] = twice[2 * i + 1] = sound_[i];
+    if (!audio_.push(twice) && st_) st_->push_failed = true;
+  } else if (!audio_.push(sound_) && st_) {
     st_->push_failed = true;
+  }
   if (selftest_mode() && audio_.queued() > 16000) audio_.clear();  // the dummy device plays in real time
   if (++frames_since_save_check_ >= 300) {  // the scores, a few seconds after the game writes them
     frames_since_save_check_ = 0;
     save_eeprom_now();
   }
+  if (player_ && machine_->frame() >= player_->frames()) end_replay();
 }
 
 void App::update_picture() {
@@ -614,6 +680,58 @@ UiState App::ui_state() const {
   s.score = hud_.found ? hud_.score1 : -1;
   s.top = hud_.found ? hud_.top : -1;
   s.data_dir = path_to_utf8(opt_.data);
+  // Save states and replays.
+  if (mode_ == Mode::kMenu) {
+    s.slots.resize(kStateSlots);
+    for (int i = 0; i < kStateSlots; ++i) {
+      const StateHead &h = slot_heads_[static_cast<size_t>(i)];
+      SlotView &v = s.slots[static_cast<size_t>(i)];
+      v.used = h.used;
+      v.saved = shown_time(h.saved);
+      v.saved_date = shown_date(h.saved);
+      v.saved_clock = shown_clock(h.saved);
+      v.stage = h.stage;
+      v.score = h.score;
+      v.casual = h.casual;
+      v.problem = h.problem;
+      v.picture = h.used ? slot_tex_[static_cast<size_t>(i)] : nullptr;
+    }
+    s.replays.reserve(replays_.size());
+    for (const ReplayEntry &e : replays_) {
+      ReplayView v;
+      v.recorded = shown_time(e.head.recorded);
+      v.recorded_date = shown_date(e.head.recorded);
+      v.recorded_clock = shown_clock(e.head.recorded);
+      v.length = shown_length(e.head.seconds());
+      v.stage = e.head.stage;
+      v.score = e.head.score;
+      v.frames = e.head.frames;
+      v.casual = e.head.casual;
+      v.problem = e.problem;
+      s.replays.push_back(std::move(v));
+    }
+    s.replay_picture = replay_tex_for_ >= 0 ? replay_tex_ : nullptr;
+  }
+  s.saving = save_job_.valid();
+  s.casual = rec_.casual && !player_;
+  s.replay = player_.has_value();
+  s.replay_exact = replay_exact_;
+  if (player_) {
+    s.replay_when = shown_time(playing_.recorded);
+    s.replay_progress = machine_ ? std::clamp(static_cast<float>(machine_->frame()) /
+                                                  static_cast<float>(std::max<uint64_t>(1, player_->frames())),
+                                              0.0f, 1.0f)
+                                 : 0.0f;
+  }
+  s.slow = slow_;
+  s.stepping = stepping_;
+  s.fast = fast_;
+  auto first_key = [&](Sys k) {
+    const Binding &b = settings_.controls.bind[static_cast<size_t>(bind_index(k))];
+    return b.keys.empty() ? std::string() : key_label(b.keys.front());
+  };
+  s.step_key = first_key(Sys::kFrameAdvance);
+  s.fast_key = first_key(Sys::kFastForward);
   return s;
 }
 
@@ -647,7 +765,10 @@ void App::render() {
   if (mode_ == Mode::kGame) {
     SDL_SetRenderTarget(renderer_, canvas_);
     screen_.draw(renderer_, game_tex_, settings_, canvas_w_, canvas_h_);
+    // Small marks over play: a replay and how far it is, the play speed, a casual credit.
+    if (player_ || fast_ || slow_ || stepping_ || rec_.casual) ui_->draw_play_marks(ui_state(), canvas_w_, canvas_h_, ui_now());
   } else if (mode_ == Mode::kMenu) {
+    update_replay_picture();
     if (ui_->wants_screen_preview()) make_screen_preview();
     SDL_SetRenderTarget(renderer_, canvas_);
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
@@ -788,9 +909,18 @@ void App::handle_actions() {
     const Action a = ui_->actions.front();
     ui_->actions.pop_front();
     switch (a) {
+      case Action::kSaveState:
+      case Action::kLoadState:
+        if (a == Action::kSaveState)
+          save_state(ui_->action_index);
+        else if (!load_state(ui_->action_index))
+          break;  // the slot stays open, the trouble said
+        [[fallthrough]];
       case Action::kPlay:
       case Action::kResume:
         if (!machine_) break;
+        stepping_ = false;  // a frame advance ends with the menu: the board goes on at its pace
+        steps_ = 0;
         mode_ = Mode::kGame;
         audio_.set_game_level(1);
         input_.release_keys();
@@ -806,6 +936,34 @@ void App::handle_actions() {
         restart_ = {true, game_->coin_ready_frame, game_->coin_ready_frame + 60, game_->coin_ready_frame + 80};
         ui_->open(Page::kRestarting);
         break;
+      case Action::kDeleteState:
+        if (!game_ || ui_->action_index < 0 || ui_->action_index >= kStateSlots) break;
+        collect_save_job(true);
+        delete_state(state_file(opt_.data, game_id(), ui_->action_index));
+        ui_->toast(fmt_one(tr(S::kSlotDeleted), std::to_string(ui_->action_index + 1)));
+        refresh_slots();
+        break;
+      case Action::kListReplays: refresh_replays(); break;
+      case Action::kWatchReplay:
+        if (ui_->action_index >= 0 && ui_->action_index < static_cast<int>(replays_.size()))
+          watch_replay(replays_[static_cast<size_t>(ui_->action_index)].file);
+        break;
+      case Action::kDeleteReplay:
+        if (ui_->action_index >= 0 && ui_->action_index < static_cast<int>(replays_.size())) {
+          delete_replay(replays_[static_cast<size_t>(ui_->action_index)].file);
+          ui_->toast(tr(S::kReplayDeleted));
+          refresh_replays();
+          ui_->set_selection(Page::kReplays, std::clamp(ui_->selection(Page::kReplays), 0,
+                                                        std::max(0, static_cast<int>(replays_.size()) - 1)));
+        }
+        break;
+      case Action::kRestartReplay:
+        if (player_) {
+          const std::filesystem::path file = playing_file_;
+          watch_replay(file);  // if it cannot be read now, the replay shown goes on and the trouble is said
+        }
+        break;
+      case Action::kStopReplay: stop_replay(); break;
       case Action::kQuit: quit_ = true; break;
       case Action::kOperatorMenu:
         if (!machine_) break;
@@ -870,6 +1028,7 @@ int App::run() {
     pump_events();
     if (quit_) break;
     collect_art();
+    collect_save_job(false);  // a state written in the background: done, or its trouble said
     int ran = 0;
     if (machine_) {
       const bool live = mode_ == Mode::kGame;
@@ -889,14 +1048,21 @@ int App::run() {
           input_.release_forced();
           ui_->actions.push_back(Action::kPlay);
         }
-      } else if (!frozen && !(st_ && st_->hold_machine())) {
+      } else if (!frozen && !replay_done_ && !(st_ && st_->hold_machine())) {
         const bool was_fast = fast_;
         fast_ = live && input_.held(Sys::kFastForward);
         if (was_fast && !fast_) {
           last_tick_ns_ = SDL_GetTicksNS();  // back to the board's rate from now, the sound queue refilling
           queued_avg_ = queue_target_;
         }
-        for (int n = frames_due(); n > 0; --n, ++ran) run_frame(live);
+        if (stepping_ && live && !fast_) {
+          // Frame advance: the board stands still but for a frame each press of the key.
+          for (; steps_ > 0 && !replay_done_; --steps_, ++ran) run_frame(live);
+          steps_ = 0;
+          last_tick_ns_ = SDL_GetTicksNS();
+        } else {
+          for (int n = frames_due(); n > 0 && !replay_done_; --n, ++ran) run_frame(live);
+        }
       }
       if (ran) update_picture();
     }

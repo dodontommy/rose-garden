@@ -1,7 +1,7 @@
 // What the player binds (docs/spec/app.md, "Controls"): for each of the two players the board's buttons and a
 // rapid-fire button for each of the four, and for the cabinet and the program the service coin, the test switch, the
-// pause menu, fast-forward and the screenshot. Each has up to two keys and up to two pad inputs; settings.toml keeps
-// them by SDL's names.
+// pause menu, fast-forward, slow motion, frame advance and the screenshot. Each has up to two keys and up to two pad
+// inputs; settings.toml keeps them by SDL's names.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -16,7 +16,7 @@ namespace rg {
 enum class Act : uint8_t { kUp, kDown, kLeft, kRight, kA, kB, kC, kD, kStart, kCoin, kRapidA, kRapidB, kRapidC,
                            kRapidD, kCount };
 // The cabinet's and the program's.
-enum class Sys : uint8_t { kService, kTest, kPause, kFastForward, kScreenshot, kCount };
+enum class Sys : uint8_t { kService, kTest, kPause, kFastForward, kSlowMotion, kFrameAdvance, kScreenshot, kCount };
 
 constexpr int kActs = static_cast<int>(Act::kCount);
 constexpr int kSystems = static_cast<int>(Sys::kCount);
