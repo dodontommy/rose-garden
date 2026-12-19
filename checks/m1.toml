@@ -15,3 +15,12 @@ id = "boot-devices-to-clock-read"
 scenario = "scenarios/attract.toml"
 frames = [1, 60]
 compare = ["ram"]
+
+# By frame 560 the game has loaded its graphics from the NAND flash and drawn its first picture (the "NOW LOADING"
+# screen) with the blitter, whose draw delays are part of the timing. Work RAM and the framebuffer at the end of each
+# frame show whether the NAND, the blitter and everything else the boot touches behave as MAME 0.289 models them.
+[[case]]
+id = "boot-to-picture"
+scenario = "scenarios/attract.toml"
+frames = [1, 560]
+compare = ["ram", "fb"]
