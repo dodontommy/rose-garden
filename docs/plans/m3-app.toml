@@ -28,9 +28,13 @@ goal = """The title menu, pause menu and settings, in the spec's look.
 
 Build the menu system of docs/spec/app.md ("Menus"): the title menu, the pause menu over the frozen game, and the
 settings pages with a `settings.toml` in the data folder that every setting is read from and written to. This task
-makes the look: read the spec's description of the owner's taste and commit to it, with a Japanese-capable font
-(OFL or similar, licence beside it), English and Japanese text, animated background and transitions, and full
-keyboard, pad and mouse navigation. Entries whose feature comes in a later task or milestone are shown as locked,
+makes the look, and the look is Ibara's own: take reference pictures of the game's title screen, score table, ship
+select and stage banners with `uv run ibara snap` and read them before drawing; the menus must sit beside those
+screens as if the same artist made them (ornate gilt frames, roses and thorns, lace, script headings, pink, violet
+and gold). Use the running game and art decoded from the player's ROM set at run time where it helps; ship nothing
+from the ROMs. Fonts: a script face for headings, an ornate serif, and Japanese coverage (OFL or similar, licences
+beside them). English and Japanese text, animated background and transitions in keeping, and full keyboard, pad
+and mouse navigation. Entries whose feature comes in a later task or milestone are shown as locked,
 not hidden. Wire up what already exists: Play, Resume, Restart credit, Quit, master volume, language, About and
 licences (from THIRD_PARTY.md and LICENSE).
 

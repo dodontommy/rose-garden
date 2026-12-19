@@ -49,12 +49,24 @@ are bindable so the operator menu can be reached. Free-play coin on start is an 
 
 ## Menus
 
-One look for the title menu, the pause menu and settings. The owner's taste: Japanese arcade and anime control-room
-graphics (NERV displays, Godzilla title cards, The Matrix), colourful, dense, confident; rose and thorn motifs for
-this game, kanji as large graphic elements with small English beneath (the game's name is 鋳薔薇), hard-edged panels,
-warning stripes, scan and glitch transitions, moving backgrounds. Never the flat rounded grey of a generic tool
-window, never helper quips. Everything is drawn by the program (shapes, text, shaders): no ripped game art. English
-and Japanese UI text. Every screen works with keyboard or pad alone; mouse also works.
+One look for the title menu, the pause menu and settings, and it is the look of Ibara and Pink Sweets themselves
+(decided by the owner 2026-12-18): the menus should feel drawn by the same hand as the game's character art, title
+logo, score table and banners. Study it before drawing anything: `uv run ibara snap` gives reference pictures of the
+title screen, the "Today's Heroes" score table, the ship select and the stage banners.
+
+- The vocabulary: gothic-lolita and rococo ornament over steampunk machinery. Roses, thorned vines, lace, ribbons,
+  frills, cameo and scroll frames in gilt, quilted and rose-lattice backgrounds, brass pipes and rivets at the edges.
+  Deep rose pink, magenta and violet with gold and cream; black only as an accent. Flowing script lettering for
+  headings (as in "Today's Heroes"), the kanji 鋳薔薇 in the heavy brushed style of the logo, an ornate serif for
+  body text. Soft, glossy and lush, never flat or minimal.
+- Motion in keeping: petals drifting, vines growing along frames as a page opens, ribbons unrolling, a gentle shine
+  passing over gilt. No glitch or scanline effects, no military or computer-terminal styling.
+- The game's own art is the best source and the player owns it: the program may show the running game (attract
+  mode, the score table) behind and inside its menus, and may decode pictures from the player's ROM set at run time
+  for frames, portraits and backgrounds. Nothing from the ROMs is ever stored in the repository or the release;
+  ornament the program ships is drawn by it (shapes, shaders, its own vector or procedural art) in the same style.
+- Never the flat rounded grey of a generic tool window, never helper quips. English and Japanese UI text. Every
+  screen works with keyboard or pad alone; mouse also works.
 
 - Title menu: Play, Practice (later), Replays, Settings, Controls, Records (later: achievements and leaderboards),
   Quit. The game's attract mode may run behind it.
