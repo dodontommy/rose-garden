@@ -14,6 +14,7 @@ allowed_commands = [
   "uv run ibara *", "uv run ruff *", "uv run python *",
   "build/release/ibara-headless.exe", "build/release/ibara-headless.exe *",
   "./build/release/ibara-headless.exe", "./build/release/ibara-headless.exe *",
+  "build/release/RoseGarden.exe --selftest *", "./build/release/RoseGarden.exe --selftest *",
   "git status", "git status *", "git diff", "git diff *", "git log *", "git show *",
   "ls", "ls *", "cat *", "head *", "tail *", "grep *", "find *", "wc *", "cmp *", "diff *", "xxd *",
   "echo *", "mkdir *", "sort *", "uniq *", "cut *", "sed -n *",
@@ -39,6 +40,12 @@ timeout_minutes = 90
 accepts_counterexample = true
 counterexample_arg = "--counterexample ${path}"
 
+[[gate]]
+name = "smoke"
+cmd = "uv run ibara smoke"
+infra_exit_codes = [3]
+timeout_minutes = 40
+
 # Port work: cases declared first and shown to fail, then the implementation, then one read-only review by a model
 # that did not write the code.
 [kind.port]
@@ -54,5 +61,23 @@ ladder = [
 ]
 
 [kind.port.review]
+backends = [{ backend = "claude", model = "claude-fable-5-2" }]
+context_cmd = "uv run ibara review-context"
+
+# The program the player runs: no trace can be red for a menu, so there is no test phase. The gates keep the machine
+# matching MAME and run the program's hidden self-test; a reviewer reads the diff and the self-test's pictures.
+[kind.app]
+phases = ["implement", "review"]
+gates = ["nodata", "lint", "reference", "smoke"]
+prompts = { implement = "docs/foreman/prompts/app-implement.md", review = "docs/foreman/prompts/app-review.md" }
+effort = "high"
+max_turns = 300
+max_minutes = 180
+ladder = [
+  { backend = "claude", model = "claude-opus-5-5", attempts = 3, mode = "resume" },
+  { backend = "claude", model = "claude-opus-5-5", attempts = 1, mode = "fresh" },
+]
+
+[kind.app.review]
 backends = [{ backend = "claude", model = "claude-fable-5-2" }]
 context_cmd = "uv run ibara review-context"
