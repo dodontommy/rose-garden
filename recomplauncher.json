@@ -6,13 +6,33 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your Ibara arcade ROM set, as the .zip MAME calls ibara (ibara.zip).",
-      "formats": [{ "type": "file", "extensions": ["zip"] }]
+      "label": "Your Ibara arcade ROM set: the file MAME calls ibara.zip (or the folder it unpacks to).",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "zip"
+          ]
+        },
+        {
+          "type": "folder"
+        }
+      ],
+      "help": "Rose Garden needs the 2005 arcade version's ROM set in MAME's format, with the files ibara_u4, u2, u23 and u24. Pick ibara.zip as it is: no need to unpack or rename anything. The game checks every file itself and tells you which one is wrong if the set is incomplete or a different version."
     }
   ],
   "start": {
-    "program": ["RoseGarden.exe"],
-    "args": ["--game", "{input:game}", "--data", "{data}"]
+    "program": [
+      "RoseGarden.exe"
+    ],
+    "args": [
+      "--game",
+      "{input:game}",
+      "--data",
+      "{data}"
+    ]
   },
-  "saves": ["{data}/saves"]
+  "saves": [
+    "{data}/saves"
+  ]
 }
