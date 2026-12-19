@@ -1,0 +1,96 @@
+# Milestone 3: the program the player runs. Spec: docs/spec/app.md. Serial: every task builds on the one before.
+
+[[task]]
+id = "app-shell"
+kind = "app"
+goal = """RoseGarden.exe plays the game in a window with sound and controls.
+
+Create `app/` (its own CMakeLists.txt, target RoseGarden, SDL3 fetched at a pinned release) sharing the machine's
+code with the headless runner. As docs/spec/app.md describes: `--game` (zip or folder, each file checked by size and
+CRC-32, a clear on-screen and stderr message for a bad set), `--data` and its default, the game upright at the
+board's rate with fit scaling, sound through SDL kept in step, keyboard and gamepad with default bindings for both
+players plus coin, start, service and test, the EEPROM loaded from and saved to `saves/` so scores last, and
+`--selftest`. No menus yet beyond the bad-ROM-set message screen; Escape quits.
+
+Self-test steps: `boot-picture` (the loading screen is drawn), `coin-start-play` (synthetic coin, start and fire
+reach stage 1; the picture is the game upright), `sound-plays` (non-silent samples were produced after the coin),
+`eeprom-roundtrip` (the save file written at exit is read back equal at the next start), `bad-romset-message` (a
+set with one corrupted file gives the message screen, naming the file).
+
+List SDL3 and anything vendored in THIRD_PARTY.md."""
+allowed_paths = ["app/**", "runner/**", "THIRD_PARTY.md", "docs/notes/findings.md"]
+
+[[task]]
+id = "menu"
+kind = "app"
+depends_on = ["app-shell"]
+goal = """The title menu, pause menu and settings, in the spec's look.
+
+Build the menu system of docs/spec/app.md ("Menus"): the title menu, the pause menu over the frozen game, and the
+settings pages with a `settings.toml` in the data folder that every setting is read from and written to. This task
+makes the design: our own modern menu built from the game's art, as the spec describes. First find the art: take
+reference pictures with `uv run ibara snap`, then work out how to get the logo, the character illustrations, the
+roses and frames and the backgrounds out of the player's ROM set at run time (decoded from the ROM files, or from
+the machine's texture memory or picture at known moments), cleanly cut out; record how in findings.md. Then design
+with it: modern layout, type and motion, the art carrying the character. Ship nothing from the ROMs. English and
+Japanese text, and full keyboard, pad and mouse navigation. A self-test picture where the art is missing, badly
+cut, smeared, or where the screen looks dated or like a tool window, is a failure of this task.
+Entries whose feature comes in a later task or milestone are shown as locked,
+not hidden. Wire up what already exists: Play, Resume, Restart credit, Quit, master volume, language, About and
+licences (from THIRD_PARTY.md and LICENSE).
+
+Self-test steps, each with a picture: `title-menu`, `title-menu-japanese`, `pause-menu`, `settings-sound`,
+`settings-system-about`, `setting-persists` (a changed volume is written to settings.toml and read back at the next
+start), `menu-navigation` (synthetic pad input moves the selection and enters and leaves a page)."""
+allowed_paths = ["app/**", "runner/**", "THIRD_PARTY.md", "docs/notes/findings.md"]
+
+[[task]]
+id = "display-options"
+kind = "app"
+depends_on = ["menu"]
+goal = """Display settings: rotation, scaling, filters, window modes, side panels.
+
+Everything under "The game on screen" in docs/spec/app.md, each as a setting on the Display page that applies at
+once and persists: rotation 0/90/180/270, integer/fit/stretch, smoothing, scanline/CRT filter with strength,
+brightness, windowed/borderless/exclusive, vsync, and the side panels (off, plain, program-drawn art in the menu's
+look). Screenshots: native and as shown, from a bindable key, into `screenshots/`.
+
+Self-test steps, each with a picture of the game in play: `display-fit`, `display-integer`, `display-rotated-90`,
+`display-crt-filter` (the picture differs from the unfiltered one), `display-side-art`, `settings-display` (the
+page), `screenshot-native` (a 240x320 PNG was written)."""
+allowed_paths = ["app/**", "runner/**", "THIRD_PARTY.md", "docs/notes/findings.md"]
+
+[[task]]
+id = "controls"
+kind = "app"
+depends_on = ["display-options"]
+goal = """Rebinding, rapid fire and pad handling from the Controls page.
+
+Everything under "Controls" in docs/spec/app.md: a Controls page that rebinds every action for keyboard and for
+each connected gamepad and both players (press the input to bind, clear, reset to defaults, conflicts shown), rapid
+fire buttons with a rate in shots per second, bindable service/test/pause/fast-forward/screenshot, free-play coin on
+start, pads that are plugged or unplugged while running, all persisted in settings.toml.
+
+Self-test steps: `settings-controls` (picture of the page), `rebind-persists` (a synthetic rebind is written and
+read back, and the new key drives the game's input port while the old one no longer does), `rapid-fire-rate` (a
+held rapid button toggles the game's shot input at the set rate, counted over 120 frames), `free-play-start`
+(start with no coin begins a credit when the option is on)."""
+allowed_paths = ["app/**", "runner/**", "THIRD_PARTY.md", "docs/notes/findings.md"]
+
+[[task]]
+id = "states-replays"
+kind = "app"
+depends_on = ["controls"]
+goal = """Save states, replays, fast-forward, slow motion and frame advance.
+
+Everything under "Player features" in docs/spec/app.md. The machine gets a complete save and restore of its state
+(shared code in runner/, used by the program; the headless runner's behaviour and traces do not change). Save and
+load from the pause menu with slots, thumbnails and times; replays recorded for every credit and played from a
+Replays page on the title menu, with fast-forward; fast-forward, slow motion and frame advance on bindable keys;
+the session's "casual" flag set by state loads, slow motion and frame advance, shown small on screen.
+
+Self-test steps: `state-exact` (save mid-stage, run 300 frames noting the machine's RAM and picture hash, load,
+run 300 frames: the hashes are equal), `state-slots` (picture of the slot screen with a thumbnail),
+`replay-exact` (a recorded credit played back ends with the same RAM and picture hash as the original run),
+`replays-page` (picture), `casual-flag` (set after a state load, clear on a fresh credit)."""
+allowed_paths = ["app/**", "runner/**", "THIRD_PARTY.md", "docs/notes/findings.md"]

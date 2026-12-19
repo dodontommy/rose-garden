@@ -8,9 +8,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ibtools import build, check, home, oracle
+from ibtools import build, check, home, oracle, smoke
 
 MAX_BYTES = 400_000  # nothing this repository should hold is larger; ROMs and generated code are
+FONT_BYTES = 12_000_000  # a Japanese font under app/assets/fonts, with its licence beside it
 DATA_SUFFIXES = {".bin", ".zip", ".chd", ".rom", ".trace", ".inp", ".sta", ".nv", ".7z"}
 
 
@@ -26,7 +27,9 @@ def nodata(tree: Path) -> int:
         p = tree / name
         if not name or not p.is_file():
             continue
-        if p.suffix.lower() in DATA_SUFFIXES or p.stat().st_size > MAX_BYTES or name.startswith(("gen/", "corpus/")):
+        font = name.startswith("app/assets/fonts/") and p.suffix.lower() in (".ttf", ".otf")
+        limit = FONT_BYTES if font else MAX_BYTES
+        if p.suffix.lower() in DATA_SUFFIXES or p.stat().st_size > limit or name.startswith(("gen/", "corpus/")):
             bad.append(name)
     for name in bad:
         print(f"not allowed in the repository: {name}")
@@ -63,6 +66,11 @@ def review_context(tree: Path) -> int:
         if name and (tree / name).is_file():
             print(f"\n## New file {name}\n")
             print((tree / name).read_text(encoding="utf-8", errors="replace")[:60_000])
+    shots = sorted((tree / "local" / "selftest").glob("*.png"))
+    if shots:
+        print("\n## Pictures the program's self-test took (read them: they are what the player sees)\n")
+        print("\n".join(str(x) for x in shots))
+        print((tree / "local" / "selftest" / "selftest.json").read_text(encoding="utf-8", errors="replace"))
     evidence = tree / "local" / "evidence.json"
     print("\n## Evidence of the last gate run (case, frames compared, result)\n")
     print(evidence.read_text(encoding="utf-8") if evidence.is_file() else "none recorded")
@@ -92,6 +100,7 @@ def main() -> int:
     ms = sub.add_parser("mame-source", help="fetch a BSD-3-Clause file of MAME 0.289 into local/mame")
     ms.add_argument("path", help="for example src/mame/cave/cv1k_v.cpp")
     sub.add_parser("build", help="build the C++ tree")
+    sub.add_parser("smoke", help="build the program and run its hidden self-test")
     sub.add_parser("nodata", help="refuse game data in the repository")
     sub.add_parser("review-context", help="print the reviewer's input")
     a = p.parse_args()
@@ -120,6 +129,8 @@ def main() -> int:
             return mame_source(tree, a.path)
         if a.cmd == "build":
             return 0 if build.build(tree) else 1
+        if a.cmd == "smoke":
+            return smoke.run(tree)
         if a.cmd == "nodata":
             return nodata(tree)
         if os.environ.get("FOREMAN_WORKTREE"):
