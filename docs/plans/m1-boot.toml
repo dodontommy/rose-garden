@@ -12,7 +12,9 @@ of work RAM at 0x0C000000, the on-chip register areas) and a scheduler that ends
 
 The measure is work RAM at the end of every frame, so timing is exact or it is wrong: the interpreter charges cycles
 exactly as MAME 0.289's SH-3 interpreter does (src/devices/cpu/sh, BSD-3-Clause, tag mame0289), and a frame has the
-length MAME's screen gives it. findings.md records how many instructions the reference runs in frames 1 and 2.
+length MAME's screen gives it. The reference runs 1,421,664 instructions in frame 1 and
+1,421,653 in frame 2 (`uv run ibara cputrace`), against 1,706,188 CPU clock cycles in a frame (102.4 MHz, 407 x 262
+at 6.4 MHz); record this in findings.md too.
 
 In these frames the game is copying itself from ROM to RAM (0x39508C bytes, five instructions per 4 bytes, about
 4.7 million instructions), so the case covers frames 1 to 3 of scenarios/attract.toml and compares `ram`. Declare
