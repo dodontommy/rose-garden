@@ -40,7 +40,12 @@ struct UiState {
   uint64_t machine_frame = 0;
   SDL_Texture *game_tex = nullptr;  // the live picture, upright 240 x 320
   bool game_drawn = false;          // the game has drawn something
-  SDL_FRect game_rect{};            // where the game is drawn when it is on screen
+  SDL_FRect game_rect{};            // where the game is drawn when it is on screen (before it is turned)
+  SDL_FRect footprint{};            // and where it lands, turned
+  // The Display page's preview (wants_screen_preview()): the screen as the game would show it, halved, and at full
+  // size (screen_w x screen_h, the canvas's size), else null.
+  SDL_Texture *screen_preview = nullptr, *screen_full = nullptr;
+  int screen_w = 0, screen_h = 0;
   float art_progress = -1;          // 0..1 while the art is being made, else -1
   float restart_progress = 0;       // 0..1 while a credit restarts
   std::string pad_name;             // the first pad, or empty
@@ -93,6 +98,18 @@ class Ui {
   // The value shown for a settings row with this label on the current tab (for the self-test).
   std::string row_value(S label) const;
 
+  // The Display page shows the screen as the game would: the program makes the picture for it before each draw.
+  bool wants_screen_preview() const { return page() == Page::kSettings && tab_ == 0; }
+
+  // Binding the screenshot button: after its row is chosen the menu waits for a key or a pad button (the program
+  // sends it here rather than as navigation). A key or button the game uses is refused with a note.
+  bool capturing() const { return capture_; }
+  // The prompt drawn last while waiting stood clear of the row's name.
+  bool capture_fits() const { return capture_fits_; }
+  void capture_key(SDL_Scancode sc);
+  void capture_pad(SDL_GamepadButton b);
+  void cancel_capture();
+
  private:
   struct Item;
   struct Hit {
@@ -121,6 +138,14 @@ class Ui {
   void draw_list(const std::vector<Item> &list, Page p, float x, float y, float row_h, float band_w, int k,
                  float px, bool emblem, float label_w);
   void draw_rows(const std::vector<Item> &list, float x, float y, float w, float row_h);
+  // The Display page's right side: the screen as it will look, a part of it up close, and the selected row's note.
+  void draw_display_preview(const UiState &st, float x, float y, float w);
+  struct Slider {
+    int value, lo, hi, step;
+  };
+  Slider slider(int id) const;
+  void set_slider(int id, int value);
+  bool toggle_on(int id) const;
   // The key hints along the foot; `left` and `gap` in 1080p pixels.
   // `max_w`: the room they have (0: the screen's); they are set smaller where they would not fit.
   void draw_keys(const std::vector<std::pair<std::string, std::string>> &keys, float left = 140, float gap = 46,
@@ -174,6 +199,8 @@ class Ui {
   UiState last_state_{};                 // what the program said at the last draw, kept for the input that follows
   const UiState *st_ = nullptr;          // null until the first draw, then &last_state_
   SDL_Texture *blur_small_ = nullptr, *blur_mid_ = nullptr;  // the frozen game, softened
+  bool capture_ = false, capture_fits_ = false;
+  float capture_t0_ = 0;
 };
 
 }  // namespace rg

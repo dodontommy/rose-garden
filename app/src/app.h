@@ -3,10 +3,13 @@
 #include <SDL3/SDL.h>
 
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -19,6 +22,7 @@
 #include "input.h"
 #include "machine.h"
 #include "romset.h"
+#include "screen.h"
 #include "screens.h"
 #include "settings.h"
 #include "text.h"
@@ -89,9 +93,16 @@ class App {
   void run_frame(bool live);
   void update_picture();
   void render();   // into the canvas, which stays the render target
-  void present();  // the canvas onto the window
+  void present();  // the canvas onto the window, and the screenshot's note over it
   bool ensure_canvas();
-  void set_fullscreen(bool on);
+  // The window as settings_.window and settings_.vsync say (not in the self-test, whose window stays hidden).
+  void apply_window();
+  // The Display page's preview: the screen as the game would show it now, made at the canvas's size and halved.
+  void make_screen_preview();
+  // A screenshot of the game: the board's picture upright at its own 240 x 320, and the screen as shown, into
+  // <data>/<game>/screenshots/. Called after render(), so the canvas holds the screen as shown.
+  void take_screenshot();
+  bool screenshot_key(const SDL_Event &e) const;  // `e` presses the screenshot key or pad button
   void save_eeprom_now();
   std::optional<Eeprom> startup_eeprom();
   void shutdown_game();
@@ -108,6 +119,7 @@ class App {
   // The self-test (app_selftest.cpp).
   struct SelfTest;
   void selftest_begin();
+  void add_display_steps();  // the display settings and the screenshot, during play
   void selftest_tick();  // once a loop, before the frame
   void selftest_after_frame(uint64_t frame);
   void selftest_finish();
@@ -120,7 +132,12 @@ class App {
   bool title_both_languages(const std::string &file, std::string &note);
   // Reads the canvas back. Returns false on failure.
   bool read_canvas(std::vector<uint8_t> &rgb, int &w, int &h);
-  bool write_png(const std::filesystem::path &path, const std::vector<uint8_t> &rgb, int w, int h);
+  // How far the canvas `rgb` (`w` wide) differs, in the rectangle `where`, from the board's picture turned `rot`
+  // degrees (mean difference of averaged blocks, 0-255).
+  float picture_error(const std::vector<uint8_t> &rgb, int w, const SDL_FRect &where, int rot) const;
+  // The display steps: renders the game as the settings say and reads it back.
+  bool game_picture(std::vector<uint8_t> &rgb, int &w, int &h);
+  static bool write_png(const std::filesystem::path &path, const std::vector<uint8_t> &rgb, int w, int h);
 
   Options opt_;
   bool selftest_mode() const { return opt_.selftest.has_value(); }
@@ -130,11 +147,26 @@ class App {
   SDL_Texture *canvas_ = nullptr;
   int canvas_w_ = 0, canvas_h_ = 0;
   SDL_Texture *game_tex_ = nullptr;  // 240 x 320, the upright picture
-  SDL_Texture *game_big_ = nullptr;  // the picture at a whole-number scale, then smoothed down to fit
-  int big_scale_ = 0;
+  GameScreen screen_;                // the picture as the display settings show it
+  ScreenLayout layout_;              // where render() put it last
   SDL_FRect game_rect_{};  // where the picture goes on the canvas (before it is turned for the rotation setting)
+  SDL_Texture *preview_ = nullptr, *preview_half_ = nullptr;  // the Display page's preview, full size and halved
   std::vector<uint32_t> upright_;
   bool game_drawn_ = false;
+
+  // Screenshots: asked for by the key, taken after the next render; a note on screen says where it went.
+  bool shot_wanted_ = false;
+  std::string shot_note_;
+  uint64_t shot_note_ns_ = 0;
+  // The PNGs are made and written on worker threads, so play does not wait for them; the note follows.
+  struct ShotDone {
+    bool ok = false;
+    std::string base;
+    std::filesystem::path dir, native, shown;
+  };
+  std::deque<std::future<ShotDone>> shot_jobs_;
+  std::set<std::string> shot_names_;  // the names taken this run, written or still being written
+  void collect_screenshots();
 
   Settings settings_;
   Text text_;
@@ -160,7 +192,10 @@ class App {
   bool message_fit_ = false;               // the last message drawn fitted whole (draw_message)
   uint64_t message_shown_ns_ = 0;
   bool quit_ = false;
-  bool fullscreen_ = false;
+  bool fullscreen_ = false;             // the window is full screen now
+  WindowMode last_full_ = WindowMode::kBorderless;  // the full-screen kind F11 returns to from a window
+  int vsync_ = -1;                      // as last set on the renderer
+  int window_applied_ = -1;             // the WindowMode last given to the window
 
   // Menu time, and held pad directions repeating.
   uint64_t start_ns_ = 0, ui_frames_ = 0;

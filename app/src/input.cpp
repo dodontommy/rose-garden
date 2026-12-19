@@ -130,6 +130,21 @@ void Input::apply(ibara::Machine &m, bool live) const {
   for (size_t i = 0; i < on.size(); ++i) m.set_button(static_cast<B>(i), on[i] || forced_[i]);
 }
 
+bool Input::key_in_use(SDL_Scancode sc) {
+  if (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_F11) return true;  // the menu, and full screen
+  for (const KeyBinding &k : kKeys)
+    if (k.key == sc) return true;
+  return false;
+}
+
+bool Input::pad_in_use(SDL_GamepadButton b) {
+  // The guide button and the right stick's click open the menu (app.cpp).
+  if (b == SDL_GAMEPAD_BUTTON_GUIDE || b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) return true;
+  for (const PadBinding &p : kPadButtons)
+    if (p.pad == b) return true;
+  return false;
+}
+
 std::string Input::pad_name() const {
   for (const Slot &s : players_)
     if (s.pad) {

@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 
 #include <cstdint>
+#include <vector>
 
 namespace rg {
 
@@ -40,6 +41,12 @@ void thick_line(SDL_Renderer *r, float x0, float y0, float x1, float y1, float w
 void stroke_arc(SDL_Renderer *r, float cx, float cy, float radius, float width, float a0, float a1, SDL_FColor c);
 
 float ease_out_cubic(float t);
+
+// The art of a side panel beside the playfield, drawn by the program in the poster's terms (no picture of the
+// game's): a crimson sky with dark cloud, one huge pale rose shading to violet on a navy stem, the grey-teal band
+// across it and navy ground with warm gold light low toward the playfield. `w` x `h` pixels, 0xXXRRGGBB, the edge
+// that meets the playfield on the right.
+std::vector<uint32_t> side_panel_art(int w, int h);
 
 // The crimson sky of the poster made by the program: a crimson-to-navy gradient with dark drifting cloud, a soft
 // pale-rose bloom and warm gold light low in the frame. Made once for each output size.

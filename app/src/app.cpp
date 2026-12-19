@@ -15,6 +15,13 @@ constexpr const char *kUsage = "usage: RoseGarden --game PATH [--data DIR] [--se
 
 void warn(const std::string &s) { std::fprintf(stderr, "RoseGarden: %s\n", s.c_str()); }
 
+// `pattern` with its %s replaced by `arg`.
+std::string fmt_one(const char *pattern, const std::string &arg) {
+  std::string out = pattern;
+  if (const size_t at = out.find("%s"); at != std::string::npos) out.replace(at, 2, arg);
+  return out;
+}
+
 // The direction a pad is held in: d-pad or left stick past half its travel. -1 none, 0 up, 1 down, 2 left, 3 right.
 int pad_direction(SDL_Gamepad *pad) {
   if (!pad) return -1;
@@ -72,7 +79,9 @@ App::~App() {
   text_.release();
   backdrop_.release();
   art_.release();
-  if (game_big_) SDL_DestroyTexture(game_big_);
+  screen_.release();
+  if (preview_) SDL_DestroyTexture(preview_);
+  if (preview_half_) SDL_DestroyTexture(preview_half_);
   if (game_tex_) SDL_DestroyTexture(game_tex_);
   if (canvas_) SDL_DestroyTexture(canvas_);
   if (renderer_) SDL_DestroyRenderer(renderer_);
@@ -110,11 +119,11 @@ bool App::init_sdl() {
     warn(std::string("cannot draw in the window: ") + SDL_GetError());
     return false;
   }
-  SDL_SetRenderVSync(renderer_, selftest_mode() ? 0 : 1);
-  if (!selftest_mode()) {
-    // Borderless full screen by default (docs/spec/app.md); F11 or Alt+Enter switches to a window.
-    SDL_SetWindowFullscreenMode(window_, nullptr);
-    fullscreen_ = settings_.fullscreen && SDL_SetWindowFullscreen(window_, true);
+  if (selftest_mode()) {
+    SDL_SetRenderVSync(renderer_, 0);  // as fast as it goes: nobody is watching
+  } else {
+    // Borderless full screen by default (docs/spec/app.md); F11 or Alt+Enter switches to a window and back.
+    apply_window();
     SDL_ShowWindow(window_);
   }
   game_tex_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, kGameWidth,
@@ -142,8 +151,39 @@ void App::apply_settings(bool first) {
   audio_.set_master(static_cast<float>(settings_.master_volume) / 100.0f);
   audio_.set_ui_enabled(settings_.interface_sounds);
   queue_target_ = settings_.latency_ms * 16.0;
-  if (!first && !selftest_mode() && settings_.fullscreen != fullscreen_) set_fullscreen(settings_.fullscreen);
+  if (!first) apply_window();
   if (mode_ == Mode::kMessage && message_make_) message_ = message_make_();
+}
+
+void App::apply_window() {
+  if (selftest_mode() || !window_ || !renderer_) return;
+  const int vsync = settings_.vsync ? 1 : 0;
+  if (vsync != vsync_) {
+    if (!SDL_SetRenderVSync(renderer_, vsync)) warn(std::string("cannot change vertical sync: ") + SDL_GetError());
+    vsync_ = vsync;
+  }
+  const bool full = settings_.fullscreen();
+  if (full) last_full_ = settings_.window;
+  if (window_applied_ == static_cast<int>(settings_.window)) return;
+  window_applied_ = static_cast<int>(settings_.window);
+  if (settings_.window == WindowMode::kExclusive) {
+    // Exclusive: the display's own mode at the desktop's size and refresh, owned by the program while it is shown.
+    const SDL_DisplayID d = SDL_GetDisplayForWindow(window_);
+    const SDL_DisplayMode *desk = d ? SDL_GetDesktopDisplayMode(d) : nullptr;
+    SDL_DisplayMode m{};
+    if (desk && SDL_GetClosestFullscreenDisplayMode(d, desk->w, desk->h, desk->refresh_rate, true, &m))
+      SDL_SetWindowFullscreenMode(window_, &m);
+    else
+      warn(std::string("no exclusive full-screen mode; borderless is used: ") + SDL_GetError());
+  } else {
+    SDL_SetWindowFullscreenMode(window_, nullptr);  // borderless: the desktop as it is
+  }
+  if (!SDL_SetWindowFullscreen(window_, full)) warn(std::string("cannot change the window: ") + SDL_GetError());
+  fullscreen_ = full;
+  if (fullscreen_ && mode_ == Mode::kGame)
+    SDL_HideCursor();
+  else
+    SDL_ShowCursor();
 }
 
 void App::save_settings_now() {
@@ -263,15 +303,6 @@ void App::shutdown_game() {
   if (st_) st_->saved_at_exit = saved_eeprom_;
 }
 
-void App::set_fullscreen(bool on) {
-  fullscreen_ = on;
-  if (!selftest_mode()) SDL_SetWindowFullscreen(window_, on);
-  if (fullscreen_ && mode_ == Mode::kGame)
-    SDL_HideCursor();
-  else
-    SDL_ShowCursor();
-}
-
 void App::pause() {
   mode_ = Mode::kMenu;
   // The stage and the score the game shows, for the pause menu (read once: the board is stopped under it).
@@ -281,7 +312,33 @@ void App::pause() {
   SDL_ShowCursor();
 }
 
+bool App::screenshot_key(const SDL_Event &e) const {
+  if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && !settings_.screenshot_key.empty())
+    return e.key.scancode == SDL_GetScancodeFromName(settings_.screenshot_key.c_str());
+  if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && !settings_.screenshot_pad.empty())
+    return e.gbutton.button == SDL_GetGamepadButtonFromString(settings_.screenshot_pad.c_str());
+  return false;
+}
+
 void App::menu_event(const SDL_Event &e) {
+  if (ui_->capturing()) {
+    // The menu waits for the screenshot's new key or pad button: Esc, B or a click lets it be.
+    if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+      if (e.key.scancode == SDL_SCANCODE_ESCAPE)
+        ui_->cancel_capture();
+      else
+        ui_->capture_key(e.key.scancode);
+    } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+      const auto b = static_cast<SDL_GamepadButton>(e.gbutton.button);
+      if (b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_GUIDE)
+        ui_->cancel_capture();
+      else
+        ui_->capture_pad(b);
+    } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+      ui_->cancel_capture();
+    }
+    return;
+  }
   switch (e.type) {
     case SDL_EVENT_KEY_DOWN: {
       const SDL_Scancode sc = e.key.scancode;
@@ -369,14 +426,18 @@ void App::pump_events() {
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
             (e.key.scancode == SDL_SCANCODE_F11 ||
              (e.key.scancode == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT)))) {
-          set_fullscreen(!fullscreen_);
-          settings_.fullscreen = fullscreen_;
+          settings_.window = fullscreen_ ? WindowMode::kWindowed : last_full_;
+          apply_window();
           save_settings_now();
           break;
         }
         // Keys and pads always reach the input (pads come and go; a key let go in a menu is let go in the game).
         const bool key_down = e.type == SDL_EVENT_KEY_DOWN;
         if (mode_ == Mode::kGame) {
+          if (screenshot_key(e)) {
+            shot_wanted_ = true;
+            break;
+          }
           const bool menu_key = key_down && e.key.scancode == SDL_SCANCODE_ESCAPE && !e.key.repeat;
           const bool menu_pad = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
                                 (e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE ||
@@ -491,6 +552,11 @@ UiState App::ui_state() const {
   s.game_tex = game_tex_;
   s.game_drawn = game_drawn_;
   s.game_rect = game_rect_;
+  s.footprint = layout_.footprint;
+  s.screen_preview = ui_->wants_screen_preview() ? preview_half_ : nullptr;
+  s.screen_full = ui_->wants_screen_preview() ? preview_ : nullptr;
+  s.screen_w = canvas_w_;
+  s.screen_h = canvas_h_;
   s.art_progress = art_job_.running() ? art_job_.progress() : -1.0f;
   s.restart_progress = restart_.on && machine_ ? static_cast<float>(machine_->frame()) /
                                                      static_cast<float>(std::max<uint64_t>(1, restart_.show_at))
@@ -503,37 +569,38 @@ UiState App::ui_state() const {
   return s;
 }
 
+void App::make_screen_preview() {
+  auto make = [&](SDL_Texture *&tex, int w, int h) {
+    float tw = 0, th = 0;
+    if (tex && SDL_GetTextureSize(tex, &tw, &th) && static_cast<int>(tw) == w && static_cast<int>(th) == h) return tex;
+    if (tex) SDL_DestroyTexture(tex);
+    tex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_TARGET, w, h);
+    return tex;
+  };
+  if (!make(preview_, canvas_w_, canvas_h_) || !make(preview_half_, canvas_w_ / 2, canvas_h_ / 2)) return;
+  SDL_SetRenderTarget(renderer_, preview_);
+  screen_.draw(renderer_, game_tex_, settings_, canvas_w_, canvas_h_);
+  // Halved exactly (each pixel the mean of four), so the filter's lines average out rather than shimmer when the
+  // menu draws it smaller still.
+  SDL_SetRenderTarget(renderer_, preview_half_);
+  SDL_SetTextureScaleMode(preview_, SDL_SCALEMODE_LINEAR);
+  SDL_SetTextureBlendMode(preview_, SDL_BLENDMODE_NONE);
+  SDL_RenderTexture(renderer_, preview_, nullptr, nullptr);
+  SDL_SetTextureScaleMode(preview_, SDL_SCALEMODE_NEAREST);
+  SDL_SetTextureScaleMode(preview_half_, SDL_SCALEMODE_LINEAR);
+}
+
 void App::render() {
   SDL_SetRenderTarget(renderer_, nullptr);
   if (!ensure_canvas()) return;
-  // Where the game goes: as large as the screen allows, centred, turned by the rotation setting. Sharp pixels:
-  // scaled up by a whole number with no smoothing, then smoothed only for the last fraction, so every pixel keeps
-  // the same size.
-  const float W = static_cast<float>(canvas_w_), H = static_cast<float>(canvas_h_);
-  const int rot = settings_.rotation;
-  const bool side = rot == 90 || rot == 270;
-  const float scale = side ? std::min(W / kGameHeight, H / kGameWidth) : std::min(W / kGameWidth, H / kGameHeight);
-  const float gw = std::floor(kGameWidth * scale), gh = std::floor(kGameHeight * scale);
-  game_rect_ = {std::floor((W - gw) / 2), std::floor((H - gh) / 2), gw, gh};
+  // Where the game goes: as the display settings say (screen.h), centred, turned by the rotation setting.
+  layout_ = layout_screen(settings_, canvas_w_, canvas_h_);
+  game_rect_ = layout_.view;
   if (mode_ == Mode::kGame) {
-    const int k = std::max(1, static_cast<int>(std::ceil(scale - 1e-4f)));
-    if (k != big_scale_) {
-      if (game_big_) SDL_DestroyTexture(game_big_);
-      game_big_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_TARGET, kGameWidth * k,
-                                    kGameHeight * k);
-      big_scale_ = k;
-      if (game_big_) SDL_SetTextureScaleMode(game_big_, SDL_SCALEMODE_LINEAR);
-    }
-    if (game_big_) {
-      SDL_SetRenderTarget(renderer_, game_big_);
-      SDL_RenderTexture(renderer_, game_tex_, nullptr, nullptr);
-    }
     SDL_SetRenderTarget(renderer_, canvas_);
-    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
-    SDL_RenderClear(renderer_);
-    SDL_RenderTextureRotated(renderer_, game_big_ ? game_big_ : game_tex_, nullptr, &game_rect_,
-                             static_cast<double>(rot), nullptr, SDL_FLIP_NONE);
+    screen_.draw(renderer_, game_tex_, settings_, canvas_w_, canvas_h_);
   } else if (mode_ == Mode::kMenu) {
+    if (ui_->wants_screen_preview()) make_screen_preview();
     SDL_SetRenderTarget(renderer_, canvas_);
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
     SDL_RenderClear(renderer_);
@@ -561,7 +628,89 @@ void App::present() {
       SDL_RenderTexture(renderer_, canvas_, nullptr, &dst);
     }
   }
+  // A screenshot's note, a moment at the foot of the screen (over the window, never in the picture taken).
+  const float age = static_cast<float>(static_cast<double>(SDL_GetTicksNS() - shot_note_ns_) / 1e9);
+  if (!shot_note_.empty() && age < 2.8f && text_.ok()) {
+    using namespace palette;
+    int w = 0, h = 0;
+    SDL_GetCurrentRenderOutputSize(renderer_, &w, &h);
+    const float u = static_cast<float>(h) / 1080.0f, a = std::clamp(age / 0.12f, 0.0f, 1.0f) * std::clamp((2.8f - age) / 0.5f, 0.0f, 1.0f);
+    const float px = 22 * u, tw = text_.width(shot_note_, Weight::kRegular, px);
+    const SDL_FRect plate{std::round(36 * u), std::round(static_cast<float>(h) - 92 * u), std::round(tw + 72 * u),
+                          std::round(56 * u)};
+    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+    fill_rect(renderer_, plate, rgb(kDeepNavy, 0.9f * a));
+    fill_rect(renderer_, {plate.x, plate.y, std::round(4 * u), plate.h}, rgb(kGold, a));
+    text_.draw(shot_note_, plate.x + 36 * u, plate.y + plate.h / 2 + 8 * u, Weight::kRegular, px, rgb(kCream, a));
+  }
   SDL_RenderPresent(renderer_);
+}
+
+void App::take_screenshot() {
+  if (!machine_ || !game_) return;
+  const std::filesystem::path dir = game_dir(opt_.data, game_id()) / "screenshots";
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  // Named by the local time it was taken; a second one in the same second gets a number.
+  SDL_Time now = 0;
+  SDL_DateTime t{};
+  SDL_GetCurrentTime(&now);
+  SDL_TimeToDateTime(now, &t, true);
+  char stamp[64];
+  std::snprintf(stamp, sizeof stamp, "%s-%04d%02d%02d-%02d%02d%02d", game_id().c_str(), t.year, t.month, t.day, t.hour,
+                t.minute, t.second);
+  std::string base = stamp;
+  for (int n = 2; shot_names_.count(base) || std::filesystem::exists(dir / (base + ".png"), ec) ||
+                  std::filesystem::exists(dir / (base + "-shown.png"), ec);
+       ++n)
+    base = std::string(stamp) + "-" + std::to_string(n);
+  shot_names_.insert(base);
+  // The board's own picture, upright, one pixel for each of its pixels.
+  std::vector<uint8_t> native(upright_.size() * 3);
+  for (size_t i = 0; i < upright_.size(); ++i) {
+    native[i * 3 + 0] = static_cast<uint8_t>(upright_[i] >> 16);
+    native[i * 3 + 1] = static_cast<uint8_t>(upright_[i] >> 8);
+    native[i * 3 + 2] = static_cast<uint8_t>(upright_[i]);
+  }
+  // The screen as shown: the canvas render() just drew. Reading it back is all the loop waits for; the PNGs are
+  // made and written on a worker thread (collect_screenshots says when).
+  std::vector<uint8_t> shown;
+  int w = 0, h = 0;
+  const bool read = read_canvas(shown, w, h);
+  if (st_) st_->shot_upright = upright_;
+  shot_jobs_.push_back(std::async(std::launch::async, [dir, base, native = std::move(native),
+                                                       shown = std::move(shown), w, h, read] {
+    ShotDone d;
+    d.dir = dir;
+    d.base = base;
+    const bool n = write_png(dir / (base + ".png"), native, kGameWidth, kGameHeight);
+    const bool s = read && write_png(dir / (base + "-shown.png"), shown, w, h);
+    if (n) d.native = dir / (base + ".png");
+    if (s) d.shown = dir / (base + "-shown.png");
+    d.ok = n && s;
+    return d;
+  }));
+  // The board's time goes on from here: the moment spent reading the picture back is not caught up in a rush.
+  last_tick_ns_ = SDL_GetTicksNS();
+}
+
+void App::collect_screenshots() {
+  while (!shot_jobs_.empty() && shot_jobs_.front().wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    const ShotDone d = shot_jobs_.front().get();
+    shot_jobs_.pop_front();
+    if (d.ok) {
+      shot_note_ = fmt_one(tr(S::kShotSaved), d.base + ".png");
+      audio_.ui(UiSound::kConfirm, 1.35f);
+    } else {
+      shot_note_ = fmt_one(tr(S::kShotFailed), path_to_utf8(d.dir));
+      warn("cannot write a screenshot into " + path_to_utf8(d.dir));
+    }
+    shot_note_ns_ = SDL_GetTicksNS();
+    if (st_) {
+      st_->shot_native = d.native;
+      st_->shot_shown = d.shown;
+    }
+  }
 }
 
 void App::collect_art() {
@@ -688,6 +837,11 @@ int App::run() {
       if (ran) update_picture();
     }
     render();
+    if (shot_wanted_) {
+      shot_wanted_ = false;
+      if (mode_ == Mode::kGame) take_screenshot();
+    }
+    collect_screenshots();
     if (st_ && ran) selftest_after_frame(machine_->frame());
     present();
     handle_actions();

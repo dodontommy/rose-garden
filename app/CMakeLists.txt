@@ -34,6 +34,7 @@ add_executable(RoseGarden WIN32
   src/hud.cpp
   src/input.cpp
   src/romset.cpp
+  src/screen.cpp
   src/screens.cpp
   src/settings.cpp
   src/strings.cpp

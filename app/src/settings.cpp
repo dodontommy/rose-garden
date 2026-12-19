@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <fstream>
+#include <initializer_list>
 #include <sstream>
 
 #include "utf8.h"
@@ -75,6 +76,16 @@ std::string quoted(const std::string &s) {
   return out + "\"";
 }
 
+// The index of `s` in `names`, or -1.
+int pick(const std::string &s, std::initializer_list<const char *> names) {
+  int i = 0;
+  for (const char *n : names) {
+    if (s == n) return i;
+    ++i;
+  }
+  return -1;
+}
+
 }  // namespace
 
 std::filesystem::path settings_path(const std::filesystem::path &data_dir) { return data_dir / "settings.toml"; }
@@ -85,6 +96,7 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
   if (!in) return s;
   std::string section, line;
   std::vector<std::string> bad;
+  bool window_given = false;
   for (int n = 1; std::getline(in, line); ++n) {
     line = trim(line);
     if (line.empty() || line[0] == '#') continue;
@@ -111,7 +123,29 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
     } else if (key == "display.rotation" && v.type == T::kInt) {
       s.rotation = static_cast<int>(((v.i % 360 + 360) % 360) / 90 * 90);
     } else if (key == "display.fullscreen" && v.type == T::kBool) {
-      s.fullscreen = v.b;
+      // The first versions' switch: kept for a file they wrote, unless the file says `window` as well.
+      if (!window_given) s.window = v.b ? WindowMode::kBorderless : WindowMode::kWindowed;
+    } else if (key == "display.window" && v.type == T::kString && pick(v.s, {"window", "borderless", "exclusive"}) >= 0) {
+      s.window = static_cast<WindowMode>(pick(v.s, {"window", "borderless", "exclusive"}));
+      window_given = true;
+    } else if (key == "display.scaling" && v.type == T::kString && pick(v.s, {"fit", "integer", "stretch"}) >= 0) {
+      s.scaling = static_cast<Scaling>(pick(v.s, {"fit", "integer", "stretch"}));
+    } else if (key == "display.smoothing" && v.type == T::kBool) {
+      s.smoothing = v.b;
+    } else if (key == "display.filter" && v.type == T::kString && pick(v.s, {"off", "scanlines", "crt"}) >= 0) {
+      s.filter = static_cast<Filter>(pick(v.s, {"off", "scanlines", "crt"}));
+    } else if (key == "display.filter_strength" && v.type == T::kInt) {
+      s.filter_strength = static_cast<int>(std::clamp<long long>((v.i + 5) / 10 * 10, 10, 100));
+    } else if (key == "display.brightness" && v.type == T::kInt) {
+      s.brightness = static_cast<int>(std::clamp<long long>((v.i + 2) / 5 * 5, 50, 150));
+    } else if (key == "display.vsync" && v.type == T::kBool) {
+      s.vsync = v.b;
+    } else if (key == "display.side_panels" && v.type == T::kString && pick(v.s, {"off", "plain", "art"}) >= 0) {
+      s.side_panels = static_cast<SidePanels>(pick(v.s, {"off", "plain", "art"}));
+    } else if (key == "controls.screenshot_key" && v.type == T::kString) {
+      s.screenshot_key = v.s;
+    } else if (key == "controls.screenshot_pad" && v.type == T::kString) {
+      s.screenshot_pad = v.s;
     } else if (key == "sound.master_volume" && v.type == T::kInt) {
       s.master_volume = static_cast<int>(std::clamp<long long>(v.i, 0, 100));
     } else if (key == "sound.latency_ms" && v.type == T::kInt) {
@@ -147,12 +181,26 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   o << "first_run_done = " << (s.first_run_done ? "true" : "false") << "\n";
   o << "last_game = " << quoted(s.last_game) << "\n\n";
   o << "[display]\n";
+  const char *windows[] = {"window", "borderless", "exclusive"};
+  const char *scalings[] = {"fit", "integer", "stretch"};
+  const char *filters[] = {"off", "scanlines", "crt"};
+  const char *panels[] = {"off", "plain", "art"};
   o << "rotation = " << s.rotation << "  # degrees clockwise: 0, 90, 180 or 270\n";
-  o << "fullscreen = " << (s.fullscreen ? "true" : "false") << "\n\n";
+  o << "scaling = " << quoted(scalings[static_cast<int>(s.scaling)]) << "  # fit, integer or stretch\n";
+  o << "smoothing = " << (s.smoothing ? "true" : "false") << "\n";
+  o << "filter = " << quoted(filters[static_cast<int>(s.filter)]) << "  # off, scanlines or crt\n";
+  o << "filter_strength = " << s.filter_strength << "  # percent, 10 to 100\n";
+  o << "brightness = " << s.brightness << "  # percent, 50 to 150\n";
+  o << "window = " << quoted(windows[static_cast<int>(s.window)]) << "  # window, borderless or exclusive\n";
+  o << "vsync = " << (s.vsync ? "true" : "false") << "\n";
+  o << "side_panels = " << quoted(panels[static_cast<int>(s.side_panels)]) << "  # off, plain or art\n\n";
   o << "[sound]\n";
   o << "master_volume = " << s.master_volume << "  # percent\n";
   o << "latency_ms = " << s.latency_ms << "  # 30, 50, 80 or 120\n";
   o << "interface_sounds = " << (s.interface_sounds ? "true" : "false") << "\n\n";
+  o << "[controls]\n";
+  o << "screenshot_key = " << quoted(s.screenshot_key) << "  # SDL's name for the key; \"\" for none\n";
+  o << "screenshot_pad = " << quoted(s.screenshot_pad) << "  # SDL's name for the pad button; \"\" for none\n\n";
   o << "[menu]\n";
   o << "title_index = " << s.title_index << "\n";
   o << "settings_tab = " << s.settings_tab << "\n";

@@ -48,6 +48,13 @@ struct App::SelfTest {
   std::vector<uint8_t> title_rgb;  // the English title menu's picture, to compare the Japanese one with
   int title_w = 0, title_h = 0;
   uint64_t paused_frame = 0;
+  // The last screenshot: the files written, and the board's picture it was taken of.
+  std::filesystem::path shot_native, shot_shown;
+  std::vector<uint32_t> shot_upright;
+  // The display steps: the picture before a setting changed, to compare with after.
+  std::vector<uint8_t> plain_rgb;
+  // The screenshot button's rebinding, as seen at each stage.
+  bool rebind_waiting = false, rebind_fits = false, rebind_refused = false, rebind_shot = false;
   int nav_selection = -1;
   bool entered_settings = false;
 

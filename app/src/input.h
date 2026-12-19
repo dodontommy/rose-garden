@@ -49,6 +49,10 @@ class Input {
   // Only virtual pads (the self-test's) are taken from now on, so the PC's own pads cannot change the run.
   void virtual_pads_only() { virtual_only_ = true; }
 
+  // The key or pad button presses one of the board's buttons, or opens the menu, in play.
+  static bool key_in_use(SDL_Scancode sc);
+  static bool pad_in_use(SDL_GamepadButton b);
+
  private:
   struct Slot {
     SDL_JoystickID id = 0;

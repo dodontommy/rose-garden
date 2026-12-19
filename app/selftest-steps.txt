@@ -21,3 +21,11 @@ setting-persists
 menu-navigation
 type-game-glyphs
 type-title-menu
+display-fit
+display-integer
+display-rotated-90
+display-crt-filter
+display-side-art
+settings-display
+screenshot-native
+screenshot-rebind

@@ -23,7 +23,10 @@ enum class S {
   // Display
   kOrientation, kOrientationNote, kRot0, kRot90, kRot180, kRot270, kFullscreen, kFullscreenNote, kScaling,
   kScalingNote, kSmoothing, kSmoothingNote, kScanlines, kScanlinesNote, kBrightness, kBrightnessNote, kVsync,
-  kVsyncNote, kSidePanels, kSidePanelsNote,
+  kVsyncNote, kSidePanels, kSidePanelsNote, kScaleFit, kScaleInteger, kScaleStretch, kFilterOff, kFilterScanlines,
+  kFilterCrt, kFilterStrength, kFilterStrengthNote, kWindowMode, kWindowModeNote, kWindowed, kBorderless,
+  kExclusive, kPanelsOff, kPanelsPlain, kPanelsArt, kScreenshotKey, kScreenshotKeyNote, kPressKey, kKeyTaken,
+  kKeyNone, kPreviewScreen, kPreviewDetail, kShotSaved, kShotFailed, kActScreenshot,
   // Sound
   kMasterVolume, kMasterVolumeNote, kLatency, kLatencyNote, kUiSounds, kUiSoundsNote, kMs,
   // Controls
