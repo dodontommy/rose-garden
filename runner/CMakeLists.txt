@@ -12,7 +12,12 @@ add_executable(ibara-headless
   cv1k_blitter.cpp
   nand_flash.cpp
   png.cpp
+  ymz770.cpp
+  mpeg_audio.cpp
+  wav.cpp
 )
 if(MSVC)
-  target_compile_options(ibara-headless PRIVATE /W4 /utf-8)
+  # /fp:precise (MSVC's default, made explicit): the sound decoder (mpeg_audio.cpp) must do its double arithmetic
+  # in source order, without contraction into fused multiply-adds, to give MAME's samples.
+  target_compile_options(ibara-headless PRIVATE /W4 /utf-8 /fp:precise)
 endif()

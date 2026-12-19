@@ -10,7 +10,11 @@ namespace {
 
 constexpr uint32_t kRomRegionSize = 0x400000;  // map(0x00000000, 0x003fffff).rom(): ibara_u4, then ROM_RELOAD
 constexpr uint32_t kFlashIo = 0x10000000;      // map(0x10000000, 0x10000007): flash_io_r / flash_io_w
-constexpr uint32_t kSound = 0x10400000;        // map(0x10400000, 0x10400007): ymz770 write
+constexpr uint32_t kSound = 0x10400000;        // map(0x10400000, 0x10400007).w("ymz770", ...write)
+// The YMZ770's stream runs at 16,000 Hz and the CPU at 102.4 MHz: a stream sample every 6,400 cycles exactly, so the
+// sample a CPU time falls in (get_current_sample_index, from attoseconds) is the cycle count over 6,400.
+constexpr uint64_t kCyclesPerSample = 102'400'000 / Ymz770::kSampleRate;
+static_assert(kCyclesPerSample * Ymz770::kSampleRate == 102'400'000);
 constexpr uint32_t kRtcEeprom = 0x10c00000;    // map(0x10c00000, 0x10c00007): serial_rtc_eeprom_r / _w
 constexpr uint32_t kCacheRam = 0xf0000000;     // map(0xf0000000, 0xf0ffffff).ram()
 constexpr uint32_t kCacheRamSize = 0x1000000;
@@ -25,14 +29,17 @@ constexpr uint64_t kSpinCycles = 1024;  // attotime::from_usec(10) at 102.4 MHz,
 
 // GUESS: the 16 MB at 0xF0000000 is zero at power-on, like work RAM (docs/notes/findings.md).
 Cv1kBus::Cv1kBus(const std::vector<uint8_t> &rom, std::vector<uint8_t> &ram, std::vector<uint8_t> &nand,
-                 const RtcTime &clock)
+                 const std::vector<uint8_t> &sound, const RtcTime &clock)
     : rom_(rom),
       ram_(ram),
       cache_ram_(kCacheRamSize, 0),
       onchip_(*this),
       rtc_(clock),
       nand_(nand),
-      blitter_(ram) {}
+      blitter_(ram),
+      sound_(sound) {}
+
+uint64_t Cv1kBus::sound_sample_at(uint64_t cycle) { return cycle / kCyclesPerSample; }
 
 void Cv1kBus::attach(Sh3 &cpu) {
   cpu_ = &cpu;
@@ -55,6 +62,7 @@ void Cv1kBus::reset() {
   onchip_.reset();
   nand_.reset();
   blitter_.reset();
+  sound_.reset();
 }
 
 void Cv1kBus::report(const char *what, uint32_t address) {
@@ -136,7 +144,9 @@ void Cv1kBus::write_device_byte(uint32_t a, uint8_t d) {
     return;
   }
   if (a - kSound < 8) {
-    report("a sound chip write", a);
+    // ymz770_device::write at the CPU's time (MAME's scheduler time while the CPU runs is its local time). MAME skips
+    // the stream update at time zero; no write can come then, the CPU having run instructions before it.
+    sound_.write(a - kSound, d, sound_sample_at(cpu_->now()));
     return;
   }
   report("a write", a);
@@ -180,6 +190,9 @@ void Cv1kBus::write_other(uint32_t address, int size, uint32_t data) {
     blitter_.write(offset, size == 4 ? data : data << shift, mask);
     return;
   }
+  // GUESS: a 16- or 32-bit write to the sound chip reaches its byte handler one lane at a time in address order. How
+  // MAME orders the lanes was not read; the game's writes seen so far are bytes, and a wider one is reported.
+  if (size != 1 && address - kSound < 8) report("a wider-than-byte sound chip write", address);
   for (int i = 0; i < size; ++i) {
     const uint32_t a = address + static_cast<uint32_t>(i);
     const auto b = static_cast<uint8_t>(data >> (8 * (size - 1 - i)));

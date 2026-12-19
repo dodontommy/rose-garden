@@ -51,7 +51,7 @@ Machine::Machine(Roms roms, const RtcTime &clock)
       work_ram_(kWorkRamSize, 0),
       picture_(static_cast<size_t>(kScreenWidth) * kScreenHeight, 0),
       drawn_(picture_.size(), 0),
-      bus_(std::make_unique<Cv1kBus>(roms_.program, work_ram_, roms_.nand, clock)),
+      bus_(std::make_unique<Cv1kBus>(roms_.program, work_ram_, roms_.nand, roms_.sound, clock)),
       cpu_(std::make_unique<Sh3>(*bus_)) {
   bus_->attach(*cpu_);
   bus_->reset();
@@ -164,6 +164,12 @@ void Machine::run_frame() {
       }
     }
   }
+}
+
+const std::vector<int16_t> &Machine::sound() {
+  Ymz770 &chip = bus_->sound();
+  chip.update_through(Cv1kBus::sound_sample_at(frame_end(frame_).cycle));
+  return chip.speaker();
 }
 
 uint32_t Machine::ram_crc() const { return crc32(0, work_ram_.data(), work_ram_.size()); }

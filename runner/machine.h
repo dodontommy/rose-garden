@@ -64,6 +64,14 @@ class Machine {
   // The drawing of this frame: what MAME's renderer shows and its snapshots save, in the same form.
   const std::vector<uint32_t> &screen() const { return drawn_; }
 
+  // Whether the sound the speaker gets is kept, from power-on (off by default; the chip runs either way). Set before
+  // the first frame.
+  void set_sound_recording(bool on) { bus_->sound().set_recording(on); }
+  // What the mono speaker got from power-on to the end of the last frame emulated, one 16-bit sample at 16,000 Hz
+  // each (Ymz770::speaker). Brings the sound chip's stream up to date first: through the sample the end of the frame
+  // falls in, as MAME's stream update at that time would.
+  const std::vector<int16_t> &sound();
+
   // The hashes a trace line carries (docs/spec/trace-format.md).
   uint32_t ram_crc() const;
   uint32_t picture_crc() const;

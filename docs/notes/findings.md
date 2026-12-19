@@ -113,7 +113,8 @@ Each entry says how it was checked. Add to this file; do not restate it elsewher
 - Not modelled yet: floating-point instructions (reported once on stderr, then do nothing), the sound chip
   (writes at 0x10400000 are reported and dropped; the game writes 0x10400000/1 before frame 60, and no other
   address of it by frame 900, per the runner's stderr), and device-requested DMA (DMAC RS 2-3, reported). The
-  blitter's drawing and the idle-loop speedup are modelled since (see "Boot to the first picture"). Reads of
+  blitter's drawing and the idle-loop speedup are modelled since (see "Boot to the first picture"), and so is the
+  sound chip (see "The sound chip"). Reads of
   anything not modelled give 0, MAME's value for unmapped space, writes are dropped, and the first accesses are
   reported on stderr.
 - Right after the copy (frame 4) the game reads 0xA4000000 (INTEVT2) and 0xFFFFFFEC (CCR), writes 0xA4000016
@@ -224,3 +225,53 @@ frontend/mame/luaengine_mem.cpp. Verified together by `m1/boot-to-picture` passi
 - GUESS: an upload or draw pixel that would land outside the 8192 x 4096 video RAM altogether is not written
   (`runner/cv1k_blitter.cpp`). MAME writes through a pointer without a bounds check there (undefined behaviour);
   pixels past the end of a row land in the next row in both. Whether the game ever reaches it was not checked.
+
+## The sound chip (milestone 2), as MAME 0.289 models it
+
+Read in MAME 0.289's src/devices/sound/ymz770.cpp/.h, mpeg_audio.cpp/.h, src/mame/cave/cv1k.cpp, src/emu/sound.cpp/.h,
+speaker.cpp, machine.cpp and schedule.cpp. Verified together by `m2/sound-coin-start` and `m2/sound-long-play`
+passing: all 959,361 and 4,798,081 samples of the reference equal the runner's at offset 0, with RAM and picture
+still matching, and m0, m1 and regress still passing (2026-12-18).
+
+- **Wiring (cv1k.cpp).** `YMZ770(config, "ymz770", 16.384_MHz_XTAL).add_route(1, "mono", 1.0)`: only output 1
+  (right) reaches the one speaker, with gain 1.0. The chip's divider is 1024, so its stream runs at 16,000 Hz, one
+  sample every 6,400 CPU cycles exactly. `map(0x10400000, 0x10400007).w(...)`: write-only (the game reads nothing
+  from it, so it cannot change what the game sees). An even offset selects a register, an odd one writes it. Its ROM
+  is the "ymz770" region, u23 then u24 (`runner/roms.cpp`). In both scenarios every write the game made was a byte
+  (the runner reports a wider one; none was reported).
+- **The chip (`runner/ymz770.cpp`, `runner/mpeg_audio.cpp`, adapted as they are).** Registers 0x00 (mute), 0x01
+  (main volume), 0x02 (boost, clip limiter); 0x40-0x5F the 8 playback channels (phrase, volume, pan, key on/loop);
+  0x80-0xFF the 8 sequencers, which play register/data lists from ROM at 0x400 + 4 x number, one step a sample. A
+  phrase (ROM at 4 x number) is AMM, a variant of MPEG layer 2, decoded 1,152 samples a block in doubles by MAME's
+  `mpeg_audio` (its quirks kept, such as the second joint-band loop in `build_next_segments` that never runs). Every
+  block decoded in both scenarios said 16,000 Hz: the runner reports another rate (MAME would then change the
+  stream's rate through a scheduler synchronize, which also stops the CPU's timeslice), and none was reported.
+  No phrase of the ROM can reach another rate: a channel's read position is only ever set from the 256-entry phrase
+  table, and walking every phrase block by block with `decode_buffer`'s exact bit consumption for AMM (a `local/`
+  script reading u23 + u24 and the tables of mpeg_audio.cpp) found 15,926 blocks, every one at 16,000 Hz; 163
+  phrases end on the short last block (under 1,152 samples) the format ends a phrase with, the rest are empty
+  entries (2026-12-18). So the stream's rate never changes in this game.
+- **When samples are made.** `ymz770_device::write` calls `m_stream->update()` before an odd-offset write.
+  `sound_stream::update` makes every sample up to and including index floor(time x 16,000) ("we want to include the
+  current sample, hence the +1"), where the time is the scheduler's, which while the CPU runs is its local time: in
+  the runner the CPU's cycles (`Sh3::now`) over 6,400. The sound manager's periodic update (every 1/50 s) also only
+  makes samples, so the output depends only on when each write comes. Measured: making the write's sample
+  (cycles + 3,200) / 6,400 instead fails the audio comparison at sample 401,996 (about frame 1508). Moving every
+  write one sample earlier only shifts the whole output by one sample, which the comparer's offset search would
+  absorb, so the checks pin each write's place within the run, not the sound's absolute start.
+- **From the chip to the file (sound.cpp).** `put_int(1, i, mixr, 32768)` stores `float(double(mixr) / 32768)`;
+  the speaker's stream adds it times the route's gain (route 1.0, and every stream gain defaults to 1.0) to a zeroed
+  float; `output_push` records `std::clamp(int(x * 32768), -32768, 32767)`. So the file holds the chip's right mix
+  clamped to 16 bits (exact for |mixr| below 2^24). No resampler is involved: the chip's stream and the speaker's
+  both run at the machine's sample rate, 16,000 Hz with `-samplerate 16000`. The master volume and the audio effects
+  act only on what goes to the OSD, not on the recording. The runner does the same float steps (`Ymz770::speaker_out`).
+- **The WAV file.** `streams_update`, every 1/50 s (320 samples), appends what the speaker stream made since the
+  last one; recording starts before the machine runs (`running_machine::run`), so MAME's file starts at power-on
+  (sample 0) and ends at the last such update before MAME exits: 959,361 samples (2,998 x 320 + 1) for 3,600 frames,
+  4,798,081 for 18,000. The runner's file goes on to the sample the end of the last frame falls in (959,617 for 3,600
+  frames). The comparer found offset 0 between the two.
+- **The sound in the scenarios.** The reference is all zero up to sample 401,764: the attract sequence is silent. The
+  first sound is the coin at sample 401,765 (frame 1507.2). Its samples range from -9,066 to 9,549 over long-play.
+- The decoder's arithmetic is in doubles, including a cosine table from the C library's `cos`; the runner is built
+  with `/fp:precise` (no fused multiply-adds). MSVC's results equalled MAME's build for every sample of both
+  scenarios; that they are bit-equal for every possible input was not shown.

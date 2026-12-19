@@ -1,6 +1,8 @@
 // ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--cputrace FIRST LAST FILE]
-//                [--snap FRAME FILE.png]...
+//                [--snap FRAME FILE.png]... [--wav OUT.wav]
 // Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
+// --wav also writes what the sound chip gave the speaker from power-on to the end of frame N: 16,000 Hz, 16-bit
+// signed, mono (docs/spec/trace-format.md, "Sound").
 // --cputrace also writes every instruction executed in frames FIRST to LAST to FILE, one line each with PC, R0-R15,
 // PR, SR, GBR, VBR, MACH, MACL before it runs, as `ibara cputrace` writes them up to its `|`. A debugging aid: with
 // it the machine follows `ibara cputrace`'s MAME run, which does not read work RAM at the end of each frame as the
@@ -9,7 +11,8 @@
 // --snap, which may be given more than once, writes the picture drawn at the end of FRAME as a 320 x 240 PNG in the
 // board's own orientation (MAME shows it turned 270 degrees). It is the picture MAME's snapshot of that frame shows
 // (`ibara snap`); the trace's `fb` for a frame hashes the one before (Machine::picture).
-// Exit 0 when frame N is written, 2 for a bad command line or ROM set, 1 if a trace or picture cannot be written.
+// Exit 0 when frame N is written, 2 for a bad command line or ROM set, 1 if a trace, picture or sound file cannot be
+// written.
 #include <charconv>
 #include <chrono>
 #include <cstdint>
@@ -31,12 +34,14 @@
 #include "png.h"
 #include "roms.h"
 #include "trace.h"
+#include "wav.h"
+#include "ymz770.h"
 
 namespace {
 
 constexpr const char *kUsage =
     "usage: ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--cputrace FIRST LAST FILE] "
-    "[--snap FRAME FILE.png]...";
+    "[--snap FRAME FILE.png]... [--wav OUT.wav]";
 
 struct Options {
   std::filesystem::path rom_dir, inputs, trace;
@@ -44,6 +49,7 @@ struct Options {
   uint64_t cpu_first = 0, cpu_last = 0;  // 0: no instruction trace
   std::filesystem::path cpu_trace;
   std::multimap<uint64_t, std::filesystem::path> snaps;  // frame -> PNG file
+  std::filesystem::path wav;                             // empty: no sound file
 };
 
 struct InputEvent {
@@ -111,7 +117,7 @@ std::string parse_options(int argc, char **argv, Options &out) {
       i += 2;
       continue;
     }
-    if (name != "--rom-dir" && name != "--inputs" && name != "--frames" && name != "--trace")
+    if (name != "--rom-dir" && name != "--inputs" && name != "--frames" && name != "--trace" && name != "--wav")
       return "unknown option `" + name + "`; " + kUsage;
     if (given.count(name)) return "option " + name + " given twice";
     if (i + 1 >= argc) return "option " + name + " needs a value";
@@ -126,6 +132,7 @@ std::string parse_options(int argc, char **argv, Options &out) {
     return "--snap asks for frame " + std::to_string(out.snaps.rbegin()->first) + ", past --frames";
   out.rom_dir = std::filesystem::path(given["--rom-dir"]);
   out.inputs = std::filesystem::path(given["--inputs"]);
+  if (given.count("--wav")) out.wav = std::filesystem::path(given["--wav"]);
   out.trace = std::filesystem::path(given["--trace"]);
   return {};
 }
@@ -211,6 +218,7 @@ int run(int argc, char **argv) {
   ibara::Machine machine(std::move(roms), clock);
   // `ibara cputrace`'s MAME run reads no memory at the end of a frame, unlike the reference trace's.
   machine.set_frame_end_ram_read(opt.cpu_first == 0);
+  machine.set_sound_recording(!opt.wav.empty());
 
   ibara::TraceWriter trace(opt.trace);
   if (!trace.ok()) return fail(1, "cannot write the trace " + opt.trace.string());
@@ -235,6 +243,8 @@ int run(int argc, char **argv) {
   if (!trace.finish()) return fail(1, "writing the trace " + opt.trace.string() + " failed");
   if (opt.cpu_first != 0 && (machine.cpu_trace_failed() || !cpu_trace.close()))
     return fail(1, "writing the instruction trace " + opt.cpu_trace.string() + " failed");
+  if (!opt.wav.empty() && !ibara::write_wav(opt.wav, machine.sound(), ibara::Ymz770::kSampleRate))
+    return fail(1, "cannot write the sound " + opt.wav.string());
   return 0;
 }
 
