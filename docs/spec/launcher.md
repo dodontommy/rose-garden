@@ -1,0 +1,40 @@
+# RecompLauncher: what the port has to do
+
+From the RecompLauncher SDK guide and Recomp Standards (elripalda/RecompLauncher-SDK, read 2026-12-18). Nothing here
+is built yet; tasks cite this file.
+
+## The program
+
+- **One program, started the same way every time.** `<name>.exe` is the game. No builder, no second executable.
+  The translation is done at our build time, so there is no `prepare` step on the player's PC.
+- **`--game <path>`**: the player's ROM set, as the `.zip` MAME uses (`ibara.zip`, later `ibarao.zip` and merged
+  sets) or a folder of the same files. Without it, the game's own picker asks once and remembers.
+- **It checks the copy and says what is wrong in one line**: each file's size and CRC-32 against MAME's values for
+  the set (`ROM_START( ibara )` in cv1k.cpp). "u2 is missing", "ibara_u4 is from Ibara Kuro Black Label". The
+  launcher's own `dumps` check cannot be used: it hashes the whole file, and a zip of the same ROMs differs by packer.
+- **One data folder.** `--data <path>`, else the environment variable `RECOMPLAUNCHER_DATA`, else the folder of the
+  exe if it can be written, else the per-user folder. Everything the game writes goes there: `settings.toml`,
+  `saves/` (the EEPROM with high scores and operator settings, and the clock offset), `logs/` (the last few runs),
+  `cache/`. Nothing is written beside the ROM set.
+- **Settings in a commented TOML file**, also changeable in-game. No registry.
+- **No network**, no self-update, nothing downloaded at first start.
+- **Controllers through SDL3**, remappable, with defaults for Xbox, PlayStation and Switch pads; keyboard too.
+- **No admin rights, no installer.** Unzip and play.
+
+## The release
+
+- GitHub release per version tag (`v0.1.0`), one zip per system: `<name>-0.1.0-windows-x64.zip`; later
+  `-linux-x86_64.tar.gz` + `.AppImage` (Steam Deck) and `-macos-arm64.zip`. Source archive named with `source`.
+- `recomplauncher.json` at the top of the zip, beside the exe: `inputs` (one input `game`, a zip file), `start`
+  (`--game {input:game} --data {data}`), `saves` (`{data}/saves`), `config` + `settings` for the settings file.
+- No game data in the zip. Third-party notices for the MAME-derived files (BSD-3-Clause) and SDL3 (zlib).
+- README: "How to play" at the top (which ROM set, where it goes), then the badge.
+
+## Listing
+
+- Submit at recomplauncher.com/submit; a developer account (GitHub sign-in at recompstore.com/hub) claims the page.
+- Later: Recomp Achievements (clears, 1CC, score leaderboards).
+
+## Not decided yet
+
+The project's name (repo, exe, window title), its licence, and the GitHub account it is published from.
