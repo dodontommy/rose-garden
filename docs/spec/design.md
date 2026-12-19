@@ -36,7 +36,7 @@ conversion has its own slowdown and picture, and would need a PS2 hardware layer
 1. The runner's work RAM and picture equal MAME's interpreter at every video frame, for every scenario we have.
 2. The same for sound output.
 3. Where MAME's timing is in doubt (it flags CV1000 timing as imperfect, and its two CPU modes disagree), footage
-   from Tommy's PCB decides.
+   from the owner's arcade board decides.
 
 ## Milestones
 

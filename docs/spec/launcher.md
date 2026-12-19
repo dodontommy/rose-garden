@@ -37,7 +37,7 @@ is built yet; tasks cite this file.
 
 ## Decided 2026-12-18
 
-- Name: **Rose Garden**. Repository `dodontommy/rose-garden` (private until the first release), program
+- Name: **Rose Garden**. Repository `dodontommy/rose-garden` (public since 2026-12-18, listed as coming soon before the first release), program
   `RoseGarden.exe`, window title "Rose Garden". "Rosegarden" is also a Linux music program: always two words or
   `rose-garden` in ids.
 - Licence: BSD-3-Clause, the same as the MAME files it adapts.
