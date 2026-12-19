@@ -118,7 +118,8 @@ def _mame_version(mame: Path) -> str:
     return r.stdout.strip()
 
 
-def run_mame(sc: Scenario, out: Path, snaps: dict[int, Path] | None = None) -> None:
+def run_mame(sc: Scenario, out: Path, snaps: dict[int, Path] | None = None,
+             cpu: tuple[int, int, Path] | None = None) -> None:
     """One fresh MAME run of the scenario (new NVRAM, the reference clock), writing the trace to ``out``.
 
     Two passes, because the game copies the clock chip's time into its memory and MAME starts that chip from the PC's
@@ -148,6 +149,16 @@ def run_mame(sc: Scenario, out: Path, snaps: dict[int, Path] | None = None) -> N
             raise home.InfraError("MAME's input recording has an unknown format")
         data[8:16] = CLOCK.to_bytes(8, "little")
         inp.write_bytes(data)
+        if cpu is not None:
+            first, last, cpu_out = cpu
+            cpu_out.parent.mkdir(parents=True, exist_ok=True)
+            (t / "cputrace.lua").write_text(_fill("cputrace.lua", {
+                "FIRST": str(first), "LAST": str(last), "OUT": _lua_string(cpu_out.resolve().as_posix())}), "utf-8")
+            r = mame("nvram2", "-playback", "run.inp", "-debug", "-debugger", "none",
+                     "-autoboot_script", str(t / "cputrace.lua"))
+            if r.returncode != 0 or not cpu_out.is_file():
+                raise home.InfraError(f"MAME did not write the CPU trace (exit {r.returncode})")
+            return
         r = mame("nvram2", "-playback", "run.inp", "-autoboot_script", str(t / "trace.lua"))
         text = raw.read_text(encoding="utf-8") if raw.is_file() else ""
         if r.returncode != 0 or not text.endswith("# end\n"):
@@ -170,6 +181,11 @@ def reference(sc: Scenario) -> Path:
     if not path.is_file():
         run_mame(sc, path)
     return path
+
+
+def clock_text() -> str:
+    """The reference clock as the chip holds it: this PC's local time for CLOCK, `YYYY-MM-DDTHH:MM:SS`."""
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(CLOCK))
 
 
 def unpack_roms() -> Path:

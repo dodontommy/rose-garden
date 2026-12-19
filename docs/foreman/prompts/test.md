@@ -11,4 +11,6 @@ Your job in this phase: declare the checks for the task. You write no test code 
   must report every new case as FAIL, and every existing case as before.
 - Use `uv run ibara snap scenarios/x.toml local/snap FRAME...` and look at the PNGs to learn what the reference shows
   at a frame (for example where the first picture appears). Do not guess frame numbers.
+- Your shell is restricted to single commands: `uv run ibara ...`, `uv run python ...` and read-only tools (ls, cat,
+  head, grep, find). No `>` redirection, no `;`/`&&` chains, no `VAR=value` prefixes.
 - Do not implement anything. Do not change `checks/harness.toml`.

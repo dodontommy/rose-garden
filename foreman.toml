@@ -11,9 +11,12 @@ locked = [
   "tools/ibtools/**", "checks/harness.toml", "docs/foreman/**", "docs/spec/**", "docs/plans/**",
 ]
 allowed_commands = [
-  "uv run ibara *", "uv run ruff *", "uv run python *", "gh api repos/mamedev/mame/*",
+  "uv run ibara *", "uv run ruff *", "uv run python *",
+  "build/release/ibara-headless.exe", "build/release/ibara-headless.exe *",
+  "./build/release/ibara-headless.exe", "./build/release/ibara-headless.exe *",
   "git status", "git status *", "git diff", "git diff *", "git log *", "git show *",
   "ls", "ls *", "cat *", "head *", "tail *", "grep *", "find *", "wc *", "cmp *", "diff *", "xxd *",
+  "echo *", "mkdir *", "sort *", "uniq *", "cut *", "sed -n *",
 ]
 concurrency = 3
 
