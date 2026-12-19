@@ -66,6 +66,14 @@ well-made game menu whose pictures are Ibara's own.
 - What the program draws itself (panels, type, highlights, motion) is modern and restrained so the art carries the
   character. Fonts: a clean modern face with Japanese coverage, and one display face that suits the logo (OFL or
   similar). English and Japanese UI text.
+- The keynote is the game's 2005 arcade poster, which the owner loves (the title screen in the ROMs is the same
+  composition): a crimson sky with dark smoke-like cloud, one huge pale rose in pink-white shading to violet, the
+  six Rose sisters as flat navy silhouettes each marked with a red rose emblem, the logo 鋳薔薇 in cream brushed
+  kanji with small italic "I BA RA" across a cool grey-teal horizontal band, and warm gold light low in the frame.
+  Take the menu's palette and its graphic ideas from it: crimson, navy, pale rose, violet, cream, gold, with the
+  grey-teal band as the device that carries titles and the selected item, and flat silhouettes against strong
+  colour. The earlier "rose pink, violet, gold, cream" is this palette; crimson and navy lead. The poster itself is
+  not shipped: build the look from the title screen's art in the ROMs and the program's own drawing.
 - Study the game first: `uv run ibara snap` gives reference pictures of the title screen, the score table, the ship
   select and the stage banners.
 - Never helper quips. Every screen works with keyboard or pad alone; mouse also works.
