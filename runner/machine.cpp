@@ -51,7 +51,7 @@ Machine::Machine(Roms roms, const RtcTime &clock)
       work_ram_(kWorkRamSize, 0),
       picture_(static_cast<size_t>(kScreenWidth) * kScreenHeight, 0),
       drawn_(picture_.size(), 0),
-      bus_(std::make_unique<Cv1kBus>(roms_.program, work_ram_, roms_.nand, roms_.sound, clock)),
+      bus_(std::make_unique<Cv1kBus>(*roms_.game, roms_.program, work_ram_, roms_.nand, roms_.sound, clock)),
       cpu_(std::make_unique<Sh3>(*bus_)) {
   bus_->attach(*cpu_);
   bus_->reset();

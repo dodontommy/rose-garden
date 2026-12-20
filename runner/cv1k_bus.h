@@ -3,11 +3,12 @@
 // What the CV1000's SH-3 sees on its bus, as MAME 0.289's cv1k_map and port_map lay it out. Adapted from MAME's
 // src/mame/cave/cv1k.cpp.
 //
-// Program ROM (ibara_u4, 2 MB, loaded twice into a 4 MB region) at 0, 8 MB of work RAM at 0x0C000000, the CPU's
-// on-chip registers, the clock/EEPROM chip at 0x10C00000, the blitter's registers at 0x18000000 and its FPGA port on
-// port J, the NAND at 0x10000000 with its ready line on port E, the input ports, and the 16 MB at 0xF0000000 MAME
-// maps as RAM, with init_ibara's idle-loop speedup over 0x0C0022F0-0x0C0022F7, and the YMZ770 sound chip
-// (write-only) at 0x10400000. Unmapped reads give 0 (MAME's value for unmapped space) and are reported on stderr.
+// Program ROM (u4, 2 MB, loaded twice into a 4 MB region) at 0, 8 MB of work RAM at 0x0C000000, the CPU's on-chip
+// registers, the clock/EEPROM chip at 0x10C00000, the blitter's registers at 0x18000000 and its FPGA port on port J,
+// the NAND at 0x10000000 with its ready line on port E, the input ports, and the 16 MB at 0xF0000000 MAME maps as
+// RAM, with the game's idle-loop speedup over 8 bytes of work RAM (game.h; Ibara's 0x0C0022F0-0x0C0022F7), and the
+// YMZ770 sound chip (write-only) at 0x10400000. Unmapped reads give 0 (MAME's value for unmapped space) and are
+// reported on stderr.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "cv1k_blitter.h"
+#include "game.h"
 #include "nand_flash.h"
 #include "rtc9701.h"
 #include "sh3.h"
@@ -28,10 +30,10 @@ class Cv1kBus final : public Sh3Bus, private Sh3Ports {
   static constexpr uint32_t kRamBase = 0x0C000000;
   static constexpr uint32_t kRamSize = 0x800000;
 
-  // `rom` is ibara_u4 as the SH-3 sees it (big-endian), `ram` the work RAM in address order, `nand` the u2 image
-  // the NAND reads and writes, `sound` the sound chip's ROM region (u23 then u24), `clock` the time the clock chip
-  // holds at power-on.
-  Cv1kBus(const std::vector<uint8_t> &rom, std::vector<uint8_t> &ram, std::vector<uint8_t> &nand,
+  // `game` the game it runs (its idle-loop speedup), `rom` its u4 as the SH-3 sees it (big-endian), `ram` the work
+  // RAM in address order, `nand` the u2 image the NAND reads and writes, `sound` the sound chip's ROM region (u23
+  // then u24), `clock` the time the clock chip holds at power-on.
+  Cv1kBus(const Game &game, const std::vector<uint8_t> &rom, std::vector<uint8_t> &ram, std::vector<uint8_t> &nand,
           const std::vector<uint8_t> &sound, const RtcTime &clock);
 
   // The CPU on this bus, whose PC the idle-loop speedup looks at and whose clock the devices' timers use. Set once,
@@ -65,7 +67,8 @@ class Cv1kBus final : public Sh3Bus, private Sh3Ports {
   static uint64_t sound_sample_at(uint64_t cycle);
 
   // A read of all of work RAM through the CPU's address space while the CPU is not running, at scheduler time
-  // `now`, as a Lua script's read_range does: its only effect is that of reading 0x0C0022F0-0x0C0022F7 (speedup_r).
+  // `now`, as a Lua script's read_range does: its only effect is that of reading the idle-loop speedup's 8 bytes
+  // (speedup_r).
   void read_work_ram_outside_cpu(When now);
 
   // Save states (state.h, machine_state.cpp): the 16 MB at 0xF0000000, the ports and lines, and every device.
@@ -84,6 +87,8 @@ class Cv1kBus final : public Sh3Bus, private Sh3Ports {
   void eeprom_out_w(uint8_t data);
   void report(const char *what, uint32_t address);
 
+  const uint32_t idle_ram_;  // 0x0C000000 + the game's idle RAM offset
+  const uint32_t idle_pc_;
   const std::vector<uint8_t> &rom_;
   std::vector<uint8_t> &ram_;
   Sh3 *cpu_ = nullptr;

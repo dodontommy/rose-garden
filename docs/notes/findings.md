@@ -484,6 +484,33 @@ The menus are drawn with the game's own pictures, taken from the player's ROM se
   code wins); `language_name` names it in the System page. Auto takes the first of SDL's preferred locales that has a
   file, else English. A key a file lacks is shown in English.
 
+## Ibara Kuro Black Label (the `blk-port` task, 2026-12-19)
+
+- **What MAME 0.289 does differently for `ibarablk`** (cv1k.cpp, read 2026-12-19): only the ROM files and the init
+  function. `ROM_START( ibarablk )` loads `ibarablk_u4` (program, 2 MB, word-swapped, mirrored at 0x200000),
+  `ibarablk_u2` (NAND, 0x8400000) and `u23`/`u24` (sound, word-swapped), the same regions, sizes and loaders as
+  `ibara`. `GAME( 2006, ibarablk, ..., cv1k, cv1ks, cv1k_state, init_pinkswts, ROT270, ...)`: the same machine
+  config, input ports (cv1ks) and rotation as `ibara`; `init_pinkswts` is `install_speedups(0x02310, 0xc05176a,
+  false)` where `init_ibara` is `install_speedups(0x022f0, 0xc04a0aa, false)`. So the speedup's read handler covers
+  work RAM 0x0C002310-0x0C002317 and spins at PC 0x0C05176A or 0x0C05176C, and the recompiler's PC flush is at
+  0x0C05176C. Pink Sweets and ibarablka use the same init. A comment above `serial_rtc_eeprom_r` says ibarablk draws
+  the clock chip's time in its first attract demo (the reference pins the clock, so the runner's must equal it).
+- **The runner's game descriptor** (`runner/game.h`, `game.cpp`) holds exactly those: the set name, the four file
+  names and the idle RAM offset and PC. `Roms` names its game (`Roms::load(dir, game)`, Ibara by default), the
+  machine passes it to the bus, and the headless runner takes `--game ibarablk` (default `ibara`).
+- **The idle loop is reached.** The runner's `--cputrace 700 700` of blk-attract has the idle loop at 0x0C051764
+  (`R2` = 0x0C002310 at 0x0C05176A, 2,726 instructions at 0x0C05176A/C) and only 290,930 instructions in that frame,
+  the rest spun. Its code is not at ROM offset 0x51764 (Ibara's is at its ROM offset 0x4A0A4), so this game's RAM image
+  is not a plain copy of the ROM at the same offset there; not looked into further.
+- **No hardware use Ibara did not already exercise.** Over blk-attract (3600 frames), blk-coin-start (3600, also with
+  `--cpu-timing cache`) and blk-long-play (18000) the runner reported nothing on stderr: no unmodelled address,
+  on-chip register, port, instruction or DMA request, no sound phrase at a rate other than 16,000 Hz and no
+  wider-than-byte sound chip write (all of which it reports, see above). Long-play Ibara is just as quiet. With only
+  the descriptor added, `checks/blk.toml` passes: blk-attract (RAM and picture, 3600 frames), blk-coin-start and
+  blk-long-play (RAM, picture and sound, 3600 and 18000 frames) equal MAME's interpreter, and blk-pace-attract
+  keeps pace with MAME's recompiler within 4 frames under the same cache timing model, no per-game numbers
+  (`uv run ibara check checks/blk.toml`, 2026-12-19).
+
 ## The CPU's cache timing (the `cpu-timing` task, 2026-12-19)
 
 `--cpu-timing cache` (headless runner) and `Machine::set_cpu_timing(CpuTiming::cache)` (the program) count the CPU's

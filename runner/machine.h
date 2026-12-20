@@ -34,7 +34,8 @@ class Machine {
   static constexpr int kScreenWidth = 320;   // the board's own orientation, before the 270 degree rotation
   static constexpr int kScreenHeight = 240;
 
-  // Power-on state. Takes the ROM set it runs and the time the clock chip holds at power-on.
+  // Power-on state. Takes the ROM set it runs (which names its game, Roms::game) and the time the clock chip holds
+  // at power-on.
   Machine(Roms roms, const RtcTime &clock);
   Machine(const Machine &) = delete;
   Machine &operator=(const Machine &) = delete;

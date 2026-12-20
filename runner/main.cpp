@@ -1,6 +1,8 @@
-// ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--cputrace FIRST LAST FILE]
+// ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--game SET] [--cputrace FIRST LAST FILE]
 //                [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--wav OUT.wav] [--cpu-timing interpreter|cache]
 // Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
+// --game names the game by MAME's set name (game.h: ibara, the default, or ibarablk); DIR holds that set's files as
+// MAME names them.
 // --cpu-timing cache counts the CPU's time as MAME's recompiler does, with the SH7709S's cache and memory timing
 // (Machine::set_cpu_timing; docs/spec/trace-format.md, "Pace"). The default, interpreter, is MAME's interpreter's.
 // --wav also writes what the sound chip gave the speaker from power-on to the end of frame N: 16,000 Hz, 16-bit
@@ -34,6 +36,7 @@
 #include <utility>
 #include <vector>
 
+#include "game.h"
 #include "machine.h"
 #include "png.h"
 #include "power_on_clock.h"
@@ -45,8 +48,9 @@
 namespace {
 
 constexpr const char *kUsage =
-    "usage: ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--cputrace FIRST LAST FILE] "
-    "[--snap FRAME FILE.png]... [--vram FRAME FILE]... [--wav OUT.wav] [--cpu-timing interpreter|cache]";
+    "usage: ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--game SET] "
+    "[--cputrace FIRST LAST FILE] [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--wav OUT.wav] "
+    "[--cpu-timing interpreter|cache]";
 
 struct Options {
   std::filesystem::path rom_dir, inputs, trace;
@@ -57,6 +61,7 @@ struct Options {
   std::multimap<uint64_t, std::filesystem::path> vrams;  // frame -> raw video RAM file
   std::filesystem::path wav;                             // empty: no sound file
   ibara::Machine::CpuTiming cpu_timing = ibara::Machine::CpuTiming::interpreter;
+  const ibara::Game *game = &ibara::game_ibara();
 };
 
 struct InputEvent {
@@ -133,7 +138,7 @@ std::string parse_options(int argc, char **argv, Options &out) {
       continue;
     }
     if (name != "--rom-dir" && name != "--inputs" && name != "--frames" && name != "--trace" && name != "--wav" &&
-        name != "--cpu-timing")
+        name != "--cpu-timing" && name != "--game")
       return "unknown option `" + name + "`; " + kUsage;
     if (given.count(name)) return "option " + name + " given twice";
     if (i + 1 >= argc) return "option " + name + " needs a value";
@@ -157,6 +162,15 @@ std::string parse_options(int argc, char **argv, Options &out) {
       out.cpu_timing = ibara::Machine::CpuTiming::cache;
     else if (t != "interpreter")
       return "--cpu-timing takes `interpreter` or `cache`, not `" + t + "`";
+  }
+  if (given.count("--game")) {
+    const std::string &g = given["--game"];
+    out.game = ibara::find_game(g);
+    if (!out.game) {
+      std::string known;
+      for (const ibara::Game &k : ibara::games()) known += (known.empty() ? "`" : ", `") + std::string(k.id) + "`";
+      return "--game takes one of " + known + ", not `" + g + "`";
+    }
   }
   out.trace = std::filesystem::path(given["--trace"]);
   return {};
@@ -193,7 +207,7 @@ int run(int argc, char **argv) {
 
   ibara::Roms roms;
   try {
-    roms = ibara::Roms::load(opt.rom_dir);
+    roms = ibara::Roms::load(opt.rom_dir, *opt.game);
   } catch (const ibara::RomError &e) {
     return fail(2, e.what());
   }

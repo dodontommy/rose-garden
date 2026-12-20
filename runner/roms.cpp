@@ -1,13 +1,16 @@
 #include "roms.h"
 
 #include <cstdio>
+#include <string_view>
 #include <utility>
 
 namespace ibara {
 namespace {
 
-std::vector<uint8_t> read_exact(const std::filesystem::path &dir, const char *name, size_t size) {
-  const std::filesystem::path path = dir / name;
+std::vector<uint8_t> read_exact(const std::filesystem::path &dir, std::string_view file, size_t size) {
+  const std::string name_text(file);
+  const char *name = name_text.c_str();
+  const std::filesystem::path path = dir / name_text;
   std::error_code ec;
   if (!std::filesystem::is_regular_file(path, ec))
     throw RomError(std::string("ROM file ") + name + " is missing from " + dir.string());
@@ -30,34 +33,35 @@ std::vector<uint8_t> read_exact(const std::filesystem::path &dir, const char *na
   return data;
 }
 
-void check_size(const std::vector<uint8_t> &data, const char *name, size_t size) {
+void check_size(const std::vector<uint8_t> &data, std::string_view name, size_t size) {
   if (data.size() != size)
-    throw RomError(std::string("ROM file ") + name + " is " + std::to_string(data.size()) + " bytes, expected " +
+    throw RomError("ROM file " + std::string(name) + " is " + std::to_string(data.size()) + " bytes, expected " +
                    std::to_string(size));
 }
 
 }  // namespace
 
-Roms Roms::load(const std::filesystem::path &dir) {
-  std::vector<uint8_t> u4 = read_exact(dir, "ibara_u4", kProgramSize);
-  std::vector<uint8_t> u2 = read_exact(dir, "u2", kNandSize);
-  std::vector<uint8_t> u23 = read_exact(dir, "u23", kSoundHalf);
-  std::vector<uint8_t> u24 = read_exact(dir, "u24", kSoundHalf);
-  return from_files(std::move(u4), std::move(u2), std::move(u23), u24);
+Roms Roms::load(const std::filesystem::path &dir, const Game &game) {
+  std::vector<uint8_t> u4 = read_exact(dir, game.program_file, kProgramSize);
+  std::vector<uint8_t> u2 = read_exact(dir, game.nand_file, kNandSize);
+  std::vector<uint8_t> u23 = read_exact(dir, game.sound_files[0], kSoundHalf);
+  std::vector<uint8_t> u24 = read_exact(dir, game.sound_files[1], kSoundHalf);
+  return from_files(std::move(u4), std::move(u2), std::move(u23), u24, game);
 }
 
-Roms Roms::from_files(std::vector<uint8_t> ibara_u4, std::vector<uint8_t> u2, std::vector<uint8_t> u23,
-                      const std::vector<uint8_t> &u24) {
-  check_size(ibara_u4, "ibara_u4", kProgramSize);
-  check_size(u2, "u2", kNandSize);
-  check_size(u23, "u23", kSoundHalf);
-  check_size(u24, "u24", kSoundHalf);
+Roms Roms::from_files(std::vector<uint8_t> u4, std::vector<uint8_t> u2, std::vector<uint8_t> u23,
+                      const std::vector<uint8_t> &u24, const Game &game) {
+  check_size(u4, game.program_file, kProgramSize);
+  check_size(u2, game.nand_file, kNandSize);
+  check_size(u23, game.sound_files[0], kSoundHalf);
+  check_size(u24, game.sound_files[1], kSoundHalf);
   Roms r;
-  r.program = std::move(ibara_u4);
+  r.game = &game;
+  r.program = std::move(u4);
   // MAME loads it with ROM_LOAD16_WORD_SWAP: swap each byte pair to get the big-endian program.
   for (size_t i = 0; i + 1 < r.program.size(); i += 2) std::swap(r.program[i], r.program[i + 1]);
   r.nand = std::move(u2);
-  // u23 then u24 into one 8 MB region, each with ROM_LOAD16_WORD_SWAP like ibara_u4 (MAME's ROM_START( ibara )).
+  // u23 then u24 into one 8 MB region, each with ROM_LOAD16_WORD_SWAP like u4 (MAME's ROM_STARTs for these games).
   r.sound = std::move(u23);
   r.sound.insert(r.sound.end(), u24.begin(), u24.end());
   for (size_t i = 0; i + 1 < r.sound.size(); i += 2) std::swap(r.sound[i], r.sound[i + 1]);
