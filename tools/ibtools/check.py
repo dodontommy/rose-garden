@@ -25,6 +25,13 @@ COMPARE = (*FIELDS, "audio")
 # Sound samples in one frame: the sample rate over the frame rate (6.4 MHz pixel clock, 407 x 262 pixels a frame).
 SAMPLES_PER_FRAME = oracle.WAV_RATE * 407 * 262 / 6_400_000
 SLACK = 800  # samples (three frames): how far the two recordings' starts may be apart
+# The pace comparison (a case with `timing = "cache"`): the runner with its CPU cache-timing model against MAME's
+# recompiler, which cannot be matched hash for hash (it checks for interrupts at block ends). Each picture is looked
+# up by its hash in both traces; the frame it first shows at may differ by PACE_SLACK frames at most, and at
+# least PACE_FOUND of the reference's distinct pictures must show at all.
+TIMINGS = ("interpreter", "cache")
+PACE_SLACK = 4
+PACE_FOUND = 0.6
 
 
 class CaseError(ValueError):
@@ -40,6 +47,7 @@ class Case:
     first: int
     last: int
     compare: tuple[str, ...]
+    timing: str = "interpreter"
 
     @property
     def junit(self) -> tuple[str, str]:
@@ -63,7 +71,7 @@ def load_cases(root: Path) -> list[Case]:
         except tomllib.TOMLDecodeError as e:
             raise CaseError(f"{path}: {e}") from e
         for item in data.get("case", []):
-            unknown = set(item) - {"id", "kind", "scenario", "frames", "compare"}
+            unknown = set(item) - {"id", "kind", "scenario", "frames", "compare", "timing"}
             if unknown:
                 raise CaseError(f"{path}: unknown key `{sorted(unknown)[0]}`")
             cid, kind = item.get("id"), item.get("kind", "runner")
@@ -77,6 +85,14 @@ def load_cases(root: Path) -> list[Case]:
             first, last = item.get("frames", [1, sc.frames])
             if not 1 <= first <= last <= sc.frames:
                 raise CaseError(f"{path}: {cid}: frames must lie within 1..{sc.frames}")
+            timing = item.get("timing", "interpreter")
+            if timing not in TIMINGS:
+                raise CaseError(f"{path}: {cid}: timing must be one of {', '.join(TIMINGS)}")
+            if timing == "cache":
+                if kind != "runner" or item.get("compare", ["pace"]) != ["pace"]:
+                    raise CaseError(f'{path}: {cid}: a `timing = "cache"` case is a runner case comparing ["pace"]')
+                cases.append(Case(path.stem, cid, kind, scenario, first, last, ("pace",), timing))
+                continue
             compare = tuple(item.get("compare", FIELDS))
             if not compare or any(c not in COMPARE for c in compare):
                 raise CaseError(f"{path}: {cid}: compare takes {', '.join(COMPARE)}")
@@ -159,7 +175,35 @@ def audio_difference(ref: np.ndarray, got: np.ndarray, case: Case) -> str | None
             f"{best} samples later than the reference")
 
 
-def runner_trace(tree: Path, sc: oracle.Scenario, out: Path, wav: Path | None = None) -> str | None:
+def pace_difference(ref: dict[int, dict[str, str]], got: dict[int, dict[str, str]], case: Case) -> str | None:
+    """None when every picture both traces show first appears within PACE_SLACK frames of the reference's."""
+    def firsts(t: dict[int, dict[str, str]]) -> dict[str, int]:
+        seen: dict[str, int] = {}
+        for frame in range(case.first, case.last + 1):
+            if frame in t:
+                seen.setdefault(t[frame]["fb"], frame)
+        return seen
+    for frame in (case.first, case.last):
+        if frame not in ref:
+            raise CaseError(f"the reference has no frame {frame}")
+        if frame not in got:
+            return f"frame {frame}: missing from the trace under test"
+    a, b = firsts(ref), firsts(got)
+    lags = sorted((frame, b[h] - frame) for h, frame in a.items() if h in b)
+    if len(lags) < PACE_FOUND * len(a):
+        return (f"pace: {len(lags)} of the reference's {len(a)} distinct pictures show in the trace under test; "
+                f"at least {int(PACE_FOUND * 100)}% must")
+    worst = max(lags, key=lambda x: abs(x[1]))
+    if abs(worst[1]) > PACE_SLACK:
+        first_bad = next(x for x in lags if abs(x[1]) > PACE_SLACK)
+        return (f"pace: the picture MAME's recompiler first shows at frame {first_bad[0]} shows {abs(first_bad[1])} "
+                f"frames {'earlier' if first_bad[1] < 0 else 'later'} in the trace under test (first beyond "
+                f"{PACE_SLACK}); the furthest is {worst[1]:+d} at frame {worst[0]}; {len(lags)} pictures compared")
+    return None
+
+
+def runner_trace(tree: Path, sc: oracle.Scenario, out: Path, wav: Path | None = None,
+                 timing: str = "interpreter") -> str | None:
     """Run the built headless runner on the scenario. Returns an error text, or None with the trace in ``out``."""
     exe = build.runner_exe(tree)
     if not exe.is_file():
@@ -170,6 +214,8 @@ def runner_trace(tree: Path, sc: oracle.Scenario, out: Path, wav: Path | None = 
            "--frames", str(sc.frames), "--trace", str(out)]
     if wav is not None:
         cmd += ["--wav", str(wav)]
+    if timing != "interpreter":
+        cmd += ["--cpu-timing", timing]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=300 + sc.frames,
                            env={**os.environ, "IBARA_CLOCK": oracle.clock_text()},
@@ -185,6 +231,17 @@ def run_case(tree: Path, case: Case, tmp: Path) -> Result:
     sc = oracle.load_scenario(case.scenario)
     n = case.last - case.first + 1
     what = f"{n} frames ({case.first}-{case.last}), {'+'.join(case.compare)}"
+    if case.timing == "cache":
+        out = tmp / f"{case.id}.trace"
+        error = runner_trace(tree, sc, out, None, case.timing)
+        if error is not None:
+            return Result(case, False, error)
+        try:
+            diff = pace_difference(read_trace(oracle.reference(sc, drc=True)), read_trace(out), case)
+        except CaseError as e:
+            return Result(case, False, str(e))
+        return Result(case, diff is None, diff or f"keeps pace with MAME's recompiler over {n} frames "
+                      f"({case.first}-{case.last}), within {PACE_SLACK} frames", n)
     ref = read_trace(oracle.reference(sc))
     if case.kind == "runner":
         out = tmp / f"{case.id}.trace"
