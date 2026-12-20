@@ -1,7 +1,7 @@
 Your job in this phase: declare the checks for the task. You write no test code and no stubs.
 
 - A check is a `[[case]]` in a `checks/*.toml` file inside the test paths: `id`, `scenario`, optionally `frames =
-  [first, last]` and `compare = ["ram", "fb"]` (`"audio"` too where the task is about sound). `docs/spec/trace-format.md` describes scenarios; `checks/harness.toml`
+  [first, last]` and `compare = ["ram", "fb"]` (`"audio"` too where the task is about sound; `timing = "cache"` alone, with no `compare`, where the task is about the CPU's cache timing). `docs/spec/trace-format.md` describes scenarios; `checks/harness.toml`
   shows the case format. `kind` is left out (it is `runner`).
 - A case compares the headless runner with MAME's reference trace. The expected values are MAME's. Never write a
   hash, a frame count you worked out, or any expected value yourself.

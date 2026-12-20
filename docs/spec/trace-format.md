@@ -49,3 +49,15 @@ mono, with the levels MAME's `cv1k` driver gives the speaker. The reference is M
 (`-wavwrite`, `-samplerate 16000`). Every sample in the case's frames must be equal. MAME's file does not start at
 power-on, so the comparer first finds the constant offset (at most 800 samples) at which the first sound lines up,
 and holds it for the whole comparison. A case whose frames are silent in the reference is an error, not a pass.
+
+## Pace (the CPU's cache timing)
+
+MAME's interpreter, the reference above, has no model of the SH-3's cache and memory timing: `access_penalty` in
+sh7709s.cpp is called only from the recompiler's generated code. With it the CPU is slower where it is busy, so the
+game drops more frames: over the 9000-frame attract sequence the recompiler shows the same pictures up to 142
+frames later than the interpreter (62 of them during boot). The recompiler cannot be matched hash for hash (it
+looks for interrupts only at the ends of its blocks), so a case with `timing = "cache"` compares pace instead:
+the runner is started with `--cpu-timing cache`, the reference is MAME without `-nodrc`, and every picture both
+traces show (looked up by its `fb` hash, first appearance) must first appear within 4 frames of the reference's,
+with at least 60% of the reference's distinct pictures appearing at all. Such a case compares nothing else.
+Without `--cpu-timing cache` the runner is unchanged and every other case keeps comparing with the interpreter.

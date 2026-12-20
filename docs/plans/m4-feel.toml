@@ -1,0 +1,161 @@
+# Milestone 4: how it feels. The owner played the merged program (2026-12-19): the speed felt a little fast, the
+# menus' small print reads machine-written, and he wants gadgets around the playfield as M2's ShotTriggers ports
+# have them, rank first.
+
+[[task]]
+id = "cpu-timing"
+kind = "port"
+goal = """The CPU's cache timing, so busy scenes slow as MAME's recompiler's do.
+
+docs/spec/trace-format.md ("Pace") has the measurement and the comparison. Adapt MAME 0.289's SH-3 cache and
+memory timing model (src/devices/cpu/sh/sh7709s.cpp `access_penalty` and what it calls; see how
+src/devices/cpu/sh/sh.cpp's recompiler front end charges it per access, and anything cv1k.cpp configures;
+BSD-3-Clause, keep the headers) into the runner's CPU as a mode: `--cpu-timing cache` on the headless runner,
+and the same switch on the machine for the program to use. Without the switch nothing changes: every case in
+checks/regress.toml, checks/m1.toml and checks/m2.toml keeps passing against the interpreter.
+
+Add the case to checks/m4.toml: scenarios/attract-demo.toml, all 9000 frames, `timing = "cache"`.
+
+The model is taken from MAME's source, never tuned to the case: no scale factors, no per-scene numbers. Where the
+recompiler charges cycles at a different moment than an interpreter can (block ends, delay slots), follow what the
+generated code does and say so in findings.md. If the pace cannot be brought within the comparison's 4 frames by
+a faithful model, do not approximate and do not loosen anything: write blocked.json with the lag profile (frame,
+lag) you reach and the MAME source lines that explain the remainder.
+
+Also record in findings.md: the lag profile before and after, and how many frames a 18000-frame
+scenarios/long-play.toml drops with and without the mode (pictures repeated from the frame before, per 1800
+frames), as a measure of what the mode changes in play."""
+allowed_paths = ["runner/**", "docs/notes/findings.md"]
+test_paths = ["checks/m4.toml"]
+
+[[task]]
+id = "copy-pass"
+kind = "app"
+goal = """Rewrite the program's small print: short, plain, a game menu's voice.
+
+The owner's words: the subtitles in the setup and the menus are "VERY AI". Rewrite app/lang/en.toml's descriptive
+strings (the *_note, *_lead, *_body, *_title texts and the messages) and keep app/lang/ja.toml in step, natural
+Japanese of the kind a Cave or M2 console menu uses, not a translation of the English word for word. Labels that
+are already one or two plain words stay.
+
+What is wrong now, and the rule that fixes it:
+- It explains how things work inside. A player does not care about "size and CRC-32", "from power-on", "the
+  board", "EEPROM". Say what happens for the player. Technical detail stays only where it is the point (the
+  per-file ROM check result, the About page).
+- It sells. "exactly as the board runs it", "Ibara's own art from your ROM set", "It will be waiting." Cut every
+  claim and flourish.
+- Colons and semicolons joining two thoughts, lists of three, "X, or Y: Z" shapes, sentences that restate the
+  label. One short sentence, or a fragment. Most notes fit in six to ten words.
+- Stiff, translated-sounding phrasing: "as it stands now", "the trouble said", "goes back to how they came",
+  "lets it be", "stood on its side". Use the words a console game uses: "Reset to defaults", "Cancel",
+  "Rotated monitor".
+- Say "you/your" sparingly, never "Rose Garden" as the subject of a sentence outside About and the update dialog.
+
+The register to hit, as examples (use these, and write the rest to match):
+  play_note = "Arcade mode."
+  replays_note = "Watch your recorded credits."
+  settings_note = "Display, sound, controls and system."
+  resume_note = "Back to the game."
+  save_state_note = "Save this moment to a slot."
+  load_state_note = "Loading a state marks the credit Casual."
+  restart_credit_note = "Start a new credit. Scores are kept."
+  welcome_lead = "Ibara, from your own arcade ROM set."
+  welcome_body = "Set up your screen and controls. You can change both later in Settings."
+  rom_check_title = "ROM set OK"
+  rom_check_lead = "All files found and verified."
+  screen_title = "Screen setup"
+  screen_lead = "Ibara is a vertical game. Choose how your monitor is turned."
+  screen_rot0 = "Normal monitor. The game sits in the middle."
+  screen_rot90 = "Rotated monitor, top on the left."
+  controls_lead = "Keyboard and pad both work. Esc or Guide opens the menu."
+  no_pad = "No pad found. Plug one in any time."
+  vsync_note = "Stops tearing. Game speed is not affected."
+  scaling_note = "Fit fills the height. Whole number keeps pixels even. Stretch fills the screen."
+  latency_note = "Lower is more responsive. Raise it if sound crackles."
+  replays_empty_body = "Finish a credit and it shows up here."
+  states_casual = "Loading a state marks the credit Casual."
+  no_set_title = "Choose your Ibara ROM set"
+  bad_set_title = "This ROM set won't work"
+  update_body = "Version {1} is out. You have {2}."
+
+Also fix: the large face's case mapping shows "Rom" and "Mame"; they are "ROM" and "MAME" wherever they appear
+(set them so the face shows capitals). Texts must still fit where they are drawn in both languages: read your own
+pictures of every page and the first-run steps.
+
+Self-test: the existing picture steps pass with the new texts; add `copy-fits` (every page and first-run step
+pictured in English and Japanese with no text clipped or overlapping, measured, not only looked at)."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "gadgets"
+kind = "app"
+depends_on = ["cpu-timing", "copy-pass"]
+goal = """Gadgets beside the playfield: the frame, speed meter and input display.
+
+As M2's ShotTriggers ports do: small information panels in the space beside the playfield, built from the game's
+own lettering and numerals and the menu's colours, over the side art (which dims further behind them). A Gadgets
+page in Settings turns each on or off and picks a layout (off / compact / full) and which side each sits on;
+with a rotated screen or no room beside the playfield they are off, and the page says why. Gadgets only read the
+machine: they never mark a credit casual, and they are not drawn into screenshots of the board's own picture or
+into replays' end pictures. Gadgets show during replays too.
+
+The first two gadgets:
+- Speed. The game's speed now as a percentage (game frames that advanced the game's own frame counter over
+  board frames, last second), a short history graph of it, and the program's measured pace in frames a second by
+  the clock (the board's is 60.02), so the player can see slowdown and can see that the program itself keeps
+  time. Find the game's frame counter in work RAM and verify it (it stops while the picture repeats); record the
+  address and how it was verified in findings.md.
+- Inputs. Stick and buttons as the game receives them this frame, both players when two play.
+
+Also: the Game settings page gets "CPU timing" with the cache model from the cpu-timing task (on by default;
+"Off" is MAME's interpreter timing), applied from the next credit; a replay records which it was made with and
+plays back with the same.
+
+Self-test steps: `gadgets-full` and `gadgets-compact` (pictures in play), `gadgets-page` (picture),
+`gadgets-off-rotated`, `speed-gadget-tracks` (over a stretch where the picture repeats, the gadget's percentage
+equals the count from the machine), `pace-by-clock` (the one step run with real timing: ten seconds in play by
+the clock, the board ran 600 frames give or take 3), `cpu-timing-replay` (a replay made with each setting plays
+back exact)."""
+allowed_paths = ["app/**", "runner/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "gadgets-rank"
+kind = "app"
+depends_on = ["gadgets"]
+goal = """Rank, medal, item and bomb gadgets, from the game's own memory.
+
+Four gadgets, each reading work RAM at an address found in the game's program and verified by behaviour, never
+guessed from a number that happens to look right:
+- Rank. The game's rank value as a number and as a graph over the credit (the whole credit, compressed). Ibara's
+  rank rises with time, shots fired, items and medals taken and falls when a life is lost. Verification the
+  self-test repeats: over a scripted stretch the value rises while the shot is held, rises less when it is not,
+  and drops at the frame a life is lost.
+- Medal. The value of the next medal, and the chain's state. Verified: taking a medal raises it to the next step,
+  letting one fall resets it.
+- Items. What the next item carrier drops, from the game's drop order. Verified: the gadget's prediction equals
+  what then drops, over at least three drops.
+- Bombs. Whole bombs and fragments. Verified against the game's own display over a pickup and a use.
+Find each by reading the recompiled program (what the HUD drawing code and the item code read), cross-checked
+with the reference's RAM where useful (`uv run ibara` tools). Record each address, its width and meaning, and
+the evidence in docs/notes/findings.md. A value that cannot be verified is left out and said so, not shown.
+
+Self-test steps: `gadget-rank-moves`, `gadget-medal-chain`, `gadget-item-order`, `gadget-bombs`, each with the
+verification above and a picture."""
+allowed_paths = ["app/**", "runner/**", "docs/notes/findings.md", "scenarios/**"]
+
+[[task]]
+id = "gadgets-boss"
+kind = "app"
+depends_on = ["gadgets-rank"]
+goal = """Boss health and timer, and score pace against the best.
+
+- Boss. While a boss or mid-boss is on screen: its health as a bar and its time-out countdown, per phase where
+  the game has phases. Addresses found and verified as in gadgets-rank (the bar falls as shots land and reaches
+  zero at the frame the boss dies; the countdown reaches zero at the frame it leaves).
+- Score pace. The credit's score against the player's best credit at the same point in the game (same stage and
+  the game's own frame counter), as a difference and a small graph; the best credit's curve is kept per game in
+  the data folder and replaced when a plain (not casual) credit ends with a higher score.
+
+Self-test steps: `gadget-boss-bar` (picture, and the two verifications), `gadget-score-pace` (two scripted
+credits: the second shows the difference from the first; a casual credit does not replace the curve)."""
+allowed_paths = ["app/**", "runner/**", "docs/notes/findings.md", "scenarios/**"]

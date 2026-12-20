@@ -122,13 +122,18 @@ def _mame_version(mame: Path) -> str:
 
 
 def run_mame(sc: Scenario, out: Path, snaps: dict[int, Path] | None = None,
-             cpu: tuple[int, int, Path] | None = None, wav: Path | None = None) -> None:
+             cpu: tuple[int, int, Path] | None = None, wav: Path | None = None, drc: bool = False) -> None:
     """One fresh MAME run of the scenario (new NVRAM, the reference clock), writing the trace to ``out``.
 
     Two passes, because the game copies the clock chip's time into its memory and MAME starts that chip from the PC's
     clock: pass 1 plays the inputs while MAME records them; the recording's start time is then set to CLOCK; pass 2
-    plays the recording back, which starts the chip at CLOCK, and traces it."""
+    plays the recording back, which starts the chip at CLOCK, and traces it.
+
+    ``drc`` runs MAME's recompiler instead of its interpreter: the only path with the SH-3's cache and memory
+    timing model (sh7709s.cpp, ``access_penalty``), so its frames fall behind the interpreter's where the CPU is
+    busy. Used by the pace comparison only."""
     cfg = home.local()
+    flags = tuple(f for f in MAME_FLAGS if not (drc and f == "-nodrc"))
     low = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
     with tempfile.TemporaryDirectory(prefix="ibara-mame-") as tmp:
         t = Path(tmp)
@@ -137,7 +142,7 @@ def run_mame(sc: Scenario, out: Path, snaps: dict[int, Path] | None = None,
         (t / "trace.lua").write_text(_trace_script(sc, raw, snaps or {}), encoding="utf-8")
 
         def mame(nvram: str, *args: str) -> subprocess.CompletedProcess[str]:
-            cmd = [str(cfg.mame), "ibara", *MAME_FLAGS, "-rompath", str(cfg.romset.parent),
+            cmd = [str(cfg.mame), "ibara", *flags, "-rompath", str(cfg.romset.parent),
                    "-nvram_directory", str(t / nvram), "-cfg_directory", str(t / "cfg"),
                    "-input_directory", str(t), *args]
             return subprocess.run(cmd, capture_output=True, text=True, cwd=cfg.mame.parent,
@@ -178,12 +183,12 @@ def run_mame(sc: Scenario, out: Path, snaps: dict[int, Path] | None = None,
             os.replace(part, wav)
 
 
-def _key(sc: Scenario) -> str:
+def _key(sc: Scenario, drc: bool = False) -> str:
     cfg = home.local()
     lua = "".join((Path(__file__).parent / n).read_text(encoding="utf-8") for n in ("record.lua", "trace.lua"))
     return hashlib.sha256("\n".join(
         [_mame_version(cfg.mame), " ".join(MAME_FLAGS), _sha(cfg.romset), lua, str(CLOCK), time.strftime("%z"),
-         str(sc.frames), sc.flat()]
+         str(sc.frames), sc.flat(), *(["drc"] if drc else [])]
     ).encode()).hexdigest()[:24]
 
 
@@ -195,12 +200,12 @@ def reference_wav(sc: Scenario) -> Path:
     return path
 
 
-def reference(sc: Scenario) -> Path:
-    """The cached reference trace of the scenario, made on first use."""
-    key = _key(sc)
+def reference(sc: Scenario, drc: bool = False) -> Path:
+    """The cached reference trace of the scenario, made on first use (``drc``: MAME's recompiler's)."""
+    key = _key(sc, drc)
     path = home.cache_dir() / f"{key}.trace"
     if not path.is_file():
-        run_mame(sc, path)
+        run_mame(sc, path, drc=drc)
     return path
 
 
