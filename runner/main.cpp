@@ -1,6 +1,6 @@
 // ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--game SET] [--cputrace FIRST LAST FILE]
 //                [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--ram FIRST LAST FILE] [--wav OUT.wav]
-//                [--cpu-timing interpreter|cache]
+//                [--ram-window BASE LENGTH] [--ram-every N] [--cpu-timing interpreter|cache]
 // Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
 // --game names the game by MAME's set name (game.h: ibara, the default, ibarablk or pinkswts); DIR holds that set's
 // files as MAME names them.
@@ -22,6 +22,9 @@
 // and "The game's lettering"). It reads the machine and changes nothing.
 // --ram FIRST LAST FILE writes work RAM (8 MB, in address order) at the end of each frame FIRST to LAST, one after
 // another. A research aid as --vram is (docs/notes/findings.md, "The game's frame counter"); it changes nothing.
+// --ram-window BASE LENGTH (hexadecimal, BASE a work RAM address such as 0C200000) has --ram write only those LENGTH
+// bytes of each frame's work RAM, and --ram-every N only every Nth frame from FIRST, so that a long stretch of frames
+// stays small (docs/notes/findings.md, "Rank, medals, items and bombs").
 // Exit 0 when frame N is written, 2 for a bad command line or ROM set, 1 if a trace, picture or sound file cannot be
 // written.
 #include <charconv>
@@ -53,7 +56,7 @@ namespace {
 constexpr const char *kUsage =
     "usage: ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--game SET] "
     "[--cputrace FIRST LAST FILE] [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--ram FIRST LAST FILE] "
-    "[--wav OUT.wav] "
+    "[--wav OUT.wav] [--ram-window BASE LENGTH] [--ram-every N] "
     "[--cpu-timing interpreter|cache]";
 
 struct Options {
@@ -65,6 +68,8 @@ struct Options {
   std::multimap<uint64_t, std::filesystem::path> vrams;  // frame -> raw video RAM file
   uint64_t ram_first = 0, ram_last = 0;  // 0: no work RAM written
   std::filesystem::path ram_file;
+  uint32_t ram_base = 0, ram_length = 0;                // --ram-window: 0 length for the whole of work RAM
+  uint64_t ram_every = 1;                                // --ram-every
   std::filesystem::path wav;                             // empty: no sound file
   ibara::Machine::CpuTiming cpu_timing = ibara::Machine::CpuTiming::interpreter;
   const ibara::Game *game = &ibara::game_ibara();
@@ -145,6 +150,28 @@ std::string parse_options(int argc, char **argv, Options &out) {
       out.ram_last = *last;
       out.ram_file = std::filesystem::path(argv[i + 3]);
       i += 3;
+      continue;
+    }
+    if (name == "--ram-every") {
+      if (i + 1 >= argc) return "option --ram-every needs N";
+      const auto every = parse_count(argv[i + 1]);
+      if (!every) return std::string("--ram-every takes a positive whole number, not `") + argv[i + 1] + "`";
+      out.ram_every = *every;
+      i += 1;
+      continue;
+    }
+    if (name == "--ram-window") {
+      if (i + 2 >= argc) return "option --ram-window needs BASE LENGTH";
+      auto hex = [](std::string_view v, uint32_t &x) {
+        auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), x, 16);
+        return ec == std::errc() && end == v.data() + v.size();
+      };
+      const uint32_t ram_end = ibara::Machine::kWorkRamBase + static_cast<uint32_t>(ibara::Machine::kWorkRamSize);
+      if (!hex(argv[i + 1], out.ram_base) || !hex(argv[i + 2], out.ram_length) || out.ram_length == 0 ||
+          out.ram_base < ibara::Machine::kWorkRamBase || out.ram_base >= ram_end ||
+          out.ram_length > ram_end - out.ram_base)
+        return "--ram-window takes a work RAM address and a length inside work RAM, both hexadecimal";
+      i += 2;
       continue;
     }
     if (name == "--vram") {
@@ -254,9 +281,12 @@ int run(int argc, char **argv) {
     machine.run_frame();
     if (frame == opt.cpu_last) machine.set_cpu_trace(nullptr);
     trace.frame(machine.frame(), machine.ram_crc(), machine.picture_crc());
-    if (opt.ram_first != 0 && frame >= opt.ram_first && frame <= opt.ram_last) {
+    if (opt.ram_first != 0 && frame >= opt.ram_first && frame <= opt.ram_last &&
+        (frame - opt.ram_first) % opt.ram_every == 0) {
       const std::vector<uint8_t> &ram = machine.work_ram();
-      ram_out.write(reinterpret_cast<const char *>(ram.data()), static_cast<std::streamsize>(ram.size()));
+      const size_t at = opt.ram_length ? opt.ram_base - ibara::Machine::kWorkRamBase : 0;
+      const size_t length = opt.ram_length ? opt.ram_length : ram.size();
+      ram_out.write(reinterpret_cast<const char *>(ram.data() + at), static_cast<std::streamsize>(length));
       if (!ram_out) return fail(1, "cannot write the work RAM " + opt.ram_file.string());
     }
     const auto [first, last] = opt.snaps.equal_range(frame);

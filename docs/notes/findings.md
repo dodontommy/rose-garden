@@ -823,3 +823,75 @@ Read: github.com/elripalda/RecompLauncher at commit 39e0b4fd68296cee0b7ff27b8169
   `cpu_timing = "cache"` or `"interpreter"` and play back with it; a replay without the line was made before the
   setting, under the interpreter timing. A state loaded switches the board to the timing its recording names (the
   machine state holds the cache model's state but not the switch), so a credit is under one timing from power-on.
+
+## Rank, medals, items and bombs (the `gadgets-rank` task, 2026-12-20)
+
+Ibara's, read in the program (MAME's unidasm over the byte-swapped `ibara_u4`, `-arch sh4be -basepc 0xC000000`: the
+program runs from work RAM at 0x0C000000, so its tables are read there) and verified by behaviour with the headless
+runner's `--ram FIRST LAST FILE` and two aids added for this task: `--ram-window BASE LENGTH` (only that piece of
+work RAM in each frame) and `--ram-every N` (every Nth frame). The runs: scenarios/long-play.toml's presses 70 frames
+late (as the program's credit has them), `--cpu-timing cache`, the RTC at the self-test's 2026-12-18T06:12:00, and
+for the medal falling, nothing pressed from frame 3000 to 3199 but the stick left from 3000 to 3149 (scripts under
+local/, thrown away). All big-endian. In `app/src/gadgets.cpp`, `kMemory`; the self-test checks each against the
+game in every run (`gadget-rank-moves`, `gadget-medal-chain`, `gadget-item-order`, `gadget-bombs`, from
+`app/src/gadgets_play_selftest.cpp`), and its frames are the ones below, to the frame.
+
+- **Player 1's block at 0x0C283794** (player 2's 0x280 on). +0x000 a long whose top byte is the state: 0xDC in play,
+  0xE0 hit, 0xA0 coming back, 0 after the game is over (before the credit the block holds what was there: the
+  gadgets count only those three as play). +0x253 lives (byte), +0x254 shot level, +0x255 the count toward the next
+  level, **+0x256 whole bombs (byte, 0-4), +0x257 bomb pieces (byte)**, +0x270 score (long). The piece pickup
+  (0x0C06D4C0) adds one, and past 38 makes them a whole bomb (pieces back to 0; at 4 bombs they stay at 40); a whole
+  bomb item (0x0C06D3C0) adds a bomb; coming back after a life adds 20 pieces.
+- **The game's display of bombs** (0x0C05E500 the whole bombs, 0x0C05E560 the pieces: two rows of 20, cells from the
+  table at 0x0C162AB0 written into the text layer at 0x0C21E108). In the upright picture (240 x 320): the pieces'
+  first row is 20 places 4 pixels apart from x 32, each a 4 x 8 icon from y 308 (the even and odd places drawn in
+  slightly different colours); a whole bomb's icon stands at x 1-6, y 303-315. Verified: in the self-test's credit
+  the row counted from the board's picture equals the pieces (to 20) in all 1925 frames checked, over a use at frame
+  1984 (with no whole bomb, a bomb takes 20 pieces: 20 to 0), pickups at 3128, 3212 and 3336 (1, 2, 3), and the 20
+  given back with a life; the icon is there in every frame with a whole bomb (from 3032) and in none of the frames
+  without. Not seen: more than 20 pieces (the second row) and more than one whole bomb; the gadget shows the bytes
+  as the game holds them and the self-test does not claim the second row.
+- **The rank: the long word at 0x0C27DFF8, lower is harder.** The routine at 0x0C05B740, run as a credit starts,
+  sets it and its ceiling (the long word at 0x0C21F5E4) both to an entry of the table at 0x0C161AE0 (0xF80000 down
+  to 0xC00000 by 0x80000), chosen by the byte at 0x0C21F5E0 (3 from frame 215 of the self-test's board: 0xE00000).
+  In the first stage it then takes (word at 0x0C220C36) x 0x4000 from the rank through 0x0C060350 (0x0C05B7A0): that
+  word is 0x40 here (set at 0x0C04EEF8 from the table at 0x0C160448, 0x40 or 0 by bit 0 of the byte at 0x0C21F7F9,
+  whose meaning was not looked for), so the credit starts 0x100000 below its ceiling. Runner dump of the self-test's
+  credit (long-play's presses 70 frames late, cache timing): rank 0 / ceiling 0x20050 until the coin, both written
+  at frame 1577, ceiling 0xE00000 and rank 0xD00000, then 0xCFFFB0 at 1635 (-16 a frame from the start at 1630).
+  0x0C060350(n) takes n from it while it is above n (the rank rises):
+  16 every frame of play, 20 for each shot fired, and for items 0x1000 (power), 0x2000 (piece), 0x10000 (option,
+  shot level), 0x20000 (bomb), 0x80000 (extend), 0x100-0x400 (bonus). 0x0C060D60(n) adds n up to the ceiling (the
+  rank falls), called once, from 0x0C066312, when the counter at +0x269 of the player's block reaches 60 after a
+  hit: n from the table at 0x0C16D400 by lives (0x400000, 0x200000, 0x100000, 0x80000 ...), and the same routine
+  then takes the life (0x0C0663C0), so the rank falls in the very frame the lives go down. The program's own debug
+  display (0x0C05DDA0) prints it after "R". Verified in the self-test's credit: it rose 18.02 a frame over 1199
+  frames with the shot held and 16.50 over 759 without (items' steps left out), and fell at frames 2578 (lives 2 to
+  1, by 0x100000: 0xCEE000 to 0xDEE000) and 3032 (1 to 0, to the ceiling 0xE00000). The gadget shows
+  (0x1000000 - value) / 256, so the number rises as the game gets harder: 12288 at the credit's start here, 12576
+  before the first life lost, 8192 (the ceiling) after the second; that scale is the program's, not the game's.
+  Another routine (0x0C0615D0) scales the rank, its ceiling and the long word at 0x0C395088 by 3/5; when it runs
+  was not looked for (not before frame 3032 of the self-test's credit, where the second life lost brought the rank
+  back to 0xE00000).
+- **The medal chain: the byte at 0x0C392D78, the step (0-18).** A medal is made with the step in its +8 (0x0C06B7F0);
+  taking it (0x0C06BAD8) sets the step to its own +1 (at most 18) and scores the step's value; when a medal leaves
+  the air untaken and no other medal is in the air (0x0C06B480), the step goes back to 0. The value of each step:
+  item kind 3's table, whose address is at 0x0C177790 + 8 x 3 (0x0C176E44): 16 bytes a step, the score at +4: 100 to
+  900, 1000 to 9000, 10000. Verified: taken at frame 2757 (step 0 to 1, a medal of step 0, the score up by at least
+  100), let fall at 3164 (the medal of step 1 made at 2998 left untaken, none other in the air: back to 0).
+- **The items in the air: 0x140 of 0x54 bytes from 0x0C38C064.** +0 flags (0xD0000004 in the air, 0xC0000000 being
+  taken, 0 free), +4 kind, +8 step or type. The pickup handlers from 0x0C06D0B0 by kind: 0 power (0x0C06B850, toward
+  the next shot level), 1 option (0x0C06BB60, +8 its type), 2 bomb piece (0x0C06D4C0), 3 medal (0x0C06BA60), 4 shot
+  level (0x0C06D1A0, a whole level, to 4), 5 bomb (0x0C06D3C0), 6 extend (0x0C06D290), 7 bonus (0x0C06D370, +8 0-3:
+  100 to 800). A taken item's kind becomes 11 + the player.
+- **The drop order: bytes at 0x0C177840**, `0 3 0 3 13` four times then `0 3 0 3 4`, 0xFF after. An item carrier
+  that dies calls the spawn (0x0C06B730) with code 0, which takes the code at the stage's place (the byte at
+  0x0C275DC8 + the stage, the stage being the byte at 0x0C21CA15, 0 for the first), moves the place on, and at 0xFF
+  starts again from the first. Codes (the switch at 0x0C06B76E): 0, 2, 4-7 the kind of that number; 1 an option of a
+  type picked by chance; 3 a medal at the chain's step; 8-14 an option of type code - 8. Verified: the place moved on
+  at frames 2379, 2653, 2689, 2998 and 3587, and each time the item that came into the air was the one the gadget
+  showed the frame before (power, medal of step 0, power, medal of step 1, option of type 5).
+- **Left out.** Black Label and Pink Sweets: none of these addresses were looked for in their programs, so they
+  have no rank, medal, item or bomb gadget (their rows in `kMemory` hold the frame counter alone, and the Gadgets
+  page says the four are not available for the game). The option types' names are not known: the gadget says
+  OPTION. Player 2's values are at the same offsets in their block but were not checked; the gadgets show player 1's.

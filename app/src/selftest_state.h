@@ -14,7 +14,12 @@
 
 namespace rg {
 
-struct GadgetProbe;  // the gadget steps' own records (gadgets_selftest.cpp)
+struct GadgetProbe;      // the gadget steps' own records (gadgets_selftest.cpp)
+struct PlayGadgetProbe;  // the play gadgets' (gadgets_play_selftest.cpp)
+
+// scenarios/long-play.toml's presses: whether button `b` is held `since_coin` frames after its coin
+// (gadgets_selftest.cpp).
+bool long_play_held(ibara::Button b, uint64_t since_coin);
 
 struct App::SelfTest {
   SelftestLog *log = nullptr;
@@ -140,6 +145,7 @@ struct App::SelfTest {
   bool mame_export_same = false, mame_asked = false;
   uint64_t mame_frame_before = 0;
   std::shared_ptr<GadgetProbe> gadget_probe;
+  std::shared_ptr<PlayGadgetProbe> play_probe;
 
   ~SelfTest() {
     if (pad) SDL_CloseJoystick(pad);

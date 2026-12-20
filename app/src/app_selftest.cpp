@@ -13,7 +13,9 @@
 //   3. a folder laid out as the first versions left it (saves/eeprom.nv): the save is carried into ibara/saves;
 //   4. no --game: the screen that says how to supply the set;
 //   5. a fresh folder again: the gadgets (gadgets_selftest.cpp): their Settings page, a credit with them full and
-//      compact, the speed meter against the machine's own count, the pace by the clock, CPU timing in replays.
+//      compact, the speed meter against the machine's own count, the pace by the clock, CPU timing in replays;
+//   6. a fresh folder again: the play gadgets (gadgets_play_selftest.cpp): a credit, its rank, medal chain, drop
+//      order and bombs as the gadgets read them held against what the game does, frame by frame.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -1404,6 +1406,10 @@ void App::selftest_begin() {
     S_.push_back(art_ready);
     S_.push_back(wait(70));
     add_gadget_steps();
+  } else if (opt_.selftest_phase == kPlayGadgetSelftestPhase) {
+    S_.push_back(art_ready);
+    S_.push_back(wait(70));
+    add_play_gadget_steps();
   } else if (opt_.selftest_phase == 4) {
     S_.push_back(wait(30));
     S_.push_back([=, this] {
@@ -3333,6 +3339,7 @@ void App::add_launcher_steps() {
 void App::selftest_tick() {
   SelfTest &t = *st_;
   if (opt_.selftest_phase == kGadgetSelftestPhase) gadget_tick();
+  if (opt_.selftest_phase == kPlayGadgetSelftestPhase) play_gadget_tick();
   if (machine_ && mode_ == Mode::kGame && opt_.selftest_phase == 1) {
     // The game's inputs, by the machine's frame (the next frame to run is frame() + 1).
     const uint64_t frame = machine_->frame() + 1;
@@ -3391,6 +3398,7 @@ void App::selftest_after_frame(uint64_t frame) {
     ++t.rapid_frames;
   }
   if (opt_.selftest_phase == kGadgetSelftestPhase) gadget_after_frame(frame);
+  if (opt_.selftest_phase == kPlayGadgetSelftestPhase) play_gadget_after_frame(frame);
   if (opt_.selftest_phase != 1) return;
   constexpr size_t kPixels = static_cast<size_t>(ibara::Machine::kScreenWidth) * ibara::Machine::kScreenHeight;
   auto step = [&](const std::string &name, bool ok, const std::string &shot, const std::string &note) {
@@ -3686,6 +3694,13 @@ int run_selftest(const Options &options) {
       std::filesystem::copy_file(f.path(), game_dir(gadgets, "ibara") / "cache" / f.path().filename(), ec);
     save_settings(gadgets, s);
     start(kGadgetSelftestPhase, gadgets, true);
+    // The play gadgets' start: the same, a folder of its own.
+    const std::filesystem::path play = fresh("selftest-play-gadgets");
+    std::filesystem::create_directories(game_dir(play, "ibara") / "cache", ec);
+    for (const auto &f : std::filesystem::directory_iterator(game_dir(first, "ibara") / "cache", ec))
+      std::filesystem::copy_file(f.path(), game_dir(play, "ibara") / "cache" / f.path().filename(), ec);
+    save_settings(play, s);
+    start(kPlayGadgetSelftestPhase, play, true);
   }
   start(4, fresh("selftest-noset"), false);
   packaging_selftests(log, options, first);

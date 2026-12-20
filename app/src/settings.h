@@ -19,6 +19,8 @@ enum class WindowMode { kWindowed, kBorderless, kExclusive };
 enum class SidePanels { kOff, kPlain, kArt };
 // The gadgets beside the playfield (gadgets.h): none, small panels, or full ones.
 enum class GadgetLayout { kOff, kCompact, kFull };
+// Where one of the play gadgets (rank, medal, items, bombs) sits: not shown, left or right of the game.
+enum class GadgetPlace { kOff, kLeft, kRight };
 
 struct Settings {
   // [general]
@@ -39,6 +41,9 @@ struct Settings {
   GadgetLayout gadget_layout = GadgetLayout::kFull;
   bool gadget_speed = true, gadget_inputs = true;
   int gadget_speed_side = 0, gadget_inputs_side = 1;
+  // The play gadgets, for a game whose memory they read: each off or on a side.
+  GadgetPlace gadget_rank = GadgetPlace::kLeft, gadget_bombs = GadgetPlace::kLeft;
+  GadgetPlace gadget_medal = GadgetPlace::kRight, gadget_items = GadgetPlace::kRight;
   // [game]: the CPU's cache timing (on), or MAME's interpreter timing; a new board takes it at power-on.
   bool cpu_cache_timing = true;
   // [sound]

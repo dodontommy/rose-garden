@@ -73,6 +73,10 @@ gadgets-off-rotated
 speed-gadget-tracks
 pace-by-clock
 cpu-timing-replay
+gadget-rank-moves
+gadget-medal-chain
+gadget-item-order
+gadget-bombs
 pink-card-ready
 pink-title-menu
 pink-play

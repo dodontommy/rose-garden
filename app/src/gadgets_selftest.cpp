@@ -53,6 +53,7 @@ struct GadgetProbe {
   // gadgets-off-rotated and gadgets-page
   bool off_ok = false;
   std::string off_note, layout_after_left;
+  GadgetPlace rank_after_left = GadgetPlace::kLeft, rank_after_right = GadgetPlace::kOff;
 };
 
 namespace {
@@ -110,21 +111,8 @@ size_t changed_in(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, 
 
 }  // namespace
 
-void App::gadget_tick() {
-  if (!st_->gadget_probe) return;
-  GadgetProbe &g = *st_->gadget_probe;
-  if (!machine_ || mode_ != Mode::kGame || player_ || g.credit == 0) return;
-  // The credit's inputs, pressed by the program, by the board's frame (the next one to run).
-  if (g.play_from == 0) g.play_from = machine_->frame();
-  const uint64_t f = machine_->frame() + 1;
-  if (g.credit != 1) {
-    // The second credit: coin and start only (its replay is what counts).
-    const uint64_t p = g.play_from;
-    input_.press(ibara::Button::coin1, f >= p + 10 && f < p + 16);
-    input_.press(ibara::Button::start1, f >= p + 70 && f < p + 76);
-    return;
-  }
-  // The first: scenarios/long-play.toml's own presses (coin, start, the ship chosen, fire in bursts and the ship
+bool long_play_held(ibara::Button b, uint64_t since_coin) {
+  // scenarios/long-play.toml's own presses (coin, start, the ship chosen, fire in bursts and the ship
   // moved about), from its coin on, to frame 3820 of it: the board slows down twice on the way (findings.md,
   // "The game's frame counter"). Frames from the coin, the button, frames held.
   using B = ibara::Button;
@@ -151,13 +139,33 @@ void App::gadget_tick() {
       {2140, B::p1_b1, 50}, {2148, B::p1_left, 34}, {2200, B::p1_b1, 50}, {2201, B::p1_down, 7}, {2260, B::p1_b1, 50},
       {2266, B::p1_left, 13}, {2320, B::p1_b1, 50},
   };
+  for (const Press &e : kPresses)
+    if (e.button == b && since_coin >= e.at && since_coin < e.at + e.hold) return true;
+  return false;
+}
+
+void App::gadget_tick() {
+  if (!st_->gadget_probe) return;
+  GadgetProbe &g = *st_->gadget_probe;
+  if (!machine_ || mode_ != Mode::kGame || player_ || g.credit == 0) return;
+  // The credit's inputs, pressed by the program, by the board's frame (the next one to run).
+  if (g.play_from == 0) g.play_from = machine_->frame();
+  const uint64_t f = machine_->frame() + 1;
+  if (g.credit != 1) {
+    // The second credit: coin and start only (its replay is what counts).
+    const uint64_t p = g.play_from;
+    input_.press(ibara::Button::coin1, f >= p + 10 && f < p + 16);
+    input_.press(ibara::Button::start1, f >= p + 70 && f < p + 76);
+    return;
+  }
+  // The first: long-play's presses (long_play_held).
+  using B = ibara::Button;
   constexpr B kUsed[] = {B::coin1, B::start1, B::p1_b1, B::p1_b2, B::p1_up, B::p1_down, B::p1_left, B::p1_right};
   const uint64_t coin = g.play_from + GadgetProbe::kCoinAfter;
   for (const B b : kUsed) {
     // Past the stretch tracked: fire held and the stick up and left, for the input display's pictures.
     bool down = g.tracked && (b == B::p1_b1 || b == B::p1_up || b == B::p1_left);
-    for (const Press &e : kPresses)
-      down = down || (e.button == b && f >= coin + e.at && f < coin + e.at + e.hold);
+    down = down || (f >= coin && long_play_held(b, f - coin));
     input_.press(b, down);
   }
 }
@@ -452,18 +460,54 @@ void App::add_gadget_steps() {
     st_->gadget_probe->layout_after_left = layout_on_disk(opt_.data);
     return true;
   });
+  press(SDL_SCANCODE_RIGHT, 8);
+  // The rank gadget's row (the first of the play gadgets): Left turns it off, Right puts it back on the left.
+  select_entry(5);
+  press(SDL_SCANCODE_LEFT, 8);
+  S_.push_back([this] {
+    st_->gadget_probe->rank_after_left = disk_settings(opt_.data).gadget_rank;
+    return true;
+  });
   press(SDL_SCANCODE_RIGHT, 48);
+  S_.push_back([this] {
+    st_->gadget_probe->rank_after_right = disk_settings(opt_.data).gadget_rank;
+    return true;
+  });
   S_.push_back([=, this] {
     const std::string after_left = st_->gadget_probe->layout_after_left;
     const std::string after_right = layout_on_disk(opt_.data);
     const GadgetPlan plan = plan_gadgets(settings_, canvas_w_, canvas_h_);
     const std::string shown = ui_->row_value(S::kGadgetLayout);
+    const GadgetProbe &g = *st_->gadget_probe;
+    const bool rank_ok = g.rank_after_left == GadgetPlace::kOff && g.rank_after_right == GadgetPlace::kLeft &&
+                         ui_->row_value(S::kGadgetRank) == tr(S::kSideLeft) && plan.rank.w > 0 &&
+                         plan.rank.x + plan.rank.w <= layout_screen(settings_, canvas_w_, canvas_h_).footprint.x;
+    // All four play gadgets on the left with the speed meter: too tall even compact. Those that fit show, in order;
+    // the right side keeps its own; nothing runs off the screen.
+    Settings crowd = settings_;
+    crowd.gadget_medal = crowd.gadget_items = GadgetPlace::kLeft;
+    const GadgetPlan cp = plan_gadgets(crowd, canvas_w_, canvas_h_);
+    bool inside = true;
+    int placed_left = 0;
+    for (const SDL_FRect &b : cp.boxes()) {
+      inside = inside && (b.w <= 0 || b.y + b.h <= static_cast<float>(canvas_h_));
+      placed_left += b.w > 0 && b.x < static_cast<float>(canvas_w_) / 2;
+    }
+    const bool crowd_ok = cp.off == GadgetPlan::Off::kNone && cp.crowded && cp.layout == GadgetLayout::kCompact &&
+                          cp.speed.w > 0 && cp.inputs.w > 0 && cp.rank.w > 0 && placed_left < 5 && inside;
     const bool ok = ui_->page() == Page::kSettings && ui_->tab() == 5 && after_left == "compact" &&
                     after_right == "full" && shown == tr(S::kGadgetFull) && plan.shown() &&
-                    plan.layout == GadgetLayout::kFull;
+                    plan.layout == GadgetLayout::kFull && rank_ok && crowd_ok;
     std::string note = std::string(ui_->tab() == 5 ? "the Gadgets page" : "NOT the Gadgets page") +
                        "; Left set Layout to " + after_left + " in settings.toml, Right back to " + after_right +
-                       " (shown " + shown + "); the preview " + (plan.shown() ? "shows them full" : "shows NONE");
+                       " (shown " + shown + "); the preview " + (plan.shown() ? "shows them full" : "shows NONE") +
+                       "; Left on Rank wrote " + (g.rank_after_left == GadgetPlace::kOff ? "off" : "NOT off") +
+                       ", Right " + (g.rank_after_right == GadgetPlace::kLeft ? "left" : "NOT left") +
+                       (plan.rank.w > 0 ? ", the rank gadget planned left of the game" : ", the rank gadget NOT planned") +
+                       "; with all five on the left: " +
+                       (crowd_ok ? std::to_string(placed_left) + " of 5 placed there compact, the input display kept on the right, "
+                                   "the plan marked crowded (the page then says so)"
+                                 : "NOT placed as they fit");
     const bool wrote = shoot("gadgets-page.png", note);
     step("gadgets-page", ok && wrote, "gadgets-page.png", note);
     return true;

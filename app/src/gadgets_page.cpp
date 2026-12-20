@@ -30,10 +30,11 @@ void Ui::draw_gadgets_side(const UiState &st, float x, float y, float w, S label
     SDL_RenderTexture(r_, st.screen_preview, nullptr, &mon);
     SDL_SetTextureAlphaModFloat(st.screen_preview, 1);
   }
-  const GadgetPlan plan = plan_gadgets(set_, st.screen_w, st.screen_h);
+  const GadgetPlan plan =
+      plan_gadgets(set_, st.screen_w, st.screen_h, 1, st.game && gadget_play_known(st.game->id));
   // Where each gadget sits, framed in gold on the small screen.
   const float kx = mw / sw, ky = mh / sh;
-  for (const SDL_FRect &b : {plan.speed, plan.inputs}) {
+  for (const SDL_FRect &b : plan.boxes()) {
     if (b.w <= 0) continue;
     const SDL_FRect m{std::round(mon.x + b.x * kx) - line, std::round(mon.y + b.y * ky) - line,
                       std::round(b.w * kx) + 2 * line, std::round(b.h * ky) + 2 * line};
@@ -62,7 +63,9 @@ void Ui::draw_gadgets_side(const UiState &st, float x, float y, float w, S label
     case Off::kAllOff: status = S::kGadgetsOffNone; break;
     case Off::kRotated: status = S::kGadgetsOffRotated; break;
     case Off::kNoRoom: status = S::kGadgetsOffNoRoom; break;
-    case Off::kNone: status = plan.fell_back ? S::kGadgetsCompactOnly : S::kGadgetsShown; break;
+    case Off::kNone:
+      status = plan.crowded ? S::kGadgetsCrowded : plan.fell_back ? S::kGadgetsCompactOnly : S::kGadgetsShown;
+      break;
   }
   // A plate: gold mark when they show, crimson when they are off.
   const std::vector<std::string> lines = text_.wrap(tr(status), Weight::kBold, 22 * u, w - 70 * u);

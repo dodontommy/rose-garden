@@ -40,6 +40,8 @@ add_executable(RoseGarden WIN32
   src/draw.cpp
   src/gadgets.cpp
   src/gadgets_page.cpp
+  src/gadgets_play.cpp
+  src/gadgets_play_selftest.cpp
   src/gadgets_selftest.cpp
   src/game_type.cpp
   src/games.cpp

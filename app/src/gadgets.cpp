@@ -18,9 +18,11 @@ namespace {
 
 // Each game's main loop adds one to a long word each time it finishes a frame; the board's frames in which it does not
 // (slowdown) repeat the picture before (Ibara's in the same board frame, Black Label's in the next). Found and
-// verified in docs/notes/findings.md, "The game's frame counter".
+// verified in docs/notes/findings.md, "The game's frame counter". Ibara's rank, player, medal and item addresses:
+// the same, "Rank, medals, items and bombs" (Black Label's are not found yet: it has no play gadgets).
 constexpr GadgetMemory kMemory[] = {
-    {"ibara", 0x0C286298},
+    {"ibara", 0x0C286298, 0x0C27DFF8, 0x0C283794, 0x0C392D78, 0x0C177790, 0x0C38C064, 0x0C177840, 0x0C275DC8,
+     0x0C21CA15},
     {"ibarablk", 0x0C2B039C},
 };
 
@@ -32,6 +34,8 @@ constexpr float kFullW = 400, kCompactW = 280;
 constexpr float kFullHeader = 46, kCompactHeader = 42;
 constexpr float kFullSpeedH = 306, kCompactSpeedH = 186;
 constexpr float kFullRow = 104, kCompactRow = 70;
+// The play gadgets: rank, medal, items, bombs.
+constexpr float kFullPlayH[4] = {300, 168, 180, 162}, kCompactPlayH[4] = {200, 126, 134, 120};
 
 float inputs_h(bool full, int rows) {
   return full ? kFullHeader + 16 + kFullRow * static_cast<float>(rows) : kCompactHeader + 12 + kCompactRow * static_cast<float>(rows);
@@ -51,6 +55,11 @@ const GadgetMemory *gadget_memory(std::string_view game_id) {
   for (const GadgetMemory &m : kMemory)
     if (game_id == m.game) return &m;
   return nullptr;
+}
+
+bool gadget_play_known(std::string_view game_id) {
+  const GadgetMemory *m = gadget_memory(game_id);
+  return m && m->plays();
 }
 
 uint32_t read_frame_counter(const ibara::Machine &m, const GadgetMemory *mem) {
@@ -112,7 +121,7 @@ double SpeedMeter::pace(uint64_t now_ns) const {
 // ---------------------------------------------------------------------------------------------------------------
 // Where they go
 
-GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows) {
+GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows, bool play_known) {
   GadgetPlan p;
   const ScreenLayout l = layout_screen(s, w, h);
   const float u = static_cast<float>(h) / 1080.0f, rule = std::max(1.0f, std::round(3 * u));
@@ -123,7 +132,25 @@ GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows) {
     p.off = GadgetPlan::Off::kLayout;
     return p;
   }
-  if (!s.gadget_speed && !s.gadget_inputs) {
+  // The panels asked for, in the order they stack on their side.
+  struct Want {
+    SDL_FRect GadgetPlan::*box;
+    int side;
+    float full_h, compact_h;  // for the input display: its height per player row is added
+    bool inputs;
+  };
+  std::vector<Want> want;
+  if (s.gadget_speed) want.push_back({&GadgetPlan::speed, s.gadget_speed_side ? 1 : 0, kFullSpeedH, kCompactSpeedH, false});
+  if (s.gadget_inputs) want.push_back({&GadgetPlan::inputs, s.gadget_inputs_side ? 1 : 0, 0, 0, true});
+  if (play_known) {
+    const GadgetPlace places[4] = {s.gadget_rank, s.gadget_medal, s.gadget_items, s.gadget_bombs};
+    SDL_FRect GadgetPlan::*const boxes[4] = {&GadgetPlan::rank, &GadgetPlan::medal, &GadgetPlan::items,
+                                             &GadgetPlan::bombs};
+    for (int i = 0; i < 4; ++i)
+      if (places[i] != GadgetPlace::kOff)
+        want.push_back({boxes[i], places[i] == GadgetPlace::kRight ? 1 : 0, kFullPlayH[i], kCompactPlayH[i], false});
+  }
+  if (want.empty()) {
     p.off = GadgetPlan::Off::kAllOff;
     return p;
   }
@@ -133,28 +160,28 @@ GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows) {
     p.off = GadgetPlan::Off::kRotated;
     return p;
   }
-  auto fits = [&](GadgetLayout lay) {
+  auto height = [&](const Want &g, bool full, int rows) {
+    return g.inputs ? inputs_h(full, rows) : full ? g.full_h : g.compact_h;
+  };
+  // Beside the game, each needs its width; stacked on one side, they need the screen's height too (the input display
+  // as for two players).
+  auto wide = [&](GadgetLayout lay) {
     const float need = ((lay == GadgetLayout::kFull ? kFullW : kCompactW) + 2 * kMargin) * u;
-    for (int side = 0; side < 2; ++side) {
-      const bool used = (s.gadget_speed && s.gadget_speed_side == side) || (s.gadget_inputs && s.gadget_inputs_side == side);
-      if (used && p.column[side].w < need) return false;
-    }
-    // Stacked on one side, they must fit the screen's height too.
-    for (int side = 0; side < 2; ++side) {
-      const bool full = lay == GadgetLayout::kFull;
-      float hh = kTop;
-      if (s.gadget_speed && s.gadget_speed_side == side) hh += (full ? kFullSpeedH : kCompactSpeedH) + kGap;
-      if (s.gadget_inputs && s.gadget_inputs_side == side) hh += inputs_h(full, 2) + kGap;
-      if (hh * u > static_cast<float>(h)) return false;
-    }
+    for (const Want &g : want)
+      if (p.column[g.side].w < need) return false;
     return true;
   };
+  auto tall = [&](GadgetLayout lay) {
+    float hh[2] = {kTop, kTop};
+    for (const Want &g : want) hh[g.side] += height(g, lay == GadgetLayout::kFull, 2) + kGap;
+    return hh[0] * u <= static_cast<float>(h) && hh[1] * u <= static_cast<float>(h);
+  };
   GadgetLayout lay = s.gadget_layout;
-  if (!fits(lay) && lay == GadgetLayout::kFull && fits(GadgetLayout::kCompact)) {
+  if (lay == GadgetLayout::kFull && !(wide(lay) && tall(lay)) && wide(GadgetLayout::kCompact)) {
     lay = GadgetLayout::kCompact;
     p.fell_back = true;
   }
-  if (!fits(lay)) {
+  if (!wide(lay)) {
     p.off = GadgetPlan::Off::kNoRoom;
     return p;
   }
@@ -162,14 +189,17 @@ GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows) {
   const bool full = lay == GadgetLayout::kFull;
   const float gw = std::round((full ? kFullW : kCompactW) * u);
   float y[2] = {std::round(kTop * u), std::round(kTop * u)};
-  auto place = [&](int side, float hh) {
-    const SDL_FRect &c = p.column[side];
-    const SDL_FRect box{std::round(c.x + (c.w - gw) / 2), y[side], gw, std::round(hh * u)};
-    y[side] += box.h + std::round(kGap * u);
-    return box;
-  };
-  if (s.gadget_speed) p.speed = place(s.gadget_speed_side ? 1 : 0, full ? kFullSpeedH : kCompactSpeedH);
-  if (s.gadget_inputs) p.inputs = place(s.gadget_inputs_side ? 1 : 0, inputs_h(full, inputs_rows));
+  // Too many on one side even compact: those that fit are placed in order, the rest wait for room (the page says so).
+  for (const Want &g : want) {
+    const float bh = std::round(height(g, full, tall(lay) ? inputs_rows : 2) * u);
+    if (y[g.side] + bh > static_cast<float>(h)) {
+      p.crowded = true;
+      continue;
+    }
+    const SDL_FRect &c = p.column[g.side];
+    p.*(g.box) = {std::round(c.x + (c.w - gw) / 2), y[g.side], gw, bh};
+    y[g.side] += bh + std::round(kGap * u);
+  }
   return p;
 }
 
@@ -182,6 +212,9 @@ void Gadgets::reset(std::string_view game_id) {
   counter_ = 0;
   ports_ = {0xff, 0xff, 0xff};
   two_ = false;
+  play_ = PlayReading{};
+  history_.reset();
+  was_in_play_ = false;
 }
 
 void Gadgets::after_frame(const ibara::Machine &m, uint64_t now_ns) {
@@ -194,6 +227,14 @@ void Gadgets::after_frame(const ibara::Machine &m, uint64_t now_ns) {
   }
   counter_ = read_frame_counter(m, mem_);
   speed_.frame(counter_, now_ns);
+  if (!mem_->plays()) return;
+  const PlayReading before = std::move(play_);
+  play_ = read_play(m, mem_);
+  // A credit begins where player 1 comes into play with no score yet (the block holds what it held before the
+  // game set it up); the graph starts again there. A life lost is a frame where the lives go down in play.
+  if (play_.in_play && !was_in_play_ && play_.score == 0) history_.reset();
+  if (play_.in_play) history_.add(play_.rank, before.in_play && play_.lives < before.lives);
+  was_in_play_ = play_.in_play;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -372,7 +413,7 @@ void Gadgets::draw_inputs(const SDL_FRect &box, bool full) {
 
 GadgetPlan Gadgets::draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Settings &s, int w, int h,
                          uint64_t now_ns) {
-  const GadgetPlan p = plan_gadgets(s, w, h, two_ ? 2 : 1);
+  const GadgetPlan p = plan_gadgets(s, w, h, two_ ? 2 : 1, reads_play());
   last_ = p;
   if (!p.shown()) return p;
   r_ = r;
@@ -382,12 +423,13 @@ GadgetPlan Gadgets::draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Se
   SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
   // The side art dims further behind them, its column a little and the panels' ground more.
   for (int side = 0; side < 2; ++side) {
-    const bool used = (p.speed.w > 0 && p.speed.x >= p.column[side].x && p.speed.x < p.column[side].x + p.column[side].w) ||
-                      (p.inputs.w > 0 && p.inputs.x >= p.column[side].x && p.inputs.x < p.column[side].x + p.column[side].w);
+    bool used = false;
+    for (const SDL_FRect &b : p.boxes())
+      used = used || (b.w > 0 && b.x >= p.column[side].x && b.x < p.column[side].x + p.column[side].w);
     if (used) fill_rect(r, p.column[side], rgb(0x000000, 0.30f));
   }
   const bool full = p.layout == GadgetLayout::kFull;
-  for (const SDL_FRect &b : {p.speed, p.inputs}) {
+  for (const SDL_FRect &b : p.boxes()) {
     if (b.w <= 0) continue;
     fill_rect(r, {b.x + std::round(8 * u_), b.y + std::round(14 * u_), b.w, b.h}, rgb(0x000000, 0.35f));
     fill_rect(r, b, rgb(kDeepNavy, 0.86f));
@@ -398,6 +440,22 @@ GadgetPlan Gadgets::draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Se
   {
     const InkLog::Region region_inputs(ink_log(), "the input gadget", p.inputs);
     if (p.inputs.w > 0) draw_inputs(p.inputs, full);
+  }
+  if (p.rank.w > 0) {
+    const InkLog::Region region(ink_log(), "the rank gadget", p.rank);
+    draw_rank(p.rank, full);
+  }
+  if (p.medal.w > 0) {
+    const InkLog::Region region(ink_log(), "the medal gadget", p.medal);
+    draw_medal(p.medal, full);
+  }
+  if (p.items.w > 0) {
+    const InkLog::Region region(ink_log(), "the item gadget", p.items);
+    draw_items(p.items, full);
+  }
+  if (p.bombs.w > 0) {
+    const InkLog::Region region(ink_log(), "the bomb gadget", p.bombs);
+    draw_bombs(p.bombs, full);
   }
   return p;
 }

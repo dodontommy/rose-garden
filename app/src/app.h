@@ -195,6 +195,10 @@ class App {
   void add_gadget_steps();
   void gadget_tick();                        // once a loop, in the gadgets' start
   void gadget_after_frame(uint64_t frame);  // after each board frame there
+  // The play gadgets (gadgets_play_selftest.cpp): rank, medal, items and bombs against the game itself over a credit.
+  void add_play_gadget_steps();
+  void play_gadget_tick();
+  void play_gadget_after_frame(uint64_t frame);
   // Under --selftest the board runs one frame a loop; for pace-by-clock it keeps the board's rate as for a player.
   bool real_timing_ = false;
   void selftest_tick();  // once a loop, before the frame

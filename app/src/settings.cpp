@@ -215,6 +215,13 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
       s.gadget_speed_side = pick(v.s, {"left", "right"});
     } else if (key == "gadgets.inputs_side" && v.type == T::kString && pick(v.s, {"left", "right"}) >= 0) {
       s.gadget_inputs_side = pick(v.s, {"left", "right"});
+    } else if ((key == "gadgets.rank" || key == "gadgets.medal" || key == "gadgets.items" || key == "gadgets.bombs") &&
+               v.type == T::kString && pick(v.s, {"off", "left", "right"}) >= 0) {
+      const auto place = static_cast<GadgetPlace>(pick(v.s, {"off", "left", "right"}));
+      (key == "gadgets.rank"    ? s.gadget_rank
+       : key == "gadgets.medal" ? s.gadget_medal
+       : key == "gadgets.items" ? s.gadget_items
+                                : s.gadget_bombs) = place;
     } else if (key == "game.cpu_timing" && v.type == T::kString && pick(v.s, {"interpreter", "cache"}) >= 0) {
       s.cpu_cache_timing = v.s == "cache";
     } else if (key == "controls.screenshot_key" && v.type == T::kString) {
@@ -294,7 +301,12 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   o << "speed = " << (s.gadget_speed ? "true" : "false") << "\n";
   o << "speed_side = " << quoted(sides[s.gadget_speed_side ? 1 : 0]) << "  # left or right\n";
   o << "inputs = " << (s.gadget_inputs ? "true" : "false") << "\n";
-  o << "inputs_side = " << quoted(sides[s.gadget_inputs_side ? 1 : 0]) << "  # left or right\n\n";
+  o << "inputs_side = " << quoted(sides[s.gadget_inputs_side ? 1 : 0]) << "  # left or right\n";
+  const char *places[] = {"off", "left", "right"};
+  o << "rank = " << quoted(places[static_cast<int>(s.gadget_rank)]) << "  # off, left or right\n";
+  o << "medal = " << quoted(places[static_cast<int>(s.gadget_medal)]) << "  # off, left or right\n";
+  o << "items = " << quoted(places[static_cast<int>(s.gadget_items)]) << "  # off, left or right\n";
+  o << "bombs = " << quoted(places[static_cast<int>(s.gadget_bombs)]) << "  # off, left or right\n\n";
   o << "[game]\n";
   o << "cpu_timing = " << quoted(s.cpu_cache_timing ? "cache" : "interpreter")
     << "  # cache: the CPU's cache timing; interpreter: MAME's interpreter's. From the next credit\n\n";
