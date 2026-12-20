@@ -92,6 +92,9 @@ kind = "app"
 depends_on = ["cpu-timing", "copy-pass"]
 goal = """Gadgets beside the playfield: the frame, speed meter and input display.
 
+Other tasks (packaging, the other games) are merged while the gadget tasks run: keep gadget code in its own
+files (app/src/gadgets*) and touch app.cpp and other shared files only to hook it in.
+
 As M2's ShotTriggers ports do: small information panels in the space beside the playfield, built from the game's
 own lettering and numerals and the menu's colours, over the side art (which dims further behind them). A Gadgets
 page in Settings turns each on or off and picks a layout (off / compact / full) and which side each sits on;
@@ -190,7 +193,7 @@ test_paths = ["checks/blk.toml"]
 [[task]]
 id = "blk-app"
 kind = "app"
-depends_on = ["blk-port", "gadgets-boss"]
+depends_on = ["blk-port", "packaging"]
 goal = """Black Label in the program: its card, its menus, its data, its gadgets.
 
 The game-select card for Ibara Kuro Black Label becomes real: its ROM set is chosen and checked like Ibara's (the
@@ -202,16 +205,14 @@ launcher manifest's Easy Setup input stays Ibara's; a second optional input for 
 recomplauncher.json if the manifest format allows optional inputs (docs/spec/launcher.md), otherwise the set is
 chosen inside the program.
 
-Gadgets work for it: find and verify each address again for this game (do not assume Ibara's), and note that the
-game draws its own rank gauge, which makes a second check of the rank gadget's reading. Where the two games'
-systems differ (Black Label's ship select, its scoring), the gadgets show what this game has.
+Gadgets for this game are a later task (games-gadgets); until then they are off for it. Other tasks are being
+merged while this one runs: put new code in new files and touch app.cpp and other shared files only to hook it in.
 
 The self-test runs its Black Label steps when `ROSEGARDEN_SELFTEST_ROMS` (a folder of ROM set zips, set by the
 smoke gate) holds ibarablk.zip, and reports them as skipped with the reason when it does not; they are required
 on a machine that has the set. Steps: `blk-card-ready`, `blk-title-menu`, `blk-play` (a credit past the ship
 select, in play), `blk-state-exact`, `blk-replay-exact`, `blk-data-separate` (nothing of one game's is written
-under the other's folder), `blk-gadgets` (picture, and the rank gadget against the game's own gauge),
-`blk-wrong-set` (Ibara's zip offered to the Black Label card)."""
+under the other's folder), `blk-wrong-set` (Ibara's zip offered to the Black Label card)."""
 allowed_paths = ["app/**", "runner/**", "recomplauncher.json", "THIRD_PARTY.md", "docs/notes/findings.md",
                  "scenarios/**"]
 
@@ -244,14 +245,66 @@ goal = """Pink Sweets in the program: its card, its menus, its data, its gadgets
 
 Everything blk-app did for Black Label, for Pink Sweets (`pinkswts`): the card, the ROM set choice and check, its
 own art and lettering cut from its own ROM set (its look is its own: pink and white, not Ibara's crimson and
-navy; the menus' palette follows the game being shown), its own data folder, and gadgets with addresses found and
-verified for this game. Its systems differ from Ibara's (the shield and the speed meter in place of bombs; no
-medal chain as Ibara has it): the gadgets show what this game has, and a gadget with no meaning here is absent,
-not empty. The third card is no longer "Later release"; with all three real, the game-select screen is checked
+navy; the menus' palette follows the game being shown), and its own data folder. Gadgets for it are a later task
+(games-gadgets). The third card is no longer "Later release"; with all three real, the game-select screen is checked
 again for balance at 1920x1080 and 1280x720.
 
 Self-test steps, run when `ROSEGARDEN_SELFTEST_ROMS` holds pinkswts.zip and reported skipped with the reason
 otherwise: `pink-card-ready`, `pink-title-menu`, `pink-play`, `pink-state-exact`, `pink-replay-exact`,
-`pink-data-separate`, `pink-gadgets`, `pink-wrong-set`, and `three-games-select` (picture)."""
+`pink-data-separate`, `pink-wrong-set`, and `three-games-select` (picture)."""
 allowed_paths = ["app/**", "runner/**", "recomplauncher.json", "THIRD_PARTY.md", "docs/notes/findings.md",
                  "scenarios/**"]
+
+# Three lanes run at once: gadgets -> gadgets-rank -> gadgets-boss; blk-port -> pink-port; packaging -> blk-app ->
+# pink-app. games-gadgets joins them.
+
+[[task]]
+id = "packaging"
+kind = "app"
+depends_on = ["copy-pass"]
+goal = """The release zip, the three-game manifest, and starting into a named game.
+
+docs/spec/launcher.md ("Easy Setup", "A pack of three games", and the owner's decision under it) is the design.
+- Command line: `--play ID` opens the program at that game's title menu; `--rom ID=PATH` (repeatable) gives a
+  game's ROM set, zip or folder, checked as now; `--game PATH` keeps working as Ibara's. With no game named the
+  program opens game select. A `--rom` for a game the program cannot play yet (until its tasks merge) is
+  remembered and said plainly on its card, never an error at start.
+- recomplauncher.json: the pack. Read the launcher's own documentation and schema first
+  (github.com/elripalda/RecompLauncher: docs/DEVELOPERS.md, docs/SETUP-INPUTS.md, docs/ADD-SUPPORT.md,
+  docs/recomplauncher.schema.json) and follow them over this text where they differ; say what differed in
+  findings.md. Three games (`ibara`, `ibarablk`, `pinkswts`), each with its own ROM input (zip or folder), its
+  `args` and its saves folder under `{data}/<id>/`; Easy Setup must still work for each game's own input. The
+  manifest validates against the schema (the self-test checks it against a copy of the schema kept in
+  packaging/, with the commit it was taken from).
+- The release zip: `packaging/` holds a script that builds it from a release build: RoseGarden.exe, assets, lang,
+  licences, README for players, recomplauncher.json at the top beside the exe, nothing else (no headless runner,
+  no tools, no game data). `.github/workflows/release.yml` builds the zip on a version tag on GitHub's Windows
+  runner and attaches it to a draft release with its sha256; the build there has no ROM set, so nothing in the
+  build may need one. The program's version comes from one place and is what the update check compares.
+- A fresh data folder, a read-only program folder: the program writes only under the data folder.
+
+Other tasks (gadgets, the other games) are merged while this one runs: put new code in new files and touch
+app.cpp and other shared files only to hook it in.
+
+Self-test steps: `play-arg-title` (started with --play ibara and --rom: the title menu, no game select),
+`rom-arg-per-game`, `no-game-named-select`, `manifest-valid` (against the schema), `release-zip-contents` (the
+script's zip unpacked: the listed files and no others, the manifest at the top, the exe starts from there with a
+fresh data folder and a read-only program folder)."""
+allowed_paths = ["app/**", "packaging/**", ".github/workflows/release.yml", "recomplauncher.json", "README.md",
+                 "THIRD_PARTY.md", "docs/notes/findings.md"]
+
+[[task]]
+id = "games-gadgets"
+kind = "app"
+depends_on = ["pink-app", "gadgets-boss"]
+goal = """Gadgets for Black Label and Pink Sweets.
+
+The gadgets Ibara has, for the other two games, each address found and verified again for that game (never
+assumed from Ibara's), with the same verifications as gadgets-rank and gadgets-boss. Black Label draws its own
+rank gauge: the rank gadget's reading is checked against it. Pink Sweets has a shield and a speed meter where
+Ibara has bombs and no medal chain as Ibara has it: the gadgets show what each game has, and a gadget with no
+meaning in a game is absent there, not empty. Record every address and its evidence in findings.md.
+
+Self-test steps (run when the game's set is in `ROSEGARDEN_SELFTEST_ROMS`, reported skipped otherwise):
+`blk-gadgets` and `pink-gadgets` (pictures in play, and each gadget's verification)."""
+allowed_paths = ["app/**", "runner/**", "docs/notes/findings.md", "scenarios/**"]
