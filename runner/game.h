@@ -3,7 +3,8 @@
 // The games the CV1000 machine runs, and everything that differs between them. Adapted from MAME 0.289
 // src/mame/cave/cv1k.cpp: each game's ROM_START (the file names) and its init function's install_speedups (the
 // idle-loop speedup). Every other part of the driver (the memory map, the devices, the cv1ks input ports, the screen
-// and its ROT270) is the same for the games here (docs/notes/findings.md, "Ibara Kuro Black Label").
+// and its ROT270) is the same for the games here (docs/notes/findings.md, "Ibara Kuro Black Label" and "Pink
+// Sweets").
 #pragma once
 #include <cstdint>
 #include <span>

@@ -1,8 +1,8 @@
 // ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--game SET] [--cputrace FIRST LAST FILE]
 //                [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--wav OUT.wav] [--cpu-timing interpreter|cache]
 // Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
-// --game names the game by MAME's set name (game.h: ibara, the default, or ibarablk); DIR holds that set's files as
-// MAME names them.
+// --game names the game by MAME's set name (game.h: ibara, the default, ibarablk or pinkswts); DIR holds that set's
+// files as MAME names them.
 // --cpu-timing cache counts the CPU's time as MAME's recompiler does, with the SH7709S's cache and memory timing
 // (Machine::set_cpu_timing; docs/spec/trace-format.md, "Pace"). The default, interpreter, is MAME's interpreter's.
 // --wav also writes what the sound chip gave the speaker from power-on to the end of frame N: 16,000 Hz, 16-bit

@@ -511,6 +511,27 @@ The menus are drawn with the game's own pictures, taken from the player's ROM se
   keeps pace with MAME's recompiler within 4 frames under the same cache timing model, no per-game numbers
   (`uv run ibara check checks/blk.toml`, 2026-12-19).
 
+## Pink Sweets: Ibara Sorekara (the `pink-port` task, 2026-12-20)
+
+- **What MAME 0.289 does differently for `pinkswts`** (cv1k.cpp, read 2026-12-20): again only the ROM files and the
+  init function. `ROM_START( pinkswts )` loads `pinkswts_u4` (program, 2 MB, word-swapped, mirrored at 0x200000),
+  `pinkswts_u2` (NAND, 0x8400000) and `u23`/`u24` (sound, word-swapped), the same regions, sizes and loaders as
+  `ibara` and `ibarablk`. `GAME( 2006, pinkswts, 0, cv1k, cv1ks, cv1k_state, init_pinkswts, ROT270, ...)`: the
+  same machine config (`cv1k`, not `cv1k_d`), input ports (cv1ks) and rotation as the other two, and the same init
+  as `ibarablk` (`install_speedups(0x02310, 0xc05176a, false)`). So the descriptor structure holds it unchanged:
+  `runner/game.cpp` has a third entry and nothing else in the runner names a game.
+- **The idle loop is reached at the same PC as ibarablk's.** The runner's `--cputrace 700 700` of pink-attract
+  starts at 0x0C05176A with `R2` = 0x0C002310, has 1,514-1,515 instructions at each of 0x0C05176A-0x0C051770 and
+  140,125 instructions in that frame (local scratch script over the runner's cputrace, 2026-12-20).
+- **No hardware use the other two games did not already exercise.** Over pink-attract (3600 frames, interpreter and
+  `--cpu-timing cache`), pink-coin-start (3600, cache) and pink-long-play (18000) the runner wrote nothing to stderr,
+  so it met no unmodelled address, on-chip register, port, instruction or DMA request, no sound phrase at a rate
+  other than 16,000 Hz and no wider-than-byte sound chip write. Nothing new needed modelling. With only the
+  descriptor added, `checks/pink.toml` passes: pink-attract (RAM and picture), pink-coin-start and pink-long-play
+  (RAM, picture and sound) equal MAME's interpreter, and pink-pace-attract keeps pace with MAME's recompiler within
+  4 frames under the same cache timing model, no per-game numbers (`uv run ibara check checks/pink.toml`,
+  2026-12-20).
+
 ## The CPU's cache timing (the `cpu-timing` task, 2026-12-19)
 
 `--cpu-timing cache` (headless runner) and `Machine::set_cpu_timing(CpuTiming::cache)` (the program) count the CPU's

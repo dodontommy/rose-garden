@@ -12,6 +12,9 @@ constexpr Game kGames[] = {
     // ROM_START( ibarablk ); GAME( 2006, ibarablk, ..., init_pinkswts, ...): install_speedups(0x02310, 0xc05176a,
     // false).
     {"ibarablk", "ibarablk_u4", "ibarablk_u2", {"u23", "u24"}, 0x02310, 0x0c05176a},
+    // ROM_START( pinkswts ); GAME( 2006, pinkswts, ..., init_pinkswts, ...): install_speedups(0x02310, 0xc05176a,
+    // false).
+    {"pinkswts", "pinkswts_u4", "pinkswts_u2", {"u23", "u24"}, 0x02310, 0x0c05176a},
 };
 
 }  // namespace
