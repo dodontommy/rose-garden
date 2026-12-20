@@ -152,14 +152,20 @@ kind = "app"
 depends_on = ["gadgets-rank", "achievements"]
 goal = """Boss health and timer, and score pace against the best.
 
-- Boss. While a boss or mid-boss is on screen: its health as a bar and its time-out countdown, per phase where
-  the game has phases. Addresses found and verified as in gadgets-rank (the bar falls as shots land and reaches
-  zero at the frame the boss dies; the countdown reaches zero at the frame it leaves).
+- Boss. While a boss or mid-boss is on screen: its health as a bar (per part where the boss has parts that
+  score on their own), and how long it has been on screen, in seconds of the game's own frames, counted from the
+  frame it arrives and stopped at the frame it dies or leaves. No countdown: the game keeps no time-out counter
+  (each boss's handler has its own clock and limits, findings.md "Bosses: health and time-out"), so the gadget
+  shows the time honestly as time elapsed. Health is verified as in gadgets-rank (the bar falls as shots land
+  and reaches zero at the frame the boss dies); the clock is verified to start at the boss's arrival and to
+  advance one game frame at a time, holding still while the game is slowed or paused. The verifications run on
+  the boss a self-test credit can reach (stage 1's); the gadget itself works for every boss from the enemy
+  slots, with no table per boss.
 - Score pace. The credit's score against the player's best credit at the same point in the game (same stage and
   the game's own frame counter), as a difference and a small graph; the best credit's curve is kept per game in
   the data folder and replaced when a plain (not casual) credit ends with a higher score.
 
-Self-test steps: `gadget-boss-bar` (picture, and the two verifications), `gadget-score-pace` (two scripted
+Self-test steps: `gadget-boss-bar` (picture, and the health and clock verifications), `gadget-score-pace` (two scripted
 credits: the second shows the difference from the first; a casual credit does not replace the curve)."""
 allowed_paths = ["app/**", "runner/**", "docs/notes/findings.md", "scenarios/**"]
 
