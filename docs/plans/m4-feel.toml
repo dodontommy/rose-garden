@@ -214,3 +214,44 @@ under the other's folder), `blk-gadgets` (picture, and the rank gadget against t
 `blk-wrong-set` (Ibara's zip offered to the Black Label card)."""
 allowed_paths = ["app/**", "runner/**", "recomplauncher.json", "THIRD_PARTY.md", "docs/notes/findings.md",
                  "scenarios/**"]
+
+# Pink Sweets: Ibara Sorekara: the owner supplied the set (MAME's pinkswts, verified good) and wants all three
+# games in the first release.
+
+[[task]]
+id = "pink-port"
+kind = "port"
+depends_on = ["blk-port"]
+goal = """The runner plays Pink Sweets, equal to MAME.
+
+MAME's `pinkswts` (Pink Sweets: Ibara Sorekara, 2006/04/06 MASTER VER.; ROMs pinkswts_u4, pinkswts_u2, u23, u24):
+`--game pinkswts`, as a third game descriptor beside the two that blk-port left, with no code path of its own.
+If the descriptor structure cannot hold what this game needs, change the structure for all three.
+
+Add cases to checks/pink.toml: all of scenarios/pink-attract.toml (`ram`, `fb`), all of
+scenarios/pink-coin-start.toml and scenarios/pink-long-play.toml (`ram`, `fb`, `audio`), and a `timing = "cache"`
+case over scenarios/pink-attract.toml. In the reference, pink-coin-start shows the how-to-play screen at about
+frame 1700 and play from about frame 2400. Every existing case keeps passing. What this game exercises that the
+other two never did is modelled from MAME's source; record it in findings.md."""
+allowed_paths = ["runner/**", "docs/notes/findings.md"]
+test_paths = ["checks/pink.toml"]
+
+[[task]]
+id = "pink-app"
+kind = "app"
+depends_on = ["pink-port", "blk-app"]
+goal = """Pink Sweets in the program: its card, its menus, its data, its gadgets.
+
+Everything blk-app did for Black Label, for Pink Sweets (`pinkswts`): the card, the ROM set choice and check, its
+own art and lettering cut from its own ROM set (its look is its own: pink and white, not Ibara's crimson and
+navy; the menus' palette follows the game being shown), its own data folder, and gadgets with addresses found and
+verified for this game. Its systems differ from Ibara's (the shield and the speed meter in place of bombs; no
+medal chain as Ibara has it): the gadgets show what this game has, and a gadget with no meaning here is absent,
+not empty. The third card is no longer "Later release"; with all three real, the game-select screen is checked
+again for balance at 1920x1080 and 1280x720.
+
+Self-test steps, run when `ROSEGARDEN_SELFTEST_ROMS` holds pinkswts.zip and reported skipped with the reason
+otherwise: `pink-card-ready`, `pink-title-menu`, `pink-play`, `pink-state-exact`, `pink-replay-exact`,
+`pink-data-separate`, `pink-gadgets`, `pink-wrong-set`, and `three-games-select` (picture)."""
+allowed_paths = ["app/**", "runner/**", "recomplauncher.json", "THIRD_PARTY.md", "docs/notes/findings.md",
+                 "scenarios/**"]

@@ -62,7 +62,7 @@ def cache_dir() -> Path:
 
 
 # The games, by MAME's set names. Every set is a zip beside the one ibara.local.toml names.
-GAMES = ("ibara", "ibarablk")
+GAMES = ("ibara", "ibarablk", "pinkswts")
 
 
 def romset(game: str = "ibara") -> Path:
