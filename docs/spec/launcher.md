@@ -88,3 +88,23 @@ all), with no documented self-service route: it appears to be set by the maintai
 Discord (its CONTRIBUTING calls it the fastest), the site's contact email, or an "idea" issue on
 elripalda/RecompLauncher. The form's own check accepts any non-draft release, pre-release included; whether a
 submission with no build files is accepted, and where it is listed, is not verified.
+
+## Achievements and leaderboards (checked 2026-12-19)
+
+Recomp Achievements (github.com/elripalda/RecompAchievements, v1.2.0, alpha; docs/SPEC.md, docs/adding-it.md,
+sdk/include/rl_achievements.h; its own licence, "free for any game", bundling rcheevos and cJSON under MIT):
+
+- A C99 static library (`rl_achievements`) talking to the launcher over a local pipe named by `RL_SESSION`. Started
+  outside the launcher every call does nothing. Offline results are kept by the launcher and sent later.
+- The achievement and leaderboard list is one JSON document per recomp, hosted by the launcher (written in the
+  developer hub or the list builder), not shipped in the zip. It goes live once the team has checked it. Sets must
+  be original.
+- We use the `events` source: `rl_ach_init("", NULL, NULL)`, then the program fires named events and calls
+  `rl_ach_lboard(id, value)` (32-bit signed). There is no console id for an arcade board.
+- Achievement fields: `id`, `title`, `description`, `points` (5, 10, 25 or 50), `type` (progression, win, missable
+  or none), `event`, `icon` (a built-in name with a colour, or an upload). Leaderboard fields: `id`, `title`,
+  `format` (score, time, frames...), `lower_is_better`.
+- `rl_ach_casual(...)` and `rl_ach_save_loaded()` make the whole session casual with no way back. Our casual flag
+  is per credit, so the program never calls them: in a casual credit it fires no events and sends no scores.
+- Not documented: whether each game of a pack has its own list and what id to pass to `rl_ach_set_info`
+  (`<recomp id>--<game id>` is the pack's form elsewhere). To ask the maintainer.

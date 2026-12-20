@@ -308,3 +308,45 @@ meaning in a game is absent there, not empty. Record every address and its evide
 Self-test steps (run when the game's set is in `ROSEGARDEN_SELFTEST_ROMS`, reported skipped otherwise):
 `blk-gadgets` and `pink-gadgets` (pictures in play, and each gadget's verification)."""
 allowed_paths = ["app/**", "runner/**", "docs/notes/findings.md", "scenarios/**"]
+
+# The fourth lane.
+
+[[task]]
+id = "achievements"
+kind = "app"
+depends_on = ["gadgets-rank", "packaging"]
+goal = """Achievements and leaderboards through Recomp Achievements.
+
+docs/spec/launcher.md ("Achievements and leaderboards") has what was learned; read the library's own docs first
+(github.com/elripalda/RecompAchievements: docs/SPEC.md, docs/adding-it.md, sdk/include/rl_achievements.h, the
+examples) and follow them over that text where they differ, saying what differed in findings.md.
+
+- Build the library from source inside the program's build (vendored under app/third_party with its licence, or
+  fetched at a pinned commit as the other libraries are), listed in THIRD_PARTY.md. Started outside the launcher
+  it does nothing; the program must behave the same with and without it.
+- A tracker that watches the machine each frame and turns the game's state into events, for Ibara now and built
+  so the other two games add their own tables: stage cleared (each stage), the game cleared, a clear on one
+  credit, a stage without a bomb, a stage without losing a life, the medal value reaching its top, score marks,
+  each boss beaten, and whatever else the game's systems make interesting to chase. Every state it reads is an
+  address found and verified as gadgets-rank did (reuse its findings; verify the new ones by behaviour in the
+  self-test). An event fires once, at the frame the thing happens.
+- The list itself, original to this project (never taken from RetroAchievements or another set), as a JSON
+  document in packaging/achievements/ibara.json in the hosted list's format, ready to paste into the developer
+  hub: about 25 achievements with titles and descriptions in the game's spirit and the copy rules of the
+  copy-pass task (short, plain, no flourish), points from the allowed values adding up sensibly, built-in icons;
+  and leaderboards: score on one credit, and score per stage reached where the game allows it.
+- A casual credit (state loaded, slow motion, frame advance), a replay being watched, and the attract demo fire
+  nothing and send nothing. The library's own casual calls are never used (they cannot be undone for the
+  session). A score is sent when a plain credit ends, and at each stage clear.
+- The Records page on the title menu stops being "later": it shows the list with what this player has earned
+  (kept in the data folder as well, so it shows outside the launcher), and their best scores.
+
+Other tasks are merged while this one runs: put new code in new files and touch shared files only to hook it in.
+
+Self-test steps (using the library's test mode, `RL_ACH_TEST`, and its log): `ach-list-valid` (the JSON has the
+format's fields, unique ids, allowed points), `ach-stage-clear-fires` (a scripted or state-started stage clear
+fires its event once, at the right frame), `ach-casual-silent` (the same after a state load fires nothing and
+sends no score), `ach-replay-silent`, `ach-score-sent` (a plain credit's end sends its score), `ach-outside-noop`
+(without the launcher's variables nothing is written or sent), `records-page` (picture)."""
+allowed_paths = ["app/**", "runner/**", "packaging/**", "THIRD_PARTY.md", "docs/notes/findings.md",
+                 "scenarios/**"]
