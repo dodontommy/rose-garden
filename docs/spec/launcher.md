@@ -79,3 +79,12 @@ the site shows the pack (pages are script-rendered), and the submit form's field
 Decided by the owner (2026-12-19): a game's tile in the catalog opens Rose Garden at that game's own title menu
 (per-game `args`), not at game select; "Games" on the title menu still reaches the others, and the program started
 with no game named opens game select.
+
+## Coming Soon (checked 2026-12-19)
+
+The submit form refuses a repository with no releases ("No releases on that repo yet..."). Coming Soon is a flag in
+the site's catalog (`"soon": true` in recomplauncher.com/pc-catalog.json; 29 entries, 23 of them with no release at
+all), with no documented self-service route: it appears to be set by the maintainer. Ways to ask: the project's
+Discord (its CONTRIBUTING calls it the fastest), the site's contact email, or an "idea" issue on
+elripalda/RecompLauncher. The form's own check accepts any non-draft release, pre-release included; whether a
+submission with no build files is accepted, and where it is listed, is not verified.
