@@ -89,7 +89,7 @@ allowed_paths = ["app/**", "docs/notes/findings.md"]
 [[task]]
 id = "gadgets"
 kind = "app"
-depends_on = ["cpu-timing", "copy-pass"]
+depends_on = ["cpu-timing", "copy-pass", "blk-app"]
 goal = """Gadgets beside the playfield: the frame, speed meter and input display.
 
 Other tasks (packaging, the other games) are merged while the gadget tasks run: keep gadget code in its own
@@ -124,7 +124,7 @@ allowed_paths = ["app/**", "runner/**", "docs/notes/findings.md"]
 [[task]]
 id = "gadgets-rank"
 kind = "app"
-depends_on = ["gadgets"]
+depends_on = ["gadgets", "pink-app"]
 goal = """Rank, medal, item and bomb gadgets, from the game's own memory.
 
 Four gadgets, each reading work RAM at an address found in the game's program and verified by behaviour, never
@@ -149,7 +149,7 @@ allowed_paths = ["app/**", "runner/**", "docs/notes/findings.md", "scenarios/**"
 [[task]]
 id = "gadgets-boss"
 kind = "app"
-depends_on = ["gadgets-rank"]
+depends_on = ["gadgets-rank", "achievements"]
 goal = """Boss health and timer, and score pace against the best.
 
 - Boss. While a boss or mid-boss is on screen: its health as a bar and its time-out countdown, per phase where
@@ -240,7 +240,7 @@ test_paths = ["checks/pink.toml"]
 [[task]]
 id = "pink-app"
 kind = "app"
-depends_on = ["pink-port", "blk-app"]
+depends_on = ["pink-port", "blk-app", "gadgets"]
 goal = """Pink Sweets in the program: its card, its menus, its data, its gadgets.
 
 Everything blk-app did for Black Label, for Pink Sweets (`pinkswts`): the card, the ROM set choice and check, its
