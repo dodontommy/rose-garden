@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <utility>
 
 #include "app.h"
 #include "selftest_state.h"
@@ -203,12 +204,15 @@ void App::check_rom_set(int game, const std::filesystem::path &path, bool new_se
   check_new_ = new_set;
   check_path_ = path;
   // Read on a worker (a zip of the whole set takes a second or two); the panel says it is under way.
-  check_job_ = std::async(std::launch::async, [path] { return read_rom_set(path); });
+  // Checked as this game's set: another game's is named as such, and each of this game's files says how it fares.
+  const GameDesc *want = &games()[static_cast<size_t>(game)];
+  check_job_ = std::async(std::launch::async, [path, want] { return read_rom_set(path, want); });
 }
 
 bool App::collect_check() {
   if (!check_job_.valid() || check_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
   RomSetResult r = check_job_.get();
+  const int switching = std::exchange(switching_, -1);  // the check was for a card chosen (app_games.cpp)
   const auto all = games();
   if (gd_.game < 0 || gd_.game >= static_cast<int>(all.size())) return true;
   const GameDesc &g = all[static_cast<size_t>(gd_.game)];
@@ -226,8 +230,10 @@ bool App::collect_check() {
       files.emplace_back(f.name, what);
     }
   }
+  // A set of another game's is said in the headline, not as a file.
+  const RomProblem *other = other_game_problem(r.problems);
   for (size_t i = 0; i < r.problems.size(); ++i)
-    if (!used[i]) files.emplace_back(r.problems[i].file, describe(r.problems[i]));
+    if (!used[i] && &r.problems[i] != other) files.emplace_back(r.problems[i].file, describe(r.problems[i]));
   const bool ok = r.problems.empty() && r.game == &g;
   if (!r.problems.empty())
     warn("the ROM set " + shown_path(check_path_) + " is not right:\n" + describe(r.problems));
@@ -253,11 +259,12 @@ bool App::collect_check() {
   gd_.checked = true;
   gd_.check_ok = ok;
   gd_.files = std::move(files);
-  gd_.verdict = check_new_ && !ok ? tr(S::kGdSetRejected) : "";
+  gd_.verdict = other ? describe_other_game(*other) : check_new_ && !ok ? tr(S::kGdSetRejected) : "";
   if (st_) {
     st_->check_done = true;
     st_->check_ok = ok;
   }
+  if (switching >= 0) finish_switch(switching, ok && still_here);
   return true;
 }
 

@@ -20,6 +20,7 @@ bool App::open_named_game() {
   const GameDesc *named = opt_.play ? game_by_id(*opt_.play) : nullptr;
   bool changed = false;
   std::optional<std::filesystem::path> refused;  // a set given for a game this release plays that is not right
+  const GameDesc *refused_for = nullptr;          // and that game
   for (const auto &[id, path] : opt_.roms) {
     const GameDesc *g = game_by_id(id);
     if (!g) continue;
@@ -29,12 +30,13 @@ bool App::open_named_game() {
       // never replaces the set that works. The named game's is checked as it opens (start_game remembers it); any
       // other's here.
       if (g == named) continue;
-      const RomSetResult r = read_rom_set(path);
+      const RomSetResult r = read_rom_set(path, g);
       if (!r.problems.empty() || r.game != g) {
         warn("the ROM set " + shown + " given for " + g->title_en + " is not right, so it is not kept:\n" +
              (r.problems.empty() ? std::string("  it is ") + (r.game ? r.game->title_en : "another game") + "'s set\n"
                                  : describe(r.problems)));
         refused = path;
+        refused_for = g;
         continue;
       }
     }
@@ -59,7 +61,7 @@ bool App::open_named_game() {
       set = *opt_.game;
     else if (const auto r = settings_.rom_set.find(named->id); r != settings_.rom_set.end() && !r->second.empty())
       set = path_from_utf8(r->second);
-    if (named->playable && set) return open_rom_set(*set);
+    if (named->playable && set) return open_rom_set(*set, named);
     // A game this release cannot play yet, or one with no set: the game select, on its card, which says which.
     open_game_select(named);
     return true;
@@ -70,7 +72,7 @@ bool App::open_named_game() {
   bool playable_known = false;
   for (const auto &[id, path] : settings_.rom_set)
     if (const GameDesc *g = game_by_id(id); g && g->playable && !path.empty()) playable_known = true;
-  if (refused && !playable_known) return open_rom_set(*refused);
+  if (refused && !playable_known) return open_rom_set(*refused, refused_for);
   open_game_select(nullptr);
   return true;
 }
@@ -78,15 +80,21 @@ bool App::open_named_game() {
 void App::open_game_select(const GameDesc *card) {
   // Behind the menus: the game played last, else the first that can be played with a set remembered.
   std::string remembered;
-  if (const GameDesc *g = game_by_id(settings_.last_game); g && g->playable && settings_.rom_set.count(g->id))
+  const GameDesc *behind = nullptr;  // whose set that is: checked as that game's, its message names it
+  if (const GameDesc *g = game_by_id(settings_.last_game); g && g->playable && settings_.rom_set.count(g->id)) {
     remembered = settings_.rom_set[g->id];
+    behind = g;
+  }
   for (const GameDesc &g : games())
-    if (remembered.empty() && g.playable && settings_.rom_set.count(g.id)) remembered = settings_.rom_set[g.id];
+    if (remembered.empty() && g.playable && settings_.rom_set.count(g.id)) {
+      remembered = settings_.rom_set[g.id];
+      behind = &g;
+    }
   bool any_set = false;
   for (const auto &[id, path] : settings_.rom_set) any_set = any_set || (!path.empty() && game_by_id(id));
 
   if (!remembered.empty()) {
-    if (!open_rom_set(path_from_utf8(remembered))) return;  // its message says what is wrong with it
+    if (!open_rom_set(path_from_utf8(remembered), behind)) return;  // its message says what is wrong with it
     if (!settings_.first_run_done) return;  // the first start's guide comes first; it ends on the title menu
     ui_->open(Page::kGameSelect);
   } else if (any_set) {

@@ -59,3 +59,10 @@ rom-arg-per-game
 no-game-named-select
 manifest-valid
 release-zip-contents
+blk-card-ready
+blk-title-menu
+blk-play
+blk-state-exact
+blk-replay-exact
+blk-data-separate
+blk-wrong-set

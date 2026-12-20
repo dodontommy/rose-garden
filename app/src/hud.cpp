@@ -107,6 +107,39 @@ HudText find_hud(const std::vector<uint8_t> &ram) {
       hud.around = squeeze(cells.substr(lo, hi - lo));
     }
   }
+  // Ibara Kuro Black Label's play screen (findings.md, "Its play screen's text"): one text of the 1P score (9 cells),
+  // the high score (10) and a message (11: INSERT COIN, 1 CREDIT, TO PLAY or blank), then the labels' text,
+  // " PLAYER-1 ", "HIGH-<name>" and CREDIT with the credits (or the message's second line). No stage name is there.
+  for (size_t phase = 0; phase < 4 && !hud.found; ++phase) {
+    const std::string cells = cells_of(ram, phase);
+    for (size_t p = cells.find("PLAYER-1"); p != std::string::npos && !hud.found; p = cells.find("PLAYER-1", p + 8)) {
+      const size_t high = cells.find("HIGH-", p);
+      if (p < 4 || high == std::string::npos || high > p + 16 || cells.compare(p - 3, 2, "||") != 0) continue;
+      // The score line: the cells after the run of '|' before it, up to the "||" before the labels.
+      const size_t end = p - 3;
+      const size_t bar = cells.rfind('|', end - 1);
+      const size_t start = bar == std::string::npos ? 0 : bar + 1;
+      if (end - start != 30) continue;
+      const std::string score = cells.substr(start, 9), best = cells.substr(start + 9, 10);
+      auto number = [](const std::string &field) -> long long {
+        size_t i = 0;
+        while (i < field.size() && field[i] == ' ') ++i;
+        if (i == field.size()) return -1;
+        for (size_t j = i; j < field.size(); ++j)
+          if (field[j] < '0' || field[j] > '9') return -1;
+        return std::strtoll(field.c_str() + i, nullptr, 10);
+      };
+      const long long s = number(score), t = number(best);
+      if (s < 0 || t < 0) continue;
+      hud.found = true;
+      hud.score1 = s;
+      hud.top = t;
+      const size_t labels_end = std::min(cells.size(), high + 24);
+      const std::string labels = cells.substr(high, labels_end - high);
+      hud.credit = static_cast<int>(number_after(labels, "CREDIT"));
+      hud.around = squeeze(cells.substr(start, labels_end - start));
+    }
+  }
   return hud;
 }
 

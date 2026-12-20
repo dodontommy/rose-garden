@@ -742,7 +742,9 @@ void Ui::nav(Nav n, Device d) {
         }
         play(UiSound::kConfirm);
         action_index = selection(p);
-        actions.push_back(Action::kOpenGameData);
+        const auto kept = set_.rom_set.find(g.id);
+        const bool has_set = kept != set_.rom_set.end() && !kept->second.empty();
+        actions.push_back(n == Nav::kConfirm && has_set ? Action::kSwitchGame : Action::kOpenGameData);
         ask_ = 0;
         sel_[Page::kGameData] = 0;
         sel_anim_.erase(Page::kGameData);
@@ -2084,7 +2086,11 @@ void Ui::draw_game_select(const UiState &st) {
     const float e = ease((t() - 0.07f * static_cast<float>(i)) / 0.5f);
     const float near = clamp01(1 - std::abs(anim - static_cast<float>(i)));
     const bool on = static_cast<int>(i) == sel;
-    const bool ready = g.playable && st.game == &g;
+    // Ready: the game running, or one whose set is remembered (chosen, it is checked again and started).
+    const bool running = g.playable && st.game == &g && st.machine_running;
+    const auto kept_set = set_.rom_set.find(g.id);
+    const bool ready = running || (g.playable && kept_set != set_.rom_set.end() && !kept_set->second.empty());
+    SDL_Texture *kept_card = !running && i < st.card_art.size() ? st.card_art[i] : nullptr;
     const float x = x0 + static_cast<float>(i) * (cw + gap);
     const float y = std::round(y0 - near * 18 * u + (1 - e) * 60 * u);
     const float shake = on && now_ - shake_t0_ < 0.3f ? std::sin((now_ - shake_t0_) * 60) * 6 * u * (1 - (now_ - shake_t0_) / 0.3f) : 0;
@@ -2113,11 +2119,21 @@ void Ui::draw_game_select(const UiState &st) {
     const float extra = lp * static_cast<float>(std::max<int>(0, static_cast<int>(lines.size()) - 2));
     const SDL_FRect art{card.x + 30 * u, card.y + 30 * u, cw - 60 * u, 448 * u - extra};
     int w = 0, h = 0;
-    if (ready && art_.get("card", &w, &h)) {
+    if (running && art_.get("card", &w, &h)) {
       const float k = std::max(1.0f, std::floor(std::min(art.w / static_cast<float>(w), art.h / static_cast<float>(h))));
       fill_rect(r_, art, rgb(g.ground, e));
       draw_piece("card", art.x + art.w / 2, art.y + (art.h - static_cast<float>(h) * k) / 2, static_cast<int>(k),
                  art_a * e, false);
+    } else if (kept_card) {
+      // Another game's own card, from the art cut from its set and kept (card_art.h): the same place and scale.
+      float fw = 0, fh = 0;
+      SDL_GetTextureSize(kept_card, &fw, &fh);
+      const float k = std::max(1.0f, std::floor(std::min(art.w / fw, art.h / fh)));
+      fill_rect(r_, art, rgb(g.ground, e));
+      const SDL_FRect d{std::round(art.x + (art.w - fw * k) / 2), std::round(art.y + (art.h - fh * k) / 2), fw * k, fh * k};
+      SDL_SetTextureAlphaModFloat(kept_card, e);
+      SDL_RenderTexture(r_, kept_card, nullptr, &d);
+      SDL_SetTextureAlphaModFloat(kept_card, 1);
     } else {
       fill_gradient_v(r_, art, rgb(g.ground, e), rgb(kDeepNavy, e));
       const char *mark = g.id == std::string("ibarablk") ? "黒" : g.id == std::string("pinkswts") ? "桃" : "薔";
@@ -2143,7 +2159,15 @@ void Ui::draw_game_select(const UiState &st) {
     // Words: the title, then the other language's, the maker and the year.
     float ty = art.y + art.h + extra + 58 * u;
     const SDL_FColor tc = rgb(kCream, (g.playable ? 1.0f : 0.6f) * e);
+    // A title that rises into the picture: the picture's foot fades into the card's ground behind it, so the letters
+    // stand on the card's colour, not on the art.
+    const auto ground_under = [&](float rise) {
+      if (rise <= 0) return;
+      const float fh = std::min(art.h, std::round(rise + 64 * u));
+      fill_gradient_v(r_, {art.x, art.y + art.h - fh, art.w, fh}, rgb(kDeepNavy, 0), rgb(kDeepNavy, 0.94f * e));
+    };
     if (!lines.empty()) {
+      ground_under(lp * static_cast<float>(lines.size() - 1) - extra);
       ty -= lp * static_cast<float>(lines.size() - 1);
       for (size_t l = 0; l < lines.size(); ++l)
         type_base(lines[l], card.x + 30 * u, ty + lp * static_cast<float>(l), Face::kLarge, 2, Weight::kDisplay,
@@ -2167,6 +2191,7 @@ void Ui::draw_game_select(const UiState &st) {
         if (sl.size() > 2) sl = {elide_end(text_, title, Weight::kDisplay, tpx, room)};
       }
       const float pitch = std::round(36 * u);
+      ground_under(pitch * static_cast<float>(sl.size() - 1));
       ty -= pitch * static_cast<float>(sl.size() - 1);
       for (size_t l = 0; l < sl.size(); ++l)
         text_.draw(sl[l], card.x + 30 * u, ty + pitch * static_cast<float>(l), Weight::kDisplay, tpx, tc);
@@ -2187,7 +2212,9 @@ void Ui::draw_game_select(const UiState &st) {
       padlock(r_, card.x + 32 * u, ty - 7 * u, u, rgb(kCream, 0.5f * e));
     type_mid(chip, card.x + 62 * u, ty, Face::kSmall, 3, Weight::kBold, 20 * u,
              ready ? rgb(kGold, e) : rgb(kCream, 0.6f * e));
-    if (g.playable) draw_card_button(card, static_cast<int>(i), e * (0.55f + 0.45f * near));
+    // The Game data button on a card that can be played; a card with no set has none (chosen, it opens the panel to
+    // choose one), so its longer "No ROM set" keeps the row.
+    if (ready) draw_card_button(card, static_cast<int>(i), e * (0.55f + 0.45f * near));
   }
   draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)},
              {cap(Nav::kAlt), tr(S::kGameDataKey)},
@@ -2226,6 +2253,9 @@ void Ui::draw_first_run(const UiState &st) {
     }
   }
   const float cw = std::min(820 * u, W * 0.46f);
+  // The game being set up, by name in the leads.
+  const GameDesc &named = st.game ? *st.game : default_game();
+  const std::string game_title = japanese() ? named.title_ja : named.title_en;
   auto title_block = [&](const std::string &title, const std::string &lead, float y) {
     // Every page's title at the same scale, three times the chrome letters, broken onto a second line rather than
     // shrunk where it is longer than the column.
@@ -2271,7 +2301,7 @@ void Ui::draw_first_run(const UiState &st) {
     } else {
       y += 150 * u;
     }
-    y = title_block(tr(S::kWelcomeTitle), tr(S::kWelcomeLead), y);
+    y = title_block(tr(S::kWelcomeTitle), format(tr(S::kWelcomeLead), {game_title}), y);
     y += 20 * u;
     for (const std::string &l : text_.wrap(tr(S::kWelcomeBody), Weight::kRegular, 26 * u, cw)) {
       text_.draw(l, left, y, Weight::kRegular, 26 * u, rgb(kCream, 0.7f * e));
@@ -2318,7 +2348,7 @@ void Ui::draw_first_run(const UiState &st) {
     if (k > 0) draw_piece("card", W - 150 * u - static_cast<float>(205) * k / 2 + (1 - e) * 50 * u, 200 * u,
                           static_cast<int>(k), art_a * e, true, true);
   } else if (p == Page::kOrientation) {
-    float y = title_block(tr(S::kScreenTitle), tr(S::kScreenLead), 260 * u);
+    float y = title_block(tr(S::kScreenTitle), format(tr(S::kScreenLead), {game_title}), 260 * u);
     y += 30 * u;
     const int sel = selection(Page::kOrientation);
     float &anim = sel_anim_.try_emplace(p, static_cast<float>(sel)).first->second;
@@ -3855,6 +3885,14 @@ void Ui::draw_game_data(const UiState &st) {
     // The names in a column, "matches" in the next, both lined up.
     float name_w = 0;
     for (const auto &f : d.files) name_w = std::max(name_w, type_width(f.first, Face::kLarge, 2, Weight::kBold, 24 * u));
+    const float col = std::max(name_w + 28 * u, 180 * u);
+    // Where the faults set under their names would run past the panel's foot, a short one goes beside its name.
+    float stacked = y;
+    for (const auto &f : d.files) {
+      const float wrapped = static_cast<float>(text_.wrap(f.second, Weight::kRegular, 21 * u, rw - 36 * u).size());
+      stacked += f.second.empty() ? 44 * u : 38 * u + 30 * u * wrapped + 16 * u;
+    }
+    const bool beside = stacked - 30 * u > box.y + ph - 24 * u;
     for (const auto &[file, what] : d.files) {
       const bool ok = what.empty();
       if (ok)
@@ -3864,8 +3902,12 @@ void Ui::draw_game_data(const UiState &st) {
       const float fx = rx + 36 * u;
       type_mid(file, fx, y, Face::kLarge, 2, Weight::kBold, 24 * u, rgb(kCream, e));
       if (ok) {
-        text_mid(text_, tr(S::kGdFileOk), fx + std::max(name_w + 28 * u, 180 * u), y, Weight::kRegular, 21 * u,
-                 rgb(kCream, 0.55f * e));
+        text_mid(text_, tr(S::kGdFileOk), fx + col, y, Weight::kRegular, 21 * u, rgb(kCream, 0.55f * e));
+        y += 44 * u;
+        continue;
+      }
+      if (beside && text_.width(what, Weight::kRegular, 21 * u) <= rw - 36 * u - col) {
+        text_mid(text_, what, fx + col, y, Weight::kRegular, 21 * u, rgb(kPaleRose, 0.9f * e));
         y += 44 * u;
         continue;
       }

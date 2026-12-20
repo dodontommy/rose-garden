@@ -58,6 +58,7 @@ App::~App() {
   text_.release();
   backdrop_.release();
   art_.release();
+  cards_.release();
   screen_.release();
   if (preview_) SDL_DestroyTexture(preview_);
   if (preview_half_) SDL_DestroyTexture(preview_half_);
@@ -199,21 +200,22 @@ std::string App::shown_path(const std::filesystem::path &path) {
   return path_to_utf8(full.lexically_normal().make_preferred());
 }
 
-bool App::open_rom_set(const std::filesystem::path &path) {
+bool App::open_rom_set(const std::filesystem::path &path, const GameDesc *want) {
   const std::string shown = shown_path(path);
   // Say what is happening while the set is read (a second or two for the zip).
   show_message([shown] { return reading_message(shown); });
   message_shown_ns_ = 0;  // already settled: it is shown for one frame
   render();
   present();
-  RomSetResult r = read_rom_set(path);
+  RomSetResult r = read_rom_set(path, want);
   if (!r.problems.empty()) {
     std::fprintf(stderr, "RoseGarden: the ROM set %s cannot be played:\n%s", shown.c_str(), describe(r.problems).c_str());
     const std::vector<RomProblem> problems = r.problems;
-    show_message([shown, problems] {
+    const GameDesc *game = r.game;
+    show_message([shown, problems, game] {
       std::vector<std::pair<std::string, std::string>> rows;
       for (const RomProblem &p : problems) rows.emplace_back(p.file, describe(p));
-      return bad_rom_set_message(shown, rows);
+      return bad_rom_set_message(shown, rows, game);
     });
     return false;
   }
@@ -241,14 +243,22 @@ void App::start_game(RomSetResult r, const std::string &shown, bool menu) {
   if (machine_ || game_) stop_game();
   game_ = r.game;
   set_shown_ = shown;
+  cards_.release();  // the game that ran before may have cut its art: its card reads it again
   // Where the set is, for the next start without --game and for the game data panel.
-  if (settings_.rom_set[game_->id] != shown) {
+  // And that it is the game played last: the next start without a game named has it behind the game select.
+  if (settings_.rom_set[game_->id] != shown || settings_.last_game != game_->id) {
     settings_.rom_set[game_->id] = shown;
+    settings_.last_game = game_->id;
     save_settings_now();
   }
+  // Its card is the one selected on the game select under its menus.
+  ui_->set_selection(Page::kGameSelect, static_cast<int>(game_ - games().data()));
   if (std::string e = make_game_dirs(opt_.data, game_->id); !e.empty()) warn(e);
+  // The machine runs the game the set is from (runner/game.h: its file names and idle-loop speedup).
+  const ibara::Game *machine_game = ibara::find_game(game_->mame_set);
   ibara::Roms roms = ibara::Roms::from_files(std::move(r.files.data[0]), std::move(r.files.data[1]),
-                                             std::move(r.files.data[2]), r.files.data[3]);
+                                             std::move(r.files.data[2]), r.files.data[3],
+                                             machine_game ? *machine_game : ibara::game_ibara());
   r = RomSetResult{};
   // The menus' art, from a copy of the machine on a worker thread (or the cache it left last time).
   art_.release();
@@ -706,6 +716,7 @@ UiState App::ui_state() const {
   s.score = hud_.found ? hud_.score1 : -1;
   s.top = hud_.found ? hud_.top : -1;
   s.data_dir = path_to_utf8(opt_.data);
+  s.card_art = cards_.textures(renderer_, opt_.data, machine_ ? game_ : nullptr, settings_.rom_set);
   // Save states and replays.
   if (mode_ == Mode::kMenu) {
     s.slots.resize(kStateSlots);
@@ -956,6 +967,7 @@ bool App::handle_actions() {
       case Action::kImportScoresFolder:
       case Action::kImportConfirm:
       case Action::kExportScores: game_data_action(a); break;
+      case Action::kSwitchGame: switch_game(ui_->action_index); break;
       case Action::kCheckUpdatesNow:
         if (launcher_ || update_.running()) break;
         update_manual_ = true;
@@ -1107,6 +1119,11 @@ int App::run() {
     if (pump_events()) poke();
     if (quit_) break;
     if (collect_art()) poke();
+    {
+      // A ready card's art, cut while the game select is shown (card_art.h).
+      const bool cards = mode_ == Mode::kMenu && ui_->page() == Page::kGameSelect;
+      if (cards_.poll(opt_.data, machine_ ? game_ : nullptr, settings_.rom_set, cards) && cards) poke();
+    }
     collect_save_job(false);  // a state written in the background: done, or its trouble said
     if (collect_pick() | collect_check() | collect_update()) poke();
     offer_update_if_calm();

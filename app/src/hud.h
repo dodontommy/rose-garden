@@ -21,7 +21,8 @@ struct HudText {
 HudText read_hud(const std::vector<uint8_t> &ram, std::string_view stage);
 
 // Finds the play screen's texts without knowing the stage: the `1P` score with `TOP` after it, and the name of
-// capitals that comes before `CREDIT` among the same texts.
+// capitals that comes before `CREDIT` among the same texts (Ibara's); or Black Label's score line before its
+// `PLAYER-1` and `HIGH-` labels (no stage name).
 HudText find_hud(const std::vector<uint8_t> &ram);
 
 }  // namespace rg

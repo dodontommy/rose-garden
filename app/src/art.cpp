@@ -118,6 +118,11 @@ void save_cache(const std::filesystem::path &file, const GameDesc &game, const A
 
 }  // namespace
 
+bool read_art_cache(const std::filesystem::path &cache_dir, const GameDesc &game, ArtSet &out) {
+  if (game.art.pieces.empty()) return false;
+  return load_cache(path_from_utf8(cache_file(cache_dir, game.art)), game, out);
+}
+
 ArtSet cut_art(const std::vector<uint32_t> &vram, const ArtRecipe &recipe, std::string &missing) {
   ArtSet set;
   if (vram.size() != static_cast<size_t>(VW) * VH) return set;

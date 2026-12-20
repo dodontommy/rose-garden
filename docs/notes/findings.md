@@ -511,6 +511,53 @@ The menus are drawn with the game's own pictures, taken from the player's ROM se
   keeps pace with MAME's recompiler within 4 frames under the same cache timing model, no per-game numbers
   (`uv run ibara check checks/blk.toml`, 2026-12-19).
 
+## Ibara Kuro Black Label in the program (the `blk-app` task, 2026-12-20)
+
+- **Its art in video RAM.** Dumps of the headless runner's video RAM (`--vram`) with the blk-coin-start inputs
+  (coin 1500, start 1560, fire 1700 and 1800: its ship select takes the ship, then a custom type A-D) at frames 1350,
+  1530, 1770, 1900, 1950 and 2000. The title's textures lie in Ibara's rows (y 1792) at other columns and are the
+  same from 1530 to 2000: the sky (a pale sepia sky round a white-haired figure in red roses, the sisters at its
+  foot) 272, 1792, 240 x 240; the strip under it that the title shows below the sky 688, 1792, 80 x 240 (not used);
+  a silver band 551, 1792, 44 x 240 with a violet rose emblem at 551, 1863, 44 x 44; the sisters' silhouettes 604,
+  1803, 83 x 220 (pale blue, pink roses); the warning card 784, 1792, 240 x 240, whose blue mesh border fills its top
+  17 upright rows and 18 columns each side, cut inside it as 784, 1810, 223 x 205; the logo 鋳薔薇黒 with I BA RA and
+  ブラックレーベル in one piece 1128, 1792, 67 x 213 (filler 0x0000F8). There is no separate Latin logo. The group
+  illustration and the silver rose are at Ibara's places (288, 2048 and 800, 2048) but only from about frame 1950
+  (at 1770-1900 other textures are there), so the cut is taken at frame 1980. The lettering page at 1536, 0 holds
+  the same three alphabets as Ibara's, pixel for pixel (compared upright: small face, numerals and large face
+  identical), so the faces use Ibara's cell table, cut from Black Label's own set.
+- **Its colours.** The logo's violet (most common saturated pen 0x602890, outline magenta) gives the card's accent,
+  0x9b59c9; its ground is near black, 0x120e18. The menus' shared palette (crimson, navy, cream, gold, the grey-teal
+  band) is unchanged.
+- **The machine it runs.** The program made every set's `ibara::Roms` as Ibara's (the default game argument), so a
+  Black Label set would have run with Ibara's idle-loop speedup. It now names the runner's game for the set
+  (`ibara::find_game(mame_set)`), as the headless runner does.
+- **A set offered to the other game's card.** `read_rom_set(path, want)` checks the set as `want`'s, file by file;
+  when the files match another game better, a first problem for the set as a whole names it ("That is the ROM set
+  for Ibara (MAME ibara). Ibara Kuro Black Label needs the MAME ibarablk set."). Ibara's zip offered to Black
+  Label's card gives: ibarablk_u4 missing with ibara_u4 from Ibara in its place, ibarablk_u2 missing, u23 and u24
+  from Ibara.
+- **Its play screen's text.** Read from work RAM dumps of a credit (coin, start, ship and type, fire held) at +100 to
+  +800 frames from the coin: one character per word, in the words' byte 3. Nothing during the ship select; from the
+  stage on, one text of 30 cells, the 1P score (9 cells, right-aligned), the high score (10) and a message (11 cells:
+  `INSERT COIN`, ` 1 CREDIT `, `  TO PLAY  ` or blank, in turn), then `||`, then ` PLAYER-1 `, `|HIGH-CAV ` (the high
+  score's name) and `CREDIT  0` or the message's second line (`PLEASE!`, `1 COIN`, `1 CREDIT`). There is no stage
+  name among them, unlike Ibara's PORTTOWN; `$Bonds of Steel` showed once just before it at +800 and is gone by +900
+  (not taken as the stage: what it names is not known). `find_hud` reads the score and the high score from that line
+  (the pause menu, the states' and replays' scores); Black Label's stage is left empty.
+- **Going from one game to the other.** A card whose game has a set remembered but is not running says Ready and
+  shows its own card art from its art cache ({data}/<id>/cache). A ready card whose game never ran gets its art cut
+  while the game select is shown: its set read and its start-up run on a worker, one game at a time, into the same
+  cache (Ibara's took a few seconds in the self-test); a set that does not read leaves the card plain. Chosen, its set is checked
+  again on the game data panel and the game starts at its title menu (the one running stops first, its credit and
+  scores kept). A card with no set has no Game data button (its "No ROM set" needed the row; Enter opens the panel).
+- **The launcher manifest is unchanged.** RecompLauncher's schema allows `"optional": true` on an input, but
+  `recomplauncher.json` already lists Black Label as a game of its own with its own input `rom-ibarablk` (the
+  `packaging` task), and Easy Setup for a game needs a required input of role game (findings above, "Easy Setup for
+  each game"): marked optional, Black Label's tile would have no Easy Setup. Ibara's tile still asks only for
+  `rom-ibara`.
+- **Gadgets** do not exist yet in the program; the `games-gadgets` task adds them for Black Label.
+
 ## Pink Sweets: Ibara Sorekara (the `pink-port` task, 2026-12-20)
 
 - **What MAME 0.289 does differently for `pinkswts`** (cv1k.cpp, read 2026-12-20): again only the ROM files and the

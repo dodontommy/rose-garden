@@ -1421,7 +1421,8 @@ void App::selftest_begin() {
     });
     S_.push_back(key(SDL_SCANCODE_ESCAPE));  // Esc on the message screen ends the program
   }
-  if (opt_.selftest_phase >= 5) add_packaging_steps();  // selftest_packaging.cpp
+  if (opt_.selftest_phase >= 5 && opt_.selftest_phase <= 7) add_packaging_steps();  // selftest_packaging.cpp
+  if (opt_.selftest_phase >= 8) add_blk_steps();  // selftest_blk.cpp
 }
 
 void App::add_display_steps() {
@@ -3663,6 +3664,7 @@ int run_selftest(const Options &options) {
   }
   start(4, fresh("selftest-noset"), false);
   packaging_selftests(log, options, first);
+  blk_selftests(log, options, first);
   return write_json() ? 0 : 1;
 }
 

@@ -17,6 +17,7 @@
 
 #include "art.h"
 #include "audio.h"
+#include "card_art.h"
 #include "data_dir.h"
 #include "draw.h"
 #include "games.h"
@@ -80,6 +81,9 @@ int run_selftest(const Options &options);
 // them, no game named, then the release zip and its manifest. `first`: the first start's data folder (its art is
 // copied rather than cut again).
 void packaging_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// Ibara Kuro Black Label's self-test (selftest_blk.cpp), after those: its starts when ROSEGARDEN_SELFTEST_ROMS holds
+// ibarablk.zip, else its steps reported skipped.
+void blk_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // This process was started by the release-zip-contents step, from the unpacked release, for one start of its own.
 bool selftest_release_child();
 
@@ -110,8 +114,9 @@ class App {
   // the game played last). With no set known for any game, the screen that says how to supply one.
   void open_game_select(const GameDesc *card);
   // Reads and checks the set; on success starts the game (and remembers where its set is), otherwise shows what is
-  // wrong (and prints it on stderr). Returns true if the game started.
-  bool open_rom_set(const std::filesystem::path &path);
+  // wrong (and prints it on stderr). Returns true if the game started. `want`: the game the set was named for (it is
+  // checked as that game's set, and another game's is refused, named as such).
+  bool open_rom_set(const std::filesystem::path &path, const GameDesc *want = nullptr);
   // A good set read: the game it is from runs from it (the one running stops first, its scores saved), its art is
   // made or taken from the cache, and settings.toml remembers where the set is. `menu`: open the game's menu (or the
   // first-start guide); else the menus stay where they are.
@@ -175,6 +180,9 @@ class App {
   // The starts after those (selftest_packaging.cpp): --play and --rom as the launcher gives them, no game named, and
   // the program started from the unpacked release zip.
   void add_packaging_steps();
+  // Ibara Kuro Black Label's starts (selftest_blk.cpp): its card, its title menu, a credit, a state and a replay,
+  // its files in its own folder, and Ibara's set offered to its card.
+  void add_blk_steps();
   void selftest_tick();  // once a loop, before the frame
   void selftest_after_frame(uint64_t frame);
   void selftest_finish();
@@ -366,6 +374,13 @@ class App {
   void export_scores(int game, const std::filesystem::path &to);
   void open_game_folder(int game);
   void game_data_action(Action a);
+  // A card chosen whose game has a set remembered but is not running (app_games.cpp): its set is checked again on
+  // the game data panel and, when it checks out, that game starts at its title menu (`switching_`: its index).
+  void switch_game(int game);
+  bool finish_switch(int game, bool ok);  // after the check: true when the game started and its menu opened
+  int switching_ = -1;
+  // The cards of the games not running, from their kept art.
+  mutable CardArt cards_;
 
   // Updates: the check at start and the one asked for; the newer release waiting to be offered, and offered.
   UpdateCheck update_;

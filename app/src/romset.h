@@ -28,6 +28,7 @@ struct RomProblem {
     kOpenFailed,
     kReadFailed,
     kLaterGame,      // the whole set is `game`, which a later release plays
+    kSetOfOtherGame, // the whole set is `game`'s, offered for the game whose id is `other` (its card)
   };
   std::string file;
   Kind kind = Kind::kMissing;
@@ -46,8 +47,16 @@ struct RomSetResult {
   RomFiles files;                    // filled only when the set is good
 };
 
-// Reads and checks the set at `path` (a .zip file or a folder). Never throws.
-RomSetResult read_rom_set(const std::filesystem::path &path);
+// Reads and checks the set at `path` (a .zip file or a folder). Never throws. With `want` (the set was offered to
+// that game's card, or named for it), the set is checked as that game's, file by file; when its files are another
+// game's, a first problem (kSetOfOtherGame, for the set itself) says whose.
+RomSetResult read_rom_set(const std::filesystem::path &path, const GameDesc *want = nullptr);
+
+// The problem saying the set is another game's, or null.
+const RomProblem *other_game_problem(const std::vector<RomProblem> &problems);
+// That in one sentence for a headline, in the language in use: "That is the ROM set for Ibara (MAME ibara). Ibara
+// Kuro Black Label needs the MAME ibarablk set."
+std::string describe_other_game(const RomProblem &p);
 
 // The problem in words, in the language in use: "is missing", "is 1,000 bytes; it should be 2,097,152".
 std::string describe(const RomProblem &p);

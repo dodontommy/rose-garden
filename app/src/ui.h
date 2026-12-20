@@ -41,6 +41,9 @@ enum class Action { kPlay, kResume, kRestartCredit, kQuitToMenu, kQuit, kOperato
                     // confirmed; the scores written out.
                     kOpenGameData, kCheckRomSet, kChooseRomSet, kChooseRomFolder, kOpenGameFolder, kForgetRomSet,
                     kImportScores, kImportScoresFolder, kImportConfirm, kExportScores,
+                    // A card chosen whose game has a set remembered but is not the one running: the panel opens on
+                    // a check of that set, and the game starts from it (its title menu) when it checks out.
+                    kSwitchGame,
                     // Updates: asked for now; the newer release's page opened; its version skipped.
                     kCheckUpdatesNow, kOpenRelease, kSkipVersion };
 
@@ -132,6 +135,8 @@ struct UiState {
   UpdateView update;
   bool updates_by_launcher = false;  // started by the launcher, which updates the program: no checks of its own
   bool update_checking = false;      // a check asked for now is under way
+  // Each game's card picture when it is not the one running (games() order; null: none kept), from card_art.h.
+  std::vector<SDL_Texture *> card_art;
 };
 
 class Ui {

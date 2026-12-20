@@ -211,12 +211,14 @@ Message no_rom_set_message() {
   return m;
 }
 
-Message bad_rom_set_message(const std::string &set_path, const std::vector<std::pair<std::string, std::string>> &rows) {
+Message bad_rom_set_message(const std::string &set_path, const std::vector<std::pair<std::string, std::string>> &rows,
+                            const GameDesc *game) {
   Message m;
+  const GameDesc &g = game ? *game : default_game();
   m.title = tr(S::kBadSetTitle);
   m.context = set_path;
   m.rows = rows;
-  m.paragraphs = {tr(S::kBadSetLead)};
+  m.paragraphs = {format(tr(S::kBadSetLead), {japanese() ? g.title_ja : g.title_en, g.mame_set})};
   m.keys = {{"Enter", tr(S::kGdZipKey)}, {"F", tr(S::kGdFolderKey)}, {"Tab", language_name(next_language())}, {"Esc", tr(S::kQuit)},
             {"", tr(S::kDropToRetry)}};
   return m;

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "draw.h"
+#include "games.h"
 #include "text.h"
 
 namespace rg {
@@ -29,7 +30,9 @@ bool draw_message(SDL_Renderer *r, Text &text, Backdrop &backdrop, int width, in
 
 // The screens' words.
 Message no_rom_set_message();
-Message bad_rom_set_message(const std::string &set_path, const std::vector<std::pair<std::string, std::string>> &rows);
+// `game`: the game the set was taken for (null: Ibara), whose MAME set the lead names.
+Message bad_rom_set_message(const std::string &set_path, const std::vector<std::pair<std::string, std::string>> &rows,
+                            const GameDesc *game = nullptr);
 Message reading_message(const std::string &set_path);
 
 }  // namespace rg

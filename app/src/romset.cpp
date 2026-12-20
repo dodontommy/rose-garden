@@ -207,9 +207,10 @@ int score(const GameDesc &g, const std::vector<Entry> &entries) {
 
 }  // namespace
 
-RomSetResult read_rom_set(const std::filesystem::path &path) {
+RomSetResult read_rom_set(const std::filesystem::path &path, const GameDesc *want) {
   RomSetResult result;
-  result.game = &default_game();
+  // A set that cannot be read is said of the game it was given for (else the default one).
+  result.game = want ? want : &default_game();
   const std::string shown = path_to_utf8(path.filename().empty() ? path : path.filename());
   std::error_code ec;
   std::unique_ptr<Source> source;
@@ -228,6 +229,7 @@ RomSetResult read_rom_set(const std::filesystem::path &path) {
   }
 
   // Which game: the best fit; on a tie, the one listed first (the playable game).
+  result.game = &default_game();
   int best = 0;
   for (const GameDesc &g : games()) {
     const int s = score(g, source->entries());
@@ -235,6 +237,18 @@ RomSetResult read_rom_set(const std::filesystem::path &path) {
       best = s;
       result.game = &g;
     }
+  }
+  if (want && result.game != want) {
+    // Offered for another game: said of the set as a whole when its files are the other game's, then checked as the
+    // game it was offered for, so each of that game's files says what is wrong with it.
+    if (best > score(*want, source->entries())) {
+      RomProblem p{shown, RomProblem::Kind::kSetOfOtherGame};
+      p.game_en = game_en(*result.game);
+      p.game_ja = game_ja(*result.game);
+      p.other = want->id;
+      result.problems.push_back(p);
+    }
+    result.game = want;
   }
   const GameDesc &game = *result.game;
   if (!game.playable) {
@@ -340,11 +354,29 @@ std::string describe_with(const RomProblem &p, const char *(*t)(S), const std::s
     case K::kOpenFailed: return t(S::kRomOpenFailed);
     case K::kReadFailed: return t(S::kRomReadFailed);
     case K::kLaterGame: return format(t(S::kRomLaterGame), {game, p.other});
+    case K::kSetOfOtherGame: {
+      const GameDesc *wanted = game_by_id(p.other);
+      const std::string name = !wanted ? p.other : t == tr && japanese() ? wanted->title_ja : wanted->title_en;
+      return format(t(S::kRomSetOtherGame), {game, name});
+    }
   }
   return {};
 }
 
 }  // namespace
+
+const RomProblem *other_game_problem(const std::vector<RomProblem> &problems) {
+  for (const RomProblem &p : problems)
+    if (p.kind == RomProblem::Kind::kSetOfOtherGame) return &p;
+  return nullptr;
+}
+
+std::string describe_other_game(const RomProblem &p) {
+  const GameDesc *wanted = game_by_id(p.other);
+  if (!wanted) return describe(p);
+  return format(tr(S::kGdSetOtherGame),
+                {japanese() ? p.game_ja : p.game_en, japanese() ? wanted->title_ja : wanted->title_en, wanted->mame_set});
+}
 
 std::string describe(const RomProblem &p) { return describe_with(p, tr, japanese() ? p.game_ja : p.game_en); }
 

@@ -1,7 +1,7 @@
 // The games Rose Garden holds, one descriptor each (docs/spec/app.md, "The bar, and what is coming"): everything that
 // tells one CV1000 game from another lives here, so adding a game adds a row, not code. Ibara is playable in this
-// release; Ibara Kuro Black Label and Pink Sweets run on the same board and come later: their sets are recognised and
-// named, and they have a card on the game-select level.
+// release, and Ibara Kuro Black Label with it; Pink Sweets runs on the same board and comes later: its set is
+// recognised and named, and it has a card on the game-select level.
 #pragma once
 #include <cstddef>
 #include <cstdint>

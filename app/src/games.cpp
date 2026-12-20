@@ -58,6 +58,36 @@ constexpr TypeFaceSpec kIbaraFaces[] = {
     {Face::kNumerals, "type", 0, 32, 16, 16, 16, U'0', 10, 8, 0, false, {}},
 };
 
+// Ibara Kuro Black Label's art (docs/notes/findings.md, "Ibara Kuro Black Label in the program"). Its ship select
+// takes two presses (the ship, then its custom type), as scenarios/blk-coin-start.toml makes them. The title's
+// textures are in video RAM from frame 1530 on, the group illustration and the silver rose from about 1950; at 1980
+// all of them are there. They lie in the same rows as Ibara's, at other columns.
+constexpr ArtInput kBlackLabelInputs[] = {
+    {1500, B::coin1, 6},
+    {1560, B::start1, 6},
+    {1700, B::p1_b1, 6},
+    {1800, B::p1_b1, 6},
+};
+
+constexpr ArtPieceSpec kBlackLabelPieces[] = {
+    // The title screen's sky: a pale sepia sky round a white-haired figure in red roses, the sisters at its foot.
+    {"sky", 272, 1792, 240, 240, 0, 0.99f},
+    // The silver band the title carries its logo on, and its violet rose emblem.
+    {"band", 551, 1792, 44, 240, 0, 0.5f},
+    {"emblem", 551, 1863, 44, 44, 0, 0.6f},
+    // The six sisters' silhouettes, pale blue with pink roses.
+    {"silhouettes", 604, 1803, 83, 220, 0, 0.4f},
+    // The warning screen's card: the silhouettes over a rose in a riveted frame, cut inside its blue mesh border.
+    {"card", 784, 1810, 223, 205, 0, 0.99f},
+    // The logo 鋳薔薇黒 with its small italic I BA RA and ブラックレーベル under it, in one piece.
+    {"logo", 1128, 1792, 67, 213, 0x0000F8, 0.3f},
+    // The sisters' group illustration and a stage's silver rose, where Ibara keeps its own.
+    {"sisters", 288, 2048, 224, 240, 0, 0.75f, 18},
+    {"metal_rose", 800, 2048, 224, 240, 0, 0.99f},
+    // The lettering: the same page as Ibara's, its three alphabets identical cell for cell.
+    {"type", 1536, 0, 256, 256, 0, 0.4f},
+};
+
 constexpr uint32_t kSound = 0x400000;
 constexpr uint32_t kNand = 0x8400000;
 constexpr uint32_t kProgram = 0x200000;
@@ -72,7 +102,8 @@ const std::array<GameDesc, 3> kGames = {{
      // ROM_START( ibarablk ).
      {{"ibarablk_u4", kProgram, 0xee1f1f77}, {"ibarablk_u2", kNand, 0x5e46be44}, {"u23", kSound, 0xa436bb22},
       {"u24", kSound, 0xd11ab6b6}},
-     false, 0x02310, 0x0c05176a, 1500, ArtRecipe{}, 0x5a5a66, 0x0c0c10},
+     true, 0x02310, 0x0c05176a, 1500, ArtRecipe{kBlackLabelInputs, 1980, kBlackLabelPieces, 1, kIbaraFaces},
+     0x9b59c9, 0x120e18},
     {"pinkswts", "pinkswts", "Pink Sweets: Ibara Sorekara", "ピンクスゥイーツ 〜鋳薔薇それから〜", "Cave · 2006",
      "ケイブ · 2006",
      // ROM_START( pinkswts ).

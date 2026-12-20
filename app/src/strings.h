@@ -56,7 +56,8 @@ namespace rg {
   X(PadDpadUp) X(PadDpadDown) X(PadDpadLeft) X(PadDpadRight) X(PadLsLeft) X(PadLsRight) X(PadLsUp) X(PadLsDown) \
   X(PadRsLeft) X(PadRsRight) X(PadRsUp) X(PadRsDown) X(PadShare) X(PadTouchpad) \
   X(RomNotFound) X(RomNotZip) X(RomMissing) X(RomMissingOther) X(RomWrongSize) X(RomOtherGame) X(RomBadCrc) \
-  X(RomZipDamaged) X(RomUnpackFailed) X(RomOpenFailed) X(RomReadFailed) X(RomLaterGame) \
+  X(RomZipDamaged) X(RomUnpackFailed) X(RomOpenFailed) X(RomReadFailed) X(RomLaterGame) X(RomSetOtherGame) \
+  X(GdSetOtherGame) \
   X(StateNotState) X(StateOtherVersion) X(StateDamaged) X(StateCutShort) X(StateEmpty) X(ReplayUnreadable) \
   X(GameDataKey) X(GdTitle) X(GdLocation) X(GdSize) X(GdNoSet) X(GdNoSetLead) X(GdCheck) \
   X(GdCheckNote) X(GdChecking) X(GdCheckOk) X(GdCheckBad) X(GdFileOk) X(GdNotChecked) X(GdChange) X(GdChangeNote) \

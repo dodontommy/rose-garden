@@ -25,6 +25,7 @@ target_compile_definitions(rg-miniz PUBLIC MINIZ_NO_ARCHIVE_WRITING_APIS)
 add_executable(RoseGarden WIN32
   src/main.cpp
   src/app.cpp
+  src/app_games.cpp
   src/app_launcher.cpp
   src/app_records.cpp
   src/app_selftest.cpp
@@ -32,6 +33,7 @@ add_executable(RoseGarden WIN32
   src/art.cpp
   src/command_line.cpp
   src/audio.cpp
+  src/card_art.cpp
   src/controls.cpp
   src/cpu_time.cpp
   src/data_dir.cpp
@@ -47,6 +49,7 @@ add_executable(RoseGarden WIN32
   src/romset.cpp
   src/screen.cpp
   src/screens.cpp
+  src/selftest_blk.cpp
   src/selftest_packaging.cpp
   src/settings.cpp
   src/side_art.cpp

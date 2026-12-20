@@ -36,6 +36,10 @@ struct ArtSet {
 // too few colours (the game had not uploaded it) is left out and named in `missing`.
 ArtSet cut_art(const std::vector<uint32_t> &vram, const ArtRecipe &recipe, std::string &missing);
 
+// The art an earlier start cut for `game` and kept in `cache_dir` ({data}/<game>/cache), read without running
+// anything. False when there is none (or it was made by another recipe or from another set).
+bool read_art_cache(const std::filesystem::path &cache_dir, const GameDesc &game, ArtSet &out);
+
 // The worker: started with the set's files (copied), it runs the machine to the recipe's frame and cuts the art,
 // unless the cache already holds it.
 class ArtJob {
