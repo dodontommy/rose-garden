@@ -290,7 +290,7 @@ Self-test steps: `play-arg-title` (started with --play ibara and --rom: the titl
 `rom-arg-per-game`, `no-game-named-select`, `manifest-valid` (against the schema), `release-zip-contents` (the
 script's zip unpacked: the listed files and no others, the manifest at the top, the exe starts from there with a
 fresh data folder and a read-only program folder)."""
-allowed_paths = ["app/**", "packaging/**", ".github/workflows/release.yml", "recomplauncher.json", "README.md",
+allowed_paths = ["app/**", "packaging/**", ".github/workflows/release.yml", "recomplauncher.json",
                  "THIRD_PARTY.md", "docs/notes/findings.md"]
 
 [[task]]
