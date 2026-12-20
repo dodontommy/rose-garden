@@ -61,6 +61,21 @@ def cache_dir() -> Path:
     return d
 
 
-def rom_dir() -> Path:
+# The games, by MAME's set names. Every set is a zip beside the one ibara.local.toml names.
+GAMES = ("ibara", "ibarablk")
+
+
+def romset(game: str = "ibara") -> Path:
+    """The game's ROM set: ibara.local.toml's for ibara, `<game>.zip` in the same folder for another."""
+    cfg = local()
+    if game == "ibara":
+        return cfg.romset
+    path = cfg.romset.parent / f"{game}.zip"
+    if not path.is_file():
+        raise InfraError(f"{path} not found (the {game} ROM set goes beside {cfg.romset.name})")
+    return path
+
+
+def rom_dir(game: str = "ibara") -> Path:
     """The ROM set unpacked, for the runner (files as MAME names them)."""
-    return main_tree() / "corpus" / "ibara"
+    return main_tree() / "corpus" / game

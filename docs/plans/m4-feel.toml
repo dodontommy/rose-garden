@@ -159,3 +159,58 @@ goal = """Boss health and timer, and score pace against the best.
 Self-test steps: `gadget-boss-bar` (picture, and the two verifications), `gadget-score-pace` (two scripted
 credits: the second shows the difference from the first; a casual credit does not replace the curve)."""
 allowed_paths = ["app/**", "runner/**", "docs/notes/findings.md", "scenarios/**"]
+
+# Ibara Kuro Black Label: the owner supplied the set (MAME's ibarablk, verified good) and wants it started now.
+
+[[task]]
+id = "blk-port"
+kind = "port"
+depends_on = ["cpu-timing"]
+goal = """The runner plays Ibara Kuro Black Label, equal to MAME.
+
+MAME's `ibarablk` (Ibara Kuro Black Label, 2006/02/06 MASTER VER.; ROMs ibarablk_u4, ibarablk_u2, u23, u24) runs
+on the same board through the same driver (cv1k.cpp: its ROM entries, `init_ibarablk` and its idle-loop
+speedup address, anything else the driver does per game). Give the headless runner `--game ibarablk` (the default
+stays ibara) and the machine a game descriptor holding everything that differs between the two, so a third game
+(Pink Sweets, `pinkswts`) is a new descriptor and not new code paths. A scenario names its game with
+`game = "ibarablk"`; the check tool then unpacks that set and passes `--game`.
+
+Add cases to checks/blk.toml: all of scenarios/blk-attract.toml (`ram`, `fb`), all of
+scenarios/blk-coin-start.toml and all of scenarios/blk-long-play.toml (`ram`, `fb`, `audio`). In the reference,
+blk-coin-start shows the ship select at about frame 1700 and play from about frame 2400. Every existing case
+keeps passing. The cache timing mode from cpu-timing must work for this game as well (same model, no per-game
+numbers); add a `timing = "cache"` case over scenarios/blk-attract.toml.
+
+Whatever the game does that Ibara never exercised (a blitter operation, a sound chip feature, a CPU instruction)
+is modelled from MAME's source as before, not special-cased for this game. Record in findings.md what differs
+between the two games' hardware use."""
+allowed_paths = ["runner/**", "docs/notes/findings.md"]
+test_paths = ["checks/blk.toml"]
+
+[[task]]
+id = "blk-app"
+kind = "app"
+depends_on = ["blk-port", "gadgets-boss"]
+goal = """Black Label in the program: its card, its menus, its data, its gadgets.
+
+The game-select card for Ibara Kuro Black Label becomes real: its ROM set is chosen and checked like Ibara's (the
+game data panel, the first-run step when it is the first game supplied, the per-file result for a wrong set, a
+set of one game offered to the other's card is named as such), its art is cut from its own ROM set (card, title
+backdrop, side panels, lettering: its own where it differs from Ibara's), and its title menu, settings, saves,
+states, replays, screenshots and score import/export live under its own folder in the data directory. The
+launcher manifest's Easy Setup input stays Ibara's; a second optional input for Black Label is added to
+recomplauncher.json if the manifest format allows optional inputs (docs/spec/launcher.md), otherwise the set is
+chosen inside the program.
+
+Gadgets work for it: find and verify each address again for this game (do not assume Ibara's), and note that the
+game draws its own rank gauge, which makes a second check of the rank gadget's reading. Where the two games'
+systems differ (Black Label's ship select, its scoring), the gadgets show what this game has.
+
+The self-test runs its Black Label steps when `ROSEGARDEN_SELFTEST_ROMS` (a folder of ROM set zips, set by the
+smoke gate) holds ibarablk.zip, and reports them as skipped with the reason when it does not; they are required
+on a machine that has the set. Steps: `blk-card-ready`, `blk-title-menu`, `blk-play` (a credit past the ship
+select, in play), `blk-state-exact`, `blk-replay-exact`, `blk-data-separate` (nothing of one game's is written
+under the other's folder), `blk-gadgets` (picture, and the rank gadget against the game's own gauge),
+`blk-wrong-set` (Ibara's zip offered to the Black Label card)."""
+allowed_paths = ["app/**", "runner/**", "recomplauncher.json", "THIRD_PARTY.md", "docs/notes/findings.md",
+                 "scenarios/**"]

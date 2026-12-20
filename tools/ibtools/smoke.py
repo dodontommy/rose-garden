@@ -8,6 +8,7 @@ It writes OUT/selftest.json: {"steps": [{"name": str, "ok": bool, "shot": "file.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -26,9 +27,12 @@ def exe(tree: Path) -> Path:
 
 def _run(cmd: list[str], seconds: int) -> tuple[int | None, str]:
     low = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+    # ROSEGARDEN_SELFTEST_ROMS: the folder holding this machine's ROM set zips (ibara.zip, ibarablk.zip...), so the
+    # self-test can run its steps for the other games whose sets are there.
+    env = {**os.environ, "ROSEGARDEN_SELFTEST_ROMS": str(home.local().romset.parent)}
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds,
-                           creationflags=low)
+                           creationflags=low, env=env)
     except subprocess.TimeoutExpired:
         return None, "timed out"
     return r.returncode, (r.stderr or r.stdout).strip()[-400:]
@@ -52,7 +56,7 @@ def run(tree: Path) -> int:
         if code in (0, None):
             bad.append(f"a missing ROM set must end the self-test with an error, not {'a hang' if code is None else 0}")
         code, text = _run([str(exe(tree)), "--game", str(cfg.romset), "--data", str(Path(tmp) / "data"),
-                           "--selftest", str(out)], 600)
+                           "--selftest", str(out)], 900)
         if code != 0:
             bad.append(f"the self-test {'timed out' if code is None else f'exited {code}'}: {text}")
     steps: list[dict] = []

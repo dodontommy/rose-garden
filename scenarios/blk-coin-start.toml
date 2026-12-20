@@ -1,0 +1,24 @@
+# Ibara Kuro Black Label, with the inputs of coin-start.toml.
+# Power on, wait out the loading screen, insert a coin, start a 1-player game, confirm the ship and hold fire.
+game = "ibarablk"
+frames = 3600
+[[input]]
+frame = 1500
+button = "coin1"
+hold = 6
+[[input]]
+frame = 1560
+button = "start1"
+hold = 6
+[[input]]
+frame = 1700
+button = "p1_b1"
+hold = 6
+[[input]]
+frame = 1800
+button = "p1_b1"
+hold = 6
+[[input]]
+frame = 1900
+button = "p1_b1"
+hold = 1600
