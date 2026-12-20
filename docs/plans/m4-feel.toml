@@ -362,7 +362,7 @@ allowed_paths = ["app/**", "runner/**", "packaging/**", "THIRD_PARTY.md", "docs/
 [[task]]
 id = "select-polish"
 kind = "app"
-depends_on = ["games-gadgets"]
+depends_on = ["games-achievements"]
 goal = """A Games entry on the title menu, and even game cards.
 
 - The title menu of every game gains an entry "Games" directly above Quit (Japanese text as well, in the
@@ -408,3 +408,28 @@ same stretch of play, the three within 1 dB of each other and at least 8 dB abov
 alone gave; no sample at or beyond full scale) and `game-volume-trim` (the trim changes that game's level by the
 expected amount, is written to settings.toml, and leaves the other games' alone)."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "games-achievements"
+kind = "app"
+depends_on = ["games-gadgets"]
+goal = """Achievements and leaderboards for Black Label and Pink Sweets.
+
+In RecompLauncher each game of a pack has its own achievements, so each needs its own list. What Ibara has
+(packaging/achievements/ibara.json, the tracker and its event tables, the Records page), for the other two:
+
+- The tracker's tables for Black Label and Pink Sweets, every state it reads an address found and verified for
+  that game (reuse games-gadgets' findings; never assume Ibara's), an event firing once at the frame the thing
+  happens, with the same rules for casual credits, replays and the attract demo.
+- packaging/achievements/ibarablk.json and pinkswts.json in the same hosted format, `game` set to the pack id
+  of each (`rose-garden--ibarablk`, `rose-garden--pinkswts`), about 25 achievements each. Not copies of Ibara's
+  with the name changed: each list chases what that game has (Black Label's own rank gauge and scoring; Pink
+  Sweets' shield, its speed meter, its seven stages, and no reward for the lives-counter overflow), titles and
+  descriptions by the copy-pass rules, points from the allowed values, and the same leaderboards.
+- The Records page shows the running game's own list; the release zip carries all three.
+
+Self-test steps (run when the game's set is in `ROSEGARDEN_SELFTEST_ROMS`, reported skipped otherwise):
+`blk-achievements` and `pink-achievements` (in the library's test mode: a scripted credit fires the expected
+events once each and no others; a casual credit and a watched replay fire none; the list loads and every event
+the tracker can fire is in it)."""
+allowed_paths = ["app/**", "runner/**", "packaging/**", "docs/notes/findings.md", "scenarios/**"]
