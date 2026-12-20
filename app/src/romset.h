@@ -49,8 +49,8 @@ struct RomSetResult {
 // Reads and checks the set at `path` (a .zip file or a folder). Never throws.
 RomSetResult read_rom_set(const std::filesystem::path &path);
 
-// The problem in words: "is missing", "is 1,000 bytes; it should be 2,097,152".
-std::string describe(const RomProblem &p, Lang lang);
+// The problem in words, in the language in use: "is missing", "is 1,000 bytes; it should be 2,097,152".
+std::string describe(const RomProblem &p);
 // One line for each problem, for stderr (in English): "  <file>: <what>".
 std::string describe(const std::vector<RomProblem> &problems);
 

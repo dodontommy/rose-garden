@@ -23,18 +23,46 @@
 namespace rg {
 
 // kStates: the save-state slots (saving or loading, as two tabs); kReplays: the recorded credits; kReplayEnd: over
-// the last frame of a replay played to its end.
+// the last frame of a replay played to its end. kGameData: a game's ROM set and saves, over the game select;
+// kUpdate: a newer release, offered over the menu it was found in.
 enum class Page { kWelcome, kRomCheck, kOrientation, kControlsIntro, kGameSelect, kTitle, kPause, kSettings, kAbout,
-                  kRestarting, kControls, kStates, kReplays, kReplayEnd };
+                  kRestarting, kControls, kStates, kReplays, kReplayEnd, kGameData, kUpdate };
 
 // kAdd: on the Controls page, bind a further input to a cell, keeping the one it has.
 enum class Nav { kUp, kDown, kLeft, kRight, kConfirm, kBack, kPrevTab, kNextTab, kAlt, kAdd };
 
 // What the menus ask the program to do. The save-state and replay actions name their slot or replay in
-// Ui::action_index.
+// Ui::action_index, the game data panel's its game (an index into games()).
 enum class Action { kPlay, kResume, kRestartCredit, kQuitToMenu, kQuit, kOperatorMenu, kOpenDataFolder,
                     kFirstRunDone, kSwapPads, kSaveState, kLoadState, kDeleteState, kListReplays, kWatchReplay,
-                    kDeleteReplay, kRestartReplay, kStopReplay };
+                    kDeleteReplay, kRestartReplay, kStopReplay,
+                    // The game data panel: opened; the set checked again; a set picked as a zip or a folder; the
+                    // game's folder opened; the set forgotten; MAME's scores picked as a file or a folder, then
+                    // confirmed; the scores written out.
+                    kOpenGameData, kCheckRomSet, kChooseRomSet, kChooseRomFolder, kOpenGameFolder, kForgetRomSet,
+                    kImportScores, kImportScoresFolder, kImportConfirm, kExportScores,
+                    // Updates: asked for now; the newer release's page opened; its version skipped.
+                    kCheckUpdatesNow, kOpenRelease, kSkipVersion };
+
+// The game data panel's facts about one game, from the program.
+struct GameDataView {
+  int game = -1;                  // its index in games()
+  bool has_set = false;           // a ROM set is remembered for it
+  bool in_use = false;            // the game running now came from it
+  std::string set_path, size;     // where the set is and how big, as shown
+  std::string scores;             // its saved EEPROM, as shown ("Kept since 19 Dec 2026"), or empty
+  std::string busy;               // what is under way (a check, a picker open), or empty
+  bool checked = false, check_ok = false;  // a check (or a set picked) finished, and its outcome
+  std::string verdict;            // its headline, or empty for the check's own
+  std::vector<std::pair<std::string, std::string>> files;  // after it: each file and what is wrong ("" matches)
+  std::string message;            // the last outcome (scores imported, a file refused), or empty
+  bool message_bad = false;
+};
+
+// A newer release found (UiState::update): its version, and this program's.
+struct UpdateView {
+  std::string version, current;
+};
 
 // A save-state slot as the menus show it.
 struct SlotView {
@@ -99,6 +127,11 @@ struct UiState {
   // that do them, as shown.
   bool slow = false, stepping = false, fast = false;
   std::string step_key, fast_key;
+  // The game data panel, for the card selected; the newer release offered; updates.
+  GameDataView data;
+  UpdateView update;
+  bool updates_by_launcher = false;  // started by the launcher, which updates the program: no checks of its own
+  bool update_checking = false;      // a check asked for now is under way
 };
 
 class Ui {
@@ -146,9 +179,26 @@ class Ui {
   // A short note shown at the foot for a moment (a locked entry chosen).
   void toast(const std::string &s);
 
+  // The menu's clock before the input of a loop is handled (draw() sets it too), so what the input starts is timed
+  // from now even when nothing has been drawn for a while.
+  void set_time(float now) { now_ = now; }
+  // Something on screen still moves at `now` (a page easing in, a note fading, a wait for a key, the art arriving):
+  // the program draws again. When nothing does, it draws nothing and waits for input.
+  bool animating(float now) const;
+  // The page shows the live game (the Display page's preview, the first start's screen page).
+  bool shows_game() const { return wants_screen_preview() || page() == Page::kOrientation; }
+
+  // The game data panel asks before replacing the scores with MAME's: `body` says what is replaced and kept.
+  void ask_import(const std::string &body);
+  // Whether the panel is asking (0 no, 1 forget the set, 2 replace the scores).
+  int asking() const { return ask_; }
+  // A newer release found: the dialog over the menu now.
+  void offer_update() { push(Page::kUpdate); }
+
   // The selection on a page (title, pause, settings rows, game cards, orientation), for the self-test and for
   // remembering where the player was.
   int selection(Page p) const;
+  int entries(Page p) const { return count(p); }  // how many it has
   void set_selection(Page p, int i);
   int tab() const { return tab_; }
   void set_tab(int t);
@@ -200,6 +250,23 @@ class Ui {
   void draw_game_select(const UiState &st);
   void draw_first_run(const UiState &st);
   void draw_restarting(const UiState &st);
+  // The page itself (draw() and the pages drawn under a dialog).
+  void draw_page(const UiState &st);
+  // The page under the one on top, still and dimmed, with no keys and no targets of its own.
+  void draw_under(const UiState &st, float dim);
+  // The game data panel and the dialogs (ui_data.cpp).
+  void draw_game_data(const UiState &st);
+  void draw_update(const UiState &st);
+  // A dialog in the middle of the screen: a title on the band, words, and the entries of page `p` below them.
+  // Returns its rectangle.
+  SDL_FRect draw_dialog(const std::string &title, const std::vector<std::string> &body, Page p, float width);
+  // The selected card's "Game data" button, and the key that opens it.
+  void draw_card_button(const SDL_FRect &card, int index, float alpha);
+  // The panel's entries (with no question asked).
+  std::vector<Item> gd_rows() const;
+  // Entries of page `p` in a box, `w` wide from x, the band under the selected one; `targets`: they take the mouse.
+  void draw_box_rows(const std::vector<Item> &list, Page p, float x, float y, float w, float row_h, float a,
+                     bool targets);
   // Save states and replays (at the end of ui.cpp).
   void states_nav(Nav n);
   void replays_nav(Nav n);
@@ -291,7 +358,7 @@ class Ui {
   std::string legal_;
   std::vector<std::pair<int, std::string>> legal_lines_;  // style (0 body, 1 heading, 2 bullet), text
   float legal_wrap_w_ = 0;
-  Lang legal_lang_ = Lang::kEn;
+  std::string legal_lang_;
   float scroll_ = 0, scroll_anim_ = 0, scroll_max_ = 0;
   UiState last_state_{};                 // what the program said at the last draw, kept for the input that follows
   const UiState *st_ = nullptr;          // null until the first draw, then &last_state_
@@ -310,6 +377,12 @@ class Ui {
   int armed_index_ = -1;
   float armed_t0_ = 0;
   float replay_scroll_ = 0;  // the first replay row shown, eased
+  // The game data panel: the question it is asking (0 none, 1 forget the set, 2 replace the scores) and the words
+  // of the second; drawing a page under a dialog (no keys along the foot).
+  int ask_ = 0, ask_sel_ = 0;  // and the panel's entry selected before it asked
+  float ask_t0_ = 0;
+  std::string ask_body_;
+  bool under_ = false;
   float states_ax_ = -1, states_ay_ = 0;  // the selected slot's frame, gliding: column and row
 };
 

@@ -25,11 +25,13 @@ target_compile_definitions(rg-miniz PUBLIC MINIZ_NO_ARCHIVE_WRITING_APIS)
 add_executable(RoseGarden WIN32
   src/main.cpp
   src/app.cpp
+  src/app_launcher.cpp
   src/app_records.cpp
   src/app_selftest.cpp
   src/art.cpp
   src/audio.cpp
   src/controls.cpp
+  src/cpu_time.cpp
   src/data_dir.cpp
   src/draw.cpp
   src/game_type.cpp
@@ -46,17 +48,26 @@ add_executable(RoseGarden WIN32
   src/strings.cpp
   src/text.cpp
   src/ui.cpp
+  src/update.cpp
 )
 target_include_directories(RoseGarden PRIVATE src third_party/stb)
 target_link_libraries(RoseGarden PRIVATE ibara-machine SDL3::SDL3-static rg-miniz)
+# The program's version: the update check compares it with the newest release's tag, and About shows it.
+set(ROSEGARDEN_VERSION "0.1.0")
+target_compile_definitions(RoseGarden PRIVATE ROSEGARDEN_VERSION="${ROSEGARDEN_VERSION}")
+if(WIN32)
+  target_link_libraries(RoseGarden PRIVATE winhttp)  # the update check's one request (a Windows system library)
+endif()
 if(MSVC)
   target_compile_options(RoseGarden PRIVATE /W4 /utf-8)
 endif()
 
-# The fonts go beside the program, where it looks for them (assets/fonts), and the licence texts its About page
-# shows (assets/legal: THIRD_PARTY.md and LICENSE from the top of the repository).
+# The fonts go beside the program, where it looks for them (assets/fonts), the language files (lang: every string
+# the program shows, one file a language) and the licence texts its About page shows (assets/legal: THIRD_PARTY.md
+# and LICENSE from the top of the repository).
 add_custom_command(TARGET RoseGarden POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/assets $<TARGET_FILE_DIR:RoseGarden>/assets
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/lang $<TARGET_FILE_DIR:RoseGarden>/lang
   COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:RoseGarden>/assets/legal
   COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/THIRD_PARTY.md ${PROJECT_SOURCE_DIR}/LICENSE
           $<TARGET_FILE_DIR:RoseGarden>/assets/legal/

@@ -113,6 +113,30 @@ struct App::SelfTest {
   uint64_t replay_ff_from = 0, replay_ff_ran = 0;
   bool replay_fast_seen = false, replay_play_shot = false, replay_paused = false;
 
+  // The launcher's steps: the picker's answer planted for the next pick (none: let be) and the picks made; a check
+  // of a set finished and its outcome; the idle loop on (as for a player) and what it drew; the language steps.
+  std::optional<std::filesystem::path> planted_pick;
+  int picks = 0;
+  bool check_done = false, check_ok = false;
+  bool idle_test = false;
+  uint64_t idle_draws0 = 0, idle_frame0 = 0, idle_loops0 = 0, idle_t0 = 0;
+  uint64_t idle_draws = 0, idle_frames = 0, idle_loops = 0;
+  int idle_sel0 = 0;
+  double cpu0 = 0, cpu_before = 0, cpu_after = 0;
+  uint64_t cpu_draws_before = 0, cpu_draws_after = 0;
+  std::string cpu_note;
+  uint64_t wait_t0 = 0;
+  int last_pick_for = -1, first_pick_for = -1;  // the PickFor of the last pick, and of the first
+  uint64_t hold_t0 = 0, hold_draws_a = 0, hold_draws_b = 0;
+  int hold_moves = 0, hold_moves_a = 0, hold_moves_b = 0, hold_last_sel = 0;
+  bool upd_not_offered = false;
+  std::string upd_skipped_disk;
+  std::string set_before;                    // where the set was before a bad one was offered
+  std::filesystem::path mame_dir;            // the self-test's MAME nvram folders
+  std::vector<char> mame_exported, mame_nv_before;
+  bool mame_export_same = false, mame_asked = false;
+  uint64_t mame_frame_before = 0;
+
   ~SelfTest() {
     if (pad) SDL_CloseJoystick(pad);
     if (pad_id) SDL_DetachVirtualJoystick(pad_id);

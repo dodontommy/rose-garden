@@ -10,6 +10,7 @@
 #include "controls.h"
 #include "replay.h"
 #include "states.h"
+#include "update.h"
 #include "utf8.h"
 
 namespace rg {
@@ -27,7 +28,9 @@ enum Id {
   kIdVolume, kIdLatency, kIdUiSounds,
   kIdRebind, kIdFreePlay, kIdSwapPads, kIdResetAll, kIdResetPage,
   kIdOperator, kIdResetScores,
-  kIdLanguage, kIdDataFolder, kIdGuide, kIdAbout,
+  kIdLanguage, kIdDataFolder, kIdGuide, kIdAbout, kIdCheckUpdates, kIdCheckNow,
+  kIdGdCheck, kIdGdChange, kIdGdChoose, kIdGdFolder, kIdGdImport, kIdGdExport, kIdGdForget, kIdAskYes, kIdAskNo,
+  kIdUpdOpen, kIdUpdLater, kIdUpdSkip,
 };
 
 enum class K { kAction, kLink, kChoice, kSlider, kToggle, kLocked, kKey };
@@ -45,6 +48,9 @@ E step3(E e, int dir) {
   return static_cast<E>(((static_cast<int>(e) + dir) % 3 + 3) % 3);
 }
 
+// Seconds after which every page's entrance has settled: a page shown again under a closed dialog starts there.
+constexpr float kSettled = 5.0f;
+
 float clamp01(float v) { return std::clamp(v, 0.0f, 1.0f); }
 float ease(float t) { return ease_out_cubic(t); }
 float ease_io(float t) {
@@ -58,8 +64,6 @@ std::string fmt(const char *pattern, const std::string &arg) {
   if (at != std::string::npos) out.replace(at, 2, arg);
   return out;
 }
-
-const char *L(const char *en, const char *ja) { return language() == Lang::kJa ? ja : en; }
 
 bool inside(const SDL_FRect &r, float x, float y) { return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h; }
 
@@ -204,12 +208,32 @@ std::vector<Ui::Item> Ui::items(Page p) const {
         case 3:
           return {{kIdOperator, S::kOperatorMenu, S::kOperatorMenuNote, K::kAction},
                   {kIdResetScores, S::kResetScores, S::kResetScoresNote, K::kLocked}};
-        default:
+        default: {
+          // Updates are the launcher's when it started the program: the rows say so and do nothing.
+          const bool launcher = st_ && st_->updates_by_launcher;
           return {{kIdLanguage, S::kLanguage, S::kLanguageNote, K::kChoice},
+                  {kIdCheckUpdates, S::kCheckUpdates, launcher ? S::kUpdatesByLauncher : S::kCheckUpdatesNote,
+                   launcher ? K::kLocked : K::kToggle},
+                  {kIdCheckNow, S::kCheckNow, launcher ? S::kUpdatesByLauncher : S::kCheckNowNote,
+                   launcher ? K::kLocked : K::kAction},
                   {kIdDataFolder, S::kDataFolder, S::kDataFolderNote, K::kAction},
                   {kIdGuide, S::kGuideAgain, S::kGuideAgainNote, K::kAction},
                   {kIdAbout, S::kAbout, S::kAboutNote, K::kLink}};
+        }
       }
+    case Page::kGameData: {
+      if (ask_ == 1)
+        return {{kIdAskNo, S::kCancel, S::kGdForgetAskBody, K::kAction},
+                {kIdAskYes, S::kGdForgetYes, S::kGdForgetAskBody, K::kAction}};
+      if (ask_ == 2)
+        return {{kIdAskNo, S::kCancel, S::kGdImportAskBody, K::kAction},
+                {kIdAskYes, S::kGdImportYes, S::kGdImportAskBody, K::kAction}};
+      return gd_rows();
+    }
+    case Page::kUpdate:
+      return {{kIdUpdOpen, S::kUpdateOpen, S::kUpdateOpenNote, K::kAction},
+              {kIdUpdLater, S::kUpdateLater, S::kUpdateLaterNote, K::kAction},
+              {kIdUpdSkip, S::kUpdateSkip, S::kUpdateSkipNote, K::kAction}};
     default: return {};
   }
 }
@@ -295,10 +319,30 @@ void Ui::back() {
       actions.push_back(Action::kStopReplay);
       return;
     case Page::kGameSelect:
-      // Back from the top level returns to the game's menu it came from.
+      // Back from the top level returns to the game's menu it came from; with no game running (its set forgotten)
+      // there is none, and Back closes the program as the screens before the menus do.
       play(UiSound::kBack);
+      if (st_ && !st_->machine_running) {
+        actions.push_back(Action::kQuit);
+        return;
+      }
       stack_.push_back(Page::kTitle);
       page_t0_ = now_;
+      return;
+    case Page::kGameData:
+      play(UiSound::kBack);
+      if (ask_) {  // the question is let be
+        ask_ = 0;
+        sel_[Page::kGameData] = ask_sel_;
+        return;
+      }
+      stack_.pop_back();
+      page_t0_ = now_ - kSettled;
+      return;
+    case Page::kUpdate:  // as Later
+      play(UiSound::kBack);
+      stack_.pop_back();
+      page_t0_ = now_ - kSettled;
       return;
     default: break;
   }
@@ -314,6 +358,29 @@ void Ui::play(UiSound s, float pitch) { audio_.ui(s, pitch); }
 void Ui::toast(const std::string &s) {
   toast_ = s;
   toast_t0_ = now_;
+}
+
+void Ui::ask_import(const std::string &body) {
+  if (page() != Page::kGameData) return;
+  ask_ = 2;
+  ask_t0_ = now_;
+  ask_body_ = body;
+  ask_sel_ = selection(Page::kGameData);
+  sel_[Page::kGameData] = 0;  // Cancel first
+}
+
+bool Ui::animating(float now) const {
+  // Everything else that moves eases out within a second of what started it (an input, a page opened): the program
+  // keeps drawing for that long after each (App::poke), so it is not listed here.
+  if (capture_) return true;  // the wait for a key counts down
+  if (now - toast_t0_ < 3.3f || now - shake_t0_ < 0.35f) return true;
+  if (now - page_t0_ < 1.4f || (ask_ && now - ask_t0_ < 0.8f)) return true;
+  if (art_.ok() && now - art_.appeared_at < 2.6f) return true;  // the art fading in, the sky settling
+  if (page() == Page::kRestarting) return true;
+  if (st_ && (st_->saving || (st_->art_progress >= 0 && page() == Page::kWelcome) || !st_->data.busy.empty() ||
+              st_->update_checking))
+    return true;
+  return false;
 }
 
 void Ui::move(int delta) {
@@ -358,7 +425,9 @@ std::string Ui::row_value(S label) const {
         return v.empty() ? tr(S::kKeyNone) : v;
       }
       case kIdLatency: return std::to_string(set_.latency_ms) + " " + tr(S::kMs);
-      case kIdLanguage: return set_.language == Lang::kJa ? "日本語" : "English";
+      case kIdLanguage:
+        return set_.language == "auto" ? format(tr(S::kLanguageAuto), {language_name(system_language())})
+                                       : language_name(set_.language);
       default: return {};
     }
   }
@@ -394,6 +463,7 @@ bool Ui::toggle_on(int id) const {
     case kIdSmoothing: return set_.smoothing;
     case kIdVsync: return set_.vsync;
     case kIdFreePlay: return set_.controls.free_play;
+    case kIdCheckUpdates: return set_.check_updates;
     default: return set_.interface_sounds;
   }
 }
@@ -455,14 +525,23 @@ void Ui::adjust(const Item &it, int dir) {
       break;
     }
     case kIdFreePlay: set_.controls.free_play = !set_.controls.free_play; break;
+    case kIdCheckUpdates: set_.check_updates = !set_.check_updates; break;
     case kIdUiSounds:
       set_.interface_sounds = !set_.interface_sounds;
       audio_.set_ui_enabled(set_.interface_sounds);
       break;
-    case kIdLanguage:
-      set_.language = set_.language == Lang::kJa ? Lang::kEn : Lang::kJa;
+    case kIdLanguage: {
+      // Auto, then every language file found, round.
+      std::vector<std::string> choices = {"auto"};
+      for (const LanguageInfo &l : languages()) choices.push_back(l.code);
+      size_t at = 0;
+      for (size_t i = 0; i < choices.size(); ++i)
+        if (choices[i] == set_.language) at = i;
+      const int n = static_cast<int>(choices.size());
+      set_.language = choices[static_cast<size_t>(((static_cast<int>(at) + dir) % n + n) % n)];
       set_language(set_.language);
       break;
+    }
     default: return;
   }
   play(UiSound::kAdjust);
@@ -540,6 +619,55 @@ void Ui::activate(const Item &it) {
       return;
     }
     case kIdDataFolder: play(UiSound::kConfirm); actions.push_back(Action::kOpenDataFolder); return;
+    case kIdCheckNow: play(UiSound::kConfirm); actions.push_back(Action::kCheckUpdatesNow); return;
+    // The game data panel, for the game whose card is selected.
+    case kIdGdCheck:
+    case kIdGdChange:
+    case kIdGdChoose:
+    case kIdGdFolder:
+    case kIdGdImport:
+    case kIdGdExport:
+      if (st_ && !st_->data.busy.empty()) {  // one thing at a time
+        play(UiSound::kLocked);
+        shake_t0_ = now_;
+        return;
+      }
+      play(UiSound::kConfirm);
+      action_index = selection(Page::kGameSelect);
+      actions.push_back(it.id == kIdGdCheck    ? Action::kCheckRomSet
+                        : it.id == kIdGdFolder ? Action::kOpenGameFolder
+                        : it.id == kIdGdImport ? Action::kImportScores
+                        : it.id == kIdGdExport ? Action::kExportScores
+                                               : Action::kChooseRomSet);
+      return;
+    case kIdGdForget:
+      play(UiSound::kConfirm);
+      ask_ = 1;
+      ask_t0_ = now_;
+      ask_sel_ = selection(Page::kGameData);
+      sel_[Page::kGameData] = 0;  // Cancel first: forgetting takes a second, deliberate press
+      return;
+    case kIdAskNo:
+      play(UiSound::kBack);
+      ask_ = 0;
+      sel_[Page::kGameData] = ask_sel_;
+      return;
+    case kIdAskYes:
+      play(UiSound::kConfirm);
+      action_index = selection(Page::kGameSelect);
+      actions.push_back(ask_ == 1 ? Action::kForgetRomSet : Action::kImportConfirm);
+      ask_ = 0;
+      sel_[Page::kGameData] = 0;
+      return;
+    case kIdUpdOpen:
+    case kIdUpdLater:
+    case kIdUpdSkip:
+      play(it.id == kIdUpdLater ? UiSound::kBack : UiSound::kConfirm);
+      if (it.id == kIdUpdOpen) actions.push_back(Action::kOpenRelease);
+      if (it.id == kIdUpdSkip) actions.push_back(Action::kSkipVersion);
+      if (stack_.size() > 1) stack_.pop_back();
+      page_t0_ = now_ - kSettled;  // the page under the dialog does not come in again
+      return;
     case kIdGuide: play(UiSound::kConfirm); open(Page::kWelcome); return;
     case kIdOperator:
       if (st_ && !st_->machine_running) {
@@ -601,8 +729,25 @@ void Ui::nav(Nav n, Device d) {
     case Page::kGameSelect: {
       if (n == Nav::kLeft || n == Nav::kUp) move(-1);
       if (n == Nav::kRight || n == Nav::kDown) move(+1);
+      const GameDesc &g = games()[static_cast<size_t>(selection(p))];
+      // The card's Game data button; a game that can be played but has no set opens it too, to choose one.
+      if (n == Nav::kAlt || (n == Nav::kConfirm && g.playable && st_ && !(st_->game == &g && st_->machine_running))) {
+        if (!g.playable) {
+          play(UiSound::kLocked);
+          shake_t0_ = now_;
+          toast(tr(S::kGdLaterGame));
+          return;
+        }
+        play(UiSound::kConfirm);
+        action_index = selection(p);
+        actions.push_back(Action::kOpenGameData);
+        ask_ = 0;
+        sel_[Page::kGameData] = 0;
+        sel_anim_.erase(Page::kGameData);
+        push(Page::kGameData);
+        return;
+      }
       if (n == Nav::kConfirm) {
-        const GameDesc &g = games()[static_cast<size_t>(selection(p))];
         if (!g.playable || !st_ || st_->game != &g) {
           play(UiSound::kLocked);
           shake_t0_ = now_;
@@ -627,8 +772,24 @@ void Ui::nav(Nav n, Device d) {
     case Page::kRestarting: return;
     default: break;
   }
-  // The list pages: title, pause, settings.
+  // The list pages: title, pause, settings, the game data panel and the dialogs.
   const std::vector<Item> list = items(p);
+  if (p == Page::kGameData && n == Nav::kAlt && !ask_) {
+    // The second way to pick: a folder rather than a file.
+    const int i = selection(p);
+    const int id = i < static_cast<int>(list.size()) ? list[static_cast<size_t>(i)].id : -1;
+    if (id == kIdGdChange || id == kIdGdChoose || id == kIdGdImport) {
+      if (st_ && !st_->data.busy.empty()) {
+        play(UiSound::kLocked);
+        shake_t0_ = now_;
+        return;
+      }
+      play(UiSound::kConfirm);
+      action_index = selection(Page::kGameSelect);
+      actions.push_back(id == kIdGdImport ? Action::kImportScoresFolder : Action::kChooseRomFolder);
+    }
+    return;
+  }
   if (n == Nav::kUp) move(-1);
   if (n == Nav::kDown) move(+1);
   if (p == Page::kSettings) {
@@ -756,6 +917,10 @@ void Ui::mouse_down(float x, float y, int button) {
         break;
       }
       case 4: nav(static_cast<Nav>(h.index), Device::kMouse); break;
+      case 8:  // a card's Game data button
+        sel_[Page::kGameSelect] = h.index;
+        nav(Nav::kAlt, Device::kMouse);
+        break;
       case 5: {  // a slider's track
         sel_[p] = h.index;
         const auto list = items(p);
@@ -1001,11 +1166,12 @@ void Ui::draw_backdrop(float dim) {
   if (SDL_Texture *sky = art_.sky_soft(); sky && art_a > 0) {
     // The title screen's sky, as the poster has it: the huge pale rose in the crimson sky with its dark cloud, at a
     // whole-number scale that fills the height, standing at the right; smoothed, not blurred, so it stays a picture.
-    // To its left plain night, the picture's left edge fading into it (nothing of the picture is stretched). A slow
-    // drift gives it depth.
+    // To its left plain night, the picture's left edge fading into it (nothing of the picture is stretched). It
+    // settles into place as it appears, slower than what stands before it, for depth; then it rests, so a menu left
+    // alone is still and the program draws nothing.
     const int k = std::max(1, static_cast<int>(std::ceil(H * 1.3f / 240.0f)));
     const float side = 240.0f * static_cast<float>(k);
-    const float drift = std::round(std::sin(now_ * 0.06f) * 10 * u);
+    const float drift = std::round((1 - ease((now_ - art_.appeared_at) / 2.4f)) * 28 * u);
     const float x0 = W - side + 120 * u + drift, y0 = -std::round(side * 0.04f);
     if (x0 > 0) fill_rect(r_, {0, 0, x0 + 1, H}, rgb(kBackNight, art_a));
     SDL_SetTextureAlphaModFloat(sky, art_a);
@@ -1051,6 +1217,7 @@ std::string Ui::cap(Nav n) const {
 
 void Ui::draw_keys(const std::vector<std::pair<std::string, std::string>> &keys, float left_px, float gap_px,
                    float max_w) {
+  if (under_) return;  // a page under a dialog: the dialog's keys are the ones
   const float u = s_, left = std::round(left_px * u), ky = std::round(static_cast<float>(H_) - 64 * u);
   const float e = ease((t() - 0.15f) / 0.5f);
   // The key's name in gold and what it does in cream, both in the play screen's own small letters: at three times
@@ -1156,7 +1323,7 @@ void Ui::draw_title(const UiState &st) {
     int w = 0, h = 0;
     if (k > 0 && art_.get("sisters", &w, &h)) {
       const float dw = static_cast<float>(w) * k, dh = static_cast<float>(h) * k;
-      const float cx = W - 130 * u - dw / 2 + (1 - e) * 70 * u + std::sin(now_ * 0.11f) * 4 * u;
+      const float cx = W - 130 * u - dw / 2 + (1 - e) * 70 * u;
       const float top = H - dh;  // standing on the screen's lower edge, where the game's picture is cut
       fill_glow(r_, cx - dw * 0.2f, H + 40 * u, dw * 0.9f, rgb(kGold, 0.30f * art_a));
       draw_piece("sisters", cx, top, static_cast<int>(k), art_a * e, true);
@@ -1188,7 +1355,7 @@ void Ui::draw_title(const UiState &st) {
     fill_rect(r_, {left, ly - 1 * u, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * e));
     float x = type_mid("ROSE GARDEN", left + 60 * u, ly, Face::kSmall, 2, Weight::kBold, 19 * u, rgb(kCream, 0.85f * e));
     if (st.game) {
-      const std::string sub = language() == Lang::kJa ? st.game->subtitle_ja : st.game->subtitle_en;
+      const std::string sub = japanese() ? st.game->subtitle_ja : st.game->subtitle_en;
       // "Cave · 2005": each part on its own, a gold point between them.
       size_t at = 0;
       while (at <= sub.size()) {
@@ -1299,18 +1466,18 @@ void Ui::draw_pause(const UiState &st) {
     };
     if (room > 300 * u) {
       if (!st.stage.empty()) {
-        centred("STAGE", y, Face::kSmall, 3, rgb(kGold, e));
+        centred(tr(S::kHudStage), y, Face::kSmall, 3, rgb(kGold, e));
         // The stage's name in the letters and the capitals the game shows it in.
         centred(st.stage, y + 52 * u, Face::kSmall, 5, rgb(kCream, e));
         y += 150 * u;
       }
       if (st.score >= 0) {
-        centred("SCORE", y, Face::kSmall, 3, rgb(kGold, e));
+        centred(tr(S::kHudScore), y, Face::kSmall, 3, rgb(kGold, e));
         centred(std::to_string(st.score), y + 52 * u, Face::kNumerals, 3, SDL_FColor{1, 1, 1, e});
         y += 150 * u;
       }
       if (st.top >= 0) {
-        centred("TOP", y, Face::kSmall, 3, rgb(kGold, e));
+        centred(tr(S::kHudTop), y, Face::kSmall, 3, rgb(kGold, e));
         centred(std::to_string(st.top), y + 46 * u, Face::kNumerals, 2, SDL_FColor{1, 1, 1, 0.85f * e});
       }
     }
@@ -1617,8 +1784,8 @@ void Ui::draw_controls_table(float x, float y, float w, bool with_pad) {
       if (!k.empty()) move_keys.push_back(k[0]);
     }
     if (are_arrows) move_keys = {"↑↓←→"};
-    if (has_dpad) move_pad.push_back(L("D-pad", "十字キー"));
-    if (has_stick) move_pad.push_back(L("L stick", "左スティック"));
+    if (has_dpad) move_pad.push_back(tr(S::kPadDpad));
+    if (has_stick) move_pad.push_back(tr(S::kPadLStick));
     for (int d = 0; d < 4 && !has_dpad && !has_stick; ++d) {
       const auto k = pad_of(bind_index(0, dirs[d]));
       if (!k.empty()) move_pad.push_back(k[0]);
@@ -1651,12 +1818,9 @@ void Ui::draw_controls_table(float x, float y, float w, bool with_pad) {
     }
     return out;
   };
-  std::string p2 = L("Player 2: %s to move, %s, %s start, %s coin, or the second pad. F11 full screen.",
-                     "2P：%s で移動、%s、%s でスタート、%s でコイン、または 2 台目のパッド。F11 でフルスクリーン。");
-  p2 = fmt(p2.c_str(), first_keys({Act::kUp, Act::kDown, Act::kLeft, Act::kRight}));
-  p2 = fmt(p2.c_str(), first_keys({Act::kA, Act::kB, Act::kC, Act::kD}));
-  p2 = fmt(p2.c_str(), first_keys({Act::kStart}));
-  p2 = fmt(p2.c_str(), first_keys({Act::kCoin}));
+  const std::string p2 = format(tr(S::kPlayer2Line), {first_keys({Act::kUp, Act::kDown, Act::kLeft, Act::kRight}),
+                                                       first_keys({Act::kA, Act::kB, Act::kC, Act::kD}),
+                                                       first_keys({Act::kStart}), first_keys({Act::kCoin})});
   const std::vector<std::string> note = text_.wrap(p2, Weight::kRegular, 21 * u, w - 60 * u);
   const float note_h = 20 * u + 32 * u * static_cast<float>(note.size());
   fill_rect(r_, {x, yy, w, row_h * (std::size(rows) + 1) + 30 * u + note_h}, rgb(kDeepNavy, 0.84f * e));
@@ -1783,6 +1947,10 @@ void Ui::draw_about(const UiState &st) {
   // Left: what the program is.
   const float lw = std::min(640 * u, W * 0.34f);
   float y = 270 * u;
+  // The version, which the update check compares with the newest release's.
+  text_.draw(format(tr(S::kAboutVersion), {program_version()}), left, y - 4 * u, Weight::kBold, 22 * u,
+             rgb(kGold, 0.9f * e));
+  y += 50 * u;
   for (const S para : {S::kAboutLead, S::kAboutBuild, S::kAboutNoData}) {
     for (const std::string &l : text_.wrap(tr(para), Weight::kRegular, 26 * u, lw)) {
       text_.draw(l, left, y, Weight::kRegular, 26 * u, rgb(kCream, (para == S::kAboutLead ? 0.95f : 0.74f) * e));
@@ -1922,7 +2090,7 @@ void Ui::draw_game_select(const UiState &st) {
     // The art: the game's own when it is there, else its ground colour and its mark in type.
     // The title in the chrome letters, broken at spaces onto up to three lines; a third line takes its height from the
     // art. Where the game's letters cannot set it, one line in the shipped face.
-    const bool ja = language() == Lang::kJa;
+    const bool ja = japanese();
     const std::string title = ja ? g.title_ja : g.title_en;
     const float room = cw - 60 * u;
     std::vector<std::string> lines;
@@ -1978,8 +2146,11 @@ void Ui::draw_game_select(const UiState &st) {
       padlock(r_, card.x + 32 * u, ty - 7 * u, u, rgb(kCream, 0.5f * e));
     type_mid(chip, card.x + 62 * u, ty, Face::kSmall, 3, Weight::kBold, 20 * u,
              ready ? rgb(kGold, e) : rgb(kCream, 0.6f * e));
+    if (g.playable) draw_card_button(card, static_cast<int>(i), e * (0.55f + 0.45f * near));
   }
-  draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kBack)}});
+  draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)},
+             {cap(Nav::kAlt), tr(S::kGameDataKey)},
+             {cap(Nav::kBack), tr(st.machine_running ? S::kBack : S::kQuit)}});
 }
 
 void Ui::draw_first_run(const UiState &st) {
@@ -2215,24 +2386,48 @@ void Ui::draw(const UiState &st, int width, int height, float now) {
   now_ = now;
   hits_.clear();
   SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
-  if (text_.ok()) {
-    switch (page()) {
-      case Page::kTitle: draw_title(st); break;
-      case Page::kPause: draw_pause(st); break;
-      case Page::kSettings: draw_settings(st); break;
-      case Page::kAbout: draw_about(st); break;
-      case Page::kGameSelect: draw_game_select(st); break;
-      case Page::kRestarting: draw_restarting(st); break;
-      case Page::kControls: draw_controls(st); break;
-      case Page::kStates: draw_states(st); break;
-      case Page::kReplays: draw_replays(st); break;
-      case Page::kReplayEnd: draw_replay_end(st); break;
-      default: draw_first_run(st); break;
-    }
-  } else {
+  if (text_.ok())
+    draw_page(st);
+  else
     backdrop_.draw(r_, width, height);
-  }
   last_now_ = now;
+}
+
+void Ui::draw_page(const UiState &st) {
+  switch (page()) {
+    case Page::kTitle: draw_title(st); break;
+    case Page::kPause: draw_pause(st); break;
+    case Page::kSettings: draw_settings(st); break;
+    case Page::kAbout: draw_about(st); break;
+    case Page::kGameSelect: draw_game_select(st); break;
+    case Page::kRestarting: draw_restarting(st); break;
+    case Page::kControls: draw_controls(st); break;
+    case Page::kStates: draw_states(st); break;
+    case Page::kReplays: draw_replays(st); break;
+    case Page::kReplayEnd: draw_replay_end(st); break;
+    case Page::kGameData: draw_game_data(st); break;
+    case Page::kUpdate: draw_update(st); break;
+    default: draw_first_run(st); break;
+  }
+}
+
+void Ui::draw_under(const UiState &st, float dim) {
+  if (stack_.size() < 2) {
+    draw_backdrop(dim);
+    return;
+  }
+  // The page below as it stands (its entrance long over), then the dim; what it would answer to is not kept.
+  const Page top = stack_.back();
+  const float t0 = page_t0_;
+  stack_.pop_back();
+  page_t0_ = now_ - kSettled;
+  under_ = true;
+  draw_page(st);
+  under_ = false;
+  stack_.push_back(top);
+  page_t0_ = t0;
+  hits_.clear();
+  fill_rect(r_, {0, 0, static_cast<float>(W_), static_cast<float>(H_)}, rgb(0x08060e, dim));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -3369,6 +3564,289 @@ void Ui::draw_play_marks(const UiState &st, int width, int height, float now) {
     fill_circle(r_, x + 20 * u, by + h / 2, 6 * u, rgb(kCrimson, 0.95f));
     type_mid(c, x + 36 * u, by + h / 2, Face::kSmall, 2, Weight::kBold, 17 * u, rgb(kCream, 0.8f));
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The game data panel (over the game select) and the dialogs: a question the panel asks, a newer release.
+
+namespace {
+
+// A small cross, the check mark's opposite: a file that is not right.
+void cross_mark(SDL_Renderer *r, float x, float cy, float u, SDL_FColor c) {
+  const float s = 7 * u;
+  thick_line(r, x, cy - s, x + 2 * s, cy + s, 3 * u, c);
+  thick_line(r, x, cy + s, x + 2 * s, cy - s, 3 * u, c);
+}
+
+}  // namespace
+
+std::vector<Ui::Item> Ui::gd_rows() const {
+  const bool has_set = st_ && st_->data.has_set;
+  std::vector<Item> out;
+  if (has_set) {
+    out.push_back({kIdGdCheck, S::kGdCheck, S::kGdCheckNote, K::kAction});
+    out.push_back({kIdGdChange, S::kGdChange, S::kGdChangeNote, K::kAction});
+  } else {
+    out.push_back({kIdGdChoose, S::kGdChoose, S::kGdChangeNote, K::kAction});
+  }
+  out.push_back({kIdGdFolder, S::kGdOpenFolder, S::kGdOpenFolderNote, K::kAction});
+  out.push_back({kIdGdImport, S::kGdImport, S::kGdImportNote, K::kAction});
+  out.push_back({kIdGdExport, S::kGdExport, S::kGdExportNote, K::kAction});
+  if (has_set) out.push_back({kIdGdForget, S::kGdForget, S::kGdForgetNote, K::kAction});
+  return out;
+}
+
+void Ui::draw_box_rows(const std::vector<Item> &list, Page p, float x, float y, float w, float row_h, float a,
+                       bool targets) {
+  const float u = s_;
+  const int sel = selection(p);
+  float &anim = sel_anim_.try_emplace(p, static_cast<float>(sel)).first->second;
+  const float dt = std::clamp(now_ - last_now_, 0.0f, 0.1f);
+  anim += (static_cast<float>(sel) - anim) * (1 - std::exp(-dt * 16));
+  if (std::abs(anim - static_cast<float>(sel)) > 1.5f) anim = static_cast<float>(sel);
+  const float shake = now_ - shake_t0_ < 0.3f ? std::sin((now_ - shake_t0_) * 60) * 6 * u * (1 - (now_ - shake_t0_) / 0.3f) : 0;
+  // The band under the selected entry, a crimson edge at its end, as the menus' lists have it.
+  const float by = std::round(y + anim * row_h);
+  fill_gradient_v(r_, {x, by + 5 * u, w, row_h - 10 * u}, rgb(0x7d999b, 0.95f * a), rgb(kTealDark, 0.95f * a));
+  fill_rect(r_, {x, by + 5 * u, w, std::max(1.0f, 1.5f * u)}, rgb(0xb9cfcf, 0.6f * a));
+  fill_rect(r_, {x + w - 4 * u, by + 5 * u, 4 * u, row_h - 10 * u}, rgb(kCrimson, a));
+  std::vector<std::string> labels;
+  for (const Item &it : list) labels.push_back(tr(it.label));
+  int k = fit_scale(labels, Face::kLarge, 2, w - 60 * u);
+  while (k > 1 && type_depth(Face::kLarge, k) > row_h - 18 * u) --k;
+  for (size_t i = 0; i < list.size(); ++i) {
+    const bool on = static_cast<int>(i) == sel;
+    const float cy = std::round(y + row_h * (static_cast<float>(i) + 0.5f));
+    type_mid(tr(list[i].label), x + 28 * u + (on ? 8 * u + shake : 0), cy, Face::kLarge, k,
+             on ? Weight::kBold : Weight::kRegular, 30 * u, on ? SDL_FColor{1, 1, 1, a} : rgb(kCream, 0.74f * a));
+    if (targets) hits_.push_back({{x, y + row_h * static_cast<float>(i), w, row_h}, 0, static_cast<int>(i)});
+  }
+}
+
+void Ui::draw_card_button(const SDL_FRect &card, int index, float alpha) {
+  const float u = s_;
+  const std::string key = cap(Nav::kAlt), word = upper(tr(S::kGameDataKey));
+  const float kw = type_width(key, Face::kSmall, 2, Weight::kBold, 18 * u);
+  const float ww = type_width(word, Face::kSmall, 2, Weight::kBold, 18 * u);
+  const float bw = std::round(kw + ww + 46 * u), bh = std::round(40 * u);
+  const SDL_FRect b{std::round(card.x + card.w - 26 * u - bw), std::round(card.y + card.h - 38 * u - bh / 2), bw, bh};
+  fill_rect(r_, b, rgb(kNavy, 0.95f * alpha));
+  stroke_rect(r_, b, std::max(1.0f, std::round(1.5f * u)), rgb(kGold, 0.55f * alpha));
+  type_mid(key, b.x + 16 * u, b.y + bh / 2, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kGold, alpha));
+  type_mid(word, b.x + 30 * u + kw, b.y + bh / 2, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kCream, 0.9f * alpha));
+  hits_.push_back({b, 8, index});
+}
+
+SDL_FRect Ui::draw_dialog(const std::string &title, const std::vector<std::string> &body, Page p, float width) {
+  const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
+  const float e = ease((now_ - (p == Page::kGameData ? ask_t0_ : page_t0_)) / 0.35f);
+  const std::vector<Item> list = items(p);
+  const float bw = std::round(width), pad = std::round(56 * u);
+  std::vector<std::string> lines;
+  for (const std::string &para : body)
+    for (const std::string &l : text_.wrap(para, Weight::kRegular, 25 * u, bw - 2 * pad)) lines.push_back(l);
+  const float row_h = row_for(Face::kLarge, 2, 62 * u), band_h = std::round(92 * u), line_h = std::round(38 * u);
+  const float bh = std::round(band_h + 36 * u + line_h * static_cast<float>(lines.size()) + 30 * u +
+                              row_h * static_cast<float>(list.size()) + 36 * u);
+  const SDL_FRect box{std::round((W - bw) / 2), std::round((H - bh) / 2 + (1 - e) * 24 * u), bw, bh};
+  // A shadow, the deep body, the title on the grey-teal band with the crimson rule at its left.
+  fill_rect(r_, {box.x + 10 * u, box.y + 24 * u, bw, bh}, rgb(0x000000, 0.4f * e));
+  fill_rect(r_, box, rgb(kDeepNavy, 0.97f * e));
+  stroke_rect(r_, box, std::max(1.0f, std::round(1.5f * u)), rgb(kCream, 0.16f * e));
+  fill_gradient_v(r_, {box.x, box.y, bw * e, band_h}, rgb(0x7d999b, 0.95f * e), rgb(kTealDark, 0.95f * e));
+  fill_rect(r_, {box.x, box.y, std::round(6 * u), band_h}, rgb(kCrimson, e));
+  const int k = fit_scale({title}, Face::kLarge, 3, bw - 2 * pad);
+  type_mid(title, box.x + pad - (1 - e) * 20 * u, box.y + band_h / 2, Face::kLarge, k, Weight::kDisplay, 44 * u,
+           rgb(kCream, e));
+  float y = box.y + band_h + 36 * u;
+  for (const std::string &l : lines) {
+    text_.draw(l, box.x + pad, y + 26 * u, Weight::kRegular, 25 * u, rgb(kCream, 0.86f * e));
+    y += line_h;
+  }
+  y += 30 * u;
+  draw_box_rows(list, p, box.x + pad - 28 * u, y, bw - 2 * pad + 28 * u, row_h, e, true);
+  return box;
+}
+
+void Ui::draw_game_data(const UiState &st) {
+  const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
+  draw_under(st, 0.62f);
+  const GameDataView &d = st.data;
+  const auto all = games();
+  if (d.game < 0 || d.game >= static_cast<int>(all.size())) return;
+  const GameDesc &g = all[static_cast<size_t>(d.game)];
+  const float e = ease(t() / 0.4f);
+  const bool ja = japanese();
+  // The panel: under the game select's heading (left in view), the game's accent along its left edge, its title on
+  // the grey-teal band.
+  const float pw = std::round(std::min(1540 * u, W - 160 * u)), ph = std::round(772 * u);
+  const SDL_FRect box{std::round((W - pw) / 2), std::round(198 * u + (1 - e) * 30 * u), pw, ph};
+  fill_rect(r_, {box.x + 12 * u, box.y + 28 * u, pw, ph}, rgb(0x000000, 0.4f * e));
+  fill_rect(r_, box, rgb(kDeepNavy, 0.96f * e));
+  stroke_rect(r_, box, std::max(1.0f, std::round(1.5f * u)), rgb(kCream, 0.14f * e));
+  fill_rect(r_, {box.x, box.y, std::round(6 * u), ph}, rgb(g.accent, e));
+  const float band_h = std::round(104 * u), pad = std::round(60 * u);
+  fill_gradient_v(r_, {box.x + 6 * u, box.y, (pw - 6 * u) * e, band_h}, rgb(0x7d999b, 0.95f * e),
+                  rgb(kTealDark, 0.95f * e));
+  fill_rect(r_, {box.x + 6 * u, box.y, (pw - 6 * u) * e, std::max(1.0f, 1.5f * u)}, rgb(0xb9cfcf, 0.55f * e));
+  const float title_end = type_mid(tr(S::kGdTitle), box.x + pad - (1 - e) * 30 * u, box.y + band_h / 2,
+                                   Face::kLarge, 3, Weight::kDisplay, 50 * u, rgb(kCream, e));
+  {
+    // The game's name at the band's right, in its own language's title.
+    const std::string name = ja ? g.title_ja : g.title_en;
+    const float room = box.x + pw - pad - title_end - 60 * u;
+    const int k = fit_scale({name}, Face::kLarge, 2, room);
+    const float nw = type_width(name, Face::kLarge, k, Weight::kBold, 30 * u);
+    if (nw <= room)
+      type_mid(name, box.x + pw - pad - nw, box.y + band_h / 2, Face::kLarge, k, Weight::kBold, 30 * u,
+               rgb(kCream, 0.85f * e));
+  }
+
+  // Left: what can be done, and the selected entry's note under them.
+  const float top = box.y + band_h + 40 * u;
+  const float lw = std::round(560 * u), lx = box.x + pad - 28 * u;
+  const std::vector<Item> rows = gd_rows();
+  const float row_h = row_for(Face::kLarge, 2, 64 * u);
+  {
+    const int keep = selection(Page::kGameData);
+    if (ask_) sel_[Page::kGameData] = std::clamp(ask_sel_, 0, static_cast<int>(rows.size()) - 1);
+    draw_box_rows(rows, Page::kGameData, lx, top, lw, row_h, e * (ask_ ? 0.5f : 1.0f), !ask_);
+    if (ask_) sel_[Page::kGameData] = keep;
+  }
+  const int sel = std::clamp(ask_ ? ask_sel_ : selection(Page::kGameData), 0, static_cast<int>(rows.size()) - 1);
+  const Item &it = rows[static_cast<size_t>(sel)];
+  {
+    std::string note = tr(it.note);
+    if (it.id == kIdGdChange || it.id == kIdGdChoose) note = format(note.c_str(), {cap(Nav::kConfirm), cap(Nav::kAlt)});
+    if (it.id == kIdGdImport) note = format(note.c_str(), {g.mame_set, cap(Nav::kConfirm), cap(Nav::kAlt)});
+    if (it.id == kIdGdExport) note = format(note.c_str(), {g.mame_set});
+    float ny = top + row_h * static_cast<float>(rows.size()) + 34 * u;
+    fill_rect(r_, {box.x + pad, ny, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kCream, 0.22f * e));
+    ny += 40 * u;
+    for (const std::string &l : text_.wrap(note, Weight::kRegular, 22 * u, lw - 40 * u)) {
+      text_.draw(l, box.x + pad, ny, Weight::kRegular, 22 * u, rgb(kCream, 0.72f * e));
+      ny += 34 * u;
+    }
+  }
+
+  // Right: where the set is, how big, the scores kept; then what the last check found, and the last outcome.
+  const float rx = std::round(box.x + pad + lw + 60 * u), rw = std::round(box.x + pw - pad - rx);
+  fill_rect(r_, {rx - 30 * u, top, std::max(1.0f, std::round(1.5f * u)), ph - (top - box.y) - 40 * u},
+            rgb(kCream, 0.10f * e));
+  float y = top + 18 * u;
+  auto label = [&](S s) {
+    type_mid(upper(tr(s)), rx, y, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kGold, e));
+    y += 40 * u;
+  };
+  label(S::kGdLocation);
+  if (d.has_set) {
+    text_.draw(elide_mid(text_, d.set_path, Weight::kRegular, 24 * u, rw), rx, y, Weight::kRegular, 24 * u,
+               rgb(kCream, 0.92f * e));
+    y += 40 * u;
+    float x = text_.draw(d.size, rx, y, Weight::kRegular, 22 * u, rgb(kCream, 0.62f * e));
+    if (d.in_use) {
+      check_mark(r_, x + 24 * u, y - 8 * u, 0.7f * u, rgb(kGold, e));
+      text_.draw(tr(S::kGdInUse), x + 50 * u, y, Weight::kRegular, 22 * u, rgb(kGold, 0.9f * e));
+    }
+  } else {
+    text_.draw(tr(S::kGdNoSet), rx, y, Weight::kBold, 24 * u, rgb(kCream, 0.92f * e));
+    y += 38 * u;
+    for (const std::string &l :
+         text_.wrap(format(tr(S::kGdNoSetLead), {g.mame_set}), Weight::kRegular, 22 * u, rw)) {
+      text_.draw(l, rx, y, Weight::kRegular, 22 * u, rgb(kCream, 0.62f * e));
+      y += 32 * u;
+    }
+    y -= 32 * u;
+  }
+  y += 56 * u;
+  label(S::kGdScores);
+  text_.draw(d.scores.empty() ? tr(S::kGdScoresNone) : d.scores, rx, y, Weight::kRegular, 24 * u,
+             rgb(kCream, (d.scores.empty() ? 0.55f : 0.92f) * e));
+  y += 58 * u;
+
+  if (!d.busy.empty()) {
+    // Under way: the words and a turning arc.
+    const float a0 = now_ * 5.5f;
+    stroke_arc(r_, rx + 14 * u, y, 12 * u, 3 * u, a0, a0 + 4.2f, rgb(kGold, e));
+    text_mid(text_, d.busy, rx + 44 * u, y, Weight::kRegular, 24 * u, rgb(kCream, 0.9f * e));
+    y += 56 * u;
+  } else if (d.checked) {
+    // The check: a line for the whole, then each file, a check or a cross, and what is wrong with it.
+    if (d.check_ok)
+      check_mark(r_, rx, y, 0.8f * u, rgb(kGold, e));
+    else
+      cross_mark(r_, rx, y, u, rgb(kPaleRose, e));
+    float hy = y + 9 * u;
+    const std::string verdict = !d.verdict.empty() ? d.verdict : tr(d.check_ok ? S::kGdCheckOk : S::kGdCheckBad);
+    for (const std::string &l : text_.wrap(verdict, Weight::kBold, 23 * u, rw - 40 * u)) {
+      text_.draw(l, rx + 36 * u, hy, Weight::kBold, 23 * u, rgb(d.check_ok ? kGold : kPaleRose, e));
+      hy += 34 * u;
+    }
+    y = hy + 18 * u;
+    // The names in a column, "matches" in the next, both lined up.
+    float name_w = 0;
+    for (const auto &f : d.files) name_w = std::max(name_w, type_width(f.first, Face::kLarge, 2, Weight::kBold, 24 * u));
+    for (const auto &[file, what] : d.files) {
+      const bool ok = what.empty();
+      if (ok)
+        check_mark(r_, rx + 4 * u, y, 0.6f * u, rgb(kGold, 0.85f * e));
+      else
+        cross_mark(r_, rx + 2 * u, y, 0.8f * u, rgb(kPaleRose, e));
+      const float fx = rx + 36 * u;
+      type_mid(file, fx, y, Face::kLarge, 2, Weight::kBold, 24 * u, rgb(kCream, e));
+      if (ok) {
+        text_mid(text_, tr(S::kGdFileOk), fx + std::max(name_w + 28 * u, 180 * u), y, Weight::kRegular, 21 * u,
+                 rgb(kCream, 0.55f * e));
+        y += 44 * u;
+        continue;
+      }
+      // What is wrong, under the name where it is long.
+      const auto wrapped = text_.wrap(what, Weight::kRegular, 21 * u, rw - 36 * u);
+      float wy = y + 38 * u;
+      for (const std::string &l : wrapped) {
+        text_.draw(l, fx, wy, Weight::kRegular, 21 * u, rgb(kPaleRose, 0.9f * e));
+        wy += 30 * u;
+      }
+      y = wy + 16 * u;
+    }
+  }
+  if (!d.message.empty()) {
+    // The last outcome, at the foot of the right side.
+    const auto lines = text_.wrap(d.message, Weight::kRegular, 22 * u, rw - 30 * u);
+    float my = box.y + ph - 40 * u - 32 * u * static_cast<float>(lines.size());
+    my = std::max(my, y + 10 * u);
+    fill_rect(r_, {rx, my - 30 * u, std::round(4 * u), 32 * u * static_cast<float>(lines.size()) + 10 * u},
+              rgb(d.message_bad ? kCrimson : kGold, e));
+    for (const std::string &l : lines) {
+      text_.draw(l, rx + 22 * u, my, Weight::kRegular, 22 * u, rgb(d.message_bad ? kPaleRose : kCream, 0.92f * e));
+      my += 32 * u;
+    }
+  }
+
+  if (ask_) {
+    // The question, over the panel: what it does, Cancel first.
+    fill_rect(r_, {0, 0, W, H}, rgb(0x08060e, 0.45f * ease((now_ - ask_t0_) / 0.3f)));
+    const std::string body = ask_ == 1 ? std::string(tr(S::kGdForgetAskBody)) : ask_body_;
+    draw_dialog(tr(ask_ == 1 ? S::kGdForgetAsk : S::kGdImportAsk), {body}, Page::kGameData, 980 * u);
+    draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kCancel)}});
+    return;
+  }
+  std::vector<std::pair<std::string, std::string>> keys = {{cap(Nav::kConfirm), tr(S::kSelect)}};
+  if (it.id == kIdGdChange || it.id == kIdGdChoose || it.id == kIdGdImport) {
+    keys[0].second = tr(S::kGdZipKey);
+    if (it.id == kIdGdImport) keys[0].second = "eeprom";
+    keys.push_back({cap(Nav::kAlt), tr(S::kGdFolderKey)});
+  }
+  keys.push_back({cap(Nav::kBack), tr(S::kBack)});
+  draw_keys(keys);
+}
+
+void Ui::draw_update(const UiState &st) {
+  const float u = s_;
+  draw_under(st, 0.6f);
+  draw_dialog(tr(S::kUpdateTitle), {format(tr(S::kUpdateBody), {st.update.version, st.update.current})},
+              Page::kUpdate, 1000 * u);
+  draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kUpdateLater)}});
 }
 
 }  // namespace rg

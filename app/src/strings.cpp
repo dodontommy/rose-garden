@@ -1,442 +1,260 @@
 #include "strings.h"
 
+#include <SDL3/SDL.h>
+
+#include <algorithm>
 #include <array>
-#include <utility>
+#include <fstream>
+#include <map>
+#include <optional>
+
+#include "utf8.h"
 
 namespace rg {
 namespace {
 
-Lang g_lang = Lang::kEn;
+constexpr size_t kStrings = static_cast<size_t>(S::kCount);
 
-struct Pair {
-  S id;
-  const char *en, *ja;
-};
-
-// Every entry, in S's order (checked when it is compiled).
-constexpr Pair kTable[] = {
-    {S::kSelect, "Select", "決定"},
-    {S::kBack, "Back", "戻る"},
-    {S::kNext, "Next", "次へ"},
-    {S::kSkip, "Skip", "スキップ"},
-    {S::kChange, "Change", "変更"},
-    {S::kTabs, "Pages", "ページ"},
-    {S::kQuit, "Quit", "終了"},
-    {S::kOn, "On", "オン"},
-    {S::kOff, "Off", "オフ"},
-    {S::kLater, "Later", "今後"},
-    {S::kLaterNote, "Comes in a later update.", "今後のアップデートで追加されます。"},
-    {S::kLocked, "Not yet available", "まだ使えません"},
-    {S::kConfirm, "Confirm", "確認"},
-    {S::kScroll, "Scroll", "スクロール"},
-    {S::kLanguageKey, "日本語", "English"},
-
-    {S::kPlay, "Play", "プレイ"},
-    {S::kPlayNote, "The arcade game, exactly as the board runs it.", "アーケード基板そのままのゲームを遊びます。"},
-    {S::kPractice, "Practice", "練習"},
-    {S::kPracticeNote, "Stage select, rank display and hitboxes. Comes in a later update.",
-     "ステージ選択・ランク表示・当たり判定表示。今後のアップデートで追加されます。"},
-    {S::kReplays, "Replays", "リプレイ"},
-    {S::kReplaysNote, "Every credit, recorded from power-on and played back exactly.",
-     "すべてのクレジットを電源投入から記録し、正確に再生します。"},
-    {S::kSettings, "Settings", "設定"},
-    {S::kSettingsNote, "Display, sound, controls, the game's own settings, and the system.",
-     "画面・サウンド・操作・ゲーム設定・システム。"},
-    {S::kControls, "Controls", "操作"},
-    {S::kControlsNote, "The buttons on the keyboard and on your pad.", "キーボードとパッドのボタン配置。"},
-    {S::kRecords, "Records", "記録"},
-    {S::kRecordsNote, "Achievements and leaderboards. Comes in a later update.",
-     "実績とランキング。今後のアップデートで追加されます。"},
-    {S::kQuitNote, "Close Rose Garden. Scores are saved.", "Rose Garden を終了します。スコアは保存されます。"},
-    {S::kGamesKey, "Games", "ゲーム一覧"},
-    {S::kBootingNote, "The board is starting up", "基板を起動しています"},
-    {S::kReadyNote, "The board is running", "基板は稼働中です"},
-    {S::kArtMaking, "Taking the art from your ROM set", "ROM セットからアートを読み込んでいます"},
-
-    {S::kPaused, "Paused", "ポーズ"},
-    {S::kResume, "Resume", "再開"},
-    {S::kResumeNote, "Back to the game, where it stopped.", "止めたところからゲームに戻ります。"},
-    {S::kSaveState, "Save state", "ステートセーブ"},
-    {S::kSaveStateNote, "Ten slots, each with a picture of the moment and the time it was saved.",
-     "10 個のスロットに、その瞬間の画像と日時とともに保存します。"},
-    {S::kLoadState, "Load state", "ステートロード"},
-    {S::kLoadStateNote, "Back to a saved moment. The credit then counts as casual.",
-     "保存した瞬間に戻ります。このクレジットはカジュアル扱いになります。"},
-    {S::kRestartCredit, "Restart credit", "最初からやり直す"},
-    {S::kRestartCreditNote, "Restart the board and begin a new credit. Scores so far are saved.",
-     "基板を再起動して新しいクレジットを始めます。ここまでのスコアは保存されます。"},
-    {S::kQuitToMenu, "Quit to menu", "メニューに戻る"},
-    {S::kQuitToMenuNote, "End this credit and return to the title menu. Scores are saved.",
-     "このクレジットを終えてタイトルメニューに戻ります。スコアは保存されます。"},
-    {S::kRestarting, "Restarting the credit", "クレジットをやり直しています"},
-    {S::kRestartingNote, "The board starts up again, then a coin goes in and Start is pressed for you.",
-     "基板を再起動し、コイン投入とスタートを自動で行います。"},
-    {S::kFrozen, "The game is stopped", "ゲームは止まっています"},
-
-    {S::kTabDisplay, "Display", "画面"},
-    {S::kTabSound, "Sound", "サウンド"},
-    {S::kTabControls, "Controls", "操作"},
-    {S::kTabGame, "Game", "ゲーム"},
-    {S::kTabSystem, "System", "システム"},
-
-    {S::kOrientation, "Screen orientation", "画面の向き"},
-    {S::kOrientationNote, "Turn the picture for a monitor stood on its side. Applies at once.",
-     "縦置きモニター用に画面を回転します。すぐに反映されます。"},
-    {S::kRot0, "Upright", "通常"},
-    {S::kRot90, "Side, top to the left", "縦置き・上側が左"},
-    {S::kRot180, "Upside down", "上下逆"},
-    {S::kRot270, "Side, top to the right", "縦置き・上側が右"},
-    {S::kFullscreen, "Full screen", "フルスクリーン"},
-    {S::kFullscreenNote, "Borderless full screen, or a window. F11 or Alt+Enter also switches.",
-     "ボーダーレスのフルスクリーンかウィンドウか。F11 か Alt+Enter でも切り替えられます。"},
-    {S::kScaling, "Scaling", "拡大方法"},
-    {S::kScalingNote,
-     "Fit fills the height. Whole number keeps every pixel the same size. Stretch fills the screen, out of shape.",
-     "フィットは高さいっぱいに。整数倍はドットの大きさをそろえます。引き伸ばしは画面全体に。"},
-    {S::kSmoothing, "Smoothing", "スムージング"},
-    {S::kSmoothingNote, "Soft pixels instead of sharp ones.", "くっきりしたドットの代わりに柔らかい表示にします。"},
-    {S::kScanlines, "Filter", "フィルター"},
-    {S::kScanlinesNote,
-     "Scanlines, or an arcade monitor's lines, grille and glow, running as on the cabinet's upended monitor.",
-     "走査線、またはアーケードモニターの走査線・グリル・にじみ。筐体の縦置きモニターと同じ向きです。"},
-    {S::kBrightness, "Brightness", "明るさ"},
-    {S::kBrightnessNote, "The picture's brightness, from half to one and a half times.",
-     "画面の明るさ。半分から 1.5 倍まで。"},
-    {S::kVsync, "Vertical sync", "垂直同期"},
-    {S::kVsyncNote, "In step with the display, without tearing. The game keeps the board's own speed either way.",
-     "ディスプレイと同期し、画面の裂けを防ぎます。ゲームはどちらでも基板本来の速さです。"},
-    {S::kSidePanels, "Side panels", "サイドパネル"},
-    {S::kSidePanelsNote,
-     "Beside the playfield on a wide screen: nothing, plain navy, or Ibara's own art from your ROM set, the title's "
-     "sky and the Rose sisters, kept dim.",
-     "ワイド画面でプレイ画面の横に：なし、無地、または ROM セットから取った鋳薔薇のアート（タイトルの空と薔薇姉妹、"
-     "暗めに）。"},
-    {S::kScaleFit, "Fit", "フィット"},
-    {S::kScaleInteger, "Whole number", "整数倍"},
-    {S::kScaleStretch, "Stretch", "引き伸ばし"},
-    {S::kFilterOff, "Off", "オフ"},
-    {S::kFilterScanlines, "Scanlines", "走査線"},
-    {S::kFilterCrt, "Arcade monitor", "アーケードモニター"},
-    {S::kFilterStrength, "Filter strength", "フィルターの強さ"},
-    {S::kFilterStrengthNote, "How strongly the filter shows.", "フィルターのかかり具合。"},
-    {S::kWindowMode, "Display mode", "表示モード"},
-    {S::kWindowModeNote,
-     "Borderless full screen, a window, or exclusive full screen. F11 or Alt+Enter switches to a window and back.",
-     "ボーダーレス、ウィンドウ、または排他フルスクリーン。F11 か Alt+Enter でウィンドウと切り替えます。"},
-    {S::kWindowed, "Window", "ウィンドウ"},
-    {S::kBorderless, "Borderless", "ボーダーレス"},
-    {S::kExclusive, "Exclusive", "排他フルスクリーン"},
-    {S::kPanelsOff, "Off", "オフ"},
-    {S::kPanelsPlain, "Plain", "無地"},
-    {S::kPanelsArt, "Art", "アート"},
-    {S::kScreenshotKey, "Screenshot button", "スクリーンショット"},
-    {S::kScreenshotKeyNote,
-     "In play: the board's own 240 x 320 picture and the screen as shown, saved in the data folder. Select to change.",
-     "プレイ中に、基板の 240 × 320 の画面と表示どおりの画面をデータフォルダーに保存。決定で変更します。"},
-    {S::kPressKey, "Press a key or a pad button", "キーかパッドのボタンを押してください"},
-    {S::kKeyTaken, "%s is already one of the game's buttons.", "%s はすでにゲームのボタンです。"},
-    {S::kKeyNone, "None", "なし"},
-    {S::kPreviewScreen, "Your screen", "画面"},
-    {S::kPreviewDetail, "Up close", "拡大"},
-    {S::kShotSaved, "Screenshot saved: %s", "スクリーンショットを保存しました：%s"},
-    {S::kShotFailed, "The screenshot could not be saved. Rose Garden cannot write in %s.",
-     "スクリーンショットを保存できませんでした。%s に書き込めません。"},
-    {S::kActScreenshot, "Screenshot", "スクリーンショット"},
-
-    {S::kMasterVolume, "Master volume", "マスター音量"},
-    {S::kMasterVolumeNote, "The game and the menus together.", "ゲームとメニューの音量です。"},
-    {S::kLatency, "Sound latency", "サウンドの遅延"},
-    {S::kLatencyNote, "Lower answers faster; raise it if the sound crackles. Applies at once.",
-     "小さいほど反応が速くなります。音が途切れる場合は大きくしてください。すぐに反映されます。"},
-    {S::kUiSounds, "Menu sounds", "メニューの効果音"},
-    {S::kUiSoundsNote, "The small sounds the menus make, made by Rose Garden itself.",
-     "Rose Garden が作るメニューの効果音です。"},
-    {S::kMs, "ms", "ミリ秒"},
-
-    {S::kRebind, "Buttons and keys", "ボタンとキー"},
-    {S::kRebindNote,
-     "Every action for the keyboard and both players' pads: choose one, then press the key or button for it.",
-     "キーボードと両プレイヤーのパッドのすべての操作。選んでから、割り当てるキーかボタンを押します。"},
-    {S::kRapidFire, "Rapid fire", "連射"},
-    {S::kRapidFireNote,
-     "Presses %s on and off while held, at the rate shown. Enter makes it faster, Tab slower. The cabinet's own "
-     "buttons stay as they are.",
-     "押している間、表示の速さで %s を連打します。決定で速く、Tab で遅くします。筐体本来のボタンはそのままです。"},
-    {S::kFreePlay, "Free-play coin on Start", "スタートでコイン投入"},
-    {S::kFreePlayNote,
-     "Start puts a coin in first, so a credit begins without one. The game's own coin settings stay as they are.",
-     "スタートを押すと先にコインを投入し、コインなしでクレジットが始まります。ゲーム本体のコイン設定は変わりません。"},
-    {S::kBindingsTitle, "The buttons now", "現在のボタン配置"},
-    {S::kCtlPlayer1, "Player 1", "1P"},
-    {S::kCtlPlayer2, "Player 2", "2P"},
-    {S::kCtlSystem, "System", "システム"},
-    {S::kActUp, "Up", "上"},
-    {S::kActDown, "Down", "下"},
-    {S::kActLeft, "Left", "左"},
-    {S::kActRight, "Right", "右"},
-    {S::kActRapidShot, "Rapid shot", "連射ショット"},
-    {S::kActRapidBomb, "Rapid bomb", "連射ボム"},
-    {S::kActRapidC, "Rapid C", "連射 C"},
-    {S::kActRapidD, "Rapid D", "連射 D"},
-    {S::kActPause, "Pause menu", "ポーズメニュー"},
-    {S::kActFastForward, "Fast-forward", "早送り"},
-    {S::kNoteMove, "Moves the ship. A stick and the d-pad can share it.",
-     "自機を動かします。スティックと十字キーを両方割り当てられます。"},
-    {S::kNoteShot, "The cabinet's button A.", "筐体の A ボタン。"},
-    {S::kNoteBomb, "The cabinet's button B.", "筐体の B ボタン。"},
-    {S::kNoteC, "The cabinet's button C.", "筐体の C ボタン。"},
-    {S::kNoteD, "The cabinet's button D.", "筐体の D ボタン。"},
-    {S::kNoteStart, "Starts a credit, or joins the game.", "クレジットを開始、または途中参加します。"},
-    {S::kNoteCoin, "Puts a coin in.", "コインを投入します。"},
-    {S::kNoteService, "The cabinet's service button: a credit without a coin.",
-     "筐体のサービスボタン：コインなしでクレジットを追加します。"},
-    {S::kNoteTest, "The cabinet's test switch: opens the game's operator menu.",
-     "筐体のテストスイッチ：ゲームのオペレーターメニューを開きます。"},
-    {S::kNotePause, "Opens the pause menu. Esc on the keyboard and Guide on a pad always do as well.",
-     "ポーズメニューを開きます。キーボードの Esc とパッドのガイドボタンでも常に開けます。"},
-    {S::kNoteFastForward, "Runs the game three times as fast while held, without its sound.",
-     "押している間、ゲームを 3 倍の速さで進めます（音は出ません）。"},
-    {S::kSwapPads, "Swap the players' pads", "1P と 2P のパッドを入れ替え"},
-    {S::kSwapPadsNote,
-     "Player 1's pad becomes player 2's and the other way round. Each keeps its place when it is plugged in again.",
-     "1P と 2P のパッドを入れ替えます。次に接続したときも同じ割り当てになります。"},
-    {S::kSwapPadsNone, "Connect a pad first.", "先にパッドを接続してください。"},
-    {S::kResetPage, "Reset this page", "このページを初期設定に戻す"},
-    {S::kResetPageNote, "Every binding on this page goes back to how it came.",
-     "このページのすべての割り当てを初期設定に戻します。"},
-    {S::kResetAll, "Reset all controls", "すべての操作を初期設定に戻す"},
-    {S::kResetAllNote, "Both players' and the system's bindings and the rapid-fire rates go back to how they came.",
-     "両プレイヤーとシステムの割り当て、連射速度を初期設定に戻します。"},
-    {S::kControlsReset, "Back to the defaults.", "初期設定に戻しました。"},
-    {S::kBind, "Bind", "割り当て"},
-    {S::kClear, "Clear", "解除"},
-    {S::kAddInput, "Add", "追加"},
-    {S::kFaster, "Faster", "速く"},
-    {S::kSlower, "Slower", "遅く"},
-    {S::kColumn, "Column", "列"},
-    {S::kPerSecond, "%s a second", "毎秒 %s 回"},
-    {S::kRate, "Rate", "速さ"},
-    {S::kConflictTitle, "Shared with", "重複"},
-    {S::kConflictNote, "One input works both. Bind one of them again, or clear it.",
-     "同じ入力で両方が動きます。どちらかを割り当て直すか、解除してください。"},
-    {S::kKeyReserved, "%s stays with the menus.", "%s はメニュー用です。"},
-    {S::kPadsTitle, "Pads", "パッド"},
-    {S::kPadNotConnected, "Not connected", "未接続"},
-    {S::kPadWaiting, "%s more connected, waiting for a place", "ほかに %s 台が空きを待っています"},
-    {S::kAnyPad, "Every pad", "すべてのパッド"},
-    {S::kPadJoined, "Player %s's pad: %s", "%sP のパッド：%s"},
-    {S::kPadExtra, "%s connected; it waits for a free place", "%s を接続しました（空きを待っています）"},
-    {S::kPadLost, "Player %s's pad was disconnected", "%sP のパッドが外れました"},
-    {S::kPadLostPaused, "Player %s's pad was disconnected: the game is paused", "%sP のパッドが外れたため、ポーズしました"},
-    {S::kCancelCapture, "Cancel", "中止"},
-    {S::kPlayerN, "Player %s", "%sP"},
-    {S::kPadsSwapped, "The players' pads are swapped.", "1P と 2P のパッドを入れ替えました。"},
-    {S::kWaiting, "Press", "入力待ち"},
-    {S::kCaptureFor,
-     "Press the key or the pad button for it now. Esc, a pad's Guide button or a click lets it be; so do five "
-     "seconds without one.",
-     "割り当てるキーかパッドのボタンを押してください。Esc、パッドのガイドボタン、クリック、または 5 秒間の無操作で"
-     "中止します。"},
-
-    {S::kOperatorMenu, "Operator menu", "オペレーターメニュー"},
-    {S::kOperatorMenuNote,
-     "The game's own test mode: difficulty, lives, extends, free play. Its settings are kept in the board's EEPROM.",
-     "ゲーム本体のテストモード：難易度・残機・エクステンド・フリープレイ。設定は基板の EEPROM に保存されます。"},
-    {S::kOperatorUnavailable, "Needs a running game.", "ゲームの起動が必要です。"},
-    {S::kResetScores, "Reset scores and settings", "スコアと設定の初期化"},
-    {S::kResetScoresNote, "Comes in a later update. The operator menu can do it now.",
-     "今後のアップデートで追加されます。現在はオペレーターメニューで行えます。"},
-
-    {S::kLanguage, "Language", "言語"},
-    {S::kLanguageNote, "The menus' language. Applies at once.", "メニューの言語。すぐに反映されます。"},
-    {S::kDataFolder, "Data folder", "データフォルダー"},
-    {S::kDataFolderNote, "Settings, scores, states, replays and screenshots. Select to open it.",
-     "設定・スコア・ステート・リプレイ・スクリーンショット。決定で開きます。"},
-    {S::kGuideAgain, "First-start guide", "はじめのガイド"},
-    {S::kGuideAgainNote, "Walk through welcome, screen and controls again.", "ようこそ・画面・操作の案内をもう一度。"},
-    {S::kAbout, "About and licences", "このソフトについて・ライセンス"},
-    {S::kAboutNote, "What Rose Garden is, and the licences of what it is made with.",
-     "Rose Garden について、そして使用しているもののライセンス。"},
-
-    {S::kAboutTitle, "About Rose Garden", "Rose Garden について"},
-    {S::kAboutLead,
-     "A native PC version of Cave's arcade shooter Ibara (2005), made by static recompilation of the arcade board's "
-     "program and checked against MAME frame by frame.",
-     "ケイブのアーケードシューティング『鋳薔薇』（2005）の PC ネイティブ版。基板のプログラムを静的再コンパイルで"
-     "移植し、MAME と 1 フレームずつ照合しています。"},
-    {S::kAboutBuild, "Rose Garden is free software under the BSD 3-Clause licence.",
-     "Rose Garden は BSD 3-Clause ライセンスのフリーソフトウェアです。"},
-    {S::kAboutNoData,
-     "It holds no game data: the game, its pictures and its sounds come from your own ROM set. Rose Garden is not "
-     "affiliated with or endorsed by Cave.",
-     "ゲームデータは含まれていません。ゲーム・画像・音はすべてお手持ちの ROM セットから読み込みます。"
-     "Rose Garden はケイブとは無関係です。"},
-    {S::kAboutLicences, "Licences", "ライセンス"},
-    {S::kAboutMissing, "The licence files that come with Rose Garden were not found beside it (assets/legal).",
-     "Rose Garden に同梱のライセンスファイルが見つかりません（assets/legal）。"},
-
-    {S::kChooseGame, "Choose a game", "ゲームを選ぶ"},
-    {S::kCardReady, "Ready", "プレイ可能"},
-    {S::kCardLater, "Later release", "今後のリリース"},
-    {S::kCardNoSet, "Needs its ROM set", "ROM セットが必要です"},
-    {S::kCardNote, "Your ROM set is checked. Select to open the game's menu.",
-     "ROM セットは確認済みです。決定でゲームのメニューを開きます。"},
-    {S::kCardLaterNote, "Runs on the same board. Rose Garden will play it in a later release.",
-     "同じ基板のゲームです。今後のリリースで遊べるようになります。"},
-
-    {S::kStepWelcome, "Welcome", "ようこそ"},
-    {S::kStepRomSet, "ROM set", "ROM セット"},
-    {S::kStepScreen, "Screen", "画面"},
-    {S::kStepControls, "Controls", "操作"},
-    {S::kWelcomeTitle, "Welcome to Rose Garden", "Rose Garden へようこそ"},
-    {S::kWelcomeLead, "Cave's Ibara, from your own arcade ROM set, exactly as the board plays it.",
-     "お手持ちのアーケード ROM セットから、ケイブの『鋳薔薇』を基板そのままに。"},
-    {S::kWelcomeBody,
-     "Three short steps: your ROM set, your screen, your controls. Every choice can be changed later in Settings.",
-     "ROM セット・画面・操作の 3 ステップです。どれも後から設定で変えられます。"},
-    {S::kWelcomeNoArt, "The game's art is being taken from your ROM set.", "ROM セットからゲームのアートを読み込んでいます。"},
-    {S::kRomCheckTitle, "Your set is good", "ROM セットは正常です"},
-    {S::kRomCheckLead, "Every file was found and checked by its size and CRC-32.",
-     "すべてのファイルを見つけ、大きさと CRC-32 を確認しました。"},
-    {S::kRomCheckOk, "matches", "一致"},
-    {S::kRomCheckRevision, "MAME set %s", "MAME セット %s"},
-    {S::kScreenTitle, "How is your screen set up?", "画面の置き方は？"},
-    {S::kScreenLead, "Ibara is a vertical game. Turn the picture to fill a monitor stood on its side.",
-     "『鋳薔薇』は縦画面のゲームです。縦置きのモニターなら画面を回転して全体に表示できます。"},
-    {S::kScreenRot0, "A monitor as it normally stands. The picture stands upright in the middle.",
-     "通常の置き方のモニター。画面は中央に縦に表示されます。"},
-    {S::kScreenRot90, "A monitor turned on its side, its top to the left. The picture fills it.",
-     "上側を左にして縦置きしたモニター。画面全体に表示されます。"},
-    {S::kScreenRot180, "The picture upside down, for a monitor hung or set the other way up.",
-     "上下逆の表示。逆さに設置したモニター用です。"},
-    {S::kScreenRot270, "A monitor turned on its side, its top to the right. The picture fills it.",
-     "上側を右にして縦置きしたモニター。画面全体に表示されます。"},
-    {S::kPreview, "Preview", "プレビュー"},
-    {S::kControlsTitle, "Your controls", "操作方法"},
-    {S::kControlsLead, "Keyboard and pad work together. Esc on the keyboard, or Guide on a pad, opens the menu.",
-     "キーボードとパッドを同時に使えます。キーボードの Esc かパッドのガイドボタンでメニューを開きます。"},
-    {S::kPadConnected, "Pad connected: %s", "接続中のパッド：%s"},
-    {S::kNoPad, "No pad connected. The keyboard does everything; a pad can be plugged in at any time.",
-     "パッドは接続されていません。キーボードだけで遊べます。パッドはいつでも接続できます。"},
-    {S::kKeyboard, "Keyboard", "キーボード"},
-    {S::kGamepad, "Pad", "パッド"},
-    {S::kFinish, "Finish", "完了"},
-    {S::kActShot, "Shot", "ショット"},
-    {S::kActBomb, "Bomb", "ボム"},
-    {S::kActC, "Button C", "C ボタン"},
-    {S::kActD, "Button D", "D ボタン"},
-    {S::kActStart, "Start", "スタート"},
-    {S::kActCoin, "Coin", "コイン"},
-    {S::kActMenu, "Menu", "メニュー"},
-    {S::kActMove, "Move", "移動"},
-    {S::kActService, "Service", "サービス"},
-    {S::kActTest, "Test", "テスト"},
-    {S::kActFullscreen, "Full screen", "フルスクリーン"},
-
-    {S::kNoSetTitle, "Supply your Ibara ROM set", "鋳薔薇の ROM セットを指定してください"},
-    {S::kNoSetLead, "Rose Garden plays Cave's arcade game Ibara (2005) from your own copy of its ROMs.",
-     "Rose Garden はお手持ちの ROM から、ケイブのアーケードゲーム『鋳薔薇』（2005）を動かします。"},
-    {S::kNoSetHow,
-     "Drop MAME's ibara set onto this window: ibara.zip, or a folder holding ibara_u4, u2, u23 and u24. Or start "
-     "Rose Garden with --game and the set's path.",
-     "MAME の ibara セットをこのウィンドウにドロップしてください：ibara.zip か、ibara_u4・u2・u23・u24 の入った"
-     "フォルダー。または --game にセットのパスを付けて起動してください。"},
-    {S::kWaitingForSet, "Waiting for a ROM set", "ROM セットを待っています"},
-    {S::kBadSetTitle, "This ROM set cannot be played", "この ROM セットでは遊べません"},
-    {S::kBadSetLead,
-     "Rose Garden needs MAME's ibara set, the '06. 3. 7 revision: ibara_u4, u2, u23 and u24, each checked by its "
-     "size and CRC-32.",
-     "Rose Garden には MAME の ibara セット（'06. 3. 7 版）が必要です：ibara_u4・u2・u23・u24 の大きさと "
-     "CRC-32 を確認します。"},
-    {S::kDropToRetry, "Drop a ROM set onto this window to try again", "ROM セットをドロップするとやり直せます"},
-    {S::kReadingTitle, "Reading the ROM set", "ROM セットを読み込んでいます"},
-    {S::kReadingLead, "Every file is checked by its size and CRC-32.", "すべてのファイルの大きさと CRC-32 を確認します。"},
-
-    {S::kActSlowMotion, "Slow motion", "スロー"},
-    {S::kActFrameAdvance, "Frame advance", "コマ送り"},
-    {S::kNoteSlowMotion, "Runs the game at half speed until pressed again. The credit then counts as casual.",
-     "もう一度押すまで、ゲームを半分の速さで進めます。このクレジットはカジュアル扱いになります。"},
-    {S::kNoteFrameAdvance,
-     "Stops the game; each press after that runs one frame. Slow motion or the pause menu carries on. The credit "
-     "then counts as casual.",
-     "ゲームを止め、その後は押すたびに 1 フレームずつ進めます。スローかポーズメニューで再開します。このクレジットは"
-     "カジュアル扱いになります。"},
-    {S::kBadgeCasual, "Casual", "カジュアル"},
-    {S::kBadgeSlow, "Slow motion", "スロー"},
-    {S::kBadgeStep, "Frame advance", "コマ送り"},
-    {S::kBadgeStepHint, "%s next frame", "%s 次のフレーム"},
-    {S::kBadgeReplay, "Replay", "リプレイ"},
-    {S::kBadgeFast, "Fast-forward", "早送り"},
-    {S::kBadgeFastHint, "Hold %s to fast-forward", "%s 長押しで早送り"},
-
-    {S::kSlotN, "Slot %s", "スロット %s"},
-    {S::kSlotEmpty, "Empty", "空き"},
-    {S::kSlotEmptyLoad, "Nothing is saved in this slot yet.", "このスロットにはまだ何も保存されていません。"},
-    {S::kSlotSaveHere, "The game as it stands now is saved here.", "今のゲームの状態をここに保存します。"},
-    {S::kSlotOverwrite, "Press %s again to save over it.", "もう一度 %s を押すと上書きします。"},
-    {S::kSlotSaved, "Saved in slot %s", "スロット %s に保存しました"},
-    {S::kSlotLoaded, "Slot %s loaded: this credit is now casual", "スロット %s をロードしました（カジュアル）"},
-    {S::kSlotReadFailed, "Slot %s cannot be loaded: %s", "スロット %s をロードできません：%s"},
-    {S::kSlotWriteFailed, "The state could not be saved: %s", "ステートを保存できません：%s"},
-    {S::kSlotDeleteConfirm, "Press %s again to delete it.", "もう一度 %s を押すと削除します。"},
-    {S::kSlotDeleted, "Slot %s is empty again.", "スロット %s を空にしました。"},
-    {S::kSavedOn, "Saved", "保存日時"},
-    {S::kStatesCasual, "A loaded state makes the credit casual: it is no longer a plain run.",
-     "ステートをロードすると、そのクレジットはカジュアル扱いになります。"},
-    {S::kDelete, "Delete", "削除"},
-    {S::kSaveKey, "Save", "セーブ"},
-    {S::kLoadKey, "Load", "ロード"},
-    {S::kNoSlots, "No state is saved yet. Save one from the pause menu during play.",
-     "保存されたステートはまだありません。プレイ中にポーズメニューから保存できます。"},
-    {S::kSaving, "Saving", "保存中"},
-    {S::kStatesTitle, "Save states", "ステート"},
-
-    {S::kReplaysEmptyTitle, "No replays yet", "リプレイはまだありません"},
-    {S::kReplaysEmptyBody,
-     "Every credit you play is recorded from power-on, and kept here when it ends: back to the menu, a restart, or "
-     "closing Rose Garden. Play one and it will be waiting.",
-     "プレイしたクレジットはすべて電源投入から記録され、終わったとき（メニューに戻る・やり直す・終了）にここへ"
-     "保存されます。"},
-    {S::kReplayLength, "Length", "長さ"},
-    {S::kReplayRecorded, "Recorded", "記録日時"},
-    {S::kReplayCasualNote, "States were loaded or the speed was changed during this credit.",
-     "このクレジット中にステートのロードや速度の変更が行われました。"},
-    {S::kReplayPlainNote, "A plain credit, from the coin to the end.", "コイン投入から最後までの通常のクレジットです。"},
-    {S::kWatch, "Watch", "再生"},
-    {S::kReplayReadFailed, "This replay cannot be played: %s", "このリプレイは再生できません：%s"},
-    {S::kReplayDeleted, "The replay is deleted.", "リプレイを削除しました。"},
-    {S::kReplayEndTitle, "Replay finished", "リプレイ終了"},
-    {S::kReplayExact, "The board ended exactly where the recording did.", "基板は記録とまったく同じ状態で終わりました。"},
-    {S::kReplayDiffers, "The board did not end where the recording did.", "基板の最終状態が記録と一致しません。"},
-    {S::kWatchAgain, "Watch again", "もう一度見る"},
-    {S::kWatchAgainNote, "From power-on, as it was recorded.", "電源投入から、記録のとおりに再生します。"},
-    {S::kBackToReplays, "Back to replays", "リプレイ一覧へ"},
-    {S::kBackToReplaysNote, "The list of recorded credits.", "記録したクレジットの一覧に戻ります。"},
-    {S::kStopReplay, "Stop the replay", "再生をやめる"},
-    {S::kStopReplayNote, "Back to the list of replays.", "リプレイ一覧に戻ります。"},
-    {S::kRestartReplay, "Watch from the start", "最初から見る"},
-    {S::kRestartReplayNote, "The replay starts again from power-on.", "電源投入から再生し直します。"},
-    {S::kReplayCount, "%s recorded", "%s 件"},
-    {S::kReplayStage, "Stage", "ステージ"},
-    {S::kReplayScore, "Score", "スコア"},
-    {S::kReplayFrames, "%s frames", "%s フレーム"},
-};
-
-constexpr bool in_order() {
-  for (size_t i = 0; i < std::size(kTable); ++i)
-    if (kTable[i].id != static_cast<S>(i)) return false;
-  return std::size(kTable) == static_cast<size_t>(S::kCount);
+// "PlayNote" -> "play_note": a capital after a small letter or a digit starts a new word.
+std::string snake(const char *name) {
+  std::string out;
+  for (size_t i = 0; name[i]; ++i) {
+    const char c = name[i];
+    const bool cap = c >= 'A' && c <= 'Z';
+    if (cap && i > 0) {
+      const char p = name[i - 1];
+      if ((p >= 'a' && p <= 'z') || (p >= '0' && p <= '9')) out += '_';
+    }
+    out += cap ? static_cast<char>(c - 'A' + 'a') : c;
+  }
+  return out;
 }
-static_assert(in_order(), "every string has one entry, in S's order");
+
+const std::array<std::string, kStrings> &keys() {
+  static const std::array<std::string, kStrings> k = [] {
+    std::array<std::string, kStrings> out;
+    const char *names[] = {
+#define RG_NAME(name) #name,
+        RG_STRINGS(RG_NAME)
+#undef RG_NAME
+    };
+    for (size_t i = 0; i < kStrings; ++i) out[i] = snake(names[i]);
+    return out;
+  }();
+  return k;
+}
+
+struct Table {
+  LanguageInfo info;
+  std::array<std::optional<std::string>, kStrings> text;
+};
+
+std::map<std::string, Table> g_tables;
+std::vector<LanguageInfo> g_list;
+std::string g_lang = "en", g_fixed_system;
+const Table *g_cur = nullptr, *g_en = nullptr;
+
+// A TOML basic string at t[at] (the opening quote): \n \t \" \\ \uXXXX \UXXXXXXXX. Returns the index after its
+// closing quote, or npos.
+size_t basic_string(const std::string &t, size_t at, std::string &out) {
+  out.clear();
+  for (size_t k = at + 1; k < t.size(); ++k) {
+    const char c = t[k];
+    if (c == '"') return k + 1;
+    if (c != '\\') {
+      out += c;
+      continue;
+    }
+    if (++k >= t.size()) return std::string::npos;
+    const char e = t[k];
+    if (e == 'u' || e == 'U') {
+      const size_t n = e == 'u' ? 4 : 8;
+      if (k + n >= t.size()) return std::string::npos;
+      char32_t cp = 0;
+      for (size_t j = 1; j <= n; ++j) {
+        const char h = t[k + j];
+        const int v = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1;
+        if (v < 0) return std::string::npos;
+        cp = cp * 16 + static_cast<char32_t>(v);
+      }
+      out += utf8_of(cp);
+      k += n;
+      continue;
+    }
+    switch (e) {
+      case 'n': out += '\n'; break;
+      case 't': out += '\t'; break;
+      case '"': out += '"'; break;
+      case '\\': out += '\\'; break;
+      default: return std::string::npos;
+    }
+  }
+  return std::string::npos;
+}
+
+std::string trim(const std::string &s) {
+  const size_t a = s.find_first_not_of(" \t\r");
+  const size_t b = s.find_last_not_of(" \t\r");
+  return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+}
+
+// Reads one file into `t`. Returns the lines it could not read, as "file: line n, m".
+std::string read_file(const std::filesystem::path &path, Table &t) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return path_to_utf8(path) + ": cannot be read";
+  std::map<std::string, size_t> index;
+  for (size_t i = 0; i < kStrings; ++i) index[keys()[i]] = i;
+  std::string line, bad;
+  for (int n = 1; std::getline(in, line); ++n) {
+    if (n == 1 && line.rfind("\xEF\xBB\xBF", 0) == 0) line.erase(0, 3);  // a byte-order mark some editors add
+    line = trim(line);
+    if (line.empty() || line[0] == '#' || line[0] == '[') continue;
+    const size_t eq = line.find('=');
+    std::string key = eq == std::string::npos ? std::string() : trim(line.substr(0, eq));
+    if (key.size() > 1 && key.front() == '"' && key.back() == '"') key = key.substr(1, key.size() - 2);
+    const std::string rest = eq == std::string::npos ? std::string() : trim(line.substr(eq + 1));
+    std::string value;
+    const size_t end = rest.empty() || rest[0] != '"' ? std::string::npos : basic_string(rest, 0, value);
+    const std::string after = end == std::string::npos ? std::string() : trim(rest.substr(end));
+    if (key.empty() || end == std::string::npos || (!after.empty() && after[0] != '#')) {
+      bad += (bad.empty() ? "" : ", ") + std::to_string(n);
+      continue;
+    }
+    if (key == "language_name") {
+      t.info.name = value;
+      continue;
+    }
+    if (const auto it = index.find(key); it != index.end()) t.text[it->second] = value;
+    // A key the program does not know (a later version's) is let be.
+  }
+  t.info.keys = static_cast<size_t>(std::count_if(t.text.begin(), t.text.end(), [](const auto &v) { return v.has_value(); }));
+  return bad.empty() ? std::string() : path_to_utf8(path) + ": line(s) " + bad + " could not be read";
+}
+
+void choose(const std::string &code) {
+  const auto it = g_tables.find(code);
+  g_cur = it == g_tables.end() ? g_en : &it->second;
+  g_lang = g_cur ? g_cur->info.code : "en";
+}
 
 }  // namespace
 
-void set_language(Lang l) { g_lang = l; }
-Lang language() { return g_lang; }
+std::string load_languages(const std::vector<std::filesystem::path> &dirs) {
+  g_tables.clear();
+  g_list.clear();
+  g_cur = g_en = nullptr;
+  std::string problems;
+  for (const std::filesystem::path &dir : dirs) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(dir, ec)) continue;
+    for (const auto &entry : std::filesystem::directory_iterator(dir, ec)) {
+      const std::filesystem::path &p = entry.path();
+      if (p.extension() != ".toml") continue;
+      std::string code = path_to_utf8(p.stem());
+      std::transform(code.begin(), code.end(), code.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+      Table t;
+      t.info.code = code;
+      const std::string e = read_file(p, t);
+      if (!e.empty()) problems += (problems.empty() ? "" : "; ") + e;
+      if (t.info.name.empty()) t.info.name = code;
+      g_tables[code] = std::move(t);
+    }
+  }
+  if (const auto en = g_tables.find("en"); en != g_tables.end()) g_en = &en->second;
+  if (!g_en) {
+    problems += std::string(problems.empty() ? "" : "; ") + "no English language file (lang/en.toml): the keys are shown";
+  } else if (g_en->info.keys < kStrings) {
+    problems += std::string(problems.empty() ? "" : "; ") + "lang/en.toml lacks " +
+                std::to_string(kStrings - g_en->info.keys) + " of the program's strings";
+  }
+  for (const auto &[code, t] : g_tables) g_list.push_back(t.info);
+  std::stable_sort(g_list.begin(), g_list.end(),
+                   [](const LanguageInfo &a, const LanguageInfo &b) { return (a.code == "en") > (b.code == "en"); });
+  choose(g_lang);
+  return problems;
+}
+
+const std::vector<LanguageInfo> &languages() { return g_list; }
+
+void fix_system_language(const std::string &code) { g_fixed_system = code; }
+
+std::string system_language() {
+  if (!g_fixed_system.empty()) return g_tables.count(g_fixed_system) ? g_fixed_system : "en";
+  int n = 0;
+  std::string found = "en";
+  if (SDL_Locale **locales = SDL_GetPreferredLocales(&n)) {
+    for (int i = 0; i < n && locales[i]; ++i) {
+      std::string code = locales[i]->language ? locales[i]->language : "";
+      std::transform(code.begin(), code.end(), code.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+      if (g_tables.count(code)) {
+        found = code;
+        break;
+      }
+    }
+    SDL_free(locales);
+  }
+  return found;
+}
+
+void set_language(const std::string &choice) { choose(choice == "auto" ? system_language() : choice); }
+
+const std::string &language() { return g_lang; }
+
+bool japanese() { return g_lang == "ja"; }
+
+std::string next_language() {
+  if (g_list.empty()) return "en";
+  for (size_t i = 0; i < g_list.size(); ++i)
+    if (g_list[i].code == g_lang) return g_list[(i + 1) % g_list.size()].code;
+  return g_list.front().code;
+}
+
+std::string language_name(const std::string &code) {
+  const auto it = g_tables.find(code);
+  return it == g_tables.end() ? code : it->second.info.name;
+}
 
 const char *tr(S id) {
-  const Pair &p = kTable[static_cast<size_t>(id)];
-  return g_lang == Lang::kJa ? p.ja : p.en;
+  const size_t i = static_cast<size_t>(id);
+  if (g_cur && g_cur->text[i]) return g_cur->text[i]->c_str();
+  return tr_en(id);
+}
+
+const char *tr_en(S id) {
+  const size_t i = static_cast<size_t>(id);
+  if (g_en && g_en->text[i]) return g_en->text[i]->c_str();
+  return keys()[i].c_str();
+}
+
+const std::string &key_of(S id) { return keys()[static_cast<size_t>(id)]; }
+
+const char *tr_from(const std::string &code, S id) {
+  const auto it = g_tables.find(code);
+  if (it == g_tables.end()) return nullptr;
+  const auto &v = it->second.text[static_cast<size_t>(id)];
+  return v ? v->c_str() : nullptr;
+}
+
+std::string format(const char *pattern, std::initializer_list<std::string> args) {
+  const std::vector<std::string> a(args);
+  std::string out;
+  size_t next = 0;
+  for (const char *p = pattern; *p; ++p) {
+    if (p[0] == '%' && p[1] == 's') {
+      if (next < a.size()) out += a[next];
+      ++next;
+      ++p;
+      continue;
+    }
+    if (p[0] == '{' && p[1] >= '1' && p[1] <= '9' && p[2] == '}') {
+      const size_t k = static_cast<size_t>(p[1] - '1');
+      if (k < a.size()) out += a[k];
+      p += 2;
+      continue;
+    }
+    out += *p;
+  }
+  return out;
 }
 
 }  // namespace rg

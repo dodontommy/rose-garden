@@ -8,6 +8,7 @@
 #include <iterator>
 #include <vector>
 
+#include "strings.h"
 #include "utf8.h"
 
 namespace rg {
@@ -35,7 +36,7 @@ std::string make_game_dirs(const std::filesystem::path &data_dir, const std::str
   for (const char *sub : {"saves", "states", "replays", "screenshots", "cache"}) {
     std::error_code ec;
     std::filesystem::create_directories(dir / sub, ec);
-    if (ec) return "cannot make the folder " + path_to_utf8(dir / sub) + ": " + ec.message();
+    if (ec) return format(tr(S::kIoCannotMakeFolder), {path_to_utf8(dir / sub), ec.message()});
   }
   return {};
 }
@@ -76,7 +77,7 @@ std::optional<Eeprom> load_eeprom(const std::filesystem::path &path, std::string
   std::ifstream in(path, std::ios::binary);
   std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   if (!in.eof() && in.fail()) {
-    warning = "cannot read " + path_to_utf8(path) + "; starting with a fresh EEPROM";
+    warning = format(tr(S::kEepromUnreadable), {path_to_utf8(path)});
     return std::nullopt;
   }
   if (bytes.size() != 2 * ibara::Machine::kEepromWords) {
@@ -93,7 +94,7 @@ std::optional<Eeprom> load_eeprom(const std::filesystem::path &path, std::string
 std::string save_eeprom(const std::filesystem::path &path, const Eeprom &eeprom) {
   std::error_code ec;
   std::filesystem::create_directories(path.parent_path(), ec);
-  if (ec) return "cannot make the folder " + path_to_utf8(path.parent_path()) + ": " + ec.message();
+  if (ec) return format(tr(S::kIoCannotMakeFolder), {path_to_utf8(path.parent_path()), ec.message()});
   char bytes[2 * ibara::Machine::kEepromWords];
   for (size_t i = 0; i < eeprom.size(); ++i) {
     bytes[2 * i] = static_cast<char>(eeprom[i] & 0xff);
@@ -105,10 +106,10 @@ std::string save_eeprom(const std::filesystem::path &path, const Eeprom &eeprom)
     std::ofstream out(temp, std::ios::binary | std::ios::trunc);
     out.write(bytes, sizeof bytes);
     out.close();
-    if (!out) return "cannot write " + path_to_utf8(temp);
+    if (!out) return format(tr(S::kIoCannotWrite), {path_to_utf8(temp)});
   }
   std::filesystem::rename(temp, path, ec);
-  if (ec) return "cannot replace " + path_to_utf8(path) + ": " + ec.message();
+  if (ec) return format(tr(S::kIoCannotReplace), {path_to_utf8(path), ec.message()});
   return {};
 }
 

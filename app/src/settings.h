@@ -2,6 +2,7 @@
 // (docs/spec/app.md, "--data"). Global, with a [game.<id>] table for what a game keeps of its own.
 #pragma once
 #include <filesystem>
+#include <map>
 #include <string>
 
 #include "controls.h"
@@ -19,7 +20,7 @@ enum class SidePanels { kOff, kPlain, kArt };
 
 struct Settings {
   // [general]
-  Lang language = Lang::kEn;
+  std::string language = "auto";  // "auto" (the system's) or a language file's code: "en", "ja"
   bool first_run_done = false;  // the first-start guide is shown once
   std::string last_game = "ibara";
   // [display]
@@ -38,6 +39,11 @@ struct Settings {
   bool interface_sounds = true;
   // [controls]: every binding by SDL's names (controls.h), rapid fire's rates, free play, the players' pads.
   Controls controls = default_controls();
+  // [updates]: whether to ask GitHub for a newer release at start, and the version the player chose to skip.
+  bool check_updates = true;
+  std::string skipped_version;
+  // [game.<id>]: where each game's ROM set is, as last chosen or given by --game (UTF-8). No entry: none.
+  std::map<std::string, std::string> rom_set;
   // [menu]: where the player was
   int title_index = 0;
   int settings_tab = 1;

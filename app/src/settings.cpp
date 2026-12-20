@@ -7,6 +7,7 @@
 #include <sstream>
 #include <vector>
 
+#include "strings.h"
 #include "utf8.h"
 
 namespace rg {
@@ -177,7 +178,7 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
     using T = Value::Type;
     bool used = true;
     if (key == "general.language" && v.type == T::kString) {
-      s.language = v.s == "ja" ? Lang::kJa : Lang::kEn;
+      s.language = v.s.empty() ? "auto" : v.s;
     } else if (key == "general.first_run_done" && v.type == T::kBool) {
       s.first_run_done = v.b;
     } else if (key == "general.last_game" && v.type == T::kString) {
@@ -229,6 +230,12 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
       s.latency_ms = best;
     } else if (key == "sound.interface_sounds" && v.type == T::kBool) {
       s.interface_sounds = v.b;
+    } else if (key == "updates.check_at_start" && v.type == T::kBool) {
+      s.check_updates = v.b;
+    } else if (key == "updates.skipped_version" && v.type == T::kString) {
+      s.skipped_version = v.s;
+    } else if (section.rfind("game.", 0) == 0 && key == section + ".rom_set" && v.type == T::kString) {
+      if (!v.s.empty()) s.rom_set[section.substr(5)] = v.s;
     } else if (key == "menu.title_index" && v.type == T::kInt) {
       s.title_index = static_cast<int>(std::clamp<long long>(v.i, 0, 31));
     } else if (key == "menu.settings_tab" && v.type == T::kInt) {
@@ -251,7 +258,7 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   std::ostringstream o;
   o << "# Rose Garden's settings. The program writes this file whenever a setting changes in its menus.\n\n";
   o << "[general]\n";
-  o << "language = " << quoted(s.language == Lang::kJa ? "ja" : "en") << "\n";
+  o << "language = " << quoted(s.language) << "  # auto (the system's), or a file in lang/: en, ja\n";
   o << "first_run_done = " << (s.first_run_done ? "true" : "false") << "\n";
   o << "last_game = " << quoted(s.last_game) << "\n\n";
   o << "[display]\n";
@@ -287,6 +294,14 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
     if (is_rapid(i)) o << name << "_rate = " << b.rate << "\n";
   }
   o << "\n";
+  o << "[updates]\n";
+  o << "check_at_start = " << (s.check_updates ? "true" : "false") << "  # ask GitHub once for a newer release\n";
+  o << "skipped_version = " << quoted(s.skipped_version) << "\n\n";
+  for (const auto &[id, path] : s.rom_set) {
+    if (path.empty()) continue;
+    o << "[game." << id << "]\n";
+    o << "rom_set = " << quoted(path) << "  # the ROM set: a zip or a folder\n\n";
+  }
   o << "[menu]\n";
   o << "title_index = " << s.title_index << "\n";
   o << "settings_tab = " << s.settings_tab << "\n";
@@ -300,10 +315,10 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
     const std::string text = o.str();
     out.write(text.data(), static_cast<std::streamsize>(text.size()));
     out.close();
-    if (!out) return "cannot write " + path_to_utf8(temp);
+    if (!out) return format(tr(S::kIoCannotWrite), {path_to_utf8(temp)});
   }
   std::filesystem::rename(temp, path, ec);
-  if (ec) return "cannot replace " + path_to_utf8(path) + ": " + ec.message();
+  if (ec) return format(tr(S::kIoCannotReplace), {path_to_utf8(path), ec.message()});
   return {};
 }
 

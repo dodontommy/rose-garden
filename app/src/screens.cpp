@@ -204,7 +204,8 @@ Message no_rom_set_message() {
   Message m;
   m.title = tr(S::kNoSetTitle);
   m.paragraphs = {tr(S::kNoSetLead), tr(S::kNoSetHow)};
-  m.keys = {{"Esc", tr(S::kQuit)}, {"Tab", tr(S::kLanguageKey)}, {"", tr(S::kWaitingForSet)}};
+  m.keys = {{"Enter", tr(S::kGdZipKey)}, {"F", tr(S::kGdFolderKey)}, {"Tab", language_name(next_language())}, {"Esc", tr(S::kQuit)},
+            {"", tr(S::kWaitingForSet)}};
   return m;
 }
 
@@ -214,7 +215,8 @@ Message bad_rom_set_message(const std::string &set_path, const std::vector<std::
   m.context = set_path;
   m.rows = rows;
   m.paragraphs = {tr(S::kBadSetLead)};
-  m.keys = {{"Esc", tr(S::kQuit)}, {"Tab", tr(S::kLanguageKey)}, {"", tr(S::kDropToRetry)}};
+  m.keys = {{"Enter", tr(S::kGdZipKey)}, {"F", tr(S::kGdFolderKey)}, {"Tab", language_name(next_language())}, {"Esc", tr(S::kQuit)},
+            {"", tr(S::kDropToRetry)}};
   return m;
 }
 

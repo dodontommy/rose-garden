@@ -321,43 +321,36 @@ RomSetResult read_rom_set(const std::filesystem::path &path) {
   return result;
 }
 
-std::string describe(const RomProblem &p, Lang lang) {
+namespace {
+
+// The problem in words from the language `t` gives (the one in use, or English for the log); `game` is the other
+// game's name in that language.
+std::string describe_with(const RomProblem &p, const char *(*t)(S), const std::string &game) {
   using K = RomProblem::Kind;
-  const bool ja = lang == Lang::kJa;
   switch (p.kind) {
-    case K::kNotFound: return ja ? "が見つかりません" : "was not found";
-    case K::kNotZip: return ja ? "は zip ファイルとして開けません" : "cannot be opened as a zip file";
-    case K::kMissing: return ja ? "がありません" : "is missing";
-    case K::kMissingOther:
-      return ja ? "がありません。代わりに " + p.game_ja + " の " + p.other + " があります"
-                : "is missing; the set holds " + p.other + ", from " + p.game_en;
-    case K::kWrongSize:
-      return ja ? "の大きさが " + grouped(p.size) + " バイトです（正しくは " + grouped(p.expected) + " バイト）"
-                : "is " + grouped(p.size) + " bytes; it should be " + grouped(p.expected);
-    case K::kOtherGame:
-      return ja ? "は " + p.game_ja + " のファイルです（" + p.other + " のものではありません）"
-                : "is from " + p.game_en + ", not from " + p.other;
-    case K::kBadCrc:
-      return ja ? "が壊れているか別の版です（CRC-32 " + hex8(p.size) + "、正しくは " + hex8(p.expected) + "）"
-                : "is damaged or from another version: CRC-32 " + hex8(p.size) + ", expected " + hex8(p.expected);
-    case K::kZipDamaged:
-      return ja ? "が zip の中で壊れています（zip に記録された CRC-32 と一致しません）"
-                : "is damaged inside the zip (it does not unpack to the CRC-32 the zip gives)";
-    case K::kUnpackFailed:
-      return ja ? "を展開できません（" + p.detail + "）" : "could not be unpacked (" + p.detail + ")";
-    case K::kOpenFailed: return ja ? "を開けません" : "could not be opened";
-    case K::kReadFailed: return ja ? "を読み込めません" : "could not be read";
-    case K::kLaterGame:
-      return ja ? "は " + p.game_ja + "（MAME " + p.other + "）のセットです。今後のリリースで遊べるようになります"
-                : "is the set of " + p.game_en + " (MAME " + p.other +
-                      "), which Rose Garden will play in a later release";
+    case K::kNotFound: return t(S::kRomNotFound);
+    case K::kNotZip: return t(S::kRomNotZip);
+    case K::kMissing: return t(S::kRomMissing);
+    case K::kMissingOther: return format(t(S::kRomMissingOther), {p.other, game});
+    case K::kWrongSize: return format(t(S::kRomWrongSize), {grouped(p.size), grouped(p.expected)});
+    case K::kOtherGame: return format(t(S::kRomOtherGame), {game, p.other});
+    case K::kBadCrc: return format(t(S::kRomBadCrc), {hex8(p.size), hex8(p.expected)});
+    case K::kZipDamaged: return t(S::kRomZipDamaged);
+    case K::kUnpackFailed: return format(t(S::kRomUnpackFailed), {p.detail});
+    case K::kOpenFailed: return t(S::kRomOpenFailed);
+    case K::kReadFailed: return t(S::kRomReadFailed);
+    case K::kLaterGame: return format(t(S::kRomLaterGame), {game, p.other});
   }
   return {};
 }
 
+}  // namespace
+
+std::string describe(const RomProblem &p) { return describe_with(p, tr, japanese() ? p.game_ja : p.game_en); }
+
 std::string describe(const std::vector<RomProblem> &problems) {
   std::string out;
-  for (const RomProblem &p : problems) out += "  " + p.file + ": " + describe(p, Lang::kEn) + "\n";
+  for (const RomProblem &p : problems) out += "  " + p.file + ": " + describe_with(p, tr_en, p.game_en) + "\n";
   return out;
 }
 

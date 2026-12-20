@@ -7,6 +7,7 @@
 
 #include "data_dir.h"
 #include "miniz.h"
+#include "strings.h"
 #include "utf8.h"
 
 namespace rg {
@@ -81,17 +82,17 @@ void parse_head(const std::string &text, StateHead &h) {
 std::string read_front(std::istream &in, StateHead &h) {
   char magic[sizeof kMagic];
   uint32_t format = 0, len = 0;
-  if (!in.read(magic, sizeof magic) || std::memcmp(magic, kMagic, sizeof kMagic) != 0) return "not a save state";
-  if (!get32(in, format) || format != kFormat) return "saved by another version of Rose Garden";
-  if (!get32(in, len) || len > 65536) return "the file is damaged";
+  if (!in.read(magic, sizeof magic) || std::memcmp(magic, kMagic, sizeof kMagic) != 0) return tr(S::kStateNotState);
+  if (!get32(in, format) || format != kFormat) return tr(S::kStateOtherVersion);
+  if (!get32(in, len) || len > 65536) return tr(S::kStateDamaged);
   std::string text(len, '\0');
-  if (!in.read(text.data(), len)) return "the file is cut short";
+  if (!in.read(text.data(), len)) return tr(S::kStateCutShort);
   parse_head(text, h);
   std::string z;
   uint32_t raw = 0;
-  if (!read_block(in, z, raw) || raw != kPicW * kPicH * 4) return "the file is cut short";
+  if (!read_block(in, z, raw) || raw != kPicW * kPicH * 4) return tr(S::kStateCutShort);
   h.picture.assign(static_cast<size_t>(kPicW) * kPicH, 0);
-  if (!inflate(z, h.picture.data(), raw)) return "the file is damaged";
+  if (!inflate(z, h.picture.data(), raw)) return tr(S::kStateDamaged);
   return {};
 }
 
@@ -117,8 +118,8 @@ std::string write_state(const std::filesystem::path &file, const StateHead &head
                         const std::vector<uint8_t> &machine) {
   std::error_code ec;
   std::filesystem::create_directories(file.parent_path(), ec);
-  if (ec) return "cannot make the folder " + path_to_utf8(file.parent_path()) + ": " + ec.message();
-  if (head.picture.size() != static_cast<size_t>(kPicW) * kPicH) return "no picture of the game";
+  if (ec) return format(tr(S::kIoCannotMakeFolder), {path_to_utf8(file.parent_path()), ec.message()});
+  if (head.picture.size() != static_cast<size_t>(kPicW) * kPicH) return tr(S::kStateNoPicture);
   std::string out(kMagic, sizeof kMagic);
   put32(out, kFormat);
   const std::string text = head_text(head);
@@ -134,35 +135,35 @@ std::string write_state(const std::filesystem::path &file, const StateHead &head
   };
   if (!block(head.picture.data(), head.picture.size() * 4) || !block(recording.data(), recording.size()) ||
       !block(machine.data(), machine.size()))
-    return "the state could not be compressed";
+    return tr(S::kStateNotCompressed);
   std::filesystem::path temp = file;
   temp += ".new";
   {
     std::ofstream f(temp, std::ios::binary | std::ios::trunc);
     f.write(out.data(), static_cast<std::streamsize>(out.size()));
     f.close();
-    if (!f) return "cannot write " + path_to_utf8(temp);
+    if (!f) return format(tr(S::kIoCannotWrite), {path_to_utf8(temp)});
   }
   std::filesystem::rename(temp, file, ec);
-  if (ec) return "cannot replace " + path_to_utf8(file) + ": " + ec.message();
+  if (ec) return format(tr(S::kIoCannotReplace), {path_to_utf8(file), ec.message()});
   return {};
 }
 
 std::string read_state(const std::filesystem::path &file, StateHead &head, std::string &recording,
                        std::vector<uint8_t> &machine) {
   std::ifstream in(file, std::ios::binary);
-  if (!in) return "the slot is empty";
+  if (!in) return tr(S::kStateEmpty);
   head = StateHead{};
   head.used = true;
   if (std::string e = read_front(in, head); !e.empty()) return e;
   std::string z;
   uint32_t raw = 0;
-  if (!read_block(in, z, raw)) return "the file is cut short";
+  if (!read_block(in, z, raw)) return tr(S::kStateCutShort);
   recording.assign(raw, '\0');
-  if (!inflate(z, recording.data(), raw)) return "the file is damaged";
-  if (!read_block(in, z, raw)) return "the file is cut short";
+  if (!inflate(z, recording.data(), raw)) return tr(S::kStateDamaged);
+  if (!read_block(in, z, raw)) return tr(S::kStateCutShort);
   machine.assign(raw, 0);
-  if (!inflate(z, machine.data(), raw)) return "the file is damaged";
+  if (!inflate(z, machine.data(), raw)) return tr(S::kStateDamaged);
   return {};
 }
 

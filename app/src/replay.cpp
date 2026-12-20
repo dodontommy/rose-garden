@@ -37,11 +37,11 @@ std::string write_file(const std::filesystem::path &path, const void *data, size
     std::ofstream out(temp, std::ios::binary | std::ios::trunc);
     out.write(static_cast<const char *>(data), static_cast<std::streamsize>(size));
     out.close();
-    if (!out) return "cannot write " + path_to_utf8(temp);
+    if (!out) return format(tr(S::kIoCannotWrite), {path_to_utf8(temp)});
   }
   std::error_code ec;
   std::filesystem::rename(temp, path, ec);
-  if (ec) return "cannot replace " + path_to_utf8(path) + ": " + ec.message();
+  if (ec) return format(tr(S::kIoCannotReplace), {path_to_utf8(path), ec.message()});
   return {};
 }
 
@@ -219,8 +219,8 @@ std::string parse_replay(const std::string &text, Replay &out, bool head_only) {
   int fields = 0;
   auto finish_input = [&]() -> std::string {
     if (!in_input) return {};
-    if (fields != 7) return "an input lacks its frame, button or hold";
-    if (cur.frame == 0) return "an input at frame 0";
+    if (fields != 7) return tr(S::kReplayInputIncomplete);
+    if (cur.frame == 0) return tr(S::kReplayInputAtZero);
     if (cur.hold == 0) {
       out.down_at[static_cast<size_t>(cur.button)] = cur.frame;
     } else {
@@ -241,7 +241,7 @@ std::string parse_replay(const std::string &text, Replay &out, bool head_only) {
       continue;
     }
     const size_t eq = line.find('=');
-    if (eq == std::string::npos) return "line " + std::to_string(n) + " is not `key = value`";
+    if (eq == std::string::npos) return format(tr(S::kReplayLineNotPair), {std::to_string(n)});
     std::string key = line.substr(start, eq - start);
     while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.pop_back();
     const std::string v = unquoted(line.substr(line.find_first_not_of(" \t", eq + 1) == std::string::npos
@@ -288,13 +288,13 @@ std::string parse_replay(const std::string &text, Replay &out, bool head_only) {
       for (size_t i = 0; ok && i < out.eeprom.size(); ++i) ok = number(v.substr(i * 4, 4), out.eeprom[i], 16);
       have_eeprom = ok;
     }
-    if (!ok) return "line " + std::to_string(n) + " has a value that cannot be read: " + line;
+    if (!ok) return format(tr(S::kReplayLineBadValue), {std::to_string(n), line});
   }
   if (!head_only)
     if (std::string e = finish_input(); !e.empty()) return e;
-  if (out.game.empty() || !have_clock || !have_eeprom || out.frames == 0) return "the head is incomplete";
+  if (out.game.empty() || !have_clock || !have_eeprom || out.frames == 0) return tr(S::kReplayHeadIncomplete);
   for (const ReplayInput &i : out.inputs)
-    if (i.frame > out.frames + 1) return "an input past the last frame";
+    if (i.frame > out.frames + 1) return tr(S::kReplayInputPastEnd);
   return {};
 }
 
@@ -334,7 +334,7 @@ std::vector<ReplayEntry> list_replays(const std::filesystem::path &dir) {
       head += line + "\n";
       ok = true;
     }
-    e.problem = ok ? parse_replay(head, e.head, true) : "cannot be read";
+    e.problem = ok ? parse_replay(head, e.head, true) : std::string(tr(S::kIoCannotRead));
     out.push_back(std::move(e));
   }
   std::sort(out.begin(), out.end(), [](const ReplayEntry &a, const ReplayEntry &b) {
@@ -347,7 +347,7 @@ std::string save_replay(const std::filesystem::path &dir, const Replay &r, const
                         std::filesystem::path &written) {
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
-  if (ec) return "cannot make the folder " + path_to_utf8(dir) + ": " + ec.message();
+  if (ec) return format(tr(S::kIoCannotMakeFolder), {path_to_utf8(dir), ec.message()});
   // <game>-YYYYMMDD-HHMMSS from the time it was recorded; a second one in the same second gets a number.
   std::string stamp = r.game + "-";
   for (const char c : r.recorded)
@@ -378,7 +378,7 @@ std::string save_replay(const std::filesystem::path &dir, const Replay &r, const
 std::string load_replay(const std::filesystem::path &file, Replay &out) {
   bool ok = false;
   const std::string text = read_file(file, ok);
-  if (!ok) return "the file cannot be read";
+  if (!ok) return tr(S::kReplayUnreadable);
   return parse_replay(text, out, false);
 }
 
@@ -409,23 +409,25 @@ std::string local_time_now() {
 }
 
 std::string shown_time(const std::string &iso) {
-  int y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
-  if (std::sscanf(iso.c_str(), "%d-%d-%dT%d:%d:%d", &y, &mo, &d, &h, &mi, &s) < 5 || mo < 1 || mo > 12) return iso;
-  static const char *const kMonths[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-  char out[64];
-  if (language() == Lang::kJa)
-    std::snprintf(out, sizeof out, "%d年%d月%d日 %02d:%02d", y, mo, d, h, mi);
-  else
-    std::snprintf(out, sizeof out, "%d %s %d  %02d:%02d", d, kMonths[mo - 1], y, h, mi);
-  return out;
+  const std::string date = shown_date(iso), clock = shown_clock(iso);
+  return clock.empty() ? date : date + "  " + clock;
 }
 
 std::string shown_date(const std::string &iso) {
-  const std::string t = shown_time(iso);
-  if (language() == Lang::kJa) return t.substr(0, t.rfind(' '));
-  const size_t two = t.find("  ");
-  return two == std::string::npos ? t : t.substr(0, two);
+  int y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
+  if (std::sscanf(iso.c_str(), "%d-%d-%dT%d:%d:%d", &y, &mo, &d, &h, &mi, &s) < 5 || mo < 1 || mo > 12) return iso;
+  // The month's name is the language's twelfth of its list; the date as the language writes it: {1} the year, {2}
+  // the month, {3} the day.
+  std::vector<std::string> months;
+  const std::string names = tr(S::kMonths);
+  for (size_t at = 0; at < names.size();) {
+    size_t end = names.find(' ', at);
+    if (end == std::string::npos) end = names.size();
+    if (end > at) months.push_back(names.substr(at, end - at));
+    at = end + 1;
+  }
+  const std::string month = months.size() == 12 ? months[static_cast<size_t>(mo - 1)] : std::to_string(mo);
+  return format(tr(S::kDateFormat), {std::to_string(y), month, std::to_string(d)});
 }
 
 std::string shown_clock(const std::string &iso) {

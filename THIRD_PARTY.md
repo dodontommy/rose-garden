@@ -25,6 +25,7 @@ Rose Garden contains no game data and no code from the game.
 - **Noto Serif JP** SemiBold (https://github.com/notofonts/noto-cjk, the same commit, `Serif/NotoSerifJP-SemiBold.otf`),
   copyright 2014-2021 Adobe (the repository's one licence covers both families); Noto is a trademark of Google Inc. SIL Open Font Licence 1.1 (the same `OFL.txt`). The
   menus' titles. In `app/assets/fonts/`.
+- **WinHTTP** (part of Windows; nothing of it is in the repository or the program). The update check's one request.
 
 The menus' pictures (the logo, the Rose sisters, the roses, the frames and the sky) are not in the program: it cuts
 them at run time from the player's own ROM set (`docs/notes/findings.md`, "The menu's art") and keeps them only in

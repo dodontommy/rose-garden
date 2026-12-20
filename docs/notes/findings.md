@@ -455,3 +455,30 @@ The menus are drawn with the game's own pictures, taken from the player's ROM se
   (`pad_p1`, `pad_p2`) and wins its slot when it comes back. A third pad waits until a slot is free. Pulling out a
   player's pad in play pauses the game. Bindings are per Ibara only (no per-game overrides yet: the program runs one
   game).
+
+## The launcher (the `launcher-polish` task, 2026-12-19)
+
+- **Idle menus: measured.** The title menu, the art shown, nothing pressed for ten seconds, CPU time of the whole
+  process (all threads, user and kernel, `GetProcessTimes`), release build, the self-test's hidden window on this
+  Windows 11 PC (`ROSEGARDEN_MEASURE_IDLE=1 RoseGarden.exe --selftest ...`, in the third start before
+  `idle-redraw`):
+  - before (the loop as it was: every loop drawn, the board running its attract behind the menu, paced to a 60 Hz
+    display as vsync paced it): **2.05 s of CPU, 602 frames drawn**;
+  - after (a frame is drawn only for 1.3 s after an input or while something moves; otherwise the loop sleeps in
+    `SDL_WaitEventTimeout`, waking every 250 ms): **0.09 s of CPU, 0 frames drawn**.
+  The self-test's `idle-redraw` checks the after case every run: over three idle seconds 0 frames drawn and 14 loops.
+- **The board behind the menus stops at `coin_ready_frame + 60`** (frame 1560 for Ibara) and waits there for Play;
+  under the pause menu it stops as before. The frame is a second past the one the game takes a coin by (games.h), so
+  Play, free play and the self-test's coin steps find it ready (`free-play-start`, `idle-redraw` pass).
+- **MAME's scores file** is `nvram/<set>/eeprom`, the same 512 bytes as the program's `<game>/saves/eeprom.nv` (see
+  "The EEPROM as NVRAM" above): import and export copy the bytes unchanged and refuse any other size. The replaced
+  `eeprom.nv` is kept beside it as `eeprom.nv.<yyyymmdd-hhmmss>.bak`; a running board is started again from the
+  imported bytes (otherwise its own EEPROM would be written over them when it ends).
+- **The update check** asks `https://api.github.com/repos/dodontommy/rose-garden/releases/latest` once, with WinHTTP
+  (a Windows system library), User-Agent `RoseGarden/<version>` and no other header of the user's; timeouts of 5 s (8 s for the answer), an
+  answer of at most 1 MB, only `tag_name` read (a leading `v` dropped, compared number by number). The release page
+  opened is `https://github.com/dodontommy/rose-garden/releases/tag/<tag>`, built from the tag rather than taken
+  from the answer. Not asked under `--selftest` or when `RECOMPLAUNCHER_DATA` is set.
+- **Language files.** `lang/<code>.toml` beside the program, then `lang/` in the data folder (a later file of the same
+  code wins); `language_name` names it in the System page. Auto takes the first of SDL's preferred locales that has a
+  file, else English. A key a file lacks is shown in English.

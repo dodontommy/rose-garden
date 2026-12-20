@@ -30,6 +30,7 @@
 #include "states.h"
 #include "text.h"
 #include "ui.h"
+#include "update.h"
 
 namespace rg {
 
@@ -91,13 +92,21 @@ class App {
   enum class Mode { kMessage, kMenu, kGame };
 
   bool init_sdl();
-  // Reads and checks the set; on success starts the game, otherwise shows what is wrong (and prints it on stderr).
-  // Returns true if the game started.
+  // Reads and checks the set; on success starts the game (and remembers where its set is), otherwise shows what is
+  // wrong (and prints it on stderr). Returns true if the game started.
   bool open_rom_set(const std::filesystem::path &path);
+  // A good set read: the game it is from runs from it (the one running stops first, its scores saved), its art is
+  // made or taken from the cache, and settings.toml remembers where the set is. `menu`: open the game's menu (or the
+  // first-start guide); else the menus stay where they are.
+  void start_game(RomSetResult r, const std::string &shown, bool menu);
+  // The game stops (its credit kept as a replay, its scores saved) and the program holds no game.
+  void stop_game();
+  // The path as shown: absolute, with the system's separators.
+  static std::string shown_path(const std::filesystem::path &path);
   void start_machine(ibara::Roms roms);
   void restart_machine();  // power the board off and on again, from the saved EEPROM
   void show_message(std::function<Message()> make);
-  void pump_events();
+  bool pump_events();  // true when there was an event
   void menu_event(const SDL_Event &e);
   void poll_pad_directions();
   int frames_due();
@@ -118,11 +127,11 @@ class App {
   std::optional<Eeprom> startup_eeprom();
   void shutdown_game();
   float message_seconds() const;
-  void handle_actions();
+  bool handle_actions();  // true when there was one (or a setting changed)
   void apply_settings(bool first);
   void save_settings_now();
   void pause();
-  void collect_art();
+  bool collect_art();  // true when the art arrived
   UiState ui_state() const;
   float ui_now() const;
   std::string game_id() const { return game_ ? game_->id : default_game().id; }
@@ -143,6 +152,9 @@ class App {
   void add_replay_steps();
   // The second start, in its free-play credit: the credit plain, then slow motion and frame advance.
   void add_speed_steps();
+  // The third start, from the title menu: the idle loop, the language files, the update offer, the game data panel
+  // (the check, a bad set, MAME's scores out and in); ends on the title menu.
+  void add_launcher_steps();
   void selftest_tick();  // once a loop, before the frame
   void selftest_after_frame(uint64_t frame);
   void selftest_finish();
@@ -289,6 +301,67 @@ class App {
   double queue_target_ = 800;  // samples at 16,000 Hz: the latency setting
 
   std::unique_ptr<SelfTest> st_;
+
+  // --- The launcher's side (app_launcher.cpp) ---
+
+  // Pickers: the system's file or folder dialog, open while the menus go on; its answer arrives on another thread and
+  // is collected once a loop. Under --selftest no dialog opens: the answer is the one the self-test planted.
+  enum class PickFor { kRomZip, kRomFolder, kScoresFile, kScoresFolder, kExport };
+  struct Pick;
+  std::shared_ptr<Pick> pick_;
+  PickFor pick_for_ = PickFor::kRomZip;
+  int pick_game_ = -1;  // the game the answer is for (games()), or -1 from the screen before the menus
+  void pick(PickFor what, int game);
+  bool collect_pick();  // true when an answer was dealt with
+
+  // The game data panel: the facts shown for one game, a check of its set under way, a set picked being read, MAME's
+  // scores read and waiting for the player's yes.
+  struct GameData {
+    int game = -1;
+    std::string size, scores;
+    bool checked = false, check_ok = false;
+    std::string verdict, message;
+    bool message_bad = false;
+    std::vector<std::pair<std::string, std::string>> files;
+  } gd_;
+  std::future<RomSetResult> check_job_;
+  bool check_new_ = false;  // the job reads a set picked (to use it if it is good), not the one in use
+  std::filesystem::path check_path_;
+  std::optional<Eeprom> import_;
+  std::filesystem::path import_from_, import_backup_;
+  void refresh_game_data(int game);
+  GameDataView game_data_view() const;
+  void check_rom_set(int game, const std::filesystem::path &path, bool new_set);
+  bool collect_check();
+  void forget_rom_set(int game);
+  // MAME's nvram: the file picked, or the eeprom file inside the folder picked; read and checked (512 bytes, the
+  // form both keep), then put in place at once or after the player says yes.
+  void read_mame_scores(int game, const std::filesystem::path &picked);
+  void import_scores(int game);
+  void export_scores(int game, const std::filesystem::path &to);
+  void open_game_folder(int game);
+  void game_data_action(Action a);
+
+  // Updates: the check at start and the one asked for; the newer release waiting to be offered, and offered.
+  UpdateCheck update_;
+  bool update_manual_ = false;
+  std::optional<Release> offer_, offered_;
+  bool launcher_ = false;  // started by the launcher (RECOMPLAUNCHER_DATA set): it updates the program
+  // GitHub's answer, from the request or planted by the self-test. `manual`: asked for now (the outcome is said
+  // either way; a skipped version is offered again).
+  void update_answer(const std::optional<std::string> &json, bool manual);
+  bool collect_update();
+  void offer_update_if_calm();
+
+  // Idle: in the menus the program draws only while something moves, and otherwise waits for input.
+  uint64_t redraw_until_ns_ = 0;
+  uint64_t draws_ = 0;          // pictures drawn (render() calls), for the self-test's count
+  bool legacy_loop_ = false;    // the loop as it was before (for measuring the difference): draws every loop
+  void poke();                  // something changed: draw for the next moment
+  bool wants_draw(int ran);
+  void wait_idle();
+  bool idle_waits() const;      // the loop may wait (not under --selftest, but for its idle steps)
+  uint64_t boot_hold_frame() const;  // behind the menus the board runs to here, then waits for Play
 };
 
 }  // namespace rg

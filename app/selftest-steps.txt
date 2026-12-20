@@ -46,3 +46,10 @@ replays-page
 casual-flag
 slow-motion
 frame-advance
+game-data-panel
+game-data-check-bad
+update-dialog
+update-skipped
+language-files
+idle-redraw
+mame-import-roundtrip

@@ -188,8 +188,8 @@ bool no_break_after(char32_t c) {
 }  // namespace
 
 std::vector<std::string> Text::wrap(std::string_view utf8, Weight w, float px, float max_width) const {
-  // Pieces that stay together: a word with the space before it, or one Japanese character with what may not be
-  // parted from it.
+  // Pieces that stay together: a word with the space before it (a path's folders apart), or one Japanese character
+  // with what may not be parted from it.
   std::vector<std::string> pieces;
   std::string cur;
   char32_t prev = 0;
@@ -200,6 +200,7 @@ std::vector<std::string> Text::wrap(std::string_view utf8, Weight w, float px, f
     bool split = false;
     if (c == ' ') split = !cur.empty() && prev != ' ';
     else if (prev == ' ') split = false;
+    else if (prev == '\\' || prev == '/') split = true;  // a long path may break after a folder's name
     else if (prev && (cjk(c) || cjk(prev)) && !no_break_before(c) && !no_break_after(prev)) split = true;
     if (split && !cur.empty()) {
       pieces.push_back(cur);

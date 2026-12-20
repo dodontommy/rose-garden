@@ -4,6 +4,8 @@
 
 #include <algorithm>
 
+#include "strings.h"
+
 namespace rg {
 namespace {
 
@@ -147,19 +149,29 @@ std::string key_label(const std::string &n) {
 }
 
 std::string pad_label(const std::string &name) {
+  // The names printed on the pads stay as they are; the directions are words, in the language in use.
   static const struct {
     const char *name, *label;
   } kLabels[] = {
       {"a", "A"},           {"b", "B"},           {"x", "X"},           {"y", "Y"},
       {"back", "Back"},     {"guide", "Guide"},   {"start", "Start"},   {"leftstick", "L3"},
-      {"rightstick", "R3"}, {"leftshoulder", "LB"}, {"rightshoulder", "RB"}, {"dpup", "D-pad Up"},
-      {"dpdown", "D-pad Down"}, {"dpleft", "D-pad Left"}, {"dpright", "D-pad Right"}, {"misc1", "Share"},
-      {"touchpad", "Touchpad"}, {"lefttrigger", "LT"}, {"righttrigger", "RT"}, {"leftx-", "LS Left"},
-      {"leftx+", "LS Right"}, {"lefty-", "LS Up"}, {"lefty+", "LS Down"}, {"rightx-", "RS Left"},
-      {"rightx+", "RS Right"}, {"righty-", "RS Up"}, {"righty+", "RS Down"},
+      {"rightstick", "R3"}, {"leftshoulder", "LB"}, {"rightshoulder", "RB"}, {"lefttrigger", "LT"},
+      {"righttrigger", "RT"},
+  };
+  static const struct {
+    const char *name;
+    S label;
+  } kWords[] = {
+      {"dpup", S::kPadDpadUp},   {"dpdown", S::kPadDpadDown}, {"dpleft", S::kPadDpadLeft},
+      {"dpright", S::kPadDpadRight}, {"misc1", S::kPadShare}, {"touchpad", S::kPadTouchpad},
+      {"leftx-", S::kPadLsLeft}, {"leftx+", S::kPadLsRight},  {"lefty-", S::kPadLsUp},
+      {"lefty+", S::kPadLsDown}, {"rightx-", S::kPadRsLeft},  {"rightx+", S::kPadRsRight},
+      {"righty-", S::kPadRsUp},  {"righty+", S::kPadRsDown},
   };
   for (const auto &l : kLabels)
     if (name == l.name) return l.label;
+  for (const auto &l : kWords)
+    if (name == l.name) return tr(l.label);
   if (name.rfind("paddle", 0) == 0) return "P" + name.substr(6);
   if (name.rfind("misc", 0) == 0) return "Misc " + name.substr(4);
   std::string s = name;

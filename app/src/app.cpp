@@ -217,11 +217,15 @@ float App::message_seconds() const {
   return static_cast<float>(static_cast<double>(SDL_GetTicksNS() - message_shown_ns_) / 1e9);
 }
 
-bool App::open_rom_set(const std::filesystem::path &path) {
+std::string App::shown_path(const std::filesystem::path &path) {
   std::error_code ec;
   std::filesystem::path full = std::filesystem::absolute(path, ec);
   if (ec) full = path;
-  const std::string shown = path_to_utf8(full.lexically_normal().make_preferred());
+  return path_to_utf8(full.lexically_normal().make_preferred());
+}
+
+bool App::open_rom_set(const std::filesystem::path &path) {
+  const std::string shown = shown_path(path);
   // Say what is happening while the set is read (a second or two for the zip).
   show_message([shown] { return reading_message(shown); });
   message_shown_ns_ = 0;  // already settled: it is shown for one frame
@@ -233,13 +237,40 @@ bool App::open_rom_set(const std::filesystem::path &path) {
     const std::vector<RomProblem> problems = r.problems;
     show_message([shown, problems] {
       std::vector<std::pair<std::string, std::string>> rows;
-      for (const RomProblem &p : problems) rows.emplace_back(p.file, describe(p, language()));
+      for (const RomProblem &p : problems) rows.emplace_back(p.file, describe(p));
       return bad_rom_set_message(shown, rows);
     });
     return false;
   }
+  start_game(std::move(r), shown, true);
+  return true;
+}
+
+void App::stop_game() {
+  // A replay's board keeps its scores to itself (the player's own are on disk already).
+  if (machine_ && !player_) shutdown_game();
+  player_.reset();
+  replay_done_ = false;
+  art_job_.cancel();
+  machine_.reset();
+  art_.release();
+  screen_.set_art(nullptr);
+  game_ = nullptr;
+  set_shown_.clear();
+  saved_eeprom_.reset();
+  restart_ = {};
+  hud_ = HudText{};
+}
+
+void App::start_game(RomSetResult r, const std::string &shown, bool menu) {
+  if (machine_ || game_) stop_game();
   game_ = r.game;
   set_shown_ = shown;
+  // Where the set is, for the next start without --game and for the game data panel.
+  if (settings_.rom_set[game_->id] != shown) {
+    settings_.rom_set[game_->id] = shown;
+    save_settings_now();
+  }
   if (std::string e = make_game_dirs(opt_.data, game_->id); !e.empty()) warn(e);
   ibara::Roms roms = ibara::Roms::from_files(std::move(r.files.data[0]), std::move(r.files.data[1]),
                                              std::move(r.files.data[2]), r.files.data[3]);
@@ -250,9 +281,9 @@ bool App::open_rom_set(const std::filesystem::path &path) {
   art_job_.start(*game_, roms, game_dir(opt_.data, game_->id) / "cache");
   start_machine(std::move(roms));
   mode_ = Mode::kMenu;
-  ui_->open(settings_.first_run_done ? Page::kTitle : Page::kWelcome);
+  if (menu) ui_->open(settings_.first_run_done ? Page::kTitle : Page::kWelcome);
   if (!selftest_mode()) SDL_ShowCursor();
-  return true;
+  poke();
 }
 
 std::optional<Eeprom> App::startup_eeprom() {
@@ -338,6 +369,7 @@ bool App::screenshot_key(const SDL_Event &e) const { return input_.presses(e, Sy
 void App::show_note(const std::string &text) {
   note_ = text;
   note_ns_ = SDL_GetTicksNS();
+  poke();
 }
 
 void App::pad_event(const SDL_Event &e) {
@@ -476,16 +508,23 @@ void App::poll_pad_directions() {
   if (dir != held_dir_) {
     held_dir_ = dir;
     held_next_ = now + 0.38f;
-    if (dir >= 0) ui_->nav(n[dir], Device::kPad);
+    if (dir >= 0) {
+      ui_->nav(n[dir], Device::kPad);
+      poke();
+    }
   } else if (dir >= 0 && now >= held_next_) {
+    // A held direction's repeat comes with no event: it is drawn as a press is.
     held_next_ = now + 0.075f;
     ui_->nav(n[dir], Device::kPad);
+    poke();
   }
 }
 
-void App::pump_events() {
+bool App::pump_events() {
   SDL_Event e;
+  bool any = false;
   while (SDL_PollEvent(&e)) {
+    any = true;
     switch (e.type) {
       case SDL_EVENT_QUIT:
       case SDL_EVENT_WINDOW_CLOSE_REQUESTED: quit_ = true; break;
@@ -530,16 +569,27 @@ void App::pump_events() {
         if (mode_ == Mode::kMessage && key_down && !e.key.repeat) {
           if (e.key.scancode == SDL_SCANCODE_ESCAPE) quit_ = true;
           if (e.key.scancode == SDL_SCANCODE_TAB) {
-            settings_.language = settings_.language == Lang::kJa ? Lang::kEn : Lang::kJa;
+            settings_.language = next_language();
             apply_settings(false);
             save_settings_now();
           }
+          // Enter: the system's picker for the set's zip; F: for a folder holding its files.
+          if ((e.key.scancode == SDL_SCANCODE_RETURN || e.key.scancode == SDL_SCANCODE_KP_ENTER) && !pick_)
+            pick(PickFor::kRomZip, -1);
+          if (e.key.scancode == SDL_SCANCODE_F && !pick_) pick(PickFor::kRomFolder, -1);
+        }
+        if (mode_ == Mode::kMessage && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && !pick_) {
+          // A pad: A or Start for the zip, Y for a folder (as the game data panel's Alt).
+          if (e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH || e.gbutton.button == SDL_GAMEPAD_BUTTON_START)
+            pick(PickFor::kRomZip, -1);
+          if (e.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH) pick(PickFor::kRomFolder, -1);
         }
         break;
       }
     }
   }
   if (mode_ == Mode::kMenu) poll_pad_directions();
+  return any;
 }
 
 int App::frames_due() {
@@ -733,6 +783,11 @@ UiState App::ui_state() const {
   };
   s.step_key = first_key(Sys::kFrameAdvance);
   s.fast_key = first_key(Sys::kFastForward);
+  if (mode_ == Mode::kMenu && (ui_->page() == Page::kGameData || ui_->page() == Page::kGameSelect))
+    s.data = game_data_view();
+  if (offered_) s.update = {offered_->version, program_version()};
+  s.updates_by_launcher = launcher_;
+  s.update_checking = update_manual_ && update_.running();
   return s;
 }
 
@@ -885,11 +940,11 @@ void App::collect_screenshots() {
   }
 }
 
-void App::collect_art() {
-  if (!art_job_.done() || art_.ok() || !game_) return;
+bool App::collect_art() {
+  if (!art_job_.done() || art_.ok() || !game_) return false;
   ArtSet set = art_job_.take();
   if (!art_job_.problem().empty()) warn(art_job_.problem());
-  if (set.pieces.empty()) return;
+  if (set.pieces.empty()) return false;
   art_.make(renderer_, set, game_->art);
   art_.appeared_at = ui_now();
   // The side panels beside the game are composed from the same pictures.
@@ -900,18 +955,52 @@ void App::collect_art() {
     st_->art_problem = art_job_.problem();
     st_->art_set = std::move(set);
   }
+  return true;
 }
 
-void App::handle_actions() {
+bool App::handle_actions() {
+  bool any = false;
   if (ui_->settings_changed) {
     ui_->settings_changed = false;
     apply_settings(false);
     save_settings_now();
+    any = true;
   }
   while (!ui_->actions.empty()) {
     const Action a = ui_->actions.front();
     ui_->actions.pop_front();
+    any = true;
     switch (a) {
+      case Action::kOpenGameData:
+      case Action::kCheckRomSet:
+      case Action::kChooseRomSet:
+      case Action::kChooseRomFolder:
+      case Action::kOpenGameFolder:
+      case Action::kForgetRomSet:
+      case Action::kImportScores:
+      case Action::kImportScoresFolder:
+      case Action::kImportConfirm:
+      case Action::kExportScores: game_data_action(a); break;
+      case Action::kCheckUpdatesNow:
+        if (launcher_ || update_.running()) break;
+        update_manual_ = true;
+        if (selftest_mode()) {
+          update_answer(std::nullopt, true);  // no network under the self-test: as offline
+        } else {
+          update_.start();
+        }
+        break;
+      case Action::kOpenRelease:
+        if (offered_ && !selftest_mode() && !SDL_OpenURL(offered_->url.c_str()))
+          warn(std::string("cannot open the release page: ") + SDL_GetError());
+        break;
+      case Action::kSkipVersion:
+        if (offered_) {
+          settings_.skipped_version = offered_->version;
+          save_settings_now();
+          ui_->toast(format(tr(S::kUpdateSkipped), {offered_->version}));
+        }
+        break;
       case Action::kSaveState:
       case Action::kLoadState:
         if (a == Action::kSaveState)
@@ -998,6 +1087,7 @@ void App::handle_actions() {
         break;
     }
   }
+  return any;
 }
 
 int App::run() {
@@ -1015,28 +1105,53 @@ int App::run() {
     if (!error.empty()) warn(error);
     if (!moved.empty()) warn(moved);
   }
+  {
+    // The program's words: lang/ beside it, and a lang/ in the data folder for a language a person adds there.
+    const char *base = SDL_GetBasePath();
+    const std::filesystem::path exe_dir = path_from_utf8(base ? base : "");
+    if (selftest_mode()) fix_system_language("en");  // Auto means English in the self-test, on any computer
+    if (std::string e = load_languages({exe_dir / "lang", opt_.data / "lang"}); !e.empty()) warn(e);
+  }
+  // The launcher sets RECOMPLAUNCHER_DATA and keeps the program up to date itself.
+  if (const char *env = SDL_getenv("RECOMPLAUNCHER_DATA"); env && *env) launcher_ = true;
   if (!init_sdl()) return 1;
   apply_settings(true);
+  // Is a newer release out? Asked once, on a thread of its own: starting does not wait, and offline nothing is said.
+  if (settings_.check_updates && !launcher_ && !selftest_mode()) update_.start();
 
   if (selftest_mode()) selftest_begin();
   if (opt_.game) {
     if (!open_rom_set(*opt_.game) && selftest_mode() && opt_.selftest_phase <= 1) return selftest_bad_set_exit();
   } else {
-    show_message([] { return no_rom_set_message(); });
+    // The set chosen last time (in the program, or by --game), if one is remembered.
+    const GameDesc *g = game_by_id(settings_.last_game);
+    std::string remembered;
+    if (g && settings_.rom_set.count(g->id)) remembered = settings_.rom_set[g->id];
+    for (const GameDesc &other : games())
+      if (remembered.empty() && other.playable && settings_.rom_set.count(other.id))
+        remembered = settings_.rom_set[other.id];
+    if (remembered.empty() || !open_rom_set(path_from_utf8(remembered))) {
+      if (remembered.empty()) show_message([] { return no_rom_set_message(); });
+    }
   }
 
   while (!quit_) {
     ++ui_frames_;
+    ui_->set_time(ui_now());
     if (st_) selftest_tick();
-    pump_events();
+    if (pump_events()) poke();
     if (quit_) break;
-    collect_art();
+    if (collect_art()) poke();
     collect_save_job(false);  // a state written in the background: done, or its trouble said
+    if (collect_pick() | collect_check() | collect_update()) poke();
+    offer_update_if_calm();
     int ran = 0;
     if (machine_) {
       const bool live = mode_ == Mode::kGame;
       const bool frozen = mode_ == Mode::kMenu && ui_->covers_game() && !restart_.on;
-      // The board keeps running behind the title menu (silent there); it stops under the pause menu.
+      // Behind the menus the board boots to where it takes a coin and waits there for Play (a board left running
+      // would keep a core busy for a picture nobody sees); it stops under the pause menu.
+      const bool held = mode_ != Mode::kGame && !frozen && !legacy_loop_ && machine_->frame() >= boot_hold_frame();
       audio_.set_game_level(live ? 1.0f : 0.0f);
       if (restart_.on) {
         // Restarting a credit: the board runs as fast as it goes to where it takes a coin, unseen and unheard.
@@ -1051,7 +1166,7 @@ int App::run() {
           input_.release_forced();
           ui_->actions.push_back(Action::kPlay);
         }
-      } else if (!frozen && !replay_done_ && !(st_ && st_->hold_machine())) {
+      } else if (!frozen && !held && !replay_done_ && !(st_ && st_->hold_machine())) {
         const bool was_fast = fast_;
         fast_ = live && input_.held(Sys::kFastForward);
         if (was_fast && !fast_) {
@@ -1069,17 +1184,30 @@ int App::run() {
       }
       if (ran) update_picture();
     }
-    render();
-    if (shot_wanted_) {
-      shot_wanted_ = false;
-      if (mode_ == Mode::kGame) take_screenshot();
+    const bool draw = wants_draw(ran);
+    if (draw) {
+      render();
+      ++draws_;
+      if (shot_wanted_) {
+        shot_wanted_ = false;
+        if (mode_ == Mode::kGame) take_screenshot();
+      }
     }
     collect_screenshots();
     if (st_ && ran) selftest_after_frame(machine_->frame());
-    present();
-    handle_actions();
-    // Without vsync the loop would spin: rest a little when there was nothing to run.
-    if (!selftest_mode() && ran == 0) SDL_DelayNS(mode_ == Mode::kGame ? 1'000'000 : 4'000'000);
+    if (draw) present();
+    if (handle_actions()) poke();
+    if (quit_) break;
+    if (!draw && idle_waits()) {
+      wait_idle();  // nothing moves: sleep until input comes, or the next thing due
+    } else if (legacy_loop_) {
+      // The loop as it was, measured under --selftest (no vsync there): held to a 60 Hz display as vsync held it.
+      const uint64_t period = 16'666'667, now = SDL_GetTicksNS();
+      SDL_DelayNS(period - now % period);
+    } else if (!selftest_mode() && ran == 0) {
+      // Without vsync the loop would spin: rest a little when there was nothing to run.
+      SDL_DelayNS(mode_ == Mode::kGame ? 1'000'000 : 4'000'000);
+    }
   }
   shutdown_game();
   if (st_) selftest_finish();
