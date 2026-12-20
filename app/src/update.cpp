@@ -11,8 +11,9 @@
 #include <winhttp.h>
 #endif
 
+// The version comes from one place, app/VERSION, through the build (app/CMakeLists.txt).
 #ifndef ROSEGARDEN_VERSION
-#define ROSEGARDEN_VERSION "0.0.0"
+#error "ROSEGARDEN_VERSION is not defined: the build reads it from app/VERSION"
 #endif
 
 namespace rg {

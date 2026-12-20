@@ -54,3 +54,8 @@ language-files
 idle-redraw
 mame-import-roundtrip
 copy-fits
+play-arg-title
+rom-arg-per-game
+no-game-named-select
+manifest-valid
+release-zip-contents

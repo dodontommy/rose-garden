@@ -1421,6 +1421,7 @@ void App::selftest_begin() {
     });
     S_.push_back(key(SDL_SCANCODE_ESCAPE));  // Esc on the message screen ends the program
   }
+  if (opt_.selftest_phase >= 5) add_packaging_steps();  // selftest_packaging.cpp
 }
 
 void App::add_display_steps() {
@@ -3628,6 +3629,10 @@ int run_selftest(const Options &options) {
     return app.run();
   };
 
+  if (selftest_release_child()) {  // one start, from the unpacked release (selftest_packaging.cpp)
+    start(7, options.data, true);
+    return write_json() ? 0 : 1;
+  }
   if (!options.game) {
     start(4, fresh("selftest-noset"), false);
     return write_json() ? 0 : 1;
@@ -3657,6 +3662,7 @@ int run_selftest(const Options &options) {
     start(3, legacy, true);
   }
   start(4, fresh("selftest-noset"), false);
+  packaging_selftests(log, options, first);
   return write_json() ? 0 : 1;
 }
 

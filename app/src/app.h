@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <future>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -60,6 +61,9 @@ struct SelftestLog {
 
 struct Options {
   std::optional<std::filesystem::path> game;
+  // --play ID: the game to open at its title menu; --rom ID=PATH: each game's ROM set, by game id (command_line.cpp).
+  std::optional<std::string> play;
+  std::map<std::string, std::filesystem::path> roms;
   std::filesystem::path data;
   std::optional<std::filesystem::path> selftest;  // OUT folder
   // The self-test runs the program several times in one process (app_selftest.cpp): which start this is.
@@ -72,6 +76,12 @@ std::string parse_options(int argc, char **argv, Options &out);
 
 // The self-test: every start it makes, then OUT/selftest.json. Returns the exit code.
 int run_selftest(const Options &options);
+// The packaging self-test (selftest_packaging.cpp), after the other starts: --play and --rom as the launcher gives
+// them, no game named, then the release zip and its manifest. `first`: the first start's data folder (its art is
+// copied rather than cut again).
+void packaging_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// This process was started by the release-zip-contents step, from the unpacked release, for one start of its own.
+bool selftest_release_child();
 
 class App {
  public:
@@ -92,6 +102,13 @@ class App {
   enum class Mode { kMessage, kMenu, kGame };
 
   bool init_sdl();
+  // The first screen (app_start.cpp): every --rom remembered for its game; the game --play names (or --game's set)
+  // at its title menu; with no game named, the game select. Returns false when the set of the game named cannot be
+  // played (its message is on screen).
+  bool open_named_game();
+  // The game select, the game played last behind it if its set is remembered, the card of `card` selected (null:
+  // the game played last). With no set known for any game, the screen that says how to supply one.
+  void open_game_select(const GameDesc *card);
   // Reads and checks the set; on success starts the game (and remembers where its set is), otherwise shows what is
   // wrong (and prints it on stderr). Returns true if the game started.
   bool open_rom_set(const std::filesystem::path &path);
@@ -155,6 +172,9 @@ class App {
   // The third start, from the title menu: the idle loop, the language files, the update offer, the game data panel
   // (the check, a bad set, MAME's scores out and in); ends on the title menu.
   void add_launcher_steps();
+  // The starts after those (selftest_packaging.cpp): --play and --rom as the launcher gives them, no game named, and
+  // the program started from the unpacked release zip.
+  void add_packaging_steps();
   void selftest_tick();  // once a loop, before the frame
   void selftest_after_frame(uint64_t frame);
   void selftest_finish();

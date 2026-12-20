@@ -753,7 +753,11 @@ void Ui::nav(Nav n, Device d) {
         if (!g.playable || !st_ || st_->game != &g) {
           play(UiSound::kLocked);
           shake_t0_ = now_;
-          toast(tr(g.playable ? S::kCardNoSet : S::kCardLaterNote));
+          const auto kept = set_.rom_set.find(g.id);
+          if (!g.playable && kept != set_.rom_set.end() && !kept->second.empty())
+            toast(format(tr(S::kCardSetKeptNote), {path_to_utf8(path_from_utf8(kept->second).filename())}));
+          else
+            toast(tr(g.playable ? S::kCardNoSet : S::kCardLaterNote));
           return;
         }
         play(UiSound::kConfirm);
@@ -2120,6 +2124,21 @@ void Ui::draw_game_select(const UiState &st) {
       const float px = 250 * u, mw = text_.width(mark, Weight::kDisplay, px);
       text_mid(text_, mark, art.x + (art.w - mw) / 2, art.y + art.h / 2, Weight::kDisplay, px,
                rgb(g.accent, 0.35f * e));
+    }
+    // A set given for a game a later release plays (--rom, from the launcher) is kept for it: said on the band across
+    // the head of its picture (its foot is where a two-line title rises into the picture), with the set's name.
+    if (const auto kept = set_.rom_set.find(g.id); !g.playable && kept != set_.rom_set.end() && !kept->second.empty()) {
+      const float bh = std::round(92 * u), pad = std::round(22 * u);
+      const SDL_FRect band{art.x, art.y, art.w, bh};
+      fill_gradient_v(r_, band, rgb(0x7d999b, 0.94f * e), rgb(kTealDark, 0.94f * e));
+      fill_rect(r_, {band.x, band.y + bh - std::round(2 * u), band.w, std::round(2 * u)}, rgb(kCream, 0.35f * e));
+      const float room = band.w - 2 * pad - 34 * u;
+      check_mark(r_, band.x + pad, band.y + 30 * u, 0.85f * u, rgb(kCream, e));
+      text_mid(text_, elide_end(text_, tr(S::kCardSetKept), Weight::kBold, 22 * u, room), band.x + pad + 34 * u,
+               band.y + 30 * u, Weight::kBold, 22 * u, rgb(kCream, e));
+      const std::string name = path_to_utf8(path_from_utf8(kept->second).filename());
+      text_mid(text_, elide_end(text_, name, Weight::kRegular, 19 * u, room), band.x + pad + 34 * u, band.y + 62 * u,
+               Weight::kRegular, 19 * u, rgb(kCream, 0.78f * e));
     }
     // Words: the title, then the other language's, the maker and the year.
     float ty = art.y + art.h + extra + 58 * u;

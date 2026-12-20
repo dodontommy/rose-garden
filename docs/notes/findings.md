@@ -614,3 +614,59 @@ sh4fe.cpp, drcfe.ipp and cv1k.cpp (`runner/sh3.cpp` `run_until_cache`, `runner/s
     other 102 the same NAND loading frames as in attract-demo (the recompiler's trace from `oracle.reference(sc,
     drc=True)`, compared as check.py's pace comparison compares).
   The inputs are at fixed frames, so where the two timings put the game differently the play itself differs.
+
+## The release and RecompLauncher's pack (the `packaging` task, 2026-12-20)
+
+Read: github.com/elripalda/RecompLauncher at commit 39e0b4fd68296cee0b7ff27b816951c43bff386c, `docs/DEVELOPERS.md`,
+`docs/SETUP-INPUTS.md`, `docs/ADD-SUPPORT.md`, `docs/easy-setup-cases.json`, `docs/recomplauncher.schema.json`
+(draft-07). Where they differ from docs/spec/launcher.md or the task's text, the docs were followed:
+
+- **A file goes with its flag, in one argument.** SETUP-INPUTS.md: "put the flag and token in the same argument";
+  an argument naming an input that is not chosen is left out whole, and "when one game of several is played, the
+  other games' inputs ... are left out". So each game's `args` are `--play=<id>` and `--rom=<id>={input:rom-<id>}`,
+  not `--play <id> --rom ...` as launcher.md writes them; the program takes `--option=value` as well as
+  `--option value` for every option.
+- **Never update when `RECOMPLAUNCHER=1`.** The launcher sets `RECOMPLAUNCHER=1` for every program it starts and
+  `RECOMPLAUNCHER_DATA` only for one with a manifest. The program skipped its update check for `RECOMPLAUNCHER_DATA`
+  alone; it now skips it for either.
+- **`{data}` is `{install}/recompdata`**, made by the launcher before the program starts and also passed as
+  `RECOMPLAUNCHER_DATA` (through Proton as `Z:\...`). `start.args` keeps `--data {data}` (two arguments are fine for
+  a value that is always there).
+- **Saves per game.** Each game lists `{data}/<id>/saves` (where `eeprom_path` puts its EEPROM); there is no
+  top-level `saves` (launcher.md's draft had `{data}/saves`): with games' own `saves` the docs make each game's its
+  own, and the program keeps nothing per game outside them. The docs forbid "copying old files over on first start"
+  after a move; `carry_over_legacy_saves` (data_dir.cpp) moves a pre-release `{data}/saves/eeprom.nv` inside the data
+  folder. No release ever had that layout, so it concerns no player; left as it is (not this task's code).
+- **Easy Setup for each game.** The rule (`easy-setup-cases.json`): `start`, and a required input of role `game` or
+  `disc` that is not a shared type. Each game lists one such input of its own (`rom-<id>`, a zip or a folder); "Easy
+  Setup for a game asks only for its own and the shared ones", and an input no game lists would be shared, so none
+  is. With Easy Setup skipped the launcher runs the program with no arguments at all: no game named, the game select.
+- **The release's name.** The docs' example is `MyRecomp-v1.2.0-Windows-x64.zip`; the launcher picks the system and
+  the processor from the words in the name, so launcher.md's `RoseGarden-<version>-windows-x64.zip` is kept. A
+  `.sha256` file beside it is never taken for the game.
+- **The schema is GPL-3.0** (RecompLauncher's licence; the file has none of its own). The task asked for a copy in
+  `packaging/`; this repository holds nothing under the GPL, so `packaging/schema.pin` pins its URL, commit and
+  SHA-256 instead, the build fetches it into `build/release/package/` (as it fetches SDL) and the self-test's
+  `manifest-valid` step checks the manifest against it (and the release workflow again with Python's `jsonschema`).
+- **The Visual C++ runtime.** The release build imports `MSVCP140.dll`, `MSVCP140_ATOMIC_WAIT.dll`,
+  `VCRUNTIME140.dll` and `VCRUNTIME140_1.dll` (its import table, read by the self-test), which a fresh Windows does
+  not have. The zip carries Microsoft's redistributable C++ runtime beside the program (app-local, as Visual Studio's
+  licence allows), beyond the task's list of files; `release-zip-contents` checks every import is Windows' own or in
+  the zip. Linking the runtime statically would mean building the machine library (and the headless runner that
+  shares it) differently.
+- **The zip's top level** holds `RoseGarden.exe`, `recomplauncher.json`, `README.txt` (for players), `assets/`,
+  `lang/`, `licences/` (each licence text: MIT asks for its notice with every copy, BSD-3-Clause for its notice in a
+  binary's documentation) and the runtime DLLs. The docs also accept one folder on top; files at the top keep the
+  manifest beside the program literally.
+- **No game named, nothing known.** The owner's decision is that the program started with no game named opens the
+  game select. With no set known for any game (a first start outside the launcher) it opens the screen that says how
+  to supply one, which docs/spec/app.md requires; with any set known, the game select, the game played last ready
+  behind it.
+- **A read-only program folder, from an elevated self-test.** `release-zip-contents` makes the unpacked folder
+  read-only with a deny entry for this user (write data, add file, add folder). A process run as administrator with
+  the backup and restore privileges on (as foreman's worker runs) is let past that entry by `CreateDirectory`, which
+  opens with backup intent: a file was refused but a new folder was not. The self-test turns those two privileges off
+  while the folder is locked (the started program inherits that) and turns them on again after.
+- **Not verified:** how the launcher fills `{input:...}` for a folder input (taken to be the folder's path), how the
+  catalog shows the pack, and whether it reads `help` for an input that is not the copy box. `config` and `settings`
+  (the launcher's own page for settings.toml) are not written yet.

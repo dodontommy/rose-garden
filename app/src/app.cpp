@@ -11,8 +11,6 @@
 namespace rg {
 namespace {
 
-constexpr const char *kUsage = "usage: RoseGarden --game PATH [--data DIR] [--selftest OUT]";
-
 void warn(const std::string &s) { std::fprintf(stderr, "RoseGarden: %s\n", s.c_str()); }
 
 // `pattern` with its %s replaced by `arg`.
@@ -42,29 +40,6 @@ int pad_direction(SDL_Gamepad *pad) {
 }
 
 }  // namespace
-
-std::string parse_options(int argc, char **argv, Options &out) {
-  bool data = false;
-  for (int i = 1; i < argc; ++i) {
-    const std::string name = argv[i];
-    if (name != "--game" && name != "--data" && name != "--selftest") return "unknown option `" + name + "`; " + kUsage;
-    if (i + 1 >= argc) return "option " + name + " needs a value; " + kUsage;
-    const std::filesystem::path value = path_from_utf8(argv[++i]);
-    if (name == "--game") {
-      if (out.game) return "option --game given twice";
-      out.game = value;
-    } else if (name == "--data") {
-      if (data) return "option --data given twice";
-      out.data = value;
-      data = true;
-    } else {
-      if (out.selftest) return "option --selftest given twice";
-      out.selftest = value;
-    }
-  }
-  if (!data) out.data = default_data_dir();
-  return {};
-}
 
 App::App(Options options) : opt_(std::move(options)) {}
 
@@ -1112,7 +1087,9 @@ int App::run() {
     if (selftest_mode()) fix_system_language("en");  // Auto means English in the self-test, on any computer
     if (std::string e = load_languages({exe_dir / "lang", opt_.data / "lang"}); !e.empty()) warn(e);
   }
-  // The launcher sets RECOMPLAUNCHER_DATA and keeps the program up to date itself.
+  // The launcher keeps the program up to date itself. It sets RECOMPLAUNCHER=1 for every program it starts, and
+  // RECOMPLAUNCHER_DATA for one with a manifest (its DEVELOPERS.md: never update yourself when RECOMPLAUNCHER=1).
+  if (const char *env = SDL_getenv("RECOMPLAUNCHER"); env && std::string(env) == "1") launcher_ = true;
   if (const char *env = SDL_getenv("RECOMPLAUNCHER_DATA"); env && *env) launcher_ = true;
   if (!init_sdl()) return 1;
   apply_settings(true);
@@ -1120,20 +1097,8 @@ int App::run() {
   if (settings_.check_updates && !launcher_ && !selftest_mode()) update_.start();
 
   if (selftest_mode()) selftest_begin();
-  if (opt_.game) {
-    if (!open_rom_set(*opt_.game) && selftest_mode() && opt_.selftest_phase <= 1) return selftest_bad_set_exit();
-  } else {
-    // The set chosen last time (in the program, or by --game), if one is remembered.
-    const GameDesc *g = game_by_id(settings_.last_game);
-    std::string remembered;
-    if (g && settings_.rom_set.count(g->id)) remembered = settings_.rom_set[g->id];
-    for (const GameDesc &other : games())
-      if (remembered.empty() && other.playable && settings_.rom_set.count(other.id))
-        remembered = settings_.rom_set[other.id];
-    if (remembered.empty() || !open_rom_set(path_from_utf8(remembered))) {
-      if (remembered.empty()) show_message([] { return no_rom_set_message(); });
-    }
-  }
+  // The game the command line names, at its title menu; with none named, the game select (app_start.cpp).
+  if (!open_named_game() && selftest_mode() && opt_.selftest_phase <= 1) return selftest_bad_set_exit();
 
   while (!quit_) {
     ++ui_frames_;

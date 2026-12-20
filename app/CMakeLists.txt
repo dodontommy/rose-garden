@@ -28,7 +28,9 @@ add_executable(RoseGarden WIN32
   src/app_launcher.cpp
   src/app_records.cpp
   src/app_selftest.cpp
+  src/app_start.cpp
   src/art.cpp
+  src/command_line.cpp
   src/audio.cpp
   src/controls.cpp
   src/cpu_time.cpp
@@ -38,10 +40,14 @@ add_executable(RoseGarden WIN32
   src/games.cpp
   src/hud.cpp
   src/input.cpp
+  src/json.cpp
+  src/json_schema.cpp
+  src/release_check.cpp
   src/replay.cpp
   src/romset.cpp
   src/screen.cpp
   src/screens.cpp
+  src/selftest_packaging.cpp
   src/settings.cpp
   src/side_art.cpp
   src/states.cpp
@@ -52,11 +58,15 @@ add_executable(RoseGarden WIN32
 )
 target_include_directories(RoseGarden PRIVATE src third_party/stb)
 target_link_libraries(RoseGarden PRIVATE ibara-machine SDL3::SDL3-static rg-miniz)
-# The program's version: the update check compares it with the newest release's tag, and About shows it.
-set(ROSEGARDEN_VERSION "0.1.0")
+# The program's version, from its one place, app/VERSION: the update check compares it with the newest release's tag,
+# About shows it, and the release zip is named by it (packaging/make_release.cmake reads the same file).
+file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/VERSION ROSEGARDEN_VERSION LIMIT_COUNT 1)
+string(STRIP "${ROSEGARDEN_VERSION}" ROSEGARDEN_VERSION)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/VERSION)
 target_compile_definitions(RoseGarden PRIVATE ROSEGARDEN_VERSION="${ROSEGARDEN_VERSION}")
 if(WIN32)
   target_link_libraries(RoseGarden PRIVATE winhttp)  # the update check's one request (a Windows system library)
+  target_link_libraries(RoseGarden PRIVATE advapi32)  # the self-test's read-only folder (release_check.cpp)
 endif()
 if(MSVC)
   target_compile_options(RoseGarden PRIVATE /W4 /utf-8)
@@ -73,3 +83,71 @@ add_custom_command(TARGET RoseGarden POST_BUILD
           $<TARGET_FILE_DIR:RoseGarden>/assets/legal/
   VERBATIM
 )
+
+# The release (packaging/README.md). RecompLauncher's schema for recomplauncher.json, fetched once at its pinned
+# commit (packaging/schema.pin) beside the program's package folder: the self-test's manifest-valid step reads it. It
+# is not kept in the repository (RecompLauncher is under GPL-3.0). Offline, the build goes on and that step says so.
+set(RG_PACKAGE_DIR ${CMAKE_BINARY_DIR}/package)
+file(STRINGS ${PROJECT_SOURCE_DIR}/packaging/schema.pin RG_SCHEMA_PIN)
+set(RG_SCHEMA_URL "")
+set(RG_SCHEMA_SHA256 "")
+foreach(line IN LISTS RG_SCHEMA_PIN)
+  if(line MATCHES "^url = (.+)$")
+    set(RG_SCHEMA_URL ${CMAKE_MATCH_1})
+  elseif(line MATCHES "^sha256 = ([0-9a-f]+)$")
+    set(RG_SCHEMA_SHA256 ${CMAKE_MATCH_1})
+  endif()
+endforeach()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/packaging/schema.pin)
+set(RG_SCHEMA ${RG_PACKAGE_DIR}/recomplauncher.schema.json)
+set(rg_schema_hash "")
+if(EXISTS ${RG_SCHEMA})
+  file(SHA256 ${RG_SCHEMA} rg_schema_hash)
+endif()
+if(NOT rg_schema_hash STREQUAL RG_SCHEMA_SHA256)
+  file(DOWNLOAD ${RG_SCHEMA_URL} ${RG_SCHEMA} STATUS rg_schema_status TLS_VERIFY ON)
+  set(rg_schema_hash "")
+  if(EXISTS ${RG_SCHEMA})
+    file(SHA256 ${RG_SCHEMA} rg_schema_hash)
+  endif()
+  if(NOT rg_schema_hash STREQUAL RG_SCHEMA_SHA256)
+    message(WARNING "RecompLauncher's schema could not be fetched as pinned (${rg_schema_status}): "
+                    "the self-test's manifest-valid step will fail")
+    file(REMOVE ${RG_SCHEMA})
+  endif()
+endif()
+string(REPLACE ";" "\n" rg_pin_text "${RG_SCHEMA_PIN}")
+file(WRITE ${RG_PACKAGE_DIR}/recomplauncher.schema.source "${rg_pin_text}\n")
+
+# The release zip, remade whenever the program or anything packed with it changes (target rosegarden-zip), with the
+# Visual C++ runtime the program is linked against beside it.
+set(RG_RUNTIME_DIR "")
+if(MSVC AND DEFINED ENV{VCToolsRedistDir})
+  file(GLOB rg_crt LIST_DIRECTORIES true "$ENV{VCToolsRedistDir}/x64/Microsoft.VC*.CRT")
+  if(rg_crt)
+    list(SORT rg_crt)
+    list(REVERSE rg_crt)
+    list(GET rg_crt 0 RG_RUNTIME_DIR)
+  endif()
+endif()
+if(RG_RUNTIME_DIR)
+  set(RG_ZIP ${RG_PACKAGE_DIR}/RoseGarden-${ROSEGARDEN_VERSION}-windows-x64.zip)
+  file(GLOB_RECURSE rg_packed CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/* ${CMAKE_CURRENT_SOURCE_DIR}/lang/*)
+  add_custom_command(OUTPUT ${RG_ZIP}
+    # What the program reads beside it, as the build put it there, current: the self-test compares the two.
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/assets $<TARGET_FILE_DIR:RoseGarden>/assets
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/lang $<TARGET_FILE_DIR:RoseGarden>/lang
+    COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/THIRD_PARTY.md ${PROJECT_SOURCE_DIR}/LICENSE
+            $<TARGET_FILE_DIR:RoseGarden>/assets/legal/
+    COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=$<TARGET_FILE_DIR:RoseGarden> -DOUT_DIR=${RG_PACKAGE_DIR}
+            -DRUNTIME_DIR=${RG_RUNTIME_DIR} -DSDL_LICENSE=${sdl3_SOURCE_DIR}/LICENSE.txt
+            -P ${PROJECT_SOURCE_DIR}/packaging/make_release.cmake
+    DEPENDS RoseGarden ${rg_packed} ${CMAKE_CURRENT_SOURCE_DIR}/VERSION ${PROJECT_SOURCE_DIR}/recomplauncher.json
+            ${PROJECT_SOURCE_DIR}/packaging/make_release.cmake ${PROJECT_SOURCE_DIR}/packaging/README.txt
+            ${PROJECT_SOURCE_DIR}/LICENSE ${PROJECT_SOURCE_DIR}/THIRD_PARTY.md
+    VERBATIM
+  )
+  add_custom_target(rosegarden-zip ALL DEPENDS ${RG_ZIP})
+else()
+  message(WARNING "the Visual C++ runtime was not found (VCToolsRedistDir): no release zip is made")
+endif()

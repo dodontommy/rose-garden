@@ -51,6 +51,7 @@ namespace rg {
   X(ReplayExact) X(ReplayDiffers) X(WatchAgain) X(WatchAgainNote) X(BackToReplays) X(BackToReplaysNote) \
   X(StopReplay) X(StopReplayNote) X(RestartReplay) X(RestartReplayNote) X(ReplayCount) X(ReplayStage) \
   X(ReplayScore) X(ReplayFrames) \
+  X(CardSetKept) X(CardSetKeptNote) \
   X(LanguageAuto) X(PadDpad) X(PadLStick) X(Player2Line) X(HudStage) X(HudScore) X(HudTop) X(Months) X(DateFormat) \
   X(PadDpadUp) X(PadDpadDown) X(PadDpadLeft) X(PadDpadRight) X(PadLsLeft) X(PadLsRight) X(PadLsUp) X(PadLsDown) \
   X(PadRsLeft) X(PadRsRight) X(PadRsUp) X(PadRsDown) X(PadShare) X(PadTouchpad) \

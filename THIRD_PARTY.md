@@ -26,6 +26,20 @@ Rose Garden contains no game data and no code from the game.
   copyright 2014-2021 Adobe (the repository's one licence covers both families); Noto is a trademark of Google Inc. SIL Open Font Licence 1.1 (the same `OFL.txt`). The
   menus' titles. In `app/assets/fonts/`.
 - **WinHTTP** (part of Windows; nothing of it is in the repository or the program). The update check's one request.
+- **Microsoft Visual C++ runtime** (`msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll`), Microsoft's
+  redistributable files, which Visual Studio's licence allows a program to ship beside it. Not in the repository:
+  `packaging/make_release.cmake` copies them from the compiler's redistributable folder into the release zip, so the
+  program starts on a Windows that has never had the runtime installed.
+
+The release zip carries each licence text in `licences/`: Rose Garden's, MAME's BSD-3-Clause with the copyright
+holders of each adapted file, SDL's, miniz's, stb_truetype's and the fonts' OFL.
+
+## Used to check the release, not part of it
+
+- **RecompLauncher's schema** for `recomplauncher.json` (https://github.com/elripalda/RecompLauncher,
+  `docs/recomplauncher.schema.json`), GPL-3.0 like the rest of that repository. Not stored here: the build fetches it
+  at the commit and SHA-256 `packaging/schema.pin` names, into the build folder, and the self-test checks the
+  release's manifest against it. Nothing of it is in the program or the release.
 
 The menus' pictures (the logo, the Rose sisters, the roses, the frames and the sky) are not in the program: it cuts
 them at run time from the player's own ROM set (`docs/notes/findings.md`, "The menu's art") and keeps them only in
