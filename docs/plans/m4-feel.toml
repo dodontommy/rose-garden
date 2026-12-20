@@ -350,3 +350,27 @@ sends no score), `ach-replay-silent`, `ach-score-sent` (a plain credit's end sen
 (without the launcher's variables nothing is written or sent), `records-page` (picture)."""
 allowed_paths = ["app/**", "runner/**", "packaging/**", "THIRD_PARTY.md", "docs/notes/findings.md",
                  "scenarios/**"]
+
+# Notes from the owner's first play of all three games (2026-12-20).
+
+[[task]]
+id = "select-polish"
+kind = "app"
+depends_on = ["games-gadgets"]
+goal = """A Games entry on the title menu, and even game cards.
+
+- The title menu of every game gains an entry "Games" directly above Quit (Japanese text as well, in the
+  copy-pass voice) that opens the game select, as Esc does today. Quit still closes the program; the footer
+  hint for Esc stays. When the program holds only one game's set the entry is still there and still opens the
+  select screen. The entry never becomes the remembered start entry, as Quit never does.
+- The three cards on the game select are the same size, their art the same shape and height, titles on the same
+  line (the long Black Label title must not push its card's text lower than the others'). Pink Sweets' art is
+  square today and its card shorter: give all three the same frame, cutting each game's art from its own set
+  to fill it. Black Label's card must read as Black Label at a glance, from art in its own set, not Ibara's
+  card with darker roses.
+
+Self-test steps: `title-games-entry` (the entry opens the select screen from each game's title menu and Back
+returns to that game's menu; Quit still ends the program) and `cards-even` (the three cards' outer boxes, art
+boxes and title baselines measured equal at 1920x1080 and 1280x720; Black Label's art differs from Ibara's by a
+stated margin)."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
