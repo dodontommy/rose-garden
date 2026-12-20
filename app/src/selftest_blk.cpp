@@ -442,7 +442,15 @@ void App::add_blk_steps() {
       const size_t lit = static_cast<size_t>(std::count_if(scr.begin(), scr.end(), [](uint32_t p) { return (p & 0xffffff) != 0; }));
       const Canvas pic = picture("blk-play.png");
       const bool scored = hud.found && hud.score1 > 0 && hud.top > 0;
-      const bool ok = mode_ == Mode::kGame && game_ == &blk && c->coin && scored && lit > 20000 && pic.wrote;
+      // The speed gadget reads Black Label's own frame counter (gadgets.cpp, kMemory): a full window of frames, the
+      // counter as work RAM holds it, behind the board's frame count and going up.
+      const uint64_t board = machine_ ? machine_->frame() : 0;
+      const uint32_t counter = machine_ ? read_frame_counter(*machine_, gadget_memory("ibarablk")) : 0;
+      const SpeedMeter &sm = gadgets_.speed();
+      const bool speed_ok = gadgets_.reads_memory() && gadgets_.counter() == counter && counter > 0 && counter < board &&
+                            sm.frames() == SpeedMeter::kWindow && sm.advances() > 0;
+      const bool ok =
+          mode_ == Mode::kGame && game_ == &blk && c->coin && scored && lit > 20000 && pic.wrote && speed_ok;
       std::string note = std::string(mode_ == Mode::kGame ? "in play" : "NOT in play") + " at frame " +
                          std::to_string(machine_ ? machine_->frame() : 0) + ", coin at " + std::to_string(c->coin) +
                          ", ship and type chosen at +200 and +300, fire held from +400; " + std::to_string(lit) +
@@ -450,7 +458,12 @@ void App::add_blk_steps() {
                          (hud.found ? "1P " + std::to_string(hud.score1) + ", high " + std::to_string(hud.top) +
                                           (hud.score1 > 0 ? " (points scored)" : " (NOTHING SCORED)") + "; text: " +
                                           hud.around.substr(0, 90)
-                                    : "NOT FOUND");
+                                    : "NOT FOUND") +
+                         "; the speed gadget " +
+                         (gadgets_.reads_memory() ? "reads the game's frame counter" : "does NOT read a frame counter") +
+                         ": " + std::to_string(gadgets_.counter()) + " (work RAM holds " + std::to_string(counter) +
+                         "), the game's frames done in " + std::to_string(sm.advances()) + " of the last " +
+                         std::to_string(sm.frames()) + " board frames, " + std::to_string(sm.percent()) + "%";
       step("blk-play", ok, "blk-play.png", note);
       st_->shot_native.clear();
       shot_wanted_ = true;  // a screenshot of Black Label's, for blk-data-separate

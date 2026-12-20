@@ -73,7 +73,11 @@ namespace rg {
   X(IoCannotWrite) X(IoCannotReplace) X(IoCannotMakeFolder) X(IoCannotRead) X(EepromUnreadable) \
   X(ReplayInputIncomplete) X(ReplayInputAtZero) X(ReplayLineNotPair) X(ReplayLineBadValue) \
   X(ReplayHeadIncomplete) X(ReplayInputPastEnd) X(StateNoPicture) X(StateNotCompressed) X(PickFilterZip) \
-  X(PickFilterAll) X(PickFilterNvram)
+  X(PickFilterAll) X(PickFilterNvram) \
+  X(TabGadgets) X(GadgetLayout) X(GadgetLayoutNote) X(GadgetCompact) X(GadgetFull) X(GadgetSpeed) \
+  X(GadgetSpeedNote) X(GadgetSpeedSide) X(GadgetInputs) X(GadgetInputsNote) X(GadgetInputsSide) X(GadgetSideNote) \
+  X(SideLeft) X(SideRight) X(GadgetsShown) X(GadgetsCompactOnly) X(GadgetsOffLayout) X(GadgetsOffRotated) \
+  X(GadgetsOffNoRoom) X(GadgetsOffNone) X(CpuTiming) X(CpuTimingNote) X(CpuTimingNext)
 
 enum class S {
 #define RG_ENUM(name) k##name,

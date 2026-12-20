@@ -205,6 +205,18 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
       s.vsync = v.b;
     } else if (key == "display.side_panels" && v.type == T::kString && pick(v.s, {"off", "plain", "art"}) >= 0) {
       s.side_panels = static_cast<SidePanels>(pick(v.s, {"off", "plain", "art"}));
+    } else if (key == "gadgets.layout" && v.type == T::kString && pick(v.s, {"off", "compact", "full"}) >= 0) {
+      s.gadget_layout = static_cast<GadgetLayout>(pick(v.s, {"off", "compact", "full"}));
+    } else if (key == "gadgets.speed" && v.type == T::kBool) {
+      s.gadget_speed = v.b;
+    } else if (key == "gadgets.inputs" && v.type == T::kBool) {
+      s.gadget_inputs = v.b;
+    } else if (key == "gadgets.speed_side" && v.type == T::kString && pick(v.s, {"left", "right"}) >= 0) {
+      s.gadget_speed_side = pick(v.s, {"left", "right"});
+    } else if (key == "gadgets.inputs_side" && v.type == T::kString && pick(v.s, {"left", "right"}) >= 0) {
+      s.gadget_inputs_side = pick(v.s, {"left", "right"});
+    } else if (key == "game.cpu_timing" && v.type == T::kString && pick(v.s, {"interpreter", "cache"}) >= 0) {
+      s.cpu_cache_timing = v.s == "cache";
     } else if (key == "controls.screenshot_key" && v.type == T::kString) {
       // The first versions' one screenshot key (and pad button, below): kept for a file they wrote.
       s.controls.bind[bind_index(Sys::kScreenshot)].keys = inputs_of({v.s});
@@ -239,7 +251,7 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
     } else if (key == "menu.title_index" && v.type == T::kInt) {
       s.title_index = static_cast<int>(std::clamp<long long>(v.i, 0, 31));
     } else if (key == "menu.settings_tab" && v.type == T::kInt) {
-      s.settings_tab = static_cast<int>(std::clamp<long long>(v.i, 0, 4));
+      s.settings_tab = static_cast<int>(std::clamp<long long>(v.i, 0, 5));
     } else {
       used = v.type != T::kNone;  // a key of a later version: kept quiet
     }
@@ -275,6 +287,17 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   o << "window = " << quoted(windows[static_cast<int>(s.window)]) << "  # window, borderless or exclusive\n";
   o << "vsync = " << (s.vsync ? "true" : "false") << "\n";
   o << "side_panels = " << quoted(panels[static_cast<int>(s.side_panels)]) << "  # off, plain or art\n\n";
+  o << "[gadgets]\n";
+  const char *layouts[] = {"off", "compact", "full"};
+  const char *sides[] = {"left", "right"};
+  o << "layout = " << quoted(layouts[static_cast<int>(s.gadget_layout)]) << "  # off, compact or full\n";
+  o << "speed = " << (s.gadget_speed ? "true" : "false") << "\n";
+  o << "speed_side = " << quoted(sides[s.gadget_speed_side ? 1 : 0]) << "  # left or right\n";
+  o << "inputs = " << (s.gadget_inputs ? "true" : "false") << "\n";
+  o << "inputs_side = " << quoted(sides[s.gadget_inputs_side ? 1 : 0]) << "  # left or right\n\n";
+  o << "[game]\n";
+  o << "cpu_timing = " << quoted(s.cpu_cache_timing ? "cache" : "interpreter")
+    << "  # cache: the CPU's cache timing; interpreter: MAME's interpreter's. From the next credit\n\n";
   o << "[sound]\n";
   o << "master_volume = " << s.master_volume << "  # percent\n";
   o << "latency_ms = " << s.latency_ms << "  # 30, 50, 80 or 120\n";

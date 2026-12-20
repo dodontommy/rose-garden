@@ -11,7 +11,9 @@
 //      are read back; start 1's credit played back from the Replays page; free play turned on and a credit begun
 //      with Start alone, then slow motion and frame advance;
 //   3. a folder laid out as the first versions left it (saves/eeprom.nv): the save is carried into ibara/saves;
-//   4. no --game: the screen that says how to supply the set.
+//   4. no --game: the screen that says how to supply the set;
+//   5. a fresh folder again: the gadgets (gadgets_selftest.cpp): their Settings page, a credit with them full and
+//      compact, the speed meter against the machine's own count, the pace by the clock, CPU timing in replays.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -705,8 +707,8 @@ bool App::copy_fits(const std::string &file, std::string &note) {
       {"title", ui(Page::kTitle), Page::kTitle, true},
       {"pause", ui(Page::kPause), Page::kPause, true},
   };
-  const char *tabs[5] = {"display", "sound", "controls", "game", "system"};
-  for (int t = 0; t < 5; ++t)
+  const char *tabs[6] = {"display", "sound", "controls", "game", "system", "gadgets"};
+  for (int t = 0; t < 6; ++t)
     shots.push_back({std::string("settings-") + tabs[t],
                      [this, t, over_pause] {
                        over_pause(Page::kSettings)();
@@ -918,6 +920,14 @@ void App::selftest_begin() {
   t.out = *opt_.selftest;
   t.started_ns = SDL_GetTicksNS();
   input_.virtual_pads_only();
+  // The first two starts' pictures and measures of the screen beside the game are of the side panels alone; the
+  // fifth start shows the gadgets.
+  // Their credits follow scenarios/coin-start.toml frame by frame, as MAME's interpreter times it (the reference): what
+  // the play screen shows at a given frame (the credit count or INSERT COIN, which the game alternates) depends on it.
+  if (opt_.selftest_phase <= 2) {
+    settings_.gadget_layout = GadgetLayout::kOff;
+    settings_.cpu_cache_timing = false;
+  }
   // A virtual gamepad walks the menus and presses fire, so the pad path is driven as well as the keyboard's.
   SDL_VirtualJoystickDesc desc;
   SDL_INIT_INTERFACE(&desc);
@@ -1389,6 +1399,10 @@ void App::selftest_begin() {
       quit_ = true;
       return true;
     });
+  } else if (opt_.selftest_phase == kGadgetSelftestPhase) {
+    S_.push_back(art_ready);
+    S_.push_back(wait(70));
+    add_gadget_steps();
   } else if (opt_.selftest_phase == 4) {
     S_.push_back(wait(30));
     S_.push_back([=, this] {
@@ -1422,7 +1436,7 @@ void App::selftest_begin() {
     S_.push_back(key(SDL_SCANCODE_ESCAPE));  // Esc on the message screen ends the program
   }
   if (opt_.selftest_phase >= 5 && opt_.selftest_phase <= 7) add_packaging_steps();  // selftest_packaging.cpp
-  if (opt_.selftest_phase >= 8) add_blk_steps();  // selftest_blk.cpp
+  if (opt_.selftest_phase >= 8 && opt_.selftest_phase != kGadgetSelftestPhase) add_blk_steps();  // selftest_blk.cpp
 }
 
 void App::add_display_steps() {
@@ -3316,6 +3330,7 @@ void App::add_launcher_steps() {
 
 void App::selftest_tick() {
   SelfTest &t = *st_;
+  if (opt_.selftest_phase == kGadgetSelftestPhase) gadget_tick();
   if (machine_ && mode_ == Mode::kGame && opt_.selftest_phase == 1) {
     // The game's inputs, by the machine's frame (the next frame to run is frame() + 1).
     const uint64_t frame = machine_->frame() + 1;
@@ -3373,6 +3388,7 @@ void App::selftest_after_frame(uint64_t frame) {
     t.rapid_last = down;
     ++t.rapid_frames;
   }
+  if (opt_.selftest_phase == kGadgetSelftestPhase) gadget_after_frame(frame);
   if (opt_.selftest_phase != 1) return;
   constexpr size_t kPixels = static_cast<size_t>(ibara::Machine::kScreenWidth) * ibara::Machine::kScreenHeight;
   auto step = [&](const std::string &name, bool ok, const std::string &shot, const std::string &note) {
@@ -3661,6 +3677,13 @@ int run_selftest(const Options &options) {
                           !std::filesystem::exists(legacy_eeprom_path(first));
     log.first_start_per_game = per_game;
     start(3, legacy, true);
+    // The gadgets' start: a factory-fresh EEPROM (as the scenarios' runs), the guide done, the art at hand.
+    const std::filesystem::path gadgets = fresh("selftest-gadgets");
+    std::filesystem::create_directories(game_dir(gadgets, "ibara") / "cache", ec);
+    for (const auto &f : std::filesystem::directory_iterator(game_dir(first, "ibara") / "cache", ec))
+      std::filesystem::copy_file(f.path(), game_dir(gadgets, "ibara") / "cache" / f.path().filename(), ec);
+    save_settings(gadgets, s);
+    start(kGadgetSelftestPhase, gadgets, true);
   }
   start(4, fresh("selftest-noset"), false);
   packaging_selftests(log, options, first);

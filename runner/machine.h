@@ -62,7 +62,7 @@ class Machine {
   // How the CPU's time is counted: as MAME's interpreter counts it (the reference, and the default), or as its
   // recompiler does, with the SH7709S's cache and memory timing (Sh3::set_cache_timing), under which busy scenes slow
   // down as they do there (docs/spec/trace-format.md, "Pace"). A setting of the run, not state; set it before the
-  // first frame.
+  // first frame, or after load_state to the timing the state's run had (the state holds the cache model's own state).
   enum class CpuTiming : uint8_t { interpreter, cache };
   void set_cpu_timing(CpuTiming timing) { cpu_->set_cache_timing(timing == CpuTiming::cache); }
   CpuTiming cpu_timing() const { return cpu_->cache_timing() ? CpuTiming::cache : CpuTiming::interpreter; }

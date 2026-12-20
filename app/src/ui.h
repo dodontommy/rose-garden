@@ -211,7 +211,8 @@ class Ui {
   std::string row_value(S label) const;
 
   // The Display page shows the screen as the game would: the program makes the picture for it before each draw.
-  bool wants_screen_preview() const { return page() == Page::kSettings && tab_ == 0; }
+  // The Gadgets page shows it too, with the gadgets drawn over it.
+  bool wants_screen_preview() const { return page() == Page::kSettings && (tab_ == 0 || tab_ == 5); }
 
   // Binding: after a binding's cell (or the Display page's screenshot row) is chosen the menu waits for a key or a
   // pad input (the program sends it here, by SDL's name, rather than as navigation). The Display page's row refuses
@@ -287,6 +288,14 @@ class Ui {
   void draw_rows(const std::vector<Item> &list, float x, float y, float w, float row_h);
   // The Display page's right side: the screen as it will look, a part of it up close, and the selected row's note.
   void draw_display_preview(const UiState &st, float x, float y, float w);
+  // The Gadgets page's right side (gadgets_page.cpp): the screen with the gadgets as they will show, the selected
+  // row's note, and whether they show (or why not). `label` and `note`: the selected row's.
+  void draw_gadgets_preview(const UiState &st, float x, float y, float w);
+  void draw_gadgets_side(const UiState &st, float x, float y, float w, S label, S note);
+  // A Gadgets row that does nothing as things are (the gadgets are off, or the gadget it places is): dimmed.
+  bool gadget_row_idle(int id) const;
+  // Under the Game page's rows: the selected row's note.
+  void draw_row_note(float x, float y, float w);
   struct Slider {
     int value, lo, hi, step;
   };

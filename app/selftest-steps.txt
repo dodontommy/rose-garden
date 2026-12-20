@@ -66,3 +66,10 @@ blk-state-exact
 blk-replay-exact
 blk-data-separate
 blk-wrong-set
+gadgets-full
+gadgets-compact
+gadgets-page
+gadgets-off-rotated
+speed-gadget-tracks
+pace-by-clock
+cpu-timing-replay

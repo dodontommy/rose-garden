@@ -181,6 +181,8 @@ std::string replay_text(const Replay &r, bool open) {
   o << "clock_day_of_week = " << r.clock.day_of_week << "\n";
   o << "casual = " << (r.casual ? "true" : "false") << "\n";
   o << "credit = " << (r.credit ? "true" : "false") << "\n";
+  // cache: the CPU's cache timing (Settings, Game); interpreter: MAME's interpreter's.
+  o << "cpu_timing = " << (r.cpu_timing == ibara::Machine::CpuTiming::cache ? "\"cache\"" : "\"interpreter\"") << "\n";
   if (!r.recorded.empty()) o << "recorded = " << quoted(r.recorded) << "\n";
   if (!r.stage.empty()) o << "stage = " << quoted(r.stage) << "\n";
   if (r.score >= 0) o << "score = " << r.score << "\n";
@@ -273,6 +275,9 @@ std::string parse_replay(const std::string &text, Replay &out, bool head_only) {
       out.casual = v == "true";
     } else if (key == "credit") {
       out.credit = v == "true";
+    } else if (key == "cpu_timing") {
+      ok = v == "cache" || v == "interpreter";
+      out.cpu_timing = v == "cache" ? ibara::Machine::CpuTiming::cache : ibara::Machine::CpuTiming::interpreter;
     } else if (key == "recorded") {
       out.recorded = v;
     } else if (key == "stage") {

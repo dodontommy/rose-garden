@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "ink_log.h"
 #include "power_on_clock.h"
 #include "selftest_state.h"
 #include "utf8.h"
@@ -284,12 +285,16 @@ void App::start_machine(ibara::Roms roms) {
   if (selftest_mode() && !SDL_getenv("IBARA_CLOCK")) clock = {2026, 12, 18, 6, 12, 0, 0};  // a run that repeats
   machine_ = std::make_unique<ibara::Machine>(std::move(roms), clock);
   machine_->set_sound_recording(true);
+  // The CPU's timing as Settings say at power-on: a credit keeps the timing its board started with.
+  machine_->set_cpu_timing(wanted_timing());
+  gadgets_.reset(game_id());
   saved_eeprom_ = startup_eeprom();
   if (saved_eeprom_) machine_->set_eeprom(*saved_eeprom_);
   eeprom_from_state_ = false;
   if (st_) st_->eeprom_at_start = saved_eeprom_;
   // A fresh credit's recording, from power-on: plain until a state is loaded or the speed is changed.
   rec_.begin(game_id(), clock, machine_->eeprom());
+  rec_.cpu_timing = machine_->cpu_timing();
   slow_ = stepping_ = false;
   steps_ = 0;
   frames_since_save_check_ = 0;
@@ -579,7 +584,7 @@ bool App::pump_events() {
 
 int App::frames_due() {
   const bool slow = slow_ && !fast_ && mode_ == Mode::kGame;
-  if (selftest_mode()) {
+  if (selftest_mode() && !real_timing_) {
     // As fast as it goes, nobody watching: one frame a loop, three fast-forwarded, one every other in slow motion.
     if (slow) return (slow_phase_ = !slow_phase_) ? 1 : 0;
     return fast_ ? kFastForward : 1;
@@ -635,6 +640,7 @@ void App::run_frame(bool live) {
     rec_.note(*machine_);  // what the board is given, frame by frame, for the credit's replay
   }
   machine_->run_frame();
+  gadgets_.after_frame(*machine_, SDL_GetTicksNS());  // they read; they change nothing
   sound_.clear();
   machine_->take_sound(sound_);
   const bool slow = slow_ && !fast_ && live;
@@ -788,6 +794,10 @@ void App::make_screen_preview() {
   if (!make(preview_, canvas_w_, canvas_h_) || !make(preview_half_, canvas_w_ / 2, canvas_h_ / 2)) return;
   SDL_SetRenderTarget(renderer_, preview_);
   screen_.draw(renderer_, game_tex_, settings_, canvas_w_, canvas_h_);
+  {
+    const InkLog::Mute picture(ink_log());  // their words are part of the picture here, not the page's
+    gadgets_.draw(renderer_, text_, art_, settings_, canvas_w_, canvas_h_, SDL_GetTicksNS());
+  }
   // Halved exactly (each pixel the mean of four), so the filter's lines average out rather than shimmer when the
   // menu draws it smaller still.
   SDL_SetRenderTarget(renderer_, preview_half_);
@@ -807,6 +817,8 @@ void App::render() {
   if (mode_ == Mode::kGame) {
     SDL_SetRenderTarget(renderer_, canvas_);
     screen_.draw(renderer_, game_tex_, settings_, canvas_w_, canvas_h_);
+    // The gadgets beside the playfield, over the screen as shown (never into the board's own picture).
+    gadgets_.draw(renderer_, text_, art_, settings_, canvas_w_, canvas_h_, SDL_GetTicksNS());
     // Small marks over play: a replay and how far it is, the play speed, a casual credit.
     if (player_ || fast_ || slow_ || stepping_ || rec_.casual) ui_->draw_play_marks(ui_state(), canvas_w_, canvas_h_, ui_now());
   } else if (mode_ == Mode::kMenu) {
@@ -950,6 +962,10 @@ bool App::handle_actions() {
     ui_->settings_changed = false;
     apply_settings(false);
     save_settings_now();
+    // CPU timing is a board's from power-on. A board with no credit begun (booting or waiting behind the menus)
+    // starts again with the new one, so the next credit has it; a credit under way keeps its own.
+    if (machine_ && !player_ && !rec_.credit && !restart_.on && machine_->cpu_timing() != wanted_timing())
+      restart_machine();
     any = true;
   }
   while (!ui_->actions.empty()) {

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -12,6 +13,8 @@
 #include "app.h"
 
 namespace rg {
+
+struct GadgetProbe;  // the gadget steps' own records (gadgets_selftest.cpp)
 
 struct App::SelfTest {
   SelftestLog *log = nullptr;
@@ -136,6 +139,7 @@ struct App::SelfTest {
   std::vector<char> mame_exported, mame_nv_before;
   bool mame_export_same = false, mame_asked = false;
   uint64_t mame_frame_before = 0;
+  std::shared_ptr<GadgetProbe> gadget_probe;
 
   ~SelfTest() {
     if (pad) SDL_CloseJoystick(pad);

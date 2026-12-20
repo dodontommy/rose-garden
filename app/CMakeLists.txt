@@ -38,6 +38,9 @@ add_executable(RoseGarden WIN32
   src/cpu_time.cpp
   src/data_dir.cpp
   src/draw.cpp
+  src/gadgets.cpp
+  src/gadgets_page.cpp
+  src/gadgets_selftest.cpp
   src/game_type.cpp
   src/games.cpp
   src/hud.cpp

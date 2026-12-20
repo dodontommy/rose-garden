@@ -9,6 +9,7 @@
 #include <optional>
 
 #include "controls.h"
+#include "gadgets.h"
 #include "ink_log.h"
 #include "replay.h"
 #include "states.h"
@@ -33,11 +34,13 @@ enum Id {
   kIdLanguage, kIdDataFolder, kIdGuide, kIdAbout, kIdCheckUpdates, kIdCheckNow,
   kIdGdCheck, kIdGdChange, kIdGdChoose, kIdGdFolder, kIdGdImport, kIdGdExport, kIdGdForget, kIdAskYes, kIdAskNo,
   kIdUpdOpen, kIdUpdLater, kIdUpdSkip,
+  kIdGadgetLayout, kIdGadgetSpeed, kIdGadgetSpeedSide, kIdGadgetInputs, kIdGadgetInputsSide, kIdCpuTiming,
 };
 
 enum class K { kAction, kLink, kChoice, kSlider, kToggle, kLocked, kKey };
 
-const S kTabs[5] = {S::kTabDisplay, S::kTabSound, S::kTabControls, S::kTabGame, S::kTabSystem};
+const S kTabs[6] = {S::kTabDisplay, S::kTabSound, S::kTabControls, S::kTabGame, S::kTabSystem, S::kTabGadgets};
+const S kGadgetLayoutNames[3] = {S::kOff, S::kGadgetCompact, S::kGadgetFull};
 const S kRotNames[4] = {S::kRot0, S::kRot90, S::kRot180, S::kRot270};
 const S kScalingNames[3] = {S::kScaleFit, S::kScaleInteger, S::kScaleStretch};
 const S kFilterNames[3] = {S::kFilterOff, S::kFilterScanlines, S::kFilterCrt};
@@ -132,7 +135,7 @@ struct Ui::CtlRow {
 
 Ui::Ui(SDL_Renderer *r, Text &text, Backdrop &backdrop, ArtTextures &art, Audio &audio, Settings &settings)
     : r_(r), text_(text), backdrop_(backdrop), art_(art), audio_(audio), set_(settings) {
-  tab_ = std::clamp(settings.settings_tab, 0, 4);
+  tab_ = std::clamp(settings.settings_tab, 0, 5);
   sel_[Page::kTitle] = std::clamp(settings.title_index, 0, 6);
   sel_[Page::kOrientation] = settings.rotation / 90;
 }
@@ -209,7 +212,14 @@ std::vector<Ui::Item> Ui::items(Page p) const {
                   {kIdResetAll, S::kResetAll, S::kResetAllNote, K::kAction}};
         case 3:
           return {{kIdOperator, S::kOperatorMenu, S::kOperatorMenuNote, K::kAction},
+                  {kIdCpuTiming, S::kCpuTiming, S::kCpuTimingNote, K::kToggle},
                   {kIdResetScores, S::kResetScores, S::kResetScoresNote, K::kLocked}};
+        case 5:
+          return {{kIdGadgetLayout, S::kGadgetLayout, S::kGadgetLayoutNote, K::kChoice},
+                  {kIdGadgetSpeed, S::kGadgetSpeed, S::kGadgetSpeedNote, K::kToggle},
+                  {kIdGadgetSpeedSide, S::kGadgetSpeedSide, S::kGadgetSideNote, K::kChoice},
+                  {kIdGadgetInputs, S::kGadgetInputs, S::kGadgetInputsNote, K::kToggle},
+                  {kIdGadgetInputsSide, S::kGadgetInputsSide, S::kGadgetSideNote, K::kChoice}};
         default: {
           // Updates are the launcher's when it started the program: the rows say so and do nothing.
           const bool launcher = st_ && st_->updates_by_launcher;
@@ -262,7 +272,7 @@ void Ui::set_selection(Page p, int i) {
 }
 
 void Ui::set_tab(int t) {
-  t = ((t % 5) + 5) % 5;
+  t = ((t % 6) + 6) % 6;
   if (t == tab_) return;
   tab_ = t;
   sel_[Page::kSettings] = 0;
@@ -419,6 +429,9 @@ std::string Ui::row_value(S label) const {
       case kIdFilter: return tr(kFilterNames[static_cast<int>(set_.filter)]);
       case kIdWindow: return tr(kWindowNames[static_cast<int>(set_.window)]);
       case kIdSide: return tr(kPanelNames[static_cast<int>(set_.side_panels)]);
+      case kIdGadgetLayout: return tr(kGadgetLayoutNames[static_cast<int>(set_.gadget_layout)]);
+      case kIdGadgetSpeedSide: return tr(set_.gadget_speed_side ? S::kSideRight : S::kSideLeft);
+      case kIdGadgetInputsSide: return tr(set_.gadget_inputs_side ? S::kSideRight : S::kSideLeft);
       case kIdShotKey: {
         const Binding &b = set_.controls.bind[bind_index(Sys::kScreenshot)];
         std::string v;
@@ -466,6 +479,9 @@ bool Ui::toggle_on(int id) const {
     case kIdVsync: return set_.vsync;
     case kIdFreePlay: return set_.controls.free_play;
     case kIdCheckUpdates: return set_.check_updates;
+    case kIdGadgetSpeed: return set_.gadget_speed;
+    case kIdGadgetInputs: return set_.gadget_inputs;
+    case kIdCpuTiming: return set_.cpu_cache_timing;
     default: return set_.interface_sounds;
   }
 }
@@ -528,6 +544,16 @@ void Ui::adjust(const Item &it, int dir) {
     }
     case kIdFreePlay: set_.controls.free_play = !set_.controls.free_play; break;
     case kIdCheckUpdates: set_.check_updates = !set_.check_updates; break;
+    case kIdGadgetLayout: set_.gadget_layout = step3(set_.gadget_layout, dir); break;
+    case kIdGadgetSpeed: set_.gadget_speed = !set_.gadget_speed; break;
+    case kIdGadgetInputs: set_.gadget_inputs = !set_.gadget_inputs; break;
+    case kIdGadgetSpeedSide: set_.gadget_speed_side = set_.gadget_speed_side ? 0 : 1; break;
+    case kIdGadgetInputsSide: set_.gadget_inputs_side = set_.gadget_inputs_side ? 0 : 1; break;
+    case kIdCpuTiming:
+      set_.cpu_cache_timing = !set_.cpu_cache_timing;
+      // The board running now keeps its timing; a credit started from here takes the new one (App::start_machine).
+      if (st_ && st_->machine_running) toast(tr(S::kCpuTimingNext));
+      break;
     case kIdUiSounds:
       set_.interface_sounds = !set_.interface_sounds;
       audio_.set_ui_enabled(set_.interface_sounds);
@@ -580,7 +606,7 @@ void Ui::activate(const Item &it) {
     case kIdBackToReplays: play(UiSound::kConfirm); actions.push_back(Action::kStopReplay); return;
     case kIdSettings:
       play(UiSound::kConfirm);
-      tab_ = std::clamp(set_.settings_tab, 0, 4);
+      tab_ = std::clamp(set_.settings_tab, 0, 5);
       if (tab_ == 2) tab_ = 1;
       push(Page::kSettings);
       return;
@@ -1524,7 +1550,7 @@ void Ui::draw_rows(const std::vector<Item> &list, float x, float y, float w, flo
     const float e = ease((t() - 0.03f * static_cast<float>(i)) / 0.4f);
     const bool locked = it.kind == K::kLocked;
     // A row that does nothing as things are (the filter's strength with no filter) is dim, but can still be set.
-    const bool idle = it.id == kIdStrength && set_.filter == Filter::kOff;
+    const bool idle = (it.id == kIdStrength && set_.filter == Filter::kOff) || gadget_row_idle(it.id);
     const float a = (locked ? 0.38f : idle ? (on ? 0.62f : 0.42f) : on ? 1.0f : 0.80f) * e;
     const SDL_FColor ink = on ? SDL_FColor{1, 1, 1, a} : rgb(kCream, a);
     const float lx = x + 40 * u + (on ? shake : 0);
@@ -1625,6 +1651,35 @@ void Ui::draw_rows(const std::vector<Item> &list, float x, float y, float w, flo
         break;
       case K::kLocked: padlock(r_, rx - 13 * u, cy - 5 * u, u, rgb(kCream, 0.42f * e)); break;
     }
+  }
+}
+
+bool Ui::gadget_row_idle(int id) const {
+  if (id < kIdGadgetSpeed || id > kIdGadgetInputsSide) return false;
+  const GadgetPlan plan = plan_gadgets(set_, W_, H_);
+  using Off = GadgetPlan::Off;
+  if (plan.off == Off::kLayout || plan.off == Off::kRotated || plan.off == Off::kNoRoom) return true;
+  if (id == kIdGadgetSpeedSide) return !set_.gadget_speed;
+  if (id == kIdGadgetInputsSide) return !set_.gadget_inputs;
+  return false;
+}
+
+void Ui::draw_gadgets_preview(const UiState &st, float x, float y, float w) {
+  const std::vector<Item> list = items(Page::kSettings);
+  const int sel = std::clamp(selection(Page::kSettings), 0, static_cast<int>(list.size()) - 1);
+  draw_gadgets_side(st, x, y, w, list[static_cast<size_t>(sel)].label, list[static_cast<size_t>(sel)].note);
+}
+
+void Ui::draw_row_note(float x, float y, float w) {
+  const std::vector<Item> list = items(Page::kSettings);
+  const int sel = selection(Page::kSettings);
+  if (sel < 0 || sel >= static_cast<int>(list.size())) return;
+  const float u = s_, e = ease((t() - 0.1f) / 0.5f);
+  fill_rect(r_, {x, y, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * e));
+  float ty = y + 44 * u;
+  for (const std::string &l : text_.wrap(tr(list[static_cast<size_t>(sel)].note), Weight::kRegular, 22 * u, w)) {
+    text_.draw(l, x, ty, Weight::kRegular, 22 * u, rgb(kCream, 0.8f * e));
+    ty += 33 * u;
   }
 }
 
@@ -1920,12 +1975,16 @@ void Ui::draw_settings(const UiState &st) {
   const float pw = std::min(940 * u, W * 0.52f), py = 330 * u,
               row_h = row_for(Face::kLarge, 2, (tab_ == 0 ? 60 : 70) * u);
   draw_rows(list, left, py, pw, row_h);
+  // The Game page's rows say what they do under them (its picture stands where the other pages' notes are).
+  if (tab_ == 3) draw_row_note(left + 40 * u, py + row_h * static_cast<float>(list.size()) + 40 * u + 46 * u, pw - 80 * u);
   // Right of the rows: the tab's picture, or the controls, or the screen as it will look.
   const float rx = left + pw + 80 * u, rw = W - rx - 120 * u, ry = 330 * u, rh = H - ry - 130 * u;
   const float e = ease((t() - 0.1f) / 0.6f);
   const float art_a = art_.ok() ? ease((now_ - art_.appeared_at) / 0.9f) : 0.0f;
   if (tab_ == 0) {
     draw_display_preview(st, rx, ry, rw);
+  } else if (tab_ == 5) {
+    draw_gadgets_preview(st, rx, ry, rw);
   } else if (tab_ == 2) {
     draw_controls_table(rx, ry - 20 * u, std::min(rw, 640 * u), false);
   } else {

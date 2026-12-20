@@ -163,6 +163,11 @@ bool App::load_state(int slot) {
   // The credit's recording goes on from the moment saved; it now holds a load, so it is casual.
   rec_ = std::move(rec);
   rec_.casual = true;
+  // The board goes on with the timing the state's credit was made with (its recording says which; one without the line
+  // was made under the interpreter's), whatever Settings say now, so the credit's replay plays back under one timing.
+  // The machine state holds the cache timing model's own state, so the switch continues the run as it was made.
+  machine_->set_cpu_timing(rec_.cpu_timing);
+  gadgets_.reset(game_id());
   stepping_ = false;
   update_picture();
   hud_ = find_hud(machine_->work_ram());
@@ -234,6 +239,8 @@ bool App::watch_replay(const std::filesystem::path &file) {
   machine_.reset();
   machine_ = std::make_unique<ibara::Machine>(std::move(roms), r.clock);
   machine_->set_sound_recording(true);
+  machine_->set_cpu_timing(r.cpu_timing);  // as it was recorded, whatever Settings say now
+  gadgets_.reset(game_id());
   machine_->set_eeprom(r.eeprom);
   player_.emplace(r);
   playing_ = std::move(r);

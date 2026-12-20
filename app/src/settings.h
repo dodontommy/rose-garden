@@ -17,6 +17,8 @@ enum class Filter { kOff, kScanlines, kCrt };
 enum class WindowMode { kWindowed, kBorderless, kExclusive };
 // What fills the screen beside the playfield.
 enum class SidePanels { kOff, kPlain, kArt };
+// The gadgets beside the playfield (gadgets.h): none, small panels, or full ones.
+enum class GadgetLayout { kOff, kCompact, kFull };
 
 struct Settings {
   // [general]
@@ -33,6 +35,12 @@ struct Settings {
   WindowMode window = WindowMode::kBorderless;
   bool vsync = true;
   SidePanels side_panels = SidePanels::kArt;
+  // [gadgets]: the layout, and each gadget on or off and its side (0 left, 1 right).
+  GadgetLayout gadget_layout = GadgetLayout::kFull;
+  bool gadget_speed = true, gadget_inputs = true;
+  int gadget_speed_side = 0, gadget_inputs_side = 1;
+  // [game]: the CPU's cache timing (on), or MAME's interpreter timing; a new board takes it at power-on.
+  bool cpu_cache_timing = true;
   // [sound]
   int master_volume = 80;  // percent
   int latency_ms = 50;     // the sound kept queued: 30, 50, 80 or 120

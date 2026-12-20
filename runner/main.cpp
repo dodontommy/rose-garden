@@ -1,5 +1,6 @@
 // ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--game SET] [--cputrace FIRST LAST FILE]
-//                [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--wav OUT.wav] [--cpu-timing interpreter|cache]
+//                [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--ram FIRST LAST FILE] [--wav OUT.wav]
+//                [--cpu-timing interpreter|cache]
 // Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
 // --game names the game by MAME's set name (game.h: ibara, the default, ibarablk or pinkswts); DIR holds that set's
 // files as MAME names them.
@@ -19,6 +20,8 @@
 // pens row by row, each 32 bits little-endian (bit 29 the opaque bit, then 8-bit R, G, B with the 5 bits on top). A
 // research aid: the game keeps its pictures and its fonts there as textures (docs/notes/findings.md, "The menu's art"
 // and "The game's lettering"). It reads the machine and changes nothing.
+// --ram FIRST LAST FILE writes work RAM (8 MB, in address order) at the end of each frame FIRST to LAST, one after
+// another. A research aid as --vram is (docs/notes/findings.md, "The game's frame counter"); it changes nothing.
 // Exit 0 when frame N is written, 2 for a bad command line or ROM set, 1 if a trace, picture or sound file cannot be
 // written.
 #include <charconv>
@@ -49,7 +52,8 @@ namespace {
 
 constexpr const char *kUsage =
     "usage: ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--game SET] "
-    "[--cputrace FIRST LAST FILE] [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--wav OUT.wav] "
+    "[--cputrace FIRST LAST FILE] [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--ram FIRST LAST FILE] "
+    "[--wav OUT.wav] "
     "[--cpu-timing interpreter|cache]";
 
 struct Options {
@@ -59,6 +63,8 @@ struct Options {
   std::filesystem::path cpu_trace;
   std::multimap<uint64_t, std::filesystem::path> snaps;  // frame -> PNG file
   std::multimap<uint64_t, std::filesystem::path> vrams;  // frame -> raw video RAM file
+  uint64_t ram_first = 0, ram_last = 0;  // 0: no work RAM written
+  std::filesystem::path ram_file;
   std::filesystem::path wav;                             // empty: no sound file
   ibara::Machine::CpuTiming cpu_timing = ibara::Machine::CpuTiming::interpreter;
   const ibara::Game *game = &ibara::game_ibara();
@@ -129,6 +135,18 @@ std::string parse_options(int argc, char **argv, Options &out) {
       i += 2;
       continue;
     }
+    if (name == "--ram") {
+      if (out.ram_first != 0) return "option --ram given twice";
+      if (i + 3 >= argc) return "option --ram needs FIRST LAST FILE";
+      const auto first = parse_count(argv[i + 1]);
+      const auto last = parse_count(argv[i + 2]);
+      if (!first || !last || *last < *first) return "--ram takes two frame numbers, FIRST <= LAST, then a file";
+      out.ram_first = *first;
+      out.ram_last = *last;
+      out.ram_file = std::filesystem::path(argv[i + 3]);
+      i += 3;
+      continue;
+    }
     if (name == "--vram") {
       if (i + 2 >= argc) return "option --vram needs FRAME FILE";
       const auto frame = parse_count(argv[i + 1]);
@@ -151,6 +169,7 @@ std::string parse_options(int argc, char **argv, Options &out) {
   out.frames = *frames;
   if (!out.snaps.empty() && out.snaps.rbegin()->first > out.frames)
     return "--snap asks for frame " + std::to_string(out.snaps.rbegin()->first) + ", past --frames";
+  if (out.ram_last > out.frames) return "--ram asks for frame " + std::to_string(out.ram_last) + ", past --frames";
   if (!out.vrams.empty() && out.vrams.rbegin()->first > out.frames)
     return "--vram asks for frame " + std::to_string(out.vrams.rbegin()->first) + ", past --frames";
   out.rom_dir = std::filesystem::path(given["--rom-dir"]);
@@ -222,6 +241,11 @@ int run(int argc, char **argv) {
   CpuTraceFile cpu_trace;
   if (opt.cpu_first != 0 && !cpu_trace.open(opt.cpu_trace))
     return fail(1, "cannot write the instruction trace " + opt.cpu_trace.string());
+  std::ofstream ram_out;
+  if (opt.ram_first != 0) {
+    ram_out.open(opt.ram_file, std::ios::binary | std::ios::trunc);
+    if (!ram_out) return fail(1, "cannot write the work RAM " + opt.ram_file.string());
+  }
   size_t next = 0;
   for (uint64_t frame = 1; frame <= opt.frames; ++frame) {
     for (; next < events.size() && events[next].frame == frame; ++next)
@@ -230,6 +254,11 @@ int run(int argc, char **argv) {
     machine.run_frame();
     if (frame == opt.cpu_last) machine.set_cpu_trace(nullptr);
     trace.frame(machine.frame(), machine.ram_crc(), machine.picture_crc());
+    if (opt.ram_first != 0 && frame >= opt.ram_first && frame <= opt.ram_last) {
+      const std::vector<uint8_t> &ram = machine.work_ram();
+      ram_out.write(reinterpret_cast<const char *>(ram.data()), static_cast<std::streamsize>(ram.size()));
+      if (!ram_out) return fail(1, "cannot write the work RAM " + opt.ram_file.string());
+    }
     const auto [first, last] = opt.snaps.equal_range(frame);
     for (auto it = first; it != last; ++it)
       if (!ibara::write_png(it->second, machine.screen(), ibara::Machine::kScreenWidth,

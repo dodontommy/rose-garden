@@ -717,3 +717,48 @@ Read: github.com/elripalda/RecompLauncher at commit 39e0b4fd68296cee0b7ff27b8169
 - **Not verified:** how the launcher fills `{input:...}` for a folder input (taken to be the folder's path), how the
   catalog shows the pack, and whether it reads `help` for an input that is not the copy box. `config` and `settings`
   (the launcher's own page for settings.toml) are not written yet.
+
+## The game's frame counter (the `gadgets` task, 2026-12-20)
+
+- **Ibara counts its finished frames in the long word at work RAM 0x0C286298** (32 bits, big-endian). It goes up by
+  one in each board frame in which the game's main loop finishes a frame, and stands still in a board frame whose
+  drawing repeats the one before because the game had not finished (slowdown). The speed gadget's percentage is the
+  share of the last 60 board frames in which it changed (`app/src/gadgets.cpp`, `kMemory`).
+- **How it was found.** The headless runner's `--ram FIRST LAST FILE` (a research aid added for this: work RAM at the
+  end of each frame) over scenarios/long-play.toml with `--cpu-timing cache`, frames 3720-3800, where the drawing
+  repeats every other frame (the trace's `fb` of frame n+1 equal to that of frame n). Every aligned 16- and 32-bit
+  word was compared with the frames' "new drawing" flags; six long words go up by exactly one on the new drawings and
+  stand still on the repeats there (0x0C21F880, 0x0C26D15C, 0x0C26E50C, 0x0C286298, 0x0C3914B0, 0x0C391504).
+  0x0C286298 is the one that counts from the game's start: 3119 at frame 3720, 601 frames behind the board, the
+  first picture being drawn at frame 600 (recompiler timing); the others count from the credit or the stage.
+- **Verified.** Frames 2400-2490 of the same run (stage 1, eight repeated drawings 8 frames apart: 2406, 2414,
+  2443, 2451, 2459, 2467, 2475, 2483): 0x0C286298 stands still in exactly those frames and goes up by one in the
+  other 83. Frames 5040-5140 (the credit over, a still screen whose picture repeats now and then although the game
+  runs): it goes up every frame, the repeats being pictures that did not change, not slowdown. So it is the game's
+  frame count, not a count of pictures that differ. Between frames 3800 and 5040 it went up 1240 in 1240 frames
+  (no slowdown there). The self-test repeats the check in play every run (`speed-gadget-tracks`).
+- **The slowdown does not depend on the clock or on when the coin goes in.** The same run with the RTC at the
+  self-test's 2026-12-18T06:12:00 repeats the same 42 drawings from frame 2380 to 3999 (2406 ... 2483, 2902,
+  3729-3785 every other frame, 3788, 3791, 3794, 3797); with every input 70 frames later, the same 42 come 70 frames
+  later. The program's board waits behind the menus at frame 1560, past long-play's coin at 1500, so
+  `speed-gadget-tracks` presses long-play's inputs from a coin 10 frames into play and tracks 850 to 2330 frames
+  after it, over both slowdowns.
+- **Ibara Kuro Black Label counts its finished frames in the long word at work RAM 0x0C2B039C** (32 bits,
+  big-endian), one board frame ahead of the picture: it stands still in the board frame before each one whose drawing
+  repeats the one before. Found as Ibara's was, over scenarios/blk-long-play.toml with `--cpu-timing cache` (a
+  throwaway script under local/, the runner's `--ram`): frames 8261-8330 repeat 7 drawings 8 frames apart (8275 ...
+  8323); no word goes up exactly on the new drawings, and two long words go up by one in every frame but the 7 before
+  them (8274 ... 8322): 0x0C2380B0 (379 at frame 8260, counting from the stage) and 0x0C2B039C (7652 there, 608
+  behind the board: from the game's start). Verified on 0x0C2B039C: frames 13791-13890 (11 repeats, 13802 ... 13882
+  every 8) it stands still in exactly the 11 frames before them (13801 ... 13881); frames 5701-5800 (one repeat at
+  5747) still at 5746 alone; frames 6941-7040 (attract screens whose picture repeats 82 times without slowdown) it
+  goes up every frame. From frame 5700 (5093) to 8260 (7652) and 13790 (13174) it fell behind the board by just the
+  stills counted between. The speed gadget's window of 60 frames makes the one-frame lead of no account.
+- **Pace by the clock.** The program paces the board at 60.024 Hz by `SDL_GetTicksNS`, nudged at most 0.5% to keep
+  the sound queue at its target (App::frames_due). `pace-by-clock` measures ten seconds of play by the clock.
+- **CPU timing in the program.** Settings > Game > CPU timing (on by default) powers each new board on with the cache
+  timing model (`Machine::set_cpu_timing`); off is MAME's interpreter timing. A board that has begun a credit keeps
+  its timing; one still booting or waiting behind the menus is powered on again with the new one. Replays write
+  `cpu_timing = "cache"` or `"interpreter"` and play back with it; a replay without the line was made before the
+  setting, under the interpreter timing. A state loaded switches the board to the timing its recording names (the
+  machine state holds the cache model's state but not the switch), so a credit is under one timing from power-on.

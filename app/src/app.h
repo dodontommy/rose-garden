@@ -20,6 +20,7 @@
 #include "card_art.h"
 #include "data_dir.h"
 #include "draw.h"
+#include "gadgets.h"
 #include "games.h"
 #include "hud.h"
 #include "input.h"
@@ -183,6 +184,13 @@ class App {
   // Ibara Kuro Black Label's starts (selftest_blk.cpp): its card, its title menu, a credit, a state and a replay,
   // its files in its own folder, and Ibara's set offered to its card.
   void add_blk_steps();
+  // The gadgets (gadgets_selftest.cpp): the Gadgets page, the gadgets in play full and compact and off on a turned
+  // screen, the speed meter against the machine's own count, the pace by the clock, and CPU timing in replays.
+  void add_gadget_steps();
+  void gadget_tick();                        // once a loop, in the gadgets' start
+  void gadget_after_frame(uint64_t frame);  // after each board frame there
+  // Under --selftest the board runs one frame a loop; for pace-by-clock it keeps the board's rate as for a player.
+  bool real_timing_ = false;
   void selftest_tick();  // once a loop, before the frame
   void selftest_after_frame(uint64_t frame);
   void selftest_finish();
@@ -303,6 +311,12 @@ class App {
   uint64_t frames_since_save_check_ = 0;
 
   HudText hud_;  // what the play screen's texts said when the game was paused
+  // The gadgets beside the playfield (gadgets.h): fed after every board frame, drawn over the screen in play.
+  Gadgets gadgets_;
+  // The CPU timing a board powered on now takes (Settings, Game).
+  ibara::Machine::CpuTiming wanted_timing() const {
+    return settings_.cpu_cache_timing ? ibara::Machine::CpuTiming::cache : ibara::Machine::CpuTiming::interpreter;
+  }
 
   Mode mode_ = Mode::kMessage;
   Message message_;

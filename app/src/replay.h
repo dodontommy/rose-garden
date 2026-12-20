@@ -34,6 +34,9 @@ struct Replay {
   uint64_t frames = 0;        // frames recorded
   bool casual = false;        // states loaded, slow motion or frame advance in this credit
   bool credit = false;        // a coin, a Start or the service button was pressed: a credit, worth keeping
+  // How the board counted the CPU's time (Machine::CpuTiming): played back with the same. A file without the line was
+  // made before the setting existed, under MAME's interpreter timing.
+  ibara::Machine::CpuTiming cpu_timing = ibara::Machine::CpuTiming::interpreter;
   std::vector<ReplayInput> inputs;  // presses let go, in the order they were let go
   std::array<uint64_t, kButtons> down_at{};  // the frame a button still held went down, 0 when up
   // What the run ended as (a finished replay's).
