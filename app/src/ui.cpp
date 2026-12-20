@@ -6,8 +6,10 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <optional>
 
 #include "controls.h"
+#include "ink_log.h"
 #include "replay.h"
 #include "states.h"
 #include "update.h"
@@ -996,37 +998,11 @@ std::string upper(std::string s) {
   return s;
 }
 
-// `s` as written, except that a word written all in capitals (two letters or more) keeps only its first one.
-std::string initial_caps(std::string s) {
-  size_t at = 0;
-  while (at < s.size()) {
-    size_t end = s.find(' ', at);
-    if (end == std::string::npos) end = s.size();
-    int letters = 0;
-    bool all_caps = true;
-    for (size_t i = at; i < end; ++i) {
-      const char c = s[i];
-      if (c >= 'a' && c <= 'z') all_caps = false;
-      letters += (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-    }
-    if (all_caps && letters >= 2) {
-      bool first = true;
-      for (size_t i = at; i < end; ++i) {
-        char &c = s[i];
-        if (c < 'A' || c > 'Z') continue;
-        if (!first) c = static_cast<char>(c - 'A' + 'a');
-        first = false;
-      }
-    }
-    at = end + 1;
-  }
-  return s;
-}
-
 // How each of the game's faces sets words. The small face (the play screen's) in capitals, as the game sets it: its
-// small letters read wrongly out of context (its g is drawn like an 8). The large face (the score table's) in mixed
-// case, as the game sets "Today's Heroes": its capitals are swash initials, made to start a word, never to fill one.
-std::string cased(const std::string &s, Face f) { return f == Face::kLarge ? initial_caps(s) : upper(s); }
+// small letters read wrongly out of context (its g is drawn like an 8). The large face (the score table's) as the
+// text is written, in mixed case as the game sets "Today's Heroes", and an abbreviation (ROM, MAME, OK) in the
+// capitals it is written in: shown as "Rom" or "Mame" it reads as a word.
+std::string cased(const std::string &s, Face f) { return f == Face::kLarge ? s : upper(s); }
 
 }  // namespace
 
@@ -1330,7 +1306,8 @@ void Ui::draw_title(const UiState &st) {
     } else {
       // Before the art: the rose as type, large and pale.
       const float px = std::round(H * 0.34f);
-      text_.draw("薔", W - 160 * u - px, H * 0.47f, Weight::kDisplay, px, rgb(kPaleRose, 0.14f * e));
+      const InkLog::Mute picture(ink_log());  // a picture, not words
+      text_.draw("薔",W - 160 * u - px, H * 0.47f, Weight::kDisplay, px, rgb(kPaleRose, 0.14f * e));
       text_.draw("薇", W - 160 * u - px, H * 0.47f + px, Weight::kDisplay, px, rgb(kPaleRose, 0.14f * e));
     }
   }
@@ -1505,6 +1482,7 @@ void Ui::draw_restarting(const UiState &st) {
   const float e = ease(t() / 0.4f);
   const float cw = 860 * u, ch = 300 * u, x = std::round((W - cw) / 2), y = std::round((H - ch) / 2);
   fill_rect(r_, {x, y, cw, ch}, rgb(kDeepNavy, 0.94f * e));
+  const InkLog::Region in_box(ink_log(), "the restart box", {x, y, cw, ch});
   fill_rect(r_, {x, y, 6 * u, ch}, rgb(kCrimson, e));
   type_base(tr(S::kRestarting), x + 60 * u, y + 100 * u, Face::kLarge, 3, Weight::kDisplay, 50 * u, rgb(kCream, e));
   float yy = y + 160 * u;
@@ -1527,6 +1505,7 @@ void Ui::draw_rows(const std::vector<Item> &list, float x, float y, float w, flo
   const float pad = 20 * u;
   // The panel, and the band on the selected row.
   fill_rect(r_, {x, y, w, row_h * static_cast<float>(list.size()) + 2 * pad}, rgb(kDeepNavy, 0.80f));
+  const InkLog::Region in_panel(ink_log(), "the settings rows", {x, y, w, row_h * static_cast<float>(list.size()) + 2 * pad});
   {
     const float by = std::round(y + pad + anim * row_h);
     fill_gradient_v(r_, {x, by, w, row_h}, rgb(0x7d999b, 0.92f), rgb(kTealDark, 0.92f));
@@ -1803,12 +1782,36 @@ void Ui::draw_controls_table(float x, float y, float w, bool with_pad) {
       {S::kActMenu, keys_of(bind_index(Sys::kPause)), pad_of(bind_index(Sys::kPause))},
       {S::kActScreenshot, keys_of(bind_index(Sys::kScreenshot)), pad_of(bind_index(Sys::kScreenshot))},
   };
-  // The columns: the actions' names, then the keys from where the longest name ends, then the pad's buttons.
-  const float row_h = 50 * u, c1 = x + 30 * u;
-  float longest = 0;
-  for (const Row &row : rows) longest = std::max(longest, type_width(tr(row.action), Face::kSmall, 3, Weight::kRegular, 25 * u));
-  const float c2 = std::round(std::max(x + w * 0.38f, c1 + 10 * u + longest + 34 * u));
-  const float c3 = std::round(std::max(x + w * 0.60f, c2 + 150 * u));
+  // The columns: the actions' names, then the keys from where the longest name ends, then the pad's buttons, each
+  // column as wide as what it holds. At three times the letters' size where the panel holds it all, else at two
+  // (the shipped face, where the game's letters cannot set a word, smaller with them).
+  const float row_h = 50 * u, c1 = x + 30 * u, right = x + w - 20 * u;
+  const float arrows_w = 72 * u;  // the arrow keys drawn: up and down, a gap, left and right (draw_arrows)
+  int ks = 3;
+  auto key_px = [&](int k) { return (k >= 3 ? 20.0f : 17.0f) * u; };
+  auto name_px = [&](int k) { return (k >= 3 ? 25.0f : 21.0f) * u; };
+  auto cell_w = [&](const std::vector<std::string> &list, int k) {
+    float need = 0;
+    for (const std::string &s : list)
+      need += (s == "↑↓←→" ? arrows_w : type_width(s, Face::kSmall, k, Weight::kBold, key_px(k))) + 26 * u;
+    return list.empty() ? 0.0f : need - 26 * u;
+  };
+  float c2 = 0, c3 = 0;
+  for (ks = 3; ks >= 2; --ks) {
+    float longest = 0, keys_w = 0, pad_w = 0;
+    for (const Row &row : rows) {
+      longest = std::max(longest, type_width(tr(row.action), Face::kSmall, ks, Weight::kRegular, name_px(ks)));
+      keys_w = std::max(keys_w, cell_w(row.keys, ks));
+      pad_w = std::max(pad_w, cell_w(row.pad, ks));
+    }
+    c2 = std::round(std::max(x + w * 0.38f, c1 + 10 * u + longest + 34 * u));
+    const float after_keys = c2 + std::max(keys_w, type_width(tr(S::kKeyboard), Face::kSmall, 2, Weight::kBold, 20 * u)) + 30 * u;
+    c3 = std::max(x + w * 0.60f, after_keys);
+    if (c3 + pad_w > right) c3 = std::max(after_keys, right - pad_w);
+    c3 = std::round(c3);
+    if (c3 + pad_w <= right) break;
+  }
+  ks = std::max(ks, 2);
   // Player 2's keys as a note at the foot of the same panel, so it reads over the art behind.
   auto first_keys = [&](std::initializer_list<Act> acts) {
     std::string out;
@@ -1823,33 +1826,33 @@ void Ui::draw_controls_table(float x, float y, float w, bool with_pad) {
                                                        first_keys({Act::kStart}), first_keys({Act::kCoin})});
   const std::vector<std::string> note = text_.wrap(p2, Weight::kRegular, 21 * u, w - 60 * u);
   const float note_h = 20 * u + 32 * u * static_cast<float>(note.size());
-  fill_rect(r_, {x, yy, w, row_h * (std::size(rows) + 1) + 30 * u + note_h}, rgb(kDeepNavy, 0.84f * e));
+  const SDL_FRect panel{x, yy, w, row_h * (std::size(rows) + 1) + 30 * u + note_h};
+  fill_rect(r_, panel, rgb(kDeepNavy, 0.84f * e));
+  const InkLog::Region in_panel(ink_log(), "the bindings panel", panel);  // the self-test's measure
   type_mid(tr(S::kKeyboard), c2, yy + 38 * u, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kCream, 0.7f * e));
   type_mid(tr(S::kGamepad), c3, yy + 38 * u, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kCream, 0.7f * e));
   yy += row_h + 14 * u;
   // The keys by name in gold, in the play screen's letters; the arrow keys drawn.
   auto keys = [&](const std::vector<std::string> &list, float cx, float cy, float room) {
-    // Three times the letters' size, or two where the cell's keys would not fit it.
-    float need = 0;
-    for (const std::string &k : list) need += type_width(k, Face::kSmall, 3, Weight::kBold, 20 * u) + 26 * u;
-    const int kk = need - 26 * u <= room ? 3 : 2;
+    // The table's size, or two times the letters' where the cell's keys would not fit it.
+    const int kk = cell_w(list, ks) <= room ? ks : 2;
     for (const std::string &s : list) {
       if (s == "↑↓←→") {
         cx = draw_arrows(cx, cy, true, rgb(kGold, e));
         cx = draw_arrows(cx + 18 * u, cy, false, rgb(kGold, e)) + 26 * u;
         continue;
       }
-      cx = type_mid(s, cx, cy, Face::kSmall, kk, Weight::kBold, 20 * u, rgb(kGold, e)) + 26 * u;
+      cx = type_mid(s, cx, cy, Face::kSmall, kk, Weight::kBold, key_px(kk), rgb(kGold, e)) + 26 * u;
     }
   };
   for (const Row &row : rows) {
     const float cy = std::round(yy + row_h / 2);
     // The action's name at three times the letters' size, or two where it would run into the keys.
     const std::string action = tr(row.action);
-    const int ka = type_width(action, Face::kSmall, 3, Weight::kRegular, 25 * u) <= c2 - c1 - 30 * u ? 3 : 2;
-    type_mid(action, c1 + 10 * u, cy, Face::kSmall, ka, Weight::kRegular, 25 * u, rgb(kCream, 0.92f * e));
+    const int ka = type_width(action, Face::kSmall, ks, Weight::kRegular, name_px(ks)) <= c2 - c1 - 30 * u ? ks : 2;
+    type_mid(action, c1 + 10 * u, cy, Face::kSmall, ka, Weight::kRegular, name_px(ka), rgb(kCream, 0.92f * e));
     keys(row.keys, c2, cy, c3 - c2 - 20 * u);
-    keys(row.pad, c3, cy, x + w - c3 - 20 * u);
+    keys(row.pad, c3, cy, right - c3);
     yy += row_h;
   }
   fill_rect(r_, {c1, yy + 14 * u, w - 60 * u, 1}, rgb(kCream, 0.12f * e));
@@ -2085,6 +2088,7 @@ void Ui::draw_game_select(const UiState &st) {
     // Shadow, body, and the game's accent along the selected card's foot and sides.
     fill_rect(r_, {card.x + 8 * u, card.y + 22 * u, cw, ch}, rgb(0x000000, 0.35f * e));
     fill_rect(r_, card, rgb(kDeepNavy, 0.94f * e));
+    const InkLog::Region in_card(ink_log(), "its card", card);  // the self-test's measure
     if (near > 0.01f) stroke_rect(r_, card, std::round(3 * u), rgb(g.accent, near * e));
     hits_.push_back({card, 6, static_cast<int>(i)});
     // The art: the game's own when it is there, else its ground colour and its mark in type.
@@ -2127,9 +2131,27 @@ void Ui::draw_game_select(const UiState &st) {
                   36 * u, tc);
       ty += lp * static_cast<float>(lines.size() - 1);
     } else {
-      const float tpx = text_.width(title, Weight::kDisplay, 36 * u) > cw - 60 * u ? 28 * u : 36 * u;
-      text_.draw(elide_end(text_, title, Weight::kDisplay, tpx, cw - 60 * u), card.x + 30 * u, ty, Weight::kDisplay,
-                 tpx, tc);
+      // The shipped face: one line where it fits, else smaller on two, broken at a space where it can be (a
+      // Japanese title and its subtitle), shortened only where two lines cannot hold it.
+      float tpx = 36 * u;
+      std::vector<std::string> sl{title};
+      if (text_.width(title, Weight::kDisplay, tpx) > room) {
+        tpx = 28 * u;
+        sl.clear();
+        for (size_t sp = title.rfind(' '); sp != std::string::npos && sl.empty();
+             sp = sp ? title.rfind(' ', sp - 1) : std::string::npos) {
+          const std::string a = title.substr(0, sp), b = title.substr(sp + 1);
+          if (!a.empty() && text_.width(a, Weight::kDisplay, tpx) <= room && text_.width(b, Weight::kDisplay, tpx) <= room)
+            sl = {a, b};
+        }
+        if (sl.empty()) sl = text_.wrap(title, Weight::kDisplay, tpx, room);
+        if (sl.size() > 2) sl = {elide_end(text_, title, Weight::kDisplay, tpx, room)};
+      }
+      const float pitch = std::round(36 * u);
+      ty -= pitch * static_cast<float>(sl.size() - 1);
+      for (size_t l = 0; l < sl.size(); ++l)
+        text_.draw(sl[l], card.x + 30 * u, ty + pitch * static_cast<float>(l), Weight::kDisplay, tpx, tc);
+      ty += pitch * static_cast<float>(sl.size() - 1);
     }
     ty += 34 * u;
     text_.draw(elide_end(text_, ja ? g.title_en : g.title_ja, Weight::kRegular, 20 * u, cw - 60 * u), card.x + 30 * u,
@@ -2250,6 +2272,7 @@ void Ui::draw_first_run(const UiState &st) {
     fill_rect(r_, {left, y, cw, rh * 4 + 2 * pad}, rgb(kDeepNavy, 0.82f * e));
     fill_rect(r_, {left, y, std::round(5 * u), rh * 4 + 2 * pad}, rgb(kTeal, e));
     for (int i = 0; i < 4; ++i) {
+      const InkLog::Region in_files(ink_log(), "the files' box", {left, y, cw, rh * 4 + 2 * pad});
       const float cy = std::round(y + pad + rh * (static_cast<float>(i) + 0.5f));
       const float ei = ease((t() - 0.15f - 0.12f * static_cast<float>(i)) / 0.35f);
       if (i) fill_rect(r_, {left + 30 * u, cy - rh / 2, cw - 60 * u, 1}, rgb(kCream, 0.08f));
@@ -2422,7 +2445,10 @@ void Ui::draw_under(const UiState &st, float dim) {
   stack_.pop_back();
   page_t0_ = now_ - kSettled;
   under_ = true;
-  draw_page(st);
+  {
+    const InkLog::Mute dimmed(ink_log());  // under the dialog: its words are not the page's to measure
+    draw_page(st);
+  }
   under_ = false;
   stack_.push_back(top);
   page_t0_ = t0;
@@ -2725,7 +2751,10 @@ void Ui::draw_controls(const UiState &st) {
   const int shown = std::min(n, std::max(4, static_cast<int>((H - 140 * u - list_top - pad) / row_h)));
   const float c_key = std::round(x + w * 0.41f), c_pad = std::round(x + w * 0.69f), c_end = x + w - 24 * u;
   const float e = ease(t() / 0.45f);
-  fill_rect(r_, {x, y, w, head_h + row_h * static_cast<float>(shown) + pad}, rgb(kDeepNavy, 0.82f));
+  const SDL_FRect table{x, y, w, head_h + row_h * static_cast<float>(shown) + pad};
+  fill_rect(r_, table, rgb(kDeepNavy, 0.82f));
+  std::optional<InkLog::Region> in_table;
+  in_table.emplace(ink_log(), "the controls table", table);
   {
     const float hy = y + head_h / 2 + 2 * u;
     type_mid(tr(S::kKeyboard), c_key, hy, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kCream, 0.7f));
@@ -2852,6 +2881,7 @@ void Ui::draw_controls(const UiState &st) {
     }
   }
   SDL_SetRenderClipRect(r_, nullptr);
+  in_table.reset();
   // More rows than fit: a slim scroll bar outside the panel's right edge, the part shown in gold.
   if (n > shown) {
     const float track = row_h * static_cast<float>(shown), bx = std::round(x + w + 14 * u), bw = std::round(4 * u);
@@ -2870,6 +2900,7 @@ void Ui::draw_controls(const UiState &st) {
     const float lines = 2 + (st.pads_waiting > 0 ? 0.8f : 0.0f);
     const float ph = std::round(74 * u + 52 * u * lines + 14 * u);
     fill_rect(r_, {px0, py, pw, ph}, rgb(kDeepNavy, 0.82f * er));
+    const InkLog::Region in_pads(ink_log(), "the pads panel", {px0, py, pw, ph});
     type_mid(tr(S::kPadsTitle), px0 + 30 * u, py + 36 * u, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kGold, er));
     fill_rect(r_, {px0 + 30 * u, py + 58 * u, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.9f * er));
     float ly = py + 74 * u + 26 * u;
@@ -2892,6 +2923,7 @@ void Ui::draw_controls(const UiState &st) {
   {
     const CtlRow &row = rows[static_cast<size_t>(sel)];
     fill_rect(r_, {px0, py, pw, panel_bottom - py}, rgb(kDeepNavy, 0.82f * er));
+    const InkLog::Region in_note(ink_log(), "the note panel", {px0, py, pw, panel_bottom - py});
     const float tx = px0 + 30 * u, tw = pw - 60 * u;
     float ty = py + 44 * u;
     type_mid(tr(row.label), tx, ty, Face::kLarge, 2, Weight::kBold, 30 * u, rgb(kCream, er));
@@ -3153,6 +3185,7 @@ void Ui::draw_states(const UiState &st) {
     c.y += (1 - ec) * 30 * u;
     if (on) c.x += shake;
     hits_.push_back({c, 0, i});
+    const InkLog::Region in_card(ink_log(), "its slot card", c);
     const float px = c.x + pad, py = c.y + pad;
     if (sv.used && sv.picture) {
       SDL_SetTextureScaleMode(sv.picture, SDL_SCALEMODE_LINEAR);
@@ -3218,6 +3251,7 @@ void Ui::draw_states(const UiState &st) {
   if (pw > 200 * u) {
     const SlotView sv = sel < static_cast<int>(st.slots.size()) ? st.slots[static_cast<size_t>(sel)] : SlotView{};
     fill_rect(r_, {px, py, pw, ph}, rgb(kDeepNavy, 0.88f * ep));
+    const InkLog::Region in_detail(ink_log(), "the slot panel", {px, py, pw, ph});
     fill_rect(r_, {px, py, pw, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.6f * ep));
     const float ix = px + 40 * u, iw = pw - 80 * u;
     float y = py + 70 * u;
@@ -3314,6 +3348,8 @@ void Ui::draw_replays(const UiState &st) {
     const float pw = std::min(1400 * u, W - 2 * left), py = std::round(330 * u), ph = std::round(380 * u);
     fill_rect(r_, {left, py + (1 - e) * 30 * u, pw, ph}, rgb(kDeepNavy, 0.86f * e));
     fill_rect(r_, {left, py + (1 - e) * 30 * u, 6 * u, ph}, rgb(kCrimson, e));
+    std::optional<InkLog::Region> in_panel;
+    in_panel.emplace(ink_log(), "the empty list's panel", SDL_FRect{left, py + (1 - e) * 30 * u, pw, ph});
     float tw = pw - 120 * u;
     const float k = piece_scale("silhouettes", pw * 0.36f, ph - 80 * u);
     int aw = 0, ah = 0;
@@ -3330,6 +3366,7 @@ void Ui::draw_replays(const UiState &st) {
       text_.draw(l, left + 60 * u, y, Weight::kRegular, 26 * u, rgb(kCream, 0.8f * e));
       y += 40 * u;
     }
+    in_panel.reset();
     draw_keys({{cap(Nav::kBack), tr(S::kBack)}});
     return;
   }
@@ -3349,6 +3386,8 @@ void Ui::draw_replays(const UiState &st) {
   }
   const float lh = static_cast<float>(std::min(n, visible)) * row_h + 2 * list_pad;
   fill_rect(r_, {lx, ly, lw, lh}, rgb(kDeepNavy, 0.86f * e));
+  std::optional<InkLog::Region> in_list;
+  in_list.emplace(ink_log(), "the replay list", SDL_FRect{lx, ly, lw, lh});
   float &anim = sel_anim_.try_emplace(Page::kReplays, static_cast<float>(sel)).first->second;
   {
     const float dt = std::clamp(now_ - last_now_, 0.0f, 0.1f);
@@ -3395,6 +3434,7 @@ void Ui::draw_replays(const UiState &st) {
     type_mid(r.length, lx + lw - 40 * u - w, ry + row_h / 2, Face::kSmall, 3, Weight::kBold, 28 * u, ink);
   }
   SDL_SetRenderClipRect(r_, nullptr);
+  in_list.reset();
   // How far the list goes on, above and below.
   if (n > visible) {
     const float track = lh - 2 * list_pad, bar = std::max(30 * u, track * static_cast<float>(visible) / static_cast<float>(n));
@@ -3411,13 +3451,13 @@ void Ui::draw_replays(const UiState &st) {
   const int k = std::max(1, static_cast<int>(std::floor(avail_h / 320.0f)));
   float pic_w = static_cast<float>(240 * k);
   if (W - px - pic_w - 120 * u < 300 * u) pic_w = std::round(std::max(120 * u, (W - px - 420 * u)));
-  {
-    // The picture and its details on a panel of their own, clear of the backdrop's art.
-    const float m = std::round(28 * u), ph = std::round(pic_w * 320.0f / 240.0f) + 2 * m;
-    const SDL_FRect panel{px - m, top - m + (1 - ex) * 30 * u, W - (px - m) - std::round(100 * u), ph};
-    fill_rect(r_, panel, rgb(kDeepNavy, 0.88f * ex));
-    fill_rect(r_, {panel.x, panel.y, panel.w, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.6f * ex));
-  }
+  // The picture and its details on a panel of their own, clear of the backdrop's art.
+  const float pm = std::round(28 * u), pph = std::round(pic_w * 320.0f / 240.0f) + 2 * pm;
+  const SDL_FRect panel{px - pm, top - pm + (1 - ex) * 30 * u, W - (px - pm) - std::round(100 * u), pph};
+  fill_rect(r_, panel, rgb(kDeepNavy, 0.88f * ex));
+  fill_rect(r_, {panel.x, panel.y, panel.w, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.6f * ex));
+  std::optional<InkLog::Region> in_detail;
+  in_detail.emplace(ink_log(), "the replay's panel", panel);
   draw_picture(st.replay_picture, px, top + (1 - ex) * 30 * u, pic_w, ex, pic_w != static_cast<float>(240 * k));
   if (!st.replay_picture) {
     int ew = 0, eh = 0;
@@ -3472,6 +3512,7 @@ void Ui::draw_replays(const UiState &st) {
       fy += 31 * u;
     }
   }
+  in_detail.reset();
   draw_keys({{cap(Nav::kConfirm), tr(S::kWatch)}, {cap(Nav::kAlt), tr(S::kDelete)}, {cap(Nav::kBack), tr(S::kBack)}});
 }
 
@@ -3483,6 +3524,8 @@ void Ui::draw_replay_end(const UiState &st) {
   const float x = std::round((W - cw) / 2), y = std::round((H - ch) / 2 + (1 - e) * 30 * u);
   fill_rect(r_, {x, y, cw, ch}, rgb(kDeepNavy, 0.95f * e));
   fill_rect(r_, {x, y, 6 * u, ch}, rgb(kCrimson, e));
+  std::optional<InkLog::Region> in_box;
+  in_box.emplace(ink_log(), "the replay's end box", SDL_FRect{x, y, cw, ch});
   type_base(tr(S::kReplayEndTitle), x + 60 * u, y + 96 * u, Face::kLarge, 3, Weight::kDisplay, 50 * u, rgb(kCream, e));
   // Whether the board ended where the recording did: the replay checks itself.
   const float vy = y + 150 * u;
@@ -3513,6 +3556,7 @@ void Ui::draw_replay_end(const UiState &st) {
              32 * u, on ? SDL_FColor{1, 1, 1, e} : rgb(kCream, 0.75f * e));
     hits_.push_back({{x, ly + static_cast<float>(i) * row_h, cw, row_h}, 0, static_cast<int>(i)});
   }
+  in_box.reset();
   draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kBackToReplays)}});
 }
 
@@ -3650,6 +3694,7 @@ SDL_FRect Ui::draw_dialog(const std::string &title, const std::vector<std::strin
                               row_h * static_cast<float>(list.size()) + 36 * u);
   const SDL_FRect box{std::round((W - bw) / 2), std::round((H - bh) / 2 + (1 - e) * 24 * u), bw, bh};
   // A shadow, the deep body, the title on the grey-teal band with the crimson rule at its left.
+  const InkLog::Region in_box(ink_log(), "the dialog", box);  // the self-test's measure: its words stay inside
   fill_rect(r_, {box.x + 10 * u, box.y + 24 * u, bw, bh}, rgb(0x000000, 0.4f * e));
   fill_rect(r_, box, rgb(kDeepNavy, 0.97f * e));
   stroke_rect(r_, box, std::max(1.0f, std::round(1.5f * u)), rgb(kCream, 0.16f * e));
@@ -3686,6 +3731,11 @@ void Ui::draw_game_data(const UiState &st) {
   stroke_rect(r_, box, std::max(1.0f, std::round(1.5f * u)), rgb(kCream, 0.14f * e));
   fill_rect(r_, {box.x, box.y, std::round(6 * u), ph}, rgb(g.accent, e));
   const float band_h = std::round(104 * u), pad = std::round(60 * u);
+  // For the self-test's measure: the panel's words stay inside it; under a question they are not the page's.
+  std::optional<InkLog::Region> in_panel;
+  std::optional<InkLog::Mute> asked;
+  in_panel.emplace(ink_log(), "the game data panel", box);
+  if (ask_) asked.emplace(ink_log());
   fill_gradient_v(r_, {box.x + 6 * u, box.y, (pw - 6 * u) * e, band_h}, rgb(0x7d999b, 0.95f * e),
                   rgb(kTealDark, 0.95f * e));
   fill_rect(r_, {box.x + 6 * u, box.y, (pw - 6 * u) * e, std::max(1.0f, 1.5f * u)}, rgb(0xb9cfcf, 0.55f * e));
@@ -3823,6 +3873,8 @@ void Ui::draw_game_data(const UiState &st) {
     }
   }
 
+  asked.reset();
+  in_panel.reset();
   if (ask_) {
     // The question, over the panel: what it does, Cancel first.
     fill_rect(r_, {0, 0, W, H}, rgb(0x08060e, 0.45f * ease((now_ - ask_t0_) / 0.3f)));

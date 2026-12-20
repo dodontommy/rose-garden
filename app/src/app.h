@@ -169,6 +169,11 @@ class App {
   bool type_descenders(const std::string &file, std::string &note);
   // type-title-menu: the title menu in English and in Japanese side by side; writes OUT/file.
   bool title_both_languages(const std::string &file, std::string &note);
+  // copy-fits: every page, dialog, message screen and first-run step drawn in English and in Japanese, with each of
+  // its entries selected in turn; every line of text drawn is measured (its ink) for running off the screen, out of
+  // its clip or its panel, and into another line. Writes OUT/copy-fits/*.png (English beside Japanese) and a contact
+  // sheet OUT/file. Leaves the menus on the game select.
+  bool copy_fits(const std::string &file, std::string &note);
   // Reads the canvas back. Returns false on failure.
   bool read_canvas(std::vector<uint8_t> &rgb, int &w, int &h);
   // How far the canvas `rgb` (`w` wide) differs, in the rectangle `where`, from the board's picture turned `rot`

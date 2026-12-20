@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "art.h"
+#include "ink_log.h"
 #include "utf8.h"
 
 namespace rg {
@@ -218,13 +219,29 @@ float GameType::draw(std::string_view utf8, float x, float top, Face f, int k, S
   // Whole pixels: every glyph pixel lands on a k x k square of the screen.
   const float pen = std::round(x), y = std::round(top);
   int w = 0;
+  float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;  // the ink drawn (for the self-test's measure)
   for (const Placed &p : layout(utf8, f, &w)) {
     const SDL_FRect src{static_cast<float>(p.g->src.x), static_cast<float>(p.g->src.y), static_cast<float>(p.g->src.w),
                         static_cast<float>(p.g->src.h)};
     const SDL_FRect dst{pen + static_cast<float>(p.x * k), y + static_cast<float>(drop_of(*p.g) * k),
                         src.w * static_cast<float>(k), src.h * static_cast<float>(k)};
     SDL_RenderTexture(r, d.tex, &src, &dst);
+    if (ink_log().on && p.g->ink) {
+      int top = -1, bottom = -1;
+      for (int row = 0; row < static_cast<int>(p.g->left.size()) && row < p.g->src.h; ++row)
+        if (p.g->left[static_cast<size_t>(row)] >= 0) {
+          if (top < 0) top = row;
+          bottom = row;
+        }
+      if (top >= 0) {
+        x0 = std::min(x0, dst.x);
+        x1 = std::max(x1, dst.x + dst.w);
+        y0 = std::min(y0, dst.y + static_cast<float>(top * k));
+        y1 = std::max(y1, dst.y + static_cast<float>((bottom + 1) * k));
+      }
+    }
   }
+  if (ink_log().on && x1 > x0) ink_log().add(r, utf8, {x0, y0, x1 - x0, y1 - y0}, tint.a);
   SDL_SetTextureColorModFloat(d.tex, 1, 1, 1);
   SDL_SetTextureAlphaModFloat(d.tex, 1);
   return pen + static_cast<float>(w * k);

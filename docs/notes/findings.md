@@ -382,7 +382,8 @@ The menus are drawn with the game's own pictures, taken from the player's ROM se
   no Japanese alphabet exist; the program uses only the three sets above.
 - **How the program sets them.** Integer scales only, nearest-neighbour. Glyphs are spaced by their ink, row by row
   (the faces are slanted, so fixed cells read loose), numerals in equal columns; the small face is set in capitals (its lower case `g` reads as `8` at menu
-  sizes), the large one in mixed case. Headings, list entries, values and key hints use them;
+  sizes), the large one as the text is written, in mixed case (the `copy-pass` task: an abbreviation such as ROM,
+  MAME or OK keeps its capitals; set as "Rom" or "Mame" it read as a word). Headings, list entries, values and key hints use them;
   sentences and every Japanese string keep the shipped Noto Sans JP. The self-test's `type-game-glyphs` step checks
   every drawn glyph pixel against the page's.
 - **The large face's descenders (the `art-polish` task).** The large face's cells are 16 rows deep and every glyph

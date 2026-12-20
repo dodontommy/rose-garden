@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "ink_log.h"
 #include "strings.h"
 #include "utf8.h"
 
@@ -105,6 +106,7 @@ bool draw_message(SDL_Renderer *r, Text &text, Backdrop &backdrop, int width, in
       const float cx = left + content_w + free / 2;
       const float top = band_y + band_h / 2 - px * 0.78f + lift;
       const char *glyphs[2] = {"薔", "薇"};
+      const InkLog::Mute picture(ink_log());  // a picture, not words (the self-test's copy-fits measure)
       for (int i = 0; i < 2; ++i) {
         const float gw = text.width(glyphs[i], Weight::kDisplay, px);
         text.draw(glyphs[i], cx - gw / 2, top + px * static_cast<float>(i) + px * 0.86f, Weight::kDisplay, px,

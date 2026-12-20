@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iterator>
 
+#include "ink_log.h"
 #include "utf8.h"
 
 namespace rg {
@@ -121,6 +122,11 @@ float Text::width(std::string_view utf8, Weight w, float px, float tracking) con
   return utf8.empty() ? 0 : x - tracking * static_cast<float>(size);
 }
 
+InkLog &ink_log() {
+  static InkLog log;
+  return log;
+}
+
 float Text::draw(std::string_view utf8, float x, float y, Weight w, float px, SDL_FColor color, float tracking) {
   if (!atlas_) return x;
   const int size = pixel_size(px);
@@ -130,6 +136,7 @@ float Text::draw(std::string_view utf8, float x, float y, Weight w, float px, SD
   SDL_SetTextureAlphaModFloat(atlas_, color.a);
   char32_t prev = 0;
   const float baseline = std::round(y);
+  float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;  // the ink drawn
   for (size_t i = 0; i < utf8.size();) {
     const char32_t cp = next_code_point(utf8, i);
     if (prev) x += s * static_cast<float>(stbtt_GetCodepointKernAdvance(&info, static_cast<int>(prev),
@@ -138,10 +145,15 @@ float Text::draw(std::string_view utf8, float x, float y, Weight w, float px, SD
     if (!g.empty) {
       const SDL_FRect dst{std::round(x) + g.x0, baseline + g.y0, g.src.w, g.src.h};
       SDL_RenderTexture(renderer_, atlas_, &g.src, &dst);
+      x0 = std::min(x0, dst.x);
+      y0 = std::min(y0, dst.y);
+      x1 = std::max(x1, dst.x + dst.w);
+      y1 = std::max(y1, dst.y + dst.h);
     }
     x += s * g.advance + tracking * static_cast<float>(size);
     prev = cp;
   }
+  if (ink_log().on && x1 > x0) ink_log().add(renderer_, utf8, {x0, y0, x1 - x0, y1 - y0}, color.a);
   return x;
 }
 
