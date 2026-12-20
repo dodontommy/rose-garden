@@ -374,3 +374,31 @@ returns to that game's menu; Quit still ends the program) and `cards-even` (the 
 boxes and title baselines measured equal at 1920x1080 and 1280x720; Black Label's art differs from Ibara's by a
 stated margin)."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "sound-level"
+kind = "app"
+depends_on = ["select-polish"]
+goal = """The games play at a healthy, equal loudness.
+
+The owner could barely hear Pink Sweets with his system volume raised by half. Measured on MAME's own
+recordings of five minutes of play (16-bit): Ibara and Black Label sit near RMS 1180 with peaks under 10,000 of
+32,768, Pink Sweets near RMS 640 with peaks near 5,300. The board's chip output is that low because the cabinet's
+amplifier made it up; the program has had no such stage, and its volume control's square law (80% is a gain of
+0.64) takes more away.
+
+- The program's sound path gains an amplifier stage after the board's samples (the samples themselves, the
+  recordings and every comparison with MAME stay as they are): a fixed gain per game, chosen from measurement
+  so that the three games play at the same loudness in play within 1 dB, at a level where the master volume at
+  100% is as loud as it can be without the loudest passages of the scenarios clipping. Where a peak would
+  pass full scale it is limited smoothly, never wrapped or hard-clipped into distortion. State the numbers and
+  how they were measured in findings.md.
+- The menu's own sounds are set against the new game level so neither startles after the other.
+- The Sound page gains a per-game "Game volume" trim (each game keeps its own, default 100%), beside the
+  master volume, in English and Japanese.
+
+Self-test steps: `loudness-equal` (for each game whose set is present: the level leaving the program over the
+same stretch of play, the three within 1 dB of each other and at least 8 dB above what the board's samples
+alone gave; no sample at or beyond full scale) and `game-volume-trim` (the trim changes that game's level by the
+expected amount, is written to settings.toml, and leaves the other games' alone)."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
