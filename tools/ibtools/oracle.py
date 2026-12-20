@@ -50,6 +50,7 @@ class ScenarioError(ValueError):
 class Scenario:
     frames: int
     events: tuple[tuple[int, str, int], ...]  # (frame, button, 1 pressed / 0 released), sorted
+    game: str = "ibara"  # MAME's set name (home.GAMES)
 
     def flat(self) -> str:
         """The runner's input file: one `<frame> <button> <0|1>` per line. The state holds from that frame on."""
@@ -61,12 +62,15 @@ def load_scenario(path: Path) -> Scenario:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as e:
         raise ScenarioError(f"{path}: {e}") from e
-    unknown = set(data) - {"frames", "input"}
+    unknown = set(data) - {"frames", "input", "game"}
     if unknown:
         raise ScenarioError(f"{path}: unknown key `{sorted(unknown)[0]}`")
     frames = data.get("frames")
     if not isinstance(frames, int) or isinstance(frames, bool) or not 1 <= frames <= 400_000:
         raise ScenarioError(f"{path}: `frames` must be 1 to 400000")
+    game = data.get("game", "ibara")
+    if game not in home.GAMES:
+        raise ScenarioError(f"{path}: `game` must be one of {', '.join(home.GAMES)}")
     events: list[tuple[int, str, int]] = []
     for i, item in enumerate(data.get("input", [])):
         if set(item) != {"frame", "button", "hold"}:
@@ -78,7 +82,7 @@ def load_scenario(path: Path) -> Scenario:
             raise ScenarioError(f"{path}: input {i}: frame and hold must be positive whole numbers")
         events += [(frame, button, 1), (frame + hold, button, 0)]
     events.sort()
-    return Scenario(frames, tuple(e for e in events if e[0] <= frames))
+    return Scenario(frames, tuple(e for e in events if e[0] <= frames), game)
 
 
 def _lua_string(s: str) -> str:
@@ -142,7 +146,7 @@ def run_mame(sc: Scenario, out: Path, snaps: dict[int, Path] | None = None,
         (t / "trace.lua").write_text(_trace_script(sc, raw, snaps or {}), encoding="utf-8")
 
         def mame(nvram: str, *args: str) -> subprocess.CompletedProcess[str]:
-            cmd = [str(cfg.mame), "ibara", *flags, "-rompath", str(cfg.romset.parent),
+            cmd = [str(cfg.mame), sc.game, *flags, "-rompath", str(home.romset(sc.game).parent),
                    "-nvram_directory", str(t / nvram), "-cfg_directory", str(t / "cfg"),
                    "-input_directory", str(t), *args]
             return subprocess.run(cmd, capture_output=True, text=True, cwd=cfg.mame.parent,
@@ -187,8 +191,9 @@ def _key(sc: Scenario, drc: bool = False) -> str:
     cfg = home.local()
     lua = "".join((Path(__file__).parent / n).read_text(encoding="utf-8") for n in ("record.lua", "trace.lua"))
     return hashlib.sha256("\n".join(
-        [_mame_version(cfg.mame), " ".join(MAME_FLAGS), _sha(cfg.romset), lua, str(CLOCK), time.strftime("%z"),
-         str(sc.frames), sc.flat(), *(["drc"] if drc else [])]
+        [_mame_version(cfg.mame), " ".join(MAME_FLAGS), _sha(home.romset(sc.game)), lua, str(CLOCK),
+         time.strftime("%z"), str(sc.frames), sc.flat(), *(["drc"] if drc else []),
+         *([sc.game] if sc.game != "ibara" else [])]
     ).encode()).hexdigest()[:24]
 
 
@@ -214,11 +219,10 @@ def clock_text() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(CLOCK))
 
 
-def unpack_roms() -> Path:
-    """The ROM set's files in corpus/ibara, for the runner."""
-    cfg = home.local()
-    d = home.rom_dir()
-    if not (d / "ibara_u4").is_file():
+def unpack_roms(game: str = "ibara") -> Path:
+    """The ROM set's files in corpus/<game>, for the runner."""
+    d = home.rom_dir(game)
+    if not (d / f"{game}_u4").is_file():
         d.mkdir(parents=True, exist_ok=True)
-        shutil.unpack_archive(cfg.romset, d, "zip")
+        shutil.unpack_archive(home.romset(game), d, "zip")
     return d

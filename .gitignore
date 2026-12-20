@@ -5,3 +5,4 @@ local/
 .venv/
 __pycache__/
 ibara.local.toml
+*.zip

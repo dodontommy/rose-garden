@@ -210,8 +210,10 @@ def runner_trace(tree: Path, sc: oracle.Scenario, out: Path, wav: Path | None = 
         return f"{exe.relative_to(tree)} was not built"
     inputs = out.with_suffix(".inputs")
     inputs.write_text(sc.flat(), encoding="utf-8")
-    cmd = [str(exe), "--rom-dir", str(oracle.unpack_roms()), "--inputs", str(inputs),
+    cmd = [str(exe), "--rom-dir", str(oracle.unpack_roms(sc.game)), "--inputs", str(inputs),
            "--frames", str(sc.frames), "--trace", str(out)]
+    if sc.game != "ibara":
+        cmd += ["--game", sc.game]
     if wav is not None:
         cmd += ["--wav", str(wav)]
     if timing != "interpreter":

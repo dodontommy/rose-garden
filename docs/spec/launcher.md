@@ -51,3 +51,31 @@ Our manifest has both; no `prepare` step, because the program reads the ROM set 
 step, the program must: accept the zip as MAME names it (and the unpacked folder) with no renaming; start from a
 fresh data folder with no questions; never self-update; write only under `{data}`; and show its own clear message
 for a wrong set, since the launcher cannot check inside a zip. The release workflow must put the manifest in the zip.
+
+## A pack of three games (checked 2026-12-19)
+
+The owner wants Ibara, Ibara Kuro Black Label and Pink Sweets listed as three games sharing one install, as Project
+Zohar's three Xenosaga games are. RecompLauncher calls this a pack (docs/DEVELOPERS.md, "`games`: several games";
+docs/recomplauncher.schema.json):
+
+- One `recomplauncher.json` at the top of the release zip with a `games` array (at least 2 items). Each item:
+  `id` (`^[a-z0-9]{1,16}$`; the full id is `<recomp id>--<id>`), `name`, and optionally `args`, `inputs`, `saves`,
+  `title_id`, `console`, `edition_of`.
+- `args` are added after `start.args` when that game is played; without them Play opens the program's own menu.
+- `inputs` are the ids of the setup inputs that game needs; an input no game lists is shared by all. So each game
+  has its own ROM zip input, and a player supplies only the games they own.
+- Installing, updating and removing are one thing for the whole release; each game has its own page
+  ("one of the 3 games in ..."), and the release's page lists them under "Includes". There is no separate bundle
+  entry to make.
+- Project Zohar itself ships no manifest: its list is kept in the catalog by the site, which the docs call a
+  stopgap. A manifest in the release wins.
+
+For Rose Garden: games `ibara`, `ibarablk`, `pinkswts`; inputs `rom-ibara`, `rom-ibarablk`, `rom-pinkswts` (zip or
+folder each); each game's args start the program straight into that game with its ROM set
+(`--play <id> --rom <id>={input:rom-<id>}`), saves `{data}/<id>/saves`. The program's command line gains
+`--play ID` and repeatable `--rom ID=PATH`; `--game PATH` stays as Ibara's for compatibility. Not verified: how
+the site shows the pack (pages are script-rendered), and the submit form's fields.
+
+Decided by the owner (2026-12-19): a game's tile in the catalog opens Rose Garden at that game's own title menu
+(per-game `args`), not at game select; "Games" on the title menu still reaches the others, and the program started
+with no game named opens game select.
