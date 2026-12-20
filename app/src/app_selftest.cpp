@@ -388,7 +388,8 @@ bool App::type_descenders(const std::string &file, std::string &note) {
   SDL_SetRenderTarget(renderer_, nullptr);
   if (!ensure_canvas()) return false;
   SDL_SetRenderTarget(renderer_, canvas_);
-  constexpr uint32_t kGround = 0x150f22, kBand = kTealDark;
+  constexpr uint32_t kGround = 0x150f22;
+  const uint32_t kBand = kTealDark;
   const SDL_FColor ground = rgb(kGround);
   SDL_SetRenderDrawColorFloat(renderer_, ground.r, ground.g, ground.b, 1);
   SDL_RenderClear(renderer_);
@@ -1436,7 +1437,8 @@ void App::selftest_begin() {
     S_.push_back(key(SDL_SCANCODE_ESCAPE));  // Esc on the message screen ends the program
   }
   if (opt_.selftest_phase >= 5 && opt_.selftest_phase <= 7) add_packaging_steps();  // selftest_packaging.cpp
-  if (opt_.selftest_phase >= 8 && opt_.selftest_phase != kGadgetSelftestPhase) add_blk_steps();  // selftest_blk.cpp
+  if (opt_.selftest_phase == 8 || opt_.selftest_phase == 9) add_blk_steps();     // selftest_blk.cpp
+  if (opt_.selftest_phase == 10 || opt_.selftest_phase == 11) add_pink_steps();  // selftest_pink.cpp
 }
 
 void App::add_display_steps() {
@@ -3688,6 +3690,7 @@ int run_selftest(const Options &options) {
   start(4, fresh("selftest-noset"), false);
   packaging_selftests(log, options, first);
   blk_selftests(log, options, first);
+  pink_selftests(log, options, first);
   return write_json() ? 0 : 1;
 }
 

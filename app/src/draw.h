@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "palette.h"
+
 namespace rg {
 
 // 0xRRGGBB with an alpha.
@@ -14,17 +16,30 @@ constexpr SDL_FColor rgb(uint32_t hex, float a = 1.0f) {
           static_cast<float>(hex & 0xff) / 255.0f, a};
 }
 
+// The palette's roles (palette.h), as the game being shown fills them: read when drawn, so a menu drawn after the
+// game changes is in the new game's colours.
 namespace palette {
-constexpr uint32_t kCrimson = 0x9e1b32;
-constexpr uint32_t kDeepCrimson = 0x4a0a18;
-constexpr uint32_t kNavy = 0x141c40;
-constexpr uint32_t kDeepNavy = 0x0a0e22;
-constexpr uint32_t kPaleRose = 0xf3d8de;
-constexpr uint32_t kViolet = 0x7d5ca3;
-constexpr uint32_t kCream = 0xf4ead5;
-constexpr uint32_t kGold = 0xe3b45c;
-constexpr uint32_t kTeal = 0x6e8b8e;  // the poster's grey-teal band: carries titles and the selected item
-constexpr uint32_t kTealDark = 0x56716f;
+inline const uint32_t &kCrimson = palette_detail::now.crimson;
+inline const uint32_t &kDeepCrimson = palette_detail::now.deep_crimson;
+inline const uint32_t &kNavy = palette_detail::now.navy;
+inline const uint32_t &kDeepNavy = palette_detail::now.deep_navy;
+inline const uint32_t &kPaleRose = palette_detail::now.pale_rose;
+inline const uint32_t &kViolet = palette_detail::now.violet;
+inline const uint32_t &kCream = palette_detail::now.cream;
+inline const uint32_t &kGold = palette_detail::now.gold;
+inline const uint32_t &kTeal = palette_detail::now.teal;  // the band: carries titles and the selected item
+inline const uint32_t &kTealDark = palette_detail::now.teal_dark;
+inline const uint32_t &kTealLight = palette_detail::now.teal_light;
+inline const uint32_t &kTealRule = palette_detail::now.teal_rule;
+inline const uint32_t &kTealShadow = palette_detail::now.teal_shadow;
+inline const uint32_t &kTealInk = palette_detail::now.teal_ink;
+inline const uint32_t &kNight = palette_detail::now.night;
+inline const uint32_t &kBackNight = palette_detail::now.back_night;
+inline const uint32_t &kStepsNight = palette_detail::now.steps_night;
+inline const uint32_t &kDusk = palette_detail::now.dusk;
+inline const uint32_t &kShade = palette_detail::now.shade;
+inline const uint32_t &kPlate = palette_detail::now.plate;
+inline const uint32_t &kPanelTop = palette_detail::now.panel_top;
 }  // namespace palette
 
 void fill_rect(SDL_Renderer *r, const SDL_FRect &rect, SDL_FColor c);
@@ -57,6 +72,7 @@ class Backdrop {
  private:
   SDL_Texture *texture_ = nullptr;
   int width_ = 0, height_ = 0;
+  Palette made_with_ = kIbaraPalette;  // made again when the palette changes
 };
 
 }  // namespace rg

@@ -19,7 +19,7 @@ void Ui::draw_gadgets_side(const UiState &st, float x, float y, float w, S label
   const SDL_FRect mon{std::round(x), std::round(y), mw, mh};
   const SDL_FRect bezel{mon.x - bz, mon.y - bz, mw + 2 * bz, mh + 2 * bz};
   fill_rect(r_, {bezel.x + 8 * u, bezel.y + 18 * u, bezel.w, bezel.h}, rgb(0x000000, 0.35f * e));
-  fill_rect(r_, bezel, rgb(0x090b16, 0.97f * e));
+  fill_rect(r_, bezel, rgb(kPlate, 0.97f * e));
   const float line = std::max(1.0f, std::round(1.5f * u));
   fill_rect(r_, {bezel.x, bezel.y, bezel.w, line}, rgb(kCream, 0.22f * e));
   fill_rect(r_, {bezel.x, bezel.y + bezel.h - line, bezel.w, line}, rgb(kCream, 0.22f * e));

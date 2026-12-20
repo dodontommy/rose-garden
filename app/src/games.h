@@ -1,7 +1,6 @@
 // The games Rose Garden holds, one descriptor each (docs/spec/app.md, "The bar, and what is coming"): everything that
 // tells one CV1000 game from another lives here, so adding a game adds a row, not code. Ibara is playable in this
-// release, and Ibara Kuro Black Label with it; Pink Sweets runs on the same board and comes later: its set is
-// recognised and named, and it has a card on the game-select level.
+// release, and Ibara Kuro Black Label and Pink Sweets with it: three cards on the game-select level.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -9,6 +8,7 @@
 #include <string_view>
 
 #include "machine.h"
+#include "palette.h"
 
 namespace rg {
 
@@ -94,7 +94,12 @@ struct GameDesc {
   ArtRecipe art;
   // The card's colours: accent (the selected item, rules) and the deep ground under its art.
   uint32_t accent, ground;
+  // The menus' colours while this game is shown (palette.h); null: Ibara's.
+  const Palette *palette = nullptr;
 };
+
+// The palette the menus take for `game` (Ibara's for none).
+const Palette &palette_of(const GameDesc *game);
 
 // Every game, playable first.
 std::span<const GameDesc> games();

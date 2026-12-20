@@ -53,6 +53,7 @@ add_executable(RoseGarden WIN32
   src/screen.cpp
   src/screens.cpp
   src/selftest_blk.cpp
+  src/selftest_pink.cpp
   src/selftest_packaging.cpp
   src/settings.cpp
   src/side_art.cpp

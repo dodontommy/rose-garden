@@ -85,6 +85,9 @@ void packaging_selftests(SelftestLog &log, const Options &options, const std::fi
 // Ibara Kuro Black Label's self-test (selftest_blk.cpp), after those: its starts when ROSEGARDEN_SELFTEST_ROMS holds
 // ibarablk.zip, else its steps reported skipped.
 void blk_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// Pink Sweets' self-test (selftest_pink.cpp), after those: its starts when ROSEGARDEN_SELFTEST_ROMS holds
+// pinkswts.zip, else its steps reported skipped.
+void pink_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // This process was started by the release-zip-contents step, from the unpacked release, for one start of its own.
 bool selftest_release_child();
 
@@ -184,6 +187,9 @@ class App {
   // Ibara Kuro Black Label's starts (selftest_blk.cpp): its card, its title menu, a credit, a state and a replay,
   // its files in its own folder, and Ibara's set offered to its card.
   void add_blk_steps();
+  // Pink Sweets' starts (selftest_pink.cpp): its card and the three cards together, its title menu in its own
+  // colours, a credit, a state and a replay, its files in its own folder, and another game's set offered to its card.
+  void add_pink_steps();
   // The gadgets (gadgets_selftest.cpp): the Gadgets page, the gadgets in play full and compact and off on a turned
   // screen, the speed meter against the machine's own count, the pace by the clock, and CPU timing in replays.
   void add_gadget_steps();

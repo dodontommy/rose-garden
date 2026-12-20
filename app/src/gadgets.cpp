@@ -226,7 +226,7 @@ float Gadgets::type(std::string_view s, float x, float top, int face, int k, SDL
 void Gadgets::header(const SDL_FRect &box, std::string_view title, float h) {
   // The poster's grey-teal band carries the title, with a crimson mark at its start.
   const float hh = std::round(h * u_);
-  fill_gradient_v(r_, {box.x, box.y, box.w, hh}, rgb(0x7d999b, 0.95f), rgb(kTealDark, 0.95f));
+  fill_gradient_v(r_, {box.x, box.y, box.w, hh}, rgb(kTealLight, 0.95f), rgb(kTealDark, 0.95f));
   fill_rect(r_, {box.x, box.y, std::round(5 * u_), hh}, rgb(kCrimson));
   fill_rect(r_, {box.x, box.y + hh - std::max(1.0f, std::round(2 * u_)), box.w, std::max(1.0f, std::round(2 * u_))},
             rgb(kCrimson, 0.85f));

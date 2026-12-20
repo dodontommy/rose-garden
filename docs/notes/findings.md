@@ -579,6 +579,67 @@ The menus are drawn with the game's own pictures, taken from the player's ROM se
   4 frames under the same cache timing model, no per-game numbers (`uv run ibara check checks/pink.toml`,
   2026-12-20).
 
+## Pink Sweets in the program (the `pink-app` task, 2026-12-20)
+
+- **Its art in video RAM.** Dumps of the headless runner's video RAM (`--vram`) of pink-attract (no inputs) at
+  frames 1950, 2200, 2300, 2500 and 3000, and pictures (`--snap`) of pink-attract and pink-coin-start. The attract
+  sequence: the Cave logo (1530-1650), AMI (1700-1800), the characters' profiles (1900-2100), the title (2200-2600:
+  the logo ピンクスウィーツ over pale pink roses, an old man and the twins in pink), then the demo (2800 on). With a
+  coin at 1500 the title is never shown (an illustration, then how to play 1600-1700, the character select at 1750,
+  the stage, ROSEBASE, from about 2100). So the cut runs the attract with no presses to frame 2300. Pieces (x, y, w,
+  h, board orientation): the roses 3328-3583 x 1024-1263, cut as its middle 240 columns 3336, 1024, 240 x 240 (`sky`);
+  the logo with PinkSweets above and 〜鋳薔薇それから〜 under it 772, 18, 56 x 197 (its top flourish is a separate
+  texture at 839, 0, not taken); the profiles' round "Rosy Future" emblem 897, 130, 78 x 60; twelve 128 x 128
+  character portraits at 4096-4863 x 1536-1791, the twins' at 4096, 1536 and 4096, 1664 (`card`: the first); the
+  title's twin with her wand, whole, 3840, 1024, 256 x 184 (`sisters`; the other twin's boots are packed apart from
+  her figure, so she is not used); the how-to-play screen's silver rose on a pink banner 4936, 1282, 80 x 60
+  (`metal_rose`). The sky, emblem, portraits, twin, banner and lettering are pixel for pixel the same at 2200, 2300 and
+  2500. The logo's pens change from frame to frame (about 7,500 of its 11,000 differ between 2200, 2300 and 2500,
+  the picture looking the same): it shimmers; the cut takes it as frame 2300 has it. No silhouettes like Ibara's
+  sisters exist (the white figures in video RAM are masks of the character art), so Pink Sweets has none: the side
+  panels show its roses alone, and where a page shows the silhouettes (Settings' System tab, About) it shows its
+  emblem.
+- **Its lettering.** The page at video RAM 2048, 0 (256 x 256, the same at 2200-3000) holds Ibara's small face and
+  large face cell for cell (compared upright with Ibara's page at 1536, 0 at frame 1770: the only differing cell in
+  either is code 0x7F, empty in Ibara's, a star in Pink Sweets'). Where Ibara keeps its gold numerals (upright rows
+  32-80) Pink Sweets keeps a third, middle-sized alphabet; the program does not use it, so Pink Sweets has no
+  `kNumerals` face. Where a page sets numbers in the numerals (the guide's step numbers, the slots' and replays'
+  scores) a game without them uses its own large face (`Ui::face_for`), not the shipped font.
+- **Its small pictures on Settings.** The metal rose (80 x 60) and the emblem (78 x 60) would fill Settings' picture
+  room at about 7x. A picture there is now held to a longer side of 480 px at 1080 rows, one shorter than 120 px
+  counted as 120 (so 4x); Ibara's 220-240 px pieces stand at 2x as before. `pink-title-menu` visits Sound and System
+  and finds each piece drawn at no more than 4x.
+- **Its colours.** Counted on the cut pieces: the logo's deep pink 0xc81060 and bright pink 0xf8a0d0 (its most common
+  saturated pens), white 0xf8f8f8, gold 0xf0c000 (PinkSweets), the subtitle's blue-grey 0x6898a8; the roses pale pink
+  0xe8d8d8; the twin's mauve 0xa85888. The menus now take every colour from a palette of roles (`app/src/palette.h`)
+  filled per game; Ibara and Black Label keep Ibara's (the values unchanged), Pink Sweets fills them with its deep and
+  bright pinks, white words, a pink band for titles and the selected entry, and berry-plum grounds where Ibara has
+  navy. The palette is the game running's, so the game select, a game data panel and every menu follow the game being
+  shown; the self-test checks the title list's band is pink for Pink Sweets and grey-teal again once the program has
+  gone over to Ibara.
+- **Its play screen's text.** Work RAM (`--ram`) of pink-coin-start at frames 2300-3000, every 100: the texts read
+  as Ibara's (`1P`, `TOP`, `2P` with their numbers), but the stage name and 2P's blinking message share one text of
+  19 cells, the name in the first 8 and the message in the last 11 with no gap where the message fills them:
+  `ROSEBASE 1 CREDIT  `, `ROSEBASE  TO PLAY  `, `ROSEBASEINSERT COIN`, `ROSEBASE           `; then a text of 2P's
+  second line (`1 COIN`, `1 CREDIT`, `PLEASE!`, `CREDIT  0`). Ibara's rule (the name ends at two spaces) misses the
+  first and third, so `find_hud` falls back to the 19-cell text's first 8 cells. GUESS: every stage's name fits those
+  8 cells (only ROSEBASE was seen in play; OCEAN in the attract demo).
+- **The game select with three real cards.** Pink Sweets' card picture is a 128 x 128 portrait where the other two
+  have the 205 x 224 warning card: at 1920 x 1080 they show at 3x and 2x (384 and 410 px wide), at 1280 x 720 at 2x
+  and 1x (256 x 256 and 205 x 224, the card's picture area being 273 x 299). Each picture used to stand centred in
+  its area on a box of its game's ground colour, so at 1280 x 720 Ibara's navy box framed a picture smaller than
+  Pink Sweets' and the tops did not line up. Now each picture stands at its area's top, centred across it, with its
+  ground only under the picture, and every card's picture area is as deep as the deepest picture shown (the cards
+  shorten by the rest, 43 px at 1280 x 720, and the row stays centred in the room), so no card keeps an empty band
+  between its picture and its title. A title rising into the picture fades the picture's foot only, never the card
+  round it. The self-test's `three-games-select` measures the cards drawn at both sizes: three of one size, the row
+  centred (207 px either side at 1920, 138 at 1280, gaps 48 and 32-33 px), all between the heading and the key line,
+  every word inside its card; and the pictures found on screen: their tops in line, the shortest at least 3/4 of the
+  tallest, and no picture's foot more than 100 px (at 1080 rows) above its card's title.
+- **Not changed here:** `packaging/README.txt` still says the other two games come in a later release; it is outside
+  this task's paths, for the packaging task to update.
+- **Gadgets** for it are the `games-gadgets` task's: `gadget_memory` has no entry for `pinkswts`.
+
 ## The CPU's cache timing (the `cpu-timing` task, 2026-12-19)
 
 `--cpu-timing cache` (headless runner) and `Machine::set_cpu_timing(CpuTiming::cache)` (the program) count the CPU's

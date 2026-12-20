@@ -174,8 +174,9 @@ void Backdrop::release() {
 
 void Backdrop::draw(SDL_Renderer *r, int width, int height, float alpha) {
   if (width <= 0 || height <= 0) return;
-  if (!texture_ || width != width_ || height != height_) {
+  if (!texture_ || width != width_ || height != height_ || !(made_with_ == current_palette())) {
     if (texture_) SDL_DestroyTexture(texture_);
+    made_with_ = current_palette();
     texture_ = SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STATIC, width, height);
     width_ = width;
     height_ = height;

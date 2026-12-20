@@ -103,6 +103,23 @@ HudText find_hud(const std::vector<uint8_t> &ram) {
         if (bar == std::string::npos) break;
         stop = bar;
       }
+      // Pink Sweets keeps the name and 2P's message in one text of 19 cells, the name in the first 8 and the message
+      // in the last 11 with no gap between them where the message fills its cells ("ROSEBASEINSERT COIN",
+      // "ROSEBASE 1 CREDIT  "; findings.md, "Pink Sweets in the program"). GUESS: every stage's name is in those 8.
+      if (hud.stage.empty()) {
+        const std::string all = cells.substr(win, p1 - win);
+        for (size_t e = all.size(); e > 0 && hud.stage.empty();) {
+          const size_t bar = all.rfind('|', e - 1);
+          const size_t start = bar == std::string::npos ? 0 : bar + 1;
+          if (e - start == 19) {
+            std::string name = all.substr(start, 8);
+            while (!name.empty() && name.back() == ' ') name.pop_back();
+            if (stage_like(name)) hud.stage = name;
+          }
+          if (bar == std::string::npos) break;
+          e = bar;
+        }
+      }
       const size_t lo = win, hi = std::min(cells.size(), top + 32);
       hud.around = squeeze(cells.substr(lo, hi - lo));
     }

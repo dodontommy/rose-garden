@@ -200,8 +200,8 @@ void GameScreen::draw_panels(SDL_Renderer *r, const Settings &s, const ScreenLay
     if (rw >= 1) SDL_RenderTexture(r, art, &rs, &rd);
   } else {
     // Plain: deep navy, a little lighter high up (and so while the art for this size is being drawn).
-    fill_gradient_v(r, {0, 0, left, H}, rgb(0x161d3e), rgb(kDeepNavy));
-    fill_gradient_v(r, {x1, 0, right, H}, rgb(0x161d3e), rgb(kDeepNavy));
+    fill_gradient_v(r, {0, 0, left, H}, rgb(kPanelTop), rgb(kDeepNavy));
+    fill_gradient_v(r, {x1, 0, right, H}, rgb(kPanelTop), rgb(kDeepNavy));
   }
   // Where a panel meets the playfield: a soft shadow over the panel, and a crimson rule.
   const float rule = std::max(1.0f, std::round(3 * u)), shadow = std::min(60 * u, std::max(left, right));

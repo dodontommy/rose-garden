@@ -85,15 +85,15 @@ bool draw_message(SDL_Renderer *r, Text &text, Backdrop &backdrop, int width, in
   // The grey-teal band, sweeping in from the left, carries the title.
   {
     const float bw = W * band_in;
-    fill_gradient_v(r, {0, band_y, bw, band_h}, rgb(0x7d999b, 0.94f), rgb(kTealDark, 0.94f));
-    fill_rect(r, {0, band_y, bw, std::max(1.0f, 1.5f * s)}, rgb(0xb9cfcf, 0.55f));
-    fill_rect(r, {0, band_y + band_h - std::max(1.0f, 2.0f * s), bw, std::max(1.0f, 2.0f * s)}, rgb(0x2b3a3c, 0.5f));
+    fill_gradient_v(r, {0, band_y, bw, band_h}, rgb(kTealLight, 0.94f), rgb(kTealDark, 0.94f));
+    fill_rect(r, {0, band_y, bw, std::max(1.0f, 1.5f * s)}, rgb(kTealRule, 0.55f));
+    fill_rect(r, {0, band_y + band_h - std::max(1.0f, 2.0f * s), bw, std::max(1.0f, 2.0f * s)}, rgb(kTealShadow, 0.5f));
     float px = 66.0f * s;
     while (px > 30.0f * s && text.width(m.title, Weight::kDisplay, px) > W - left - 40.0f * s) px -= 2.0f * s;
     const float baseline = band_y + band_h / 2 +
                            (text.ascent(Weight::kDisplay, px) - text.descent(Weight::kDisplay, px)) / 2 - 2.0f * s;
     const float tx = left - (1 - band_in) * 80.0f * s;
-    text.draw(m.title, tx + 2.0f * s, baseline + 3.0f * s, Weight::kDisplay, px, rgb(0x1e2a2c, 0.35f * band_in));
+    text.draw(m.title, tx + 2.0f * s, baseline + 3.0f * s, Weight::kDisplay, px, rgb(kTealInk, 0.35f * band_in));
     text.draw(m.title, tx, baseline, Weight::kDisplay, px, rgb(kCream, band_in));
   }
 

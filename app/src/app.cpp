@@ -811,6 +811,8 @@ void App::make_screen_preview() {
 void App::render() {
   SDL_SetRenderTarget(renderer_, nullptr);
   if (!ensure_canvas()) return;
+  // The menus, panels and screens in the colours of the game being shown (palette.h).
+  use_palette(palette_of(game_));
   // Where the game goes: as the display settings say (screen.h), centred, turned by the rotation setting.
   layout_ = layout_screen(settings_, canvas_w_, canvas_h_);
   game_rect_ = layout_.view;

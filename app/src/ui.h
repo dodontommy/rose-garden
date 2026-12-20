@@ -330,6 +330,8 @@ class Ui {
   // depth (the capitals' top to the foot of the tails below the line) on `cy`, `type_base` sits the capitals on the
   // baseline `base`. Both return the x after the text.
   bool game_face(const std::string &s, Face f) const;
+  // The face that sets `f` in the game shown: its large face for the gold numerals where it has none.
+  Face face_for(Face f) const;
   int scale_of(int k) const;
   // That whole depth in pixels for face `f` at scale `k`, and the part of it below the baseline (0 where the face is
   // not there).

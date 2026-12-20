@@ -88,6 +88,61 @@ constexpr ArtPieceSpec kBlackLabelPieces[] = {
     {"type", 1536, 0, 256, 256, 0, 0.4f},
 };
 
+// Pink Sweets' art (docs/notes/findings.md, "Pink Sweets in the program"). No presses: its attract sequence shows the
+// characters' profiles (frames 1900-2100) and then its title (2200-2600), and at frame 2300 every piece below is in
+// video RAM, the same from 2200 to 2500. Its pictures lie elsewhere than Ibara's.
+constexpr ArtPieceSpec kPinkPieces[] = {
+    // The title screen's ground: pale pink roses, the middle 240 columns of its 256.
+    {"sky", 3336, 1024, 240, 240, 0, 0.99f},
+    // The profiles' round "Rosy Future" emblem: a pink rose in a gold and blue rim.
+    {"emblem", 897, 130, 78, 60, 0, 0.6f},
+    // One of the twins' portraits, square, on its pale blue ground (the twelve portraits of the character select).
+    {"card", 4096, 1536, 128, 128, 0, 0.99f},
+    // The logo ピンクスウィーツ with PinkSweets above it and 〜鋳薔薇それから〜 under it, in one piece.
+    {"logo", 772, 18, 56, 197, 0, 0.3f},
+    // The title's figure of a twin in pink with her wand, whole from her hair to her boots.
+    {"sisters", 3840, 1024, 256, 184, 0, 0.3f},
+    // The how-to-play screen's card: a silver rose on a pink banner.
+    {"metal_rose", 4936, 1282, 80, 60, 0, 0.99f},
+    // The lettering: a page holding Ibara's small and large alphabets cell for cell, at another column. Where Ibara
+    // keeps its gold numerals, a middle-sized alphabet the program does not use.
+    {"type", 2048, 0, 256, 256, 0, 0.4f},
+};
+
+// Its alphabets are Ibara's small and large faces; it has no gold numerals (the guide's step numbers are set in the
+// shipped face).
+constexpr TypeFaceSpec kPinkFaces[] = {
+    {Face::kSmall, "type", 0, 8, 8, 8, 32, 0x20, 96, 4, 0, true, kIbaraSwaps},
+    {Face::kLarge, "type", 0, 80, 16, 16, 16, 0x20, 96, 7, 1, false, kIbaraSwaps, kIbaraLargeDrops},
+};
+
+// Pink Sweets' own colours, from its title: the logo's deep pink (0xc81060) and bright pink (0xf8a0d0), its white,
+// the twins' mauve (0xa85888), on deep berry grounds where Ibara has navy. The band that carries titles and the
+// selected item is pink, the words white.
+constexpr Palette kPinkPalette{
+    0xc81060,  // crimson: the logo's deep pink
+    0x5a0830,  // deep crimson
+    0x4a1a42,  // navy: a berry plum
+    0x240a20,  // deep navy
+    0xf8d8e8,  // pale rose
+    0xa85888,  // violet: the twins' mauve
+    0xfff6fa,  // cream: white, a breath of pink
+    0xf8a0d0,  // gold: the logo's bright pink
+    0xd8478a,  // teal: the band
+    0xa82466,  // teal dark
+    0xe8689f,  // teal light
+    0xf8c8e0,  // teal rule
+    0x5a0c34,  // teal shadow
+    0x40061f,  // teal ink
+    0x1c0618,  // night
+    0x3c0e30,  // back night
+    0x1a0616,  // steps night
+    0x140612,  // dusk
+    0x10060e,  // shade
+    0x170812,  // plate
+    0x3a1434,  // panel top
+};
+
 constexpr uint32_t kSound = 0x400000;
 constexpr uint32_t kNand = 0x8400000;
 constexpr uint32_t kProgram = 0x200000;
@@ -109,7 +164,8 @@ const std::array<GameDesc, 3> kGames = {{
      // ROM_START( pinkswts ).
      {{"pinkswts_u4", kProgram, 0x5d812c9e}, {"pinkswts_u2", kNand, 0xa2fa5363}, {"u23", kSound, 0x4b82d250},
       {"u24", kSound, 0xe93f0627}},
-     false, 0x02310, 0x0c05176a, 1500, ArtRecipe{}, 0xd4638f, 0x2a1024},
+     true, 0x02310, 0x0c05176a, 1500, ArtRecipe{{}, 2300, kPinkPieces, 1, kPinkFaces}, 0xe0559a, 0x2a1024,
+     &kPinkPalette},
 }};
 
 }  // namespace
@@ -123,5 +179,9 @@ const GameDesc *game_by_id(std::string_view id) {
 }
 
 const GameDesc &default_game() { return kGames[0]; }
+
+const Palette &palette_of(const GameDesc *game) {
+  return game && game->palette ? *game->palette : kIbaraPalette;
+}
 
 }  // namespace rg
