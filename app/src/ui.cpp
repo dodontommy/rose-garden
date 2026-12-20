@@ -171,7 +171,7 @@ std::vector<Ui::Item> Ui::items(Page p) const {
               {kIdReplays, S::kReplays, S::kReplaysNote, K::kLink},
               {kIdSettings, S::kSettings, S::kSettingsNote, K::kLink},
               {kIdControls, S::kControls, S::kControlsNote, K::kLink},
-              {kIdRecords, S::kRecords, S::kRecordsNote, K::kLocked},
+              {kIdRecords, S::kRecords, S::kRecordsNote, K::kLink},
               {kIdQuit, S::kQuit, S::kQuitNote, K::kAction}};
     case Page::kPause:
       if (st_ && st_->replay)  // a replay playing: watched, not played
@@ -267,6 +267,7 @@ int Ui::count(Page p) const {
     case Page::kControls: return static_cast<int>(ctl_rows().size());
     case Page::kStates: return kStateSlots;
     case Page::kReplays: return st_ ? static_cast<int>(st_->replays.size()) : 0;
+    case Page::kRecords: return st_ ? static_cast<int>(st_->records.achievements.size()) : 0;
     default: return static_cast<int>(items(p).size());
   }
 }
@@ -618,6 +619,10 @@ void Ui::activate(const Item &it) {
       actions.push_back(Action::kListReplays);
       push(Page::kReplays);
       return;
+    case kIdRecords:
+      play(UiSound::kConfirm);
+      push(Page::kRecords);
+      return;
     case kIdRestartReplay:
     case kIdWatchAgain: play(UiSound::kConfirm); actions.push_back(Action::kRestartReplay); return;
     case kIdStopReplay:
@@ -747,6 +752,10 @@ void Ui::nav(Nav n, Device d) {
   }
   if (p == Page::kReplays) {
     replays_nav(n);
+    return;
+  }
+  if (p == Page::kRecords) {
+    records_nav(n);
     return;
   }
   switch (p) {
@@ -2631,6 +2640,7 @@ void Ui::draw_page(const UiState &st) {
     case Page::kReplayEnd: draw_replay_end(st); break;
     case Page::kGameData: draw_game_data(st); break;
     case Page::kUpdate: draw_update(st); break;
+    case Page::kRecords: draw_records(st); break;
     default: draw_first_run(st); break;
   }
 }

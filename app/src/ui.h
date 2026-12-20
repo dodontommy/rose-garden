@@ -16,6 +16,7 @@
 #include "audio.h"
 #include "draw.h"
 #include "games.h"
+#include "records_view.h"
 #include "settings.h"
 #include "strings.h"
 #include "text.h"
@@ -24,9 +25,10 @@ namespace rg {
 
 // kStates: the save-state slots (saving or loading, as two tabs); kReplays: the recorded credits; kReplayEnd: over
 // the last frame of a replay played to its end. kGameData: a game's ROM set and saves, over the game select;
-// kUpdate: a newer release, offered over the menu it was found in.
+// kUpdate: a newer release, offered over the menu it was found in. kRecords: the game's achievements and best scores
+// (records_page.cpp).
 enum class Page { kWelcome, kRomCheck, kOrientation, kControlsIntro, kGameSelect, kTitle, kPause, kSettings, kAbout,
-                  kRestarting, kControls, kStates, kReplays, kReplayEnd, kGameData, kUpdate };
+                  kRestarting, kControls, kStates, kReplays, kReplayEnd, kGameData, kUpdate, kRecords };
 
 // kAdd: on the Controls page, bind a further input to a cell, keeping the one it has.
 enum class Nav { kUp, kDown, kLeft, kRight, kConfirm, kBack, kPrevTab, kNextTab, kAlt, kAdd };
@@ -137,6 +139,7 @@ struct UiState {
   bool update_checking = false;      // a check asked for now is under way
   // Each game's card picture when it is not the one running (games() order; null: none kept), from card_art.h.
   std::vector<SDL_Texture *> card_art;
+  RecordsView records;  // on the Records page
 };
 
 class Ui {
@@ -279,6 +282,10 @@ class Ui {
   void draw_states(const UiState &st);
   void draw_replays(const UiState &st);
   void draw_replay_end(const UiState &st);
+  // The Records page (records_page.cpp).
+  void records_nav(Nav n);
+  void draw_records(const UiState &st);
+  float records_scroll_ = 0;  // the first achievement row shown, eased
   // A picture of the game (upright 240 x 320) in a deep mat with a thin rule, `w` wide, its top-left at x, y.
   void draw_picture(SDL_Texture *tex, float x, float y, float w, float alpha, bool smooth);
   void draw_frozen_game(const UiState &st, float dim);

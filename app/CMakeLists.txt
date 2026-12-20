@@ -16,6 +16,18 @@ FetchContent_Declare(SDL3
 )
 FetchContent_MakeAvailable(SDL3)
 
+# Recomp Achievements (github.com/elripalda/RecompAchievements; its own licence, free for any game, with rcheevos and
+# cJSON under MIT), fetched at a pinned commit and built from source as a static library: the program's achievements
+# and leaderboards, reported to RecompLauncher over its local pipe. Started outside the launcher it does nothing.
+FetchContent_Declare(rl_achievements
+  URL https://codeload.github.com/elripalda/RecompAchievements/tar.gz/3b95f14d195a56e24cc12608d52b408398bd561a
+  URL_HASH SHA256=e0dc19f28b471d52bf45140b4b4bd7db144ed2dcc105351ece4d66e5cb181f4c
+  DOWNLOAD_NAME RecompAchievements-3b95f14d.tar.gz
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  SOURCE_SUBDIR sdk
+)
+FetchContent_MakeAvailable(rl_achievements)
+
 # miniz 3.1.2 (MIT), vendored: reads the zipped ROM set, writes the PNGs (screenshots, replays' pictures, the
 # self-test's) and compresses save states.
 add_library(rg-miniz STATIC third_party/miniz/miniz.c)
@@ -24,6 +36,12 @@ target_compile_definitions(rg-miniz PUBLIC MINIZ_NO_ARCHIVE_WRITING_APIS)
 
 add_executable(RoseGarden WIN32
   src/main.cpp
+  src/ach_list.cpp
+  src/ach_records.cpp
+  src/ach_selftest.cpp
+  src/ach_tracker.cpp
+  src/achievements.cpp
+  src/records_page.cpp
   src/app.cpp
   src/app_games.cpp
   src/app_launcher.cpp
@@ -66,7 +84,7 @@ add_executable(RoseGarden WIN32
   src/update.cpp
 )
 target_include_directories(RoseGarden PRIVATE src third_party/stb)
-target_link_libraries(RoseGarden PRIVATE ibara-machine SDL3::SDL3-static rg-miniz)
+target_link_libraries(RoseGarden PRIVATE ibara-machine SDL3::SDL3-static rg-miniz rl_achievements)
 # The program's version, from its one place, app/VERSION: the update check compares it with the newest release's tag,
 # About shows it, and the release zip is named by it (packaging/make_release.cmake reads the same file).
 file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/VERSION ROSEGARDEN_VERSION LIMIT_COUNT 1)
@@ -90,6 +108,13 @@ add_custom_command(TARGET RoseGarden POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:RoseGarden>/assets/legal
   COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/THIRD_PARTY.md ${PROJECT_SOURCE_DIR}/LICENSE
           $<TARGET_FILE_DIR:RoseGarden>/assets/legal/
+  VERBATIM
+)
+# Each game's achievement list (packaging/achievements: the document pasted into RecompLauncher's developer hub) goes
+# beside the program too, in assets/achievements, where the Records page reads its titles.
+add_custom_command(TARGET RoseGarden POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/packaging/achievements
+          $<TARGET_FILE_DIR:RoseGarden>/assets/achievements
   VERBATIM
 )
 
@@ -142,16 +167,21 @@ endif()
 if(RG_RUNTIME_DIR)
   set(RG_ZIP ${RG_PACKAGE_DIR}/RoseGarden-${ROSEGARDEN_VERSION}-windows-x64.zip)
   file(GLOB_RECURSE rg_packed CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/* ${CMAKE_CURRENT_SOURCE_DIR}/lang/*)
+  file(GLOB rg_lists CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/packaging/achievements/*.json)
   add_custom_command(OUTPUT ${RG_ZIP}
     # What the program reads beside it, as the build put it there, current: the self-test compares the two.
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/assets $<TARGET_FILE_DIR:RoseGarden>/assets
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/lang $<TARGET_FILE_DIR:RoseGarden>/lang
     COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/THIRD_PARTY.md ${PROJECT_SOURCE_DIR}/LICENSE
             $<TARGET_FILE_DIR:RoseGarden>/assets/legal/
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/packaging/achievements
+            $<TARGET_FILE_DIR:RoseGarden>/assets/achievements
     COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=$<TARGET_FILE_DIR:RoseGarden> -DOUT_DIR=${RG_PACKAGE_DIR}
             -DRUNTIME_DIR=${RG_RUNTIME_DIR} -DSDL_LICENSE=${sdl3_SOURCE_DIR}/LICENSE.txt
+            -DRL_ACH_DIR=${rl_achievements_SOURCE_DIR}
             -P ${PROJECT_SOURCE_DIR}/packaging/make_release.cmake
-    DEPENDS RoseGarden ${rg_packed} ${CMAKE_CURRENT_SOURCE_DIR}/VERSION ${PROJECT_SOURCE_DIR}/recomplauncher.json
+    DEPENDS RoseGarden ${rg_packed} ${rg_lists} ${CMAKE_CURRENT_SOURCE_DIR}/VERSION
+            ${PROJECT_SOURCE_DIR}/recomplauncher.json
             ${PROJECT_SOURCE_DIR}/packaging/make_release.cmake ${PROJECT_SOURCE_DIR}/packaging/README.txt
             ${PROJECT_SOURCE_DIR}/LICENSE ${PROJECT_SOURCE_DIR}/THIRD_PARTY.md
     VERBATIM

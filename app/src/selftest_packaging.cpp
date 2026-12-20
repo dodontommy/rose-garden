@@ -154,7 +154,8 @@ void release_steps(SelftestLog &log, const Options &options) {
   std::set<std::string> want = {"RoseGarden.exe",          "recomplauncher.json",     "README.txt",
                                 "licences/RoseGarden.txt", "licences/THIRD_PARTY.md", "licences/MAME.txt",
                                 "licences/SDL3.txt",       "licences/miniz.txt",      "licences/stb_truetype.txt",
-                                "licences/Noto-fonts-OFL.txt"};
+                                "licences/Noto-fonts-OFL.txt", "licences/RecompAchievements.txt",
+                                "licences/rcheevos.txt",       "licences/cJSON.txt"};
   std::set<std::string> same;  // files the zip must hold as the build has them beside the program
   for (const char *dir : {"assets", "lang"})
     for (const auto &[rel, facts] : snapshot(exe_dir / dir))

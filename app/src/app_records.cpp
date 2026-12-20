@@ -168,6 +168,7 @@ bool App::load_state(int slot) {
   // The machine state holds the cache timing model's own state, so the switch continues the run as it was made.
   machine_->set_cpu_timing(rec_.cpu_timing);
   gadgets_.reset(game_id());
+  ach_.forget();  // the credit from here is casual: it reports nothing, and is not one followed from its start
   stepping_ = false;
   update_picture();
   hud_ = find_hud(machine_->work_ram());
@@ -241,6 +242,7 @@ bool App::watch_replay(const std::filesystem::path &file) {
   machine_->set_sound_recording(true);
   machine_->set_cpu_timing(r.cpu_timing);  // as it was recorded, whatever Settings say now
   gadgets_.reset(game_id());
+  ach_.board(game_id());  // a replay's board: watched, never reported
   machine_->set_eeprom(r.eeprom);
   player_.emplace(r);
   playing_ = std::move(r);

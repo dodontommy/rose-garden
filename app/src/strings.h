@@ -79,7 +79,9 @@ namespace rg {
   X(SideLeft) X(SideRight) X(GadgetsShown) X(GadgetsCompactOnly) X(GadgetsOffLayout) X(GadgetsOffRotated) \
   X(GadgetsOffNoRoom) X(GadgetsOffNone) X(CpuTiming) X(CpuTimingNote) X(CpuTimingNext) \
   X(GadgetRank) X(GadgetRankNote) X(GadgetMedal) X(GadgetMedalNote) X(GadgetItems) X(GadgetItemsNote) \
-  X(GadgetBombs) X(GadgetBombsNote) X(GadgetNotThisGame) X(GadgetsCrowded)
+  X(GadgetBombs) X(GadgetBombsNote) X(GadgetNotThisGame) X(GadgetsCrowded) \
+  X(RecordsEarnedCount) X(RecordsPoints) X(RecordsBest) X(RecordsNoList) X(RecordsNotEarned) X(RecordsEarnedOn) \
+  X(RecordsOffline) X(RecordsBonus) X(RecordsAchievements) X(RecordsNoScore)
 
 enum class S {
 #define RG_ENUM(name) k##name,

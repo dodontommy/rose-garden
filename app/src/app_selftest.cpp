@@ -752,6 +752,11 @@ bool App::copy_fits(const std::string &file, std::string &note) {
                      ui_->open(Page::kTitle);
                      ui_->push(Page::kReplays);
                    }});
+  shots.push_back({"records", [this] {
+                     ui_->open(Page::kTitle);
+                     ui_->push(Page::kRecords);
+                   },
+                   Page::kRecords, true});
   shots.push_back({"replay-end", ui(Page::kReplayEnd), Page::kReplayEnd, true});
   shots.push_back({"restarting", ui(Page::kRestarting)});
   shots.push_back({"game-data", [this, gd_words] {
@@ -1445,6 +1450,8 @@ void App::selftest_begin() {
   if (opt_.selftest_phase >= 5 && opt_.selftest_phase <= 7) add_packaging_steps();  // selftest_packaging.cpp
   if (opt_.selftest_phase == 8 || opt_.selftest_phase == 9) add_blk_steps();     // selftest_blk.cpp
   if (opt_.selftest_phase == 10 || opt_.selftest_phase == 11) add_pink_steps();  // selftest_pink.cpp
+  if (opt_.selftest_phase >= kAchOffSelftestPhase && opt_.selftest_phase <= kAchPlayer2SelftestPhase)
+    add_ach_steps();  // ach_selftest.cpp
 }
 
 void App::add_display_steps() {
@@ -3340,6 +3347,7 @@ void App::selftest_tick() {
   SelfTest &t = *st_;
   if (opt_.selftest_phase == kGadgetSelftestPhase) gadget_tick();
   if (opt_.selftest_phase == kPlayGadgetSelftestPhase) play_gadget_tick();
+  ach_tick();  // the achievements' starts' presses (ach_selftest.cpp)
   if (machine_ && mode_ == Mode::kGame && opt_.selftest_phase == 1) {
     // The game's inputs, by the machine's frame (the next frame to run is frame() + 1).
     const uint64_t frame = machine_->frame() + 1;
@@ -3701,6 +3709,7 @@ int run_selftest(const Options &options) {
       std::filesystem::copy_file(f.path(), game_dir(play, "ibara") / "cache" / f.path().filename(), ec);
     save_settings(play, s);
     start(kPlayGadgetSelftestPhase, play, true);
+    ach_selftests(log, options, first);  // the achievements' starts (ach_selftest.cpp)
   }
   start(4, fresh("selftest-noset"), false);
   packaging_selftests(log, options, first);

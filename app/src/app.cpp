@@ -288,6 +288,7 @@ void App::start_machine(ibara::Roms roms) {
   // The CPU's timing as Settings say at power-on: a credit keeps the timing its board started with.
   machine_->set_cpu_timing(wanted_timing());
   gadgets_.reset(game_id());
+  ach_.board(game_id());
   saved_eeprom_ = startup_eeprom();
   if (saved_eeprom_) machine_->set_eeprom(*saved_eeprom_);
   eeprom_from_state_ = false;
@@ -636,11 +637,13 @@ void App::run_frame(bool live) {
   if (player_) {
     player_->apply(*machine_);  // a replay: the inputs it recorded, not the player's
   } else {
+    if (st_) ach_inputs();  // the achievements' self-test presses (ach_selftest.cpp); nothing outside it
     input_.apply(*machine_, live);
     rec_.note(*machine_);  // what the board is given, frame by frame, for the credit's replay
   }
   machine_->run_frame();
   gadgets_.after_frame(*machine_, SDL_GetTicksNS());  // they read; they change nothing
+  ach_.after_frame(*machine_, !player_ && !rec_.casual);  // reads too; reports a plain credit's
   sound_.clear();
   machine_->take_sound(sound_);
   const bool slow = slow_ && !fast_ && live;
@@ -723,6 +726,7 @@ UiState App::ui_state() const {
   s.top = hud_.found ? hud_.top : -1;
   s.data_dir = path_to_utf8(opt_.data);
   s.card_art = cards_.textures(renderer_, opt_.data, machine_ ? game_ : nullptr, settings_.rom_set);
+  if (ui_->page() == Page::kRecords) s.records = ach_.view(game_id());
   // Save states and replays.
   if (mode_ == Mode::kMenu) {
     s.slots.resize(kStateSlots);
@@ -1110,6 +1114,7 @@ int App::run() {
     if (!error.empty()) warn(error);
     if (!moved.empty()) warn(moved);
   }
+  ach_.open(opt_.data);  // how this run reports achievements: to the launcher, to the library's test log, or not
   {
     // The program's words: lang/ beside it, and a lang/ in the data folder for a language a person adds there.
     const char *base = SDL_GetBasePath();

@@ -1,6 +1,7 @@
 // ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--game SET] [--cputrace FIRST LAST FILE]
 //                [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--ram FIRST LAST FILE] [--wav OUT.wav]
-//                [--ram-window BASE LENGTH] [--ram-every N] [--cpu-timing interpreter|cache]
+//                [--ram-window BASE LENGTH] [--ram-every N] [--watch FILE ADDR:LENGTH[,...]]
+//                [--cpu-timing interpreter|cache]
 // Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
 // --game names the game by MAME's set name (game.h: ibara, the default, ibarablk or pinkswts); DIR holds that set's
 // files as MAME names them.
@@ -25,6 +26,9 @@
 // --ram-window BASE LENGTH (hexadecimal, BASE a work RAM address such as 0C200000) has --ram write only those LENGTH
 // bytes of each frame's work RAM, and --ram-every N only every Nth frame from FIRST, so that a long stretch of frames
 // stays small (docs/notes/findings.md, "Rank, medals, items and bombs").
+// --watch FILE ADDR:LENGTH[,ADDR:LENGTH...] (hexadecimal work RAM pieces) writes to FILE a line `FRAME HEX HEX...`, a
+// group of hex digits for each piece, at the end of every frame where any of those bytes differs from the line
+// before: a cheap log of a few values over a whole credit (docs/notes/findings.md, "Achievements"). It changes nothing.
 // Exit 0 when frame N is written, 2 for a bad command line or ROM set, 1 if a trace, picture or sound file cannot be
 // written.
 #include <charconv>
@@ -56,7 +60,7 @@ namespace {
 constexpr const char *kUsage =
     "usage: ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--game SET] "
     "[--cputrace FIRST LAST FILE] [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--ram FIRST LAST FILE] "
-    "[--wav OUT.wav] [--ram-window BASE LENGTH] [--ram-every N] "
+    "[--wav OUT.wav] [--ram-window BASE LENGTH] [--ram-every N] [--watch FILE ADDR:LENGTH[,...]] "
     "[--cpu-timing interpreter|cache]";
 
 struct Options {
@@ -70,6 +74,8 @@ struct Options {
   std::filesystem::path ram_file;
   uint32_t ram_base = 0, ram_length = 0;                // --ram-window: 0 length for the whole of work RAM
   uint64_t ram_every = 1;                                // --ram-every
+  std::filesystem::path watch_file;                      // --watch: empty for none
+  std::vector<std::pair<uint32_t, uint32_t>> watch;      // its pieces of work RAM: address, length
   std::filesystem::path wav;                             // empty: no sound file
   ibara::Machine::CpuTiming cpu_timing = ibara::Machine::CpuTiming::interpreter;
   const ibara::Game *game = &ibara::game_ibara();
@@ -174,6 +180,30 @@ std::string parse_options(int argc, char **argv, Options &out) {
       i += 2;
       continue;
     }
+    if (name == "--watch") {
+      if (!out.watch_file.empty()) return "option --watch given twice";
+      if (i + 2 >= argc) return "option --watch needs FILE ADDR:LENGTH[,ADDR:LENGTH...]";
+      out.watch_file = std::filesystem::path(argv[i + 1]);
+      std::string_view spec = argv[i + 2];
+      const uint32_t ram_end = ibara::Machine::kWorkRamBase + static_cast<uint32_t>(ibara::Machine::kWorkRamSize);
+      while (!spec.empty()) {
+        const size_t comma = spec.find(',');
+        const std::string_view one = spec.substr(0, comma);
+        spec = comma == std::string_view::npos ? std::string_view() : spec.substr(comma + 1);
+        const size_t colon = one.find(':');
+        uint32_t base = 0, length = 0;
+        auto hex = [](std::string_view v, uint32_t &x) {
+          auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), x, 16);
+          return ec == std::errc() && end == v.data() + v.size();
+        };
+        if (colon == std::string_view::npos || !hex(one.substr(0, colon), base) || !hex(one.substr(colon + 1), length) ||
+            length == 0 || base < ibara::Machine::kWorkRamBase || base >= ram_end || length > ram_end - base)
+          return "--watch takes work RAM pieces as ADDR:LENGTH, both hexadecimal, comma-separated";
+        out.watch.emplace_back(base, length);
+      }
+      i += 2;
+      continue;
+    }
     if (name == "--vram") {
       if (i + 2 >= argc) return "option --vram needs FRAME FILE";
       const auto frame = parse_count(argv[i + 1]);
@@ -273,6 +303,12 @@ int run(int argc, char **argv) {
     ram_out.open(opt.ram_file, std::ios::binary | std::ios::trunc);
     if (!ram_out) return fail(1, "cannot write the work RAM " + opt.ram_file.string());
   }
+  std::ofstream watch_out;
+  std::string watch_last;
+  if (!opt.watch_file.empty()) {
+    watch_out.open(opt.watch_file, std::ios::binary | std::ios::trunc);
+    if (!watch_out) return fail(1, "cannot write the watched RAM " + opt.watch_file.string());
+  }
   size_t next = 0;
   for (uint64_t frame = 1; frame <= opt.frames; ++frame) {
     for (; next < events.size() && events[next].frame == frame; ++next)
@@ -288,6 +324,25 @@ int run(int argc, char **argv) {
       const size_t length = opt.ram_length ? opt.ram_length : ram.size();
       ram_out.write(reinterpret_cast<const char *>(ram.data() + at), static_cast<std::streamsize>(length));
       if (!ram_out) return fail(1, "cannot write the work RAM " + opt.ram_file.string());
+    }
+    if (!opt.watch.empty()) {
+      // One line, `<frame> <hex> <hex>...` (a piece each), whenever any watched byte differs from the line before.
+      static const char digits[] = "0123456789abcdef";
+      const std::vector<uint8_t> &ram = machine.work_ram();
+      std::string now;
+      for (const auto &[base, length] : opt.watch) {
+        now += ' ';
+        for (uint32_t k = 0; k < length; ++k) {
+          const uint8_t b = ram[base - ibara::Machine::kWorkRamBase + k];
+          now += digits[b >> 4];
+          now += digits[b & 15];
+        }
+      }
+      if (now != watch_last) {
+        watch_out << frame << now << '\n';
+        if (!watch_out) return fail(1, "cannot write the watched RAM " + opt.watch_file.string());
+        watch_last = std::move(now);
+      }
     }
     const auto [first, last] = opt.snaps.equal_range(frame);
     for (auto it = first; it != last; ++it)

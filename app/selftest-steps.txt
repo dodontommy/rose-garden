@@ -85,3 +85,11 @@ pink-replay-exact
 pink-data-separate
 pink-wrong-set
 three-games-select
+ach-list-valid
+ach-stage-clear-fires
+ach-casual-silent
+ach-replay-silent
+ach-score-sent
+ach-outside-noop
+records-page
+ach-player2-silent

@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "achievements.h"
 #include "art.h"
 #include "audio.h"
 #include "card_art.h"
@@ -88,6 +89,9 @@ void blk_selftests(SelftestLog &log, const Options &options, const std::filesyst
 // Pink Sweets' self-test (selftest_pink.cpp), after those: its starts when ROSEGARDEN_SELFTEST_ROMS holds
 // pinkswts.zip, else its steps reported skipped.
 void pink_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// The achievements' starts (ach_selftest.cpp), after the play gadgets': outside the launcher, then in the library's
+// Test Mode. `first`: the first start's data folder (its art is copied).
+void ach_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // This process was started by the release-zip-contents step, from the unpacked release, for one start of its own.
 bool selftest_release_child();
 
@@ -323,6 +327,12 @@ class App {
   HudText hud_;  // what the play screen's texts said when the game was paused
   // The gadgets beside the playfield (gadgets.h): fed after every board frame, drawn over the screen in play.
   Gadgets gadgets_;
+  // Achievements and leaderboards (achievements.h): fed after every board frame; a plain credit's count.
+  Achievements ach_;
+  // The achievements' self-test (ach_selftest.cpp).
+  void add_ach_steps();
+  void ach_tick();    // each loop
+  void ach_inputs();  // before each board frame: the presses, by the frame
   // The CPU timing a board powered on now takes (Settings, Game).
   ibara::Machine::CpuTiming wanted_timing() const {
     return settings_.cpu_cache_timing ? ibara::Machine::CpuTiming::cache : ibara::Machine::CpuTiming::interpreter;

@@ -895,3 +895,108 @@ game in every run (`gadget-rank-moves`, `gadget-medal-chain`, `gadget-item-order
   have no rank, medal, item or bomb gadget (their rows in `kMemory` hold the frame counter alone, and the Gadgets
   page says the four are not available for the game). The option types' names are not known: the gadget says
   OPTION. Player 2's values are at the same offsets in their block but were not checked; the gadgets show player 1's.
+
+## Achievements and leaderboards (the `achievements` task, 2026-12-20)
+
+**The library.** Recomp Achievements built from source in the program's build (`app/CMakeLists.txt`, FetchContent of
+`codeload.github.com/elripalda/RecompAchievements/tar.gz/3b95f14d195a56e24cc12608d52b408398bd561a`, SHA-256
+e0dc19f2...181f4c, `SOURCE_SUBDIR sdk`; static `rl_achievements`, C99, with rcheevos and cJSON inside, both MIT). The
+release carries its three licences (`packaging/make_release.cmake`). Read in its own docs (docs/SPEC.md,
+docs/adding-it.md, sdk/include/rl_achievements.h, examples/), which differ from `docs/spec/launcher.md` here:
+
+- **Test Mode.** Outside the launcher the library is not only silent: with `RL_ACH_TEST` set (to a list file, or `1`
+  for no list) it runs a Test Mode that checks the list, writes every unlock (`Unlocked #id "Title" from event
+  "name"`), every score (`Leaderboard #id: value`) and every unknown event (`PROBLEM: event "x" isn't on your
+  list...`) to `RL_ACH_TEST_LOG` (default `rl_achievements_test.log` in the working folder), which each
+  `rl_ach_init` truncates. Its first lines are `Test Mode: no launcher...` and `List: N achievements, memory rules
+  running: 0, leaderboards: 0`: its "leaderboards" there are only those it runs from memory rules (`load_list` in
+  rl_achievements.c), none in an events list, whose boards the program sends. Test Mode does not check a board's id
+  against the list (`rl_ach_lboard` sends whatever it is given), so the self-test does. It runs on Test Mode
+  (`app/src/ach_selftest.cpp`), fast-forwarded, which is not casual; with neither `RL_SESSION` (`app/src/ach_selftest.cpp`); with neither `RL_SESSION`
+  nor `RL_ACH_TEST` every call is a no-op, as launcher.md says.
+- **Leaderboards are in the list** (adding-it.md, "Leaderboards step by step"), beside the achievements, with `id`,
+  `title`, `description`, `format` and `lower_is_better`; not in `recomplauncher.json`. The list for Ibara is kept in
+  `packaging/achievements/ibara.json` in the hosted format (format 1) to be sent to the hub; the program also reads
+  it (copied beside it into `assets/achievements/`) to show the Records page and to fire only the events the list
+  has. The hosted copy is the one that counts.
+- **`console`** is left out of the list: the format's values are home consoles, and an `events` list needs none.
+- **`rl_ach_save_loaded()` / `rl_ach_casual()`.** adding-it.md asks for them on a save load and on cheats. The task
+  forbids them (launcher.md: they make the whole session casual for good). The program instead fires nothing and
+  sends nothing in a casual credit, a replay or the attract demo, so the library never sees anything a save state
+  made (`ach-casual-silent`, `ach-replay-silent`).
+- **The game id** given to `rl_ach_set_info` is the list's `game`, `rose-garden--ibara` (the pack's
+  `<recomp id>--<game id>` form). Still to be confirmed with the maintainer, as launcher.md says; a hello whose id
+  does not match the launcher's is only noted in the library's dev log.
+
+**What the tracker reads (Ibara).** `app/src/ach_tracker.cpp`, `kMemory`, beside the gadgets' player block and
+medal step (findings above). Found with the headless runner and a new read-only aid, `--watch FILE
+ADDR:LENGTH[,...]` (a line `FRAME HEX...` whenever a watched byte changes), on 170,000 frames of random play with
+continues and a credit without, `--cpu-timing cache`:
+
+- **The stage counter, the byte at 0x0C392B08**: 0 before a credit and in the attract demo, 1 at the ship select,
+  then 2 to 7 for the six stages (from frame 42 of a power-on until the program first sets it, at the first Start in
+  the long run, frame 1560, it holds 0xEC: only 2 to 7 are a credit). The stages, by the name id at 0x0C22486E and
+  the HUD: PORTTOWN (01), CANYON (03), VALLEY (04), SKY HIGH (02), CASTLE (05), GARDEN (06). It moves on at the
+  frame the next stage starts (frames 13555, 28344, 45760, 73471 and 93871 in the long run), the stage's clear.
+  The routine that moves it on is 0x0C061550, command 2 of the stage script's table at 0x0C163354 (interpreter
+  0x0C060E50).
+- **A boss beaten: the score rises by 100,000 or more in one frame** (the boss bonus: 100,000 for stages 1-5,
+  300,000 for the last; every other rise seen in one frame was under 53,000, the medal at most 10,000). Seen at
+  frames 12967 (stage 1), 45293 (3), 72933 (4), 93382 (5) and 123287 (6); the stage moved on 467 to 588 frames
+  after each. A boss can leave untaken: stage 2's left in the long run, no bonus, and the stage still moved on
+  (28344), so the boss achievements are their own events.
+- **The game cleared**: after the last boss's 300,000 the roses and the ending ran (the HUD still at GARDEN, the
+  player still 0xDC, no game over), then the name id went to 0x0D at 124834, 0x0B, 0x0A, and the counter to 0 at
+  125177 (the title), the score 0 from that very frame (352599 the frame before). So the game is cleared at the
+  last boss's bonus, and a cleared credit's score is the one from the frame before the counter goes to 0.
+- **The score's last digit counts the continues (to 9), and a continue resets the score** to that count (a fresh
+  credit's score ends in 0; in the long run 1, 2, ... 9, then 9 again). The score never went down in a credit
+  otherwise, so the tracker counts a continue by either sign: the state back in play from 0, or the score going down.
+  A plain one-credit run is one where the counter went from below 2 to 2 while watched and no continue came; the
+  scores sent are only those. The self-test checks the count against the score's last digit at stage 1's end
+  (`ach-stage-clear-fires`).
+- **Game over and continue**: the player's state (+0 of the block) goes from play (0xDC/0xE0/0xA0) to 0 when hit
+  with no lives in stock; back to play is a continue, the lives back to 2 in the same frame. Without one (a second
+  run): state 0 at frame 4230, the name id to 0x0B at 4891 and 0x0A at 5431, the attract demo (counter 0) at 5732.
+  But a continue can also come straight from 0xA0, the state never 0: once in the long run (frame 109697, the last
+  life coming back: lives 0 to 2, score 62039 to 9, 0xA0 to 0xDC), and the self-test's credit had one at frame 6717
+  (the frame of its Start press) that the state alone missed. The score going down catches both kinds. Start in
+  play with a credit in did nothing (a run with the self-test's presses, scripts under local/).
+- **Lives**: the lives byte (+0x253) goes down in the frame the player comes back (0xA0 to 0xDC), and up only at a
+  continue (0 to 2, the score going down with it) in all 170,000 frames of the long run: 84 rises, 83 from state 0
+  and the one from 0xA0 above. No extend was seen, so the program has no extend achievement.
+- **Bombs**: a bomb used shows as whole bombs (+0x256) going down, or the pieces (+0x257) going down with no bomb
+  built (a bomb with no whole bomb takes the pieces: 20 to 0, 22 to 0). A bomb built is the bombs up and the pieces
+  down in the same frame. Coming back after a life adds 20 pieces, and their overflow builds one in the frame the
+  lives go down (80 times in the long run, each 0xA0 to 0xDC with a life less); built from pieces picked up, it is
+  in play both frames with the lives unchanged (once in the long run, frame 158706: pieces 38 to 0, bombs 2 to 3).
+  Only the second is the "Bomb Built" achievement.
+- **Player 2's block, 0x280 after player 1's (0x0C283A14)**, verified by a credit started with Start 2 and played
+  with player 2's controls (the self-test's presses): its state, lives and score moved as player 1's do in theirs
+  (play at 1630, hit at 2531, back at 2682 with a life less, game over at 4304, continued at 4377 with the score 1),
+  while player 1's state stayed 0 from the start to the end. In a credit started with Start 1, player 2's state went
+  to 0 as it started and stayed there. The tracker follows player 1 only, so it counts a credit only while player 1
+  has been seen in play and player 2 has not (`ach-player2-silent`: a player 2 credit to stage 1's end fires and
+  sends nothing). A second player joining mid-credit was not tried; the rule stops the counting from the frame
+  player 2 is seen in play.
+- **Correction to the gadgets' findings: the byte at 0x0C21CA15 is not the stage.** It stays 0 through every stage of
+  a credit and is 1 in the attract demo; the code at 0x0C06B868 uses it ×8 into 0x0C21CC8C, likely the ship chosen.
+  (The drop-order place it indexes is then per ship, not per stage; the gadget does not depend on it.) Not used as a
+  demo flag: the counter (0 in the demo) is.
+
+**Events, lists and scores.** 27 achievements (450 points), each an event the tracker fires at its frame, at most
+once a credit (`ach_tracker_events`): each stage's clear and boss, the game cleared, one-credit stage 1, stage 3 and
+clear, a stage without a miss / a bomb / either, a stage cleared on the last life, the game without a miss / a bomb
+(bonus), the medal at 1,000 and at its top (step 18, 10,000) and a stage cleared with the top medal, a bomb built
+from pieces, a full stock (4), and the score marks. Leaderboards: 1 the score of a plain credit, sent once as it ends
+(game over or cleared); 2-6 the score as stages 1-5 end, sent at the clear, in a plain credit only. The self-test
+checks the list against the tracker (`ach-list-valid`) and the events and scores by behaviour
+(`ach-stage-clear-fires`, `ach-score-sent`). What was earned and the best scores are also kept in the data folder
+(`records.json` beside the game's EEPROM), so the Records page shows them outside the launcher.
+
+- GUESS: the score marks (1,000,000 and 5,000,000) are picked without a known one-credit score; the long run's
+  random play made about 100,000 a stage with continues.
+- Not looked at: the 2-ALL loop (none was seen after the ending), player 2's own achievements (the tracker reads
+  player 1's block and counts nothing in a credit player 2 plays), and Black
+  Label and Pink Sweets, which have no row in the tracker's `kMemory` (`ach_memory` gives none: no events) and no
+  list (the Records page says the game has none yet).

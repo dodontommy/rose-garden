@@ -1,6 +1,7 @@
 # Builds the release zip from a release build (docs/spec/launcher.md, "The release"):
 #
-#   cmake -DBUILD_DIR=build/release [-DOUT_DIR=DIR] [-DRUNTIME_DIR=DIR] [-DSDL_LICENSE=FILE] -P packaging/make_release.cmake
+#   cmake -DBUILD_DIR=build/release [-DOUT_DIR=DIR] [-DRUNTIME_DIR=DIR] [-DSDL_LICENSE=FILE] [-DRL_ACH_DIR=DIR]
+#         -P packaging/make_release.cmake
 #
 # Writes OUT_DIR/RoseGarden-<version>-windows-x64.zip and its .sha256 (OUT_DIR: BUILD_DIR/package). The zip holds, at
 # its top, what a player needs and nothing else:
@@ -8,7 +9,8 @@
 #   RoseGarden.exe            the program (from BUILD_DIR)
 #   recomplauncher.json       RecompLauncher's manifest, beside the program (the repository's own)
 #   README.txt                for players (packaging/README.txt)
-#   assets/                   the fonts, and the licence texts the program's About page shows (assets/legal)
+#   assets/                   the fonts, the licence texts the program's About page shows (assets/legal) and each
+#                             game's achievement list (assets/achievements, from packaging/achievements)
 #   lang/                     the program's words, one file a language
 #   licences/                 every licence of what the program is built from
 #   msvcp140*.dll ...         the Microsoft Visual C++ runtime the program is linked against (RUNTIME_DIR: the
@@ -59,6 +61,15 @@ endif()
 if(NOT EXISTS "${SDL_LICENSE}")
   message(FATAL_ERROR "SDL's licence is not at ${SDL_LICENSE}: give it as -DSDL_LICENSE")
 endif()
+# Recomp Achievements' source as the build fetched it: its licence and those of the two parts it bundles.
+if(NOT RL_ACH_DIR)
+  set(RL_ACH_DIR "${BUILD_DIR}/_deps/rl_achievements-src")
+endif()
+foreach(_f LICENSE sdk/third_party/rcheevos/LICENSE sdk/third_party/cjson/LICENSE)
+  if(NOT EXISTS "${RL_ACH_DIR}/${_f}")
+    message(FATAL_ERROR "Recomp Achievements' ${_f} is not in ${RL_ACH_DIR}: give its source as -DRL_ACH_DIR")
+  endif()
+endforeach()
 
 # The folder as it goes into the zip, made afresh.
 set(STAGE "${OUT_DIR}/stage")
@@ -70,6 +81,7 @@ file(COPY "${ROOT}/recomplauncher.json" DESTINATION "${STAGE}")
 configure_file("${CMAKE_CURRENT_LIST_DIR}/README.txt" "${STAGE}/README.txt" @ONLY NEWLINE_STYLE CRLF)
 file(COPY "${ROOT}/app/assets/" DESTINATION "${STAGE}/assets")
 file(COPY "${ROOT}/THIRD_PARTY.md" "${ROOT}/LICENSE" DESTINATION "${STAGE}/assets/legal")
+file(COPY "${ROOT}/packaging/achievements/" DESTINATION "${STAGE}/assets/achievements")
 file(GLOB LANGS "${ROOT}/app/lang/*.toml")
 file(COPY ${LANGS} DESTINATION "${STAGE}/lang")
 file(COPY ${RUNTIME_DLLS} DESTINATION "${STAGE}")
@@ -80,6 +92,9 @@ configure_file("${ROOT}/THIRD_PARTY.md" "${STAGE}/licences/THIRD_PARTY.md" COPYO
 configure_file("${SDL_LICENSE}" "${STAGE}/licences/SDL3.txt" COPYONLY)
 configure_file("${ROOT}/app/third_party/miniz/LICENSE" "${STAGE}/licences/miniz.txt" COPYONLY)
 configure_file("${ROOT}/app/assets/fonts/OFL.txt" "${STAGE}/licences/Noto-fonts-OFL.txt" COPYONLY)
+configure_file("${RL_ACH_DIR}/LICENSE" "${STAGE}/licences/RecompAchievements.txt" COPYONLY)
+configure_file("${RL_ACH_DIR}/sdk/third_party/rcheevos/LICENSE" "${STAGE}/licences/rcheevos.txt" COPYONLY)
+configure_file("${RL_ACH_DIR}/sdk/third_party/cjson/LICENSE" "${STAGE}/licences/cJSON.txt" COPYONLY)
 # stb_truetype keeps its licence at the end of the header.
 file(READ "${ROOT}/app/third_party/stb/stb_truetype.h" _stb)
 string(FIND "${_stb}" "This software is available under 2 licenses" _from)
