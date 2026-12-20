@@ -75,3 +75,7 @@ folder each); each game's args start the program straight into that game with it
 (`--play <id> --rom <id>={input:rom-<id>}`), saves `{data}/<id>/saves`. The program's command line gains
 `--play ID` and repeatable `--rom ID=PATH`; `--game PATH` stays as Ibara's for compatibility. Not verified: how
 the site shows the pack (pages are script-rendered), and the submit form's fields.
+
+Decided by the owner (2026-12-19): a game's tile in the catalog opens Rose Garden at that game's own title menu
+(per-game `args`), not at game select; "Games" on the title menu still reaches the others, and the program started
+with no game named opens game select.
