@@ -9,6 +9,10 @@
   <i>In development. There is no release to download yet.</i>
 </p>
 
+<p align="center">
+  <img src="docs/images/title.jpg" alt="Rose Garden's title menu for Ibara" width="860">
+</p>
+
 ---
 
 Rose Garden runs the arcade versions of three Cave shooters from your own ROM sets, checked against MAME frame by
@@ -27,6 +31,18 @@ frame, inside a front end built from the games' own art and lettering.
 
 All three run on the same arcade board (Cave CV1000), so they share one program and one install. You only need
 the sets for the games you own.
+
+## A look around
+
+| | |
+|:---:|:---:|
+| <img src="docs/images/games.jpg" alt="Game select" width="420"><br><sub>One card per game</sub> | <img src="docs/images/play.jpg" alt="In play" width="420"><br><sub>In play, with side panels cut from the game's art</sub> |
+| <img src="docs/images/settings.jpg" alt="Display settings" width="420"><br><sub>Display settings with a live preview</sub> | <img src="docs/images/controls.jpg" alt="Controls" width="420"><br><sub>Rebinding for keyboard and pads, with rapid fire</sub> |
+| <img src="docs/images/states.jpg" alt="Save states" width="420"><br><sub>Ten save-state slots</sub> | <img src="docs/images/replays.jpg" alt="Replays" width="420"><br><sub>Every credit recorded and replayable</sub> |
+| <img src="docs/images/pause.jpg" alt="Pause menu" width="420"><br><sub>The pause menu</sub> | <img src="docs/images/game-data.jpg" alt="Game data panel" width="420"><br><sub>ROM set check, file by file</sub> |
+
+The menus are set in the games' own lettering and built from art taken from your ROM set when the program runs.
+None of it is stored in this repository beyond these screenshots.
 
 ## What it does
 
