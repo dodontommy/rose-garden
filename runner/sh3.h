@@ -11,12 +11,24 @@
 // execute_set_input; sh4.h: sh4_check_pending_irq): each source has a request flag and a priority, and after each
 // instruction outside a delay slot the CPU takes the highest one if SR lets it through. Only the sources the board
 // and the game use so far are wired up (the IRL lines and the TMU's underflows).
+//
+// Cache timing (set_cache_timing, `--cpu-timing cache`): the same instructions with the same results, timed as MAME's
+// recompiler times them instead (sh.cpp, sh4.cpp, sh_fe.cpp, sh4fe.cpp and sh7709s.cpp; docs/notes/findings.md,
+// "The CPU's cache timing"). Each instruction costs its recompiler front end's cycle count, taken off the count only
+// where the generated code does (after a memory access outside a delay slot, at a taken branch, at the end of each
+// sequence of the blocks the recompiler compiles: sh_drc_code.h); every memory access the generated code makes, and
+// every instruction of groups 0, 4 and 15, pays sh7709s.cpp's access_penalty (sh7709s_cache.h); interrupts are looked
+// for where the generated code looks for them (when the CPU starts a timeslice, after LDC SR, LDC.L SR and RTE, and
+// when new code is compiled).
 #pragma once
 #include <cstdint>
 #include <cstdio>
 #include <optional>
+#include <vector>
 
 #include "event_time.h"
+#include "sh7709s_cache.h"
+#include "sh_drc_code.h"
 
 namespace ibara {
 
@@ -34,6 +46,9 @@ class Sh3Bus {
   virtual void write8(uint32_t address, uint8_t data) = 0;
   virtual void write16(uint32_t address, uint16_t data) = 0;
   virtual void write32(uint32_t address, uint32_t data) = 0;
+  // Whether `address` is memory the CPU can write as plain RAM (MAME's get_write_ptr gives a pointer): the
+  // recompiler checks that code compiled from there has not changed (cache timing only).
+  virtual bool writable(uint32_t address) const = 0;
 };
 
 class Sh3 {
@@ -68,8 +83,23 @@ class Sh3 {
   bool timeslice_aborted() const { return aborted_; }
 
   // MAME's pc() (state_export of STATE_GENPC): the PC as the interpreter holds it while an instruction runs, already
-  // past the instruction, or the branch target in a delay slot.
-  uint32_t pc() const { return s_.pc; }
+  // past the instruction, or the branch target in a delay slot. With cache timing, the PC as the recompiler's
+  // generated code last stored it (`m_sh2_state->pc`), which it does not keep up to date (run_until_cache).
+  uint32_t pc() const { return cache_timing_ ? drc_pc_ : s_.pc; }
+
+  // The recompiler's timing (see the top of this file), or the interpreter's. Off at power-on; set it before the
+  // first frame.
+  void set_cache_timing(bool on) { cache_timing_ = on; }
+  bool cache_timing() const { return cache_timing_; }
+  // sh2drc_add_pcflush: the generated code stores the PC before the instruction at `pc` (the driver's idle loop).
+  void add_pc_flush(uint32_t pc) { pc_flushes_.push_back(pc); }
+  // The bus state controller's registers the cache timing reads, as the game writes them.
+  void set_bsc(const Sh7709sCache::Bsc &bsc) { cache_.set_bsc(bsc); }
+  // The cache's memory-mapped address array (0xF0000000-0xF0FFFFFF) and CCR's cache-invalidate bit, as the
+  // SH7709S's own handlers take them (sh7709s.cpp). `offset` is the handler's: the 32-bit word index from 0xF0000000.
+  uint32_t cache_address_array_read(uint32_t offset) const { return cache_.address_array_read(offset); }
+  void cache_address_array_write(uint32_t offset, uint32_t data);
+  void cache_invalidate() { cache_.invalidate(); }
 
   // MAME's spin_until_time: the CPU stops after the instruction in progress and stays suspended, its time moving on
   // with the scheduler's (eat_until), until the spin-end timer fires at `end`; then the machine calls resume().
@@ -131,6 +161,17 @@ class Sh3 {
 
   void trace_line();
   void report_unimplemented(uint16_t opcode);
+  // The interpreter's charge for an instruction beyond its one cycle (MAME's `icount -= n` in the instruction's
+  // body). With cache timing the recompiler's front end gives the instruction's cost instead, except where the
+  // generated code calls the interpreter's body (a C function), which then charges this as well.
+  void extra_cycles(int n) {
+    if (!cache_timing_ || interpreter_body_) icount_ -= n;
+  }
+  void run_until_cache();
+  void drc_access(uint32_t address, bool write);
+  void drc_check_irq();
+  uint32_t drc_jump();
+  uint32_t drc_nocode();
   void default_exception_priorities();
   void check_pending_irq();
   void exception(int exception);
@@ -314,6 +355,18 @@ class Sh3 {
   std::FILE *trace_ = nullptr;
   bool trace_failed_ = false;
   bool reported_unimplemented_ = false;
+
+  // Cache timing: the recompiler's state that decides what it charges (run_until_cache).
+  bool cache_timing_ = false;
+  Sh7709sCache cache_;
+  std::vector<uint32_t> pc_flushes_;
+  int pending_ = 0;            // the front end's cycles of instructions run but not yet taken off icount (MAPVAR_CYCLES)
+  uint32_t drc_pc_ = 0;        // m_sh2_state->pc as the generated code last stored it
+  uint32_t arg0_ = 0;          // m_sh2_state->arg0: the last address access_penalty was given, or an opcode
+  uint8_t slot_update_ = 0;    // what the generated code does after the delay slot in progress (run_until_cache)
+  bool no_penalty_ = false;    // the instruction in progress reaches memory through a C function, or not at all
+  bool interpreter_body_ = false;  // the instruction in progress is the interpreter's, called from generated code
+  ShDrcCode code_;                 // the code the recompiler has compiled
 };
 
 }  // namespace ibara

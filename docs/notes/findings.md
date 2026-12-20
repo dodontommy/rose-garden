@@ -483,3 +483,86 @@ The menus are drawn with the game's own pictures, taken from the player's ROM se
 - **Language files.** `lang/<code>.toml` beside the program, then `lang/` in the data folder (a later file of the same
   code wins); `language_name` names it in the System page. Auto takes the first of SDL's preferred locales that has a
   file, else English. A key a file lacks is shown in English.
+
+## The CPU's cache timing (the `cpu-timing` task, 2026-12-19)
+
+`--cpu-timing cache` (headless runner) and `Machine::set_cpu_timing(CpuTiming::cache)` (the program) count the CPU's
+time as MAME 0.289's SH-3 recompiler does; without them nothing changes (regress, m1, m2 pass). The instructions still
+run as the interpreter runs them; only when they run moves. Read in sh7709s.cpp, sh.cpp, sh4.cpp, sh_fe.cpp,
+sh4fe.cpp, drcfe.ipp and cv1k.cpp (`runner/sh3.cpp` `run_until_cache`, `runner/sh7709s_cache.*`,
+`runner/sh_drc_code.*`).
+
+- **Base cost.** Each instruction costs its front end's `desc.cycles` (sh_fe.cpp: 1; BRA, BSR, BRAF, RTS, BT/S, BF/S,
+  MUL.L, MULU/MULS.W, DMULU/DMULS.L, STC.L SR 2; BT, BF, MAC.L, MAC.W, LDC.L @Rm+,SR, SLEEP 3; TAS.B, RTE 4;
+  TRAPA 8; JMP, JSR, BSRF 1). The generated code adds them up at compile time (`compiler.cycles`, MAPVAR_CYCLES) and
+  takes the sum off `icount` only in `generate_update_cycles` (sh4.cpp), stopping the CPU (out_of_cycles, the next PC
+  stored) when `icount` went negative. It is called after each memory-accessing instruction outside a delay slot,
+  after MOV.W/MOV.L @(disp,PC) (folded to constants under SH2DRC_FASTEST_OPTIONS, which cv1k.cpp's
+  `install_speedups` sets: no access, no penalty), after a taken branch's delay slot, at LDC.L @Rm+,SR, at SLEEP and
+  at every sequence end. A delay slot is compiled into its branch, so the CPU never stops between them.
+- **Cycles the generated code never takes off** (all follow from the sum being a compile-time count):
+  - BT, BF, BT/S, BF/S not taken: the subtraction is on the taken path (sh.cpp `generate_group_8` cases 9, 11, 13,
+    15), but `generate_update_cycles` zeroes `compiler.cycles` for the code written after it, so the path not taken
+    loses everything gathered since the last subtraction, the branch's own 3 (or 2) included.
+  - With `compiler.checkints` (LDC Rm,SR, LDC.L @Rm+,SR, RTE) `generate_update_cycles` emits `mov [pc]; callc
+    CHECKIRQ; hashjmp [pc]` before its subtraction, which is then never reached.
+  - TRAPA (sh4.cpp `generate_group_12_TRAPA`) jumps to the vector without a subtraction.
+  - SLEEP (sh.cpp `generate_group_0` case 0x1b) with sleep mode 2 goes on along a path the other one zeroed. The other
+    path sets sleep mode 1, subtracts, and goes on to the next instruction: the recompiled SLEEP does not repeat
+    itself as the interpreter's does (it stops the CPU, to come back to the SLEEP, only when `icount` went negative).
+  - Measured (temporary counters) in the busy attract-demo frames 3152-3165, per frame where the CPU never idled:
+    0.78-0.91 M instructions, 0.78-0.92 M base cycles taken off, 0.10-0.12 M lost this way, 0.58-0.87 M cycles of
+    memory penalties (below; about 0.13-0.34 M of them for uncached accesses at 0xA0000000-0xBFFFFFFF), 1.5-1.8 K
+    of instruction-fetch penalties.
+- **C functions.** Where the generated code calls the interpreter's body (`UML_CALLC cfunc_*`: MAC.L, MAC.W, RTE,
+  TRAPA, LDC Rm,SR, LDC.L @Rm+,SR, SHAD, SHLD, DIV1, ADDV, SUBV, the banked and SSR/SPC/SGR/DBR/FPU forms), that body's
+  own `icount -=` still applies: MAC.L, MAC.W, LDC.L @Rm+,SR 2; RTE 1; STC.L Rm_BANK,@-Rn 1; TRAPA 7. Its memory
+  accesses go through the interpreter's `read_*`/`write_*`, so they pay no penalty; it leaves its opcode in `arg0`.
+- **Memory penalties** (sh7709s.cpp, ported unchanged in `sh7709s_cache.cpp`): the generated accessors call
+  `access_penalty(arg0)` after every access; an address at 0xE0000000 or above jumps past the store to `arg0`, so an
+  on-chip register access is charged for whatever `arg0` last held (the previous address, or an opcode). Every
+  instruction of groups 0, 4 and 15 first calls `drc_update_icache`: one tick of the write-back/precharge counters,
+  then `access_penalty(m_sh2_state->pc)` — the PC as the generated code last stored it (the entry point, the nocode and
+  out_of_cycles handlers, interrupt checks, TRAPA, RTE, an unimplemented opcode, and cv1k.cpp's pc flush at
+  0x0C04A0AC), not the instruction's own. The bus timings come from BCR2, WCR1, WCR2 and MCR as the game writes them.
+  CCR's CF bit empties the cache and is not stored (`ccr_w`), and 0xF0000000-0xF0FFFFFF is the cache's address array
+  (the SH7709S's internal map is built last, so it wins over cv1k.cpp's RAM there; src/emu/addrmap.cpp); a flush of a
+  dirty line costs its write-back at once. Both only with the mode: the interpreter-matched runner keeps CCR and the
+  RAM as before.
+  - GUESS: the address array index past way 3 (MAME indexes past its 16 KB array, undefined behaviour) reads 0 and
+    writes nothing. The game was not seen to use such an index.
+- **Blocks** (`sh_drc_code.cpp`). A jump to a PC with no code (the hash table has only sequence heads) goes to the
+  nocode handler: the PC is stored, the block there compiled, and the entry point runs again (an interrupt check,
+  then the jump). A block is what drcfe.ipp describes: the code walked from the PC and from every branch target
+  within 64 bytes back and 256 forward, each walk ending at BRA, BSR, BRAF, BSRF, JMP, JSR, RTS, RTE, TRAPA, LDC SR or
+  LDC.L SR; its sequences end at those, before a branch target, before a gap and after 64 instructions. A sequence
+  head another block already compiled becomes a jump there. A head in RAM checks its first opcode
+  (generate_checksum_block, loose verify) and goes to the nocode handler if it changed. Interrupts are looked for
+  only at the entry point (each timeslice, each compile) and the checkints above. The runner follows the instructions
+  through the compiled sequences; that its place there always matched the PC was checked over attract-demo's frames
+  1-3165 (counted while measuring, 0 mismatches).
+  - Not modelled: MAME flushes the whole code cache when its 32 MB fill up (code_compile_block's abort_compilation);
+    when that happens depends on the size of the x86 code generated, which the runner does not produce. Nor does
+    the runner follow the recompiler's own order inside RTE (the delay slot runs before `cfunc_RTE`): the
+    instructions keep the interpreter's results.
+- **Verified** against MAME's recompiler (`oracle.reference(drc=True)`, `-video none`) on scenarios/attract-demo.toml,
+  9000 frames, `uv run ibara check checks/m4.toml` (pace-attract-demo passes):
+  - before (the interpreter-timed runner): 4519 of 6008 recompiler pictures found; lag (frame, lag) where it changes:
+    (1, 0), (600, -62), (3221, -124), (3228, -125) ... (3260, -129), (3818, -130) ... (3832, -136), (5371, -137),
+    (5379, -138), (5429, -139), (8849, -140), (8852, -141), (8855, -142). Repeated pictures per 1800 frames:
+    1011, 23, 557, 544, 13 (recompiler: 1068, 95, 566, 535, 26).
+  - a first model that took the not-taken branches' cycles off: 5515 found, the runner too slow in busy scenes,
+    worst (8861, +57): (604, 2), (2402, 3) ... (3106, 20), (3126, 30), (3836, 34), (5443, 47), (6476, 52),
+    (8861, 57).
+  - after: 5906 of 6008 found, every one at the recompiler's frame (lag 0 throughout); repeated pictures per 1800
+    frames 1068, 95, 566, 535, 26, the recompiler's exactly. The picture hash equals the recompiler's on 8898 of 9000
+    frames; the other 102 are in 7 runs in frames 604-1209, the NAND loading screen's progress grid. The RAM hash
+    differs from frame 96 on.
+- **Long play** (scenarios/long-play.toml, 18000 frames), pictures repeated from the frame before, per 1800 frames:
+  - interpreter timing: 819, 0, 537, 20, 557, 740, 83, 556, 823, 27 (4162);
+  - cache timing: 820, 9, 590, 65, 495, 557, 178, 398, 840, 258 (4210);
+  - MAME's recompiler: 820, 9, 590, 65, 495, 557, 178, 398, 840, 258 (4210), the cache timing's exactly. 12067 of
+    its 12169 pictures found, all at its frame (lag 0); the picture hash equals it on 17898 of 18000 frames, the
+    other 102 the same NAND loading frames as in attract-demo (the recompiler's trace from `oracle.reference(sc,
+    drc=True)`, compared as check.py's pace comparison compares).
+  The inputs are at fixed frames, so where the two timings put the game differently the play itself differs.

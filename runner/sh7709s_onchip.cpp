@@ -55,6 +55,13 @@ constexpr PlainReg kPlainRegs[] = {
     {0x04000136, 1, 0x00},    // SCPDR (scpdr_r gives back m_scpdr, not the port)
 };
 static_assert(std::size(kPlainRegs) == 29, "kPlainRegCount in sh7709s_onchip.h");
+// Where some of them are in the table.
+constexpr size_t kCcr = 0, kBcr2 = 4, kWcr1 = 5, kWcr2 = 6, kMcr = 7;
+static_assert(kPlainRegs[kCcr].address == 0xffffffec && kPlainRegs[kBcr2].address == 0xffffff62 &&
+              kPlainRegs[kWcr1].address == 0xffffff64 && kPlainRegs[kWcr2].address == 0xffffff66 &&
+              kPlainRegs[kMcr].address == 0xffffff68);
+constexpr uint32_t kBscFirst = 0xffffff62, kBscLast = 0xffffff69;  // BCR2 to MCR
+constexpr uint32_t kCcrLow = 0xffffffef;                            // CCR's low byte (CE, WT, CB, CF, RA)
 
 constexpr uint32_t kWtcnt = 0xffffff84;  // read as a byte at 84, written as a word at 84-85
 constexpr uint32_t kWtcsr = 0xffffff86;  // read as a byte at 86, written as a word at 86-87
@@ -509,6 +516,7 @@ uint32_t Sh7709sOnChip::read(uint32_t address, int size) {
 
 void Sh7709sOnChip::write(uint32_t address, int size, uint32_t data) {
   missed_ = false;
+  const uint32_t old_ccr = values_[kCcr];
   for (int i = 0; i < size; ++i) {
     const uint32_t a = address + static_cast<uint32_t>(i);
     const uint8_t byte = static_cast<uint8_t>(data >> (8 * (size - 1 - i)));
@@ -534,6 +542,22 @@ void Sh7709sOnChip::write(uint32_t address, int size, uint32_t data) {
   }
   handler_write(address, size, data);
   if (missed_) report("a write", address);
+  if (address <= kBscLast && address + static_cast<uint32_t>(size) > kBscFirst) {
+    // The bus state controller's wait and SDRAM settings, which the CPU's cache timing reads.
+    Sh7709sCache::Bsc bsc;
+    bsc.bcr2 = static_cast<uint16_t>(values_[kBcr2]);
+    bsc.wcr1 = static_cast<uint16_t>(values_[kWcr1]);
+    bsc.wcr2 = static_cast<uint16_t>(values_[kWcr2]);
+    bsc.mcr = static_cast<uint16_t>(values_[kMcr]);
+    cpu_->set_bsc(bsc);
+  }
+  // sh7709s_device::ccr_w (cache timing only): the CF bit (3) invalidates the cache and is masked out of the write.
+  // MAME does this with its interpreter too; the interpreter here keeps the bit, as it did before the cache timing.
+  if (cpu_->cache_timing() && address <= kCcrLow && address + static_cast<uint32_t>(size) > kCcrLow) {
+    const auto low = static_cast<uint8_t>(data >> (8 * (size - 1 - static_cast<int>(kCcrLow - address))));
+    if (low & 0x08) cpu_->cache_invalidate();
+    values_[kCcr] = (values_[kCcr] & ~uint32_t{0x08}) | (old_ccr & 0x08);
+  }
 }
 
 }  // namespace ibara

@@ -11,6 +11,8 @@ add_library(ibara-machine STATIC
   cv1k_bus.cpp
   sh3.cpp
   sh7709s_onchip.cpp
+  sh7709s_cache.cpp
+  sh_drc_code.cpp
   rtc9701.cpp
   cv1k_blitter.cpp
   nand_flash.cpp

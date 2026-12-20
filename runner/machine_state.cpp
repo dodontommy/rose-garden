@@ -21,7 +21,7 @@ namespace {
 
 // Changes whenever a part writes other fields or in another order.
 constexpr char kMagic[8] = {'I', 'B', 'S', 'T', 'A', 'T', 'E', '\0'};
-constexpr uint32_t kVersion = 1;
+constexpr uint32_t kVersion = 2;
 
 void put_when(StateWriter &w, const std::optional<When> &t) {
   w.pod(t.has_value());
@@ -59,6 +59,13 @@ void Sh3::save(StateWriter &w) const {
   w.pod(test_irq_);
   w.pod(irq_line_state_);
   w.pod(irq_line_held_);
+  // Cache timing's state (whether the timing is on is a setting of the run, not state).
+  cache_.save(w);
+  w.pod(pending_);
+  w.pod(drc_pc_);
+  w.pod(arg0_);
+  w.pod(slot_update_);
+  code_.save(w);
 }
 
 void Sh3::load(StateReader &r) {
@@ -81,6 +88,12 @@ void Sh3::load(StateReader &r) {
   r.pod(test_irq_);
   r.pod(irq_line_state_);
   r.pod(irq_line_held_);
+  cache_.load(r);
+  r.pod(pending_);
+  r.pod(drc_pc_);
+  r.pod(arg0_);
+  r.pod(slot_update_);
+  code_.load(r);
 }
 
 void Sh7709sOnChip::save(StateWriter &w) const {

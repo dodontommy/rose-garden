@@ -1,6 +1,8 @@
 // ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--cputrace FIRST LAST FILE]
-//                [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--wav OUT.wav]
+//                [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--wav OUT.wav] [--cpu-timing interpreter|cache]
 // Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
+// --cpu-timing cache counts the CPU's time as MAME's recompiler does, with the SH7709S's cache and memory timing
+// (Machine::set_cpu_timing; docs/spec/trace-format.md, "Pace"). The default, interpreter, is MAME's interpreter's.
 // --wav also writes what the sound chip gave the speaker from power-on to the end of frame N: 16,000 Hz, 16-bit
 // signed, mono (docs/spec/trace-format.md, "Sound").
 // --cputrace also writes every instruction executed in frames FIRST to LAST to FILE, one line each with PC, R0-R15,
@@ -44,7 +46,7 @@ namespace {
 
 constexpr const char *kUsage =
     "usage: ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--cputrace FIRST LAST FILE] "
-    "[--snap FRAME FILE.png]... [--vram FRAME FILE]... [--wav OUT.wav]";
+    "[--snap FRAME FILE.png]... [--vram FRAME FILE]... [--wav OUT.wav] [--cpu-timing interpreter|cache]";
 
 struct Options {
   std::filesystem::path rom_dir, inputs, trace;
@@ -54,6 +56,7 @@ struct Options {
   std::multimap<uint64_t, std::filesystem::path> snaps;  // frame -> PNG file
   std::multimap<uint64_t, std::filesystem::path> vrams;  // frame -> raw video RAM file
   std::filesystem::path wav;                             // empty: no sound file
+  ibara::Machine::CpuTiming cpu_timing = ibara::Machine::CpuTiming::interpreter;
 };
 
 struct InputEvent {
@@ -129,7 +132,8 @@ std::string parse_options(int argc, char **argv, Options &out) {
       i += 2;
       continue;
     }
-    if (name != "--rom-dir" && name != "--inputs" && name != "--frames" && name != "--trace" && name != "--wav")
+    if (name != "--rom-dir" && name != "--inputs" && name != "--frames" && name != "--trace" && name != "--wav" &&
+        name != "--cpu-timing")
       return "unknown option `" + name + "`; " + kUsage;
     if (given.count(name)) return "option " + name + " given twice";
     if (i + 1 >= argc) return "option " + name + " needs a value";
@@ -147,6 +151,13 @@ std::string parse_options(int argc, char **argv, Options &out) {
   out.rom_dir = std::filesystem::path(given["--rom-dir"]);
   out.inputs = std::filesystem::path(given["--inputs"]);
   if (given.count("--wav")) out.wav = std::filesystem::path(given["--wav"]);
+  if (given.count("--cpu-timing")) {
+    const std::string &t = given["--cpu-timing"];
+    if (t == "cache")
+      out.cpu_timing = ibara::Machine::CpuTiming::cache;
+    else if (t != "interpreter")
+      return "--cpu-timing takes `interpreter` or `cache`, not `" + t + "`";
+  }
   out.trace = std::filesystem::path(given["--trace"]);
   return {};
 }
@@ -190,6 +201,7 @@ int run(int argc, char **argv) {
   // `ibara cputrace`'s MAME run reads no memory at the end of a frame, unlike the reference trace's.
   machine.set_frame_end_ram_read(opt.cpu_first == 0);
   machine.set_sound_recording(!opt.wav.empty());
+  machine.set_cpu_timing(opt.cpu_timing);
 
   ibara::TraceWriter trace(opt.trace);
   if (!trace.ok()) return fail(1, "cannot write the trace " + opt.trace.string());

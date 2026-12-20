@@ -58,6 +58,14 @@ class Machine {
   // to compare with it needs this off.
   void set_frame_end_ram_read(bool on) { frame_end_ram_read_ = on; }
 
+  // How the CPU's time is counted: as MAME's interpreter counts it (the reference, and the default), or as its
+  // recompiler does, with the SH7709S's cache and memory timing (Sh3::set_cache_timing), under which busy scenes slow
+  // down as they do there (docs/spec/trace-format.md, "Pace"). A setting of the run, not state; set it before the
+  // first frame.
+  enum class CpuTiming : uint8_t { interpreter, cache };
+  void set_cpu_timing(CpuTiming timing) { cpu_->set_cache_timing(timing == CpuTiming::cache); }
+  CpuTiming cpu_timing() const { return cpu_->cache_timing() ? CpuTiming::cache : CpuTiming::interpreter; }
+
   // While set, every instruction the CPU executes is written to `file` (Sh3::set_trace). Null stops it.
   void set_cpu_trace(std::FILE *file) { cpu_->set_trace(file); }
   bool cpu_trace_failed() const { return cpu_->trace_failed(); }
@@ -101,7 +109,7 @@ class Machine {
   // memories, both screen bitmaps, the buttons held, the frame count and the clock chip's seconds. Restored, the
   // machine runs on exactly as the one that was saved. A state is for this build of the machine and this ROM set
   // (its program ROM's CRC-32 is in it). Settings of the run (sound recording, the frame-end RAM read, a CPU trace)
-  // are not state.
+  // and the CPU timing are not state.
   std::vector<uint8_t> save_state() const;
   // Throws StateError, leaving the machine as it was, for a state that is damaged, from another version of the
   // machine or from another ROM set.

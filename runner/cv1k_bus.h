@@ -45,6 +45,8 @@ class Cv1kBus final : public Sh3Bus, private Sh3Ports {
   void write8(uint32_t address, uint8_t data) override;
   void write16(uint32_t address, uint16_t data) override;
   void write32(uint32_t address, uint32_t data) override;
+  // Work RAM. (Under the recompiler, whose timing alone asks, the SH7709S's own handlers cover 0xF0000000.)
+  bool writable(uint32_t address) const override;
 
   // The input ports as the game reads them: 1 for a button that is up.
   void set_inputs(uint8_t port_c, uint8_t port_d, uint8_t port_l) {
@@ -72,6 +74,7 @@ class Cv1kBus final : public Sh3Bus, private Sh3Ports {
 
  private:
   void speedup(When now);
+  bool cache_array(uint32_t address) const;
   uint8_t read_port(char port) override;
   void write_port(char port, uint8_t data) override;
   uint32_t read_other(uint32_t address, int size);

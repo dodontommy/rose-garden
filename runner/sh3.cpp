@@ -68,6 +68,178 @@ int intevt2_code(int e) {
   return -1;
 }
 
+// ---- What MAME's recompiler makes of each opcode, for its timing (cache timing only) ----
+//
+// The cycles are the front end's (sh_fe.cpp `describe` and its groups, sh4fe.cpp for the SH-3/4 opcodes): 1 unless
+// set otherwise. The kind says where the generated code (sh.cpp, sh4.cpp generate_*) takes the cycles it has
+// gathered off icount and may stop (generate_update_cycles).
+enum DrcKind : uint8_t {
+  kDrcPlain,    // nothing of its own: its cycles go on gathering
+  kDrcAccess,   // after a memory access through the generated accessors (or a PC-relative load, folded into a constant
+                // with SH2DRC_FASTEST_OPTIONS), outside a delay slot: taken off, and the CPU may stop
+  kDrcCond,     // BT, BF: taken off, and the CPU may stop, when the branch is taken. The subtraction sits on the taken
+                // path only, yet zeroes the compiler's count for the code after it, so on the path not taken the
+                // cycles gathered so far (the branch's own included) are never taken off
+  kDrcDelayed,  // BRA, BSR, BRAF, BSRF, JMP, JSR, RTS: taken off, and the CPU may stop, after the delay slot
+  kDrcCondDelayed,  // BT/S, BF/S: as BRA when taken; when not, the gathered cycles are lost as for BT and BF
+  kDrcRte,      // RTE: after the delay slot, an interrupt check and a jump; the cycles gathered are never taken off
+  kDrcLdcSr,    // LDC Rm,SR ends its sequence: an interrupt check and a jump, the cycles never taken off
+  kDrcLdcmSr,   // LDC.L @Rm+,SR: the same, outside a delay slot
+  kDrcTrapa,    // TRAPA: a jump to the vector; the cycles gathered are never taken off
+  kDrcSleep,    // SLEEP: taken off, and the CPU may stop (unless leaving sleep mode); never repeated as the
+                // interpreter repeats it
+};
+
+struct DrcOp {
+  uint8_t cycles = 1;
+  uint8_t kind = kDrcPlain;
+  bool arg0 = false;        // the generated code stores the opcode in m_sh2_state->arg0 (a C function, or illegal)
+  bool no_penalty = false;  // its memory accesses are a C function's (the interpreter's): no access_penalty
+  bool illegal = false;     // generate_opcode fails: the PC is stored, then cfunc_unimplemented
+};
+
+DrcOp drc_op(uint16_t op) {
+  DrcOp d;
+  const uint32_t lo8 = op & 0xff, lo6 = op & 0x3f, lo4 = op & 0x0f, mid = (op >> 8) & 0x0f;
+  auto set = [&d](uint8_t cycles, uint8_t kind) {
+    d.cycles = cycles;
+    d.kind = kind;
+    return d;
+  };
+  auto cfunc = [&d](bool memory) {
+    d.arg0 = true;
+    d.no_penalty = memory;
+    return d;
+  };
+  auto illegal = [&d] {
+    d.arg0 = true;
+    d.illegal = true;
+    return d;
+  };
+  switch (op >> 12) {
+    case 0:
+      switch (lo8) {  // sh34_base_device::generate_group_0, before the SH-2's
+        case 0x52: case 0x62: case 0x43: case 0x63: case 0xe3: case 0x68: case 0xe8: case 0x4a: case 0xca:
+        case 0x93: case 0xa3: case 0xb3: case 0x32: case 0x42: case 0x3a: case 0xba: case 0x5a: case 0xda:
+        case 0x6a: case 0xea: case 0x7a: case 0xfa:
+          return d;
+        case 0x82: case 0x92: case 0xa2: case 0xb2: case 0xc2: case 0xd2: case 0xe2: case 0xf2:  // STC Rm_BANK
+        case 0x83:                                                                              // PREF
+        case 0x38: case 0xb8: case 0x48: case 0xc8: case 0x58: case 0xd8:                       // LDTLB CLRS SETS
+          return cfunc(false);
+        case 0xc3: return d;  // MOVCA.L: write32, no cycle update
+        default: break;
+      }
+      switch (lo6) {
+        case 0x03: return set(1, kDrcDelayed);  // BSRF
+        case 0x04: case 0x05: case 0x06: case 0x14: case 0x15: case 0x16:
+        case 0x24: case 0x25: case 0x26: case 0x34: case 0x35: case 0x36:  // MOV.x Rm,@(R0,Rn)
+        case 0x0c: case 0x0d: case 0x0e: case 0x1c: case 0x1d: case 0x1e:
+        case 0x2c: case 0x2d: case 0x2e: case 0x3c: case 0x3d: case 0x3e:  // MOV.x @(R0,Rm),Rn
+          return set(1, kDrcAccess);
+        case 0x07: case 0x17: case 0x27: case 0x37: return set(2, kDrcPlain);  // MUL.L
+        case 0x0b: return set(2, kDrcDelayed);                                 // RTS
+        case 0x0f: case 0x1f: case 0x2f: case 0x3f: d.cycles = 3; return cfunc(true);  // MAC.L
+        case 0x1b: return set(3, kDrcSleep);
+        case 0x23: return set(2, kDrcDelayed);  // BRAF
+        case 0x2b: return set(4, kDrcRte);
+        case 0x00: case 0x01: case 0x10: case 0x11: case 0x13: case 0x20: case 0x21: case 0x30: case 0x31:
+        case 0x32: case 0x33: case 0x38: case 0x39: case 0x3a: case 0x3b:
+          return illegal();
+        default: return d;
+      }
+    case 1: return set(1, kDrcAccess);  // MOV.L Rm,@(disp,Rn)
+    case 2:
+      switch (lo4) {
+        case 0: case 1: case 2: case 4: case 5: case 6: return set(1, kDrcAccess);
+        case 3: return illegal();
+        case 14: case 15: return set(2, kDrcPlain);  // MULU.W, MULS.W
+        default: return d;
+      }
+    case 3:
+      switch (lo4) {
+        case 4: case 11: case 15: return cfunc(false);  // DIV1, SUBV, ADDV
+        case 5: case 13: return set(2, kDrcPlain);      // DMULU.L, DMULS.L
+        case 1: case 9: return illegal();
+        default: return d;
+      }
+    case 4:
+      switch (lo8) {  // sh34_base_device::generate_group_4, before the SH-2's
+        case 0x42: case 0x46: case 0x4a: case 0x53: case 0x57: case 0x5e: case 0x63: case 0x67: case 0x6e:
+        case 0x82: case 0x86: case 0x8a: case 0x92: case 0x96: case 0x9a: case 0xa2: case 0xa6: case 0xaa:
+        case 0xc2: case 0xc6: case 0xca: case 0xd2: case 0xd6: case 0xda: case 0xe2: case 0xe6: case 0xea:
+        case 0x3e: case 0x4e: case 0x5a:  // also LDC Rm,SSR; LDC Rm,SPC; LDS Rm,FPUL
+          return d;
+        case 0x32: case 0x33: case 0x37: case 0x43: case 0x47: case 0x52: case 0x56: case 0x62: case 0x66:
+        case 0xf2: case 0xf6:  // STC.L/LDC.L SGR SSR SPC DBR, STS.L/LDS.L FPUL FPSCR
+          return cfunc(true);
+        case 0x6a: case 0xfa: return cfunc(false);  // LDS Rm,FPSCR; LDC Rm,DBR
+        default: break;
+      }
+      if (lo4 == 0x0c || lo4 == 0x0d) return cfunc(false);  // SHAD, SHLD
+      if ((lo8 & 0x8f) == 0x8e) return cfunc(false);        // LDC Rm,Rn_BANK
+      if ((lo8 & 0x8f) == 0x83 || (lo8 & 0x8f) == 0x87) return cfunc(true);  // STC.L / LDC.L Rn_BANK
+      switch (lo6) {
+        case 0x02: case 0x06: case 0x12: case 0x13: case 0x16: case 0x17: case 0x22: case 0x23: case 0x26:
+        case 0x27:
+          return set(1, kDrcAccess);
+        case 0x03: return set(2, kDrcAccess);  // STC.L SR,@-Rn
+        case 0x1b: return set(4, kDrcAccess);  // TAS.B
+        case 0x07: d.cycles = 3; d.kind = kDrcLdcmSr; return cfunc(true);
+        case 0x0e: d.kind = kDrcLdcSr; return cfunc(false);
+        case 0x0b: case 0x2b: return set(1, kDrcDelayed);  // JSR, JMP
+        case 0x0f: case 0x1f: case 0x2f: case 0x3f: d.cycles = 3; return cfunc(true);  // MAC.W
+        case 0x0c: case 0x0d: case 0x14: case 0x1c: case 0x1d: case 0x2c: case 0x2d: case 0x30: case 0x31:
+        case 0x32: case 0x33: case 0x34: case 0x35: case 0x36: case 0x37: case 0x38: case 0x39: case 0x3a:
+        case 0x3b: case 0x3c: case 0x3d: case 0x3e:
+          return illegal();
+        default: return d;
+      }
+    case 5: return set(1, kDrcAccess);  // MOV.L @(disp,Rm),Rn
+    case 6:
+      switch (lo4) {
+        case 0: case 1: case 2: case 4: case 5: case 6: return set(1, kDrcAccess);
+        default: return d;
+      }
+    case 7: return d;
+    case 8:
+      switch (mid) {
+        case 0: case 1: case 4: case 5: return set(1, kDrcAccess);
+        case 8: return d;
+        case 9: case 11: return set(3, kDrcCond);       // BT, BF
+        case 13: case 15: return set(2, kDrcCondDelayed);  // BT/S, BF/S
+        default: return illegal();
+      }
+    case 9: case 13:  // MOV.W/MOV.L @(disp,PC),Rn: a constant, but the cycles are taken off after it
+      d.kind = kDrcAccess;
+      d.no_penalty = true;
+      return d;
+    case 10: case 11: return set(2, kDrcDelayed);  // BRA, BSR
+    case 12:
+      switch (mid) {
+        case 0: case 1: case 2: case 4: case 5: case 6: return set(1, kDrcAccess);
+        case 3: d.cycles = 8; d.kind = kDrcTrapa; return cfunc(false);
+        default: return d;  // MOVA, TST/AND/XOR/OR #imm, and their .B @(R0,GBR) forms (accesses, no cycle update)
+      }
+    default: return d;  // MOV #imm,Rn; floating point
+  }
+}
+
+struct DrcTable {
+  DrcOp op[65536];
+  DrcTable() {
+    for (uint32_t i = 0; i < 65536; ++i) op[i] = drc_op(static_cast<uint16_t>(i));
+  }
+};
+
+const DrcTable &drc_table() {
+  static const DrcTable table;
+  return table;
+}
+
+// What run_until_cache does after the delay slot in progress (Sh3::slot_update_).
+constexpr uint8_t kSlotNone = 0, kSlotUpdate = 1, kSlotRte = 2;
+
 }  // namespace
 
 // sh34_base_device::device_reset, for the state the interpreter uses.
@@ -91,6 +263,16 @@ void Sh3::reset() {
   for (bool &l : irq_line_state_) l = false;
   for (bool &h : irq_line_held_) h = false;
   default_exception_priorities();
+  // sh7709s_device::device_reset; the recompiler starts with no code and its state at the reset PC.
+  cache_.reset();
+  cache_.set_bsc(Sh7709sCache::Bsc{});
+  pending_ = 0;
+  drc_pc_ = s_.pc;
+  arg0_ = 0;
+  slot_update_ = 0;
+  no_penalty_ = false;
+  interpreter_body_ = false;
+  code_.reset();
 }
 
 // sh4_default_exception_priorities
@@ -263,6 +445,12 @@ void Sh3::run_until(uint64_t target) {
   slice_stolen_ = 0;
   icount_ = slice_budget_;
   running_ = true;
+  if (cache_timing_) {
+    run_until_cache();
+    running_ = false;
+    cycles_ = slice_start_ + static_cast<uint64_t>(static_cast<int64_t>(slice_budget_) - icount_ - slice_stolen_);
+    return;
+  }
   do {
     if (trace_) trace_line();
     const uint16_t opcode = bus_.read16(s_.pc & SH34_AM);
@@ -278,6 +466,227 @@ void Sh3::run_until(uint64_t target) {
   } while (icount_ > 0);
   running_ = false;
   cycles_ = slice_start_ + static_cast<uint64_t>(static_cast<int64_t>(slice_budget_) - icount_ - slice_stolen_);
+}
+
+// sh34_base_device::execute_run_drc with sh7709s_device's code generation, for the timing only: the instructions
+// themselves run as the interpreter runs them, so the machine computes what it computes with interpreter timing, only
+// at other times. What the generated code does that decides the timing:
+// - The CPU runs the code compiled in blocks (code_, sh_drc_code.h): sequences of instructions, each sequence head in
+//   a hash table that every jump goes through.
+// - Each instruction adds its front end cycle count to the compiler's (generate_sequence_instruction); the count is
+//   taken off icount at the points drc_op's kinds name and at each sequence end, and there, when icount has gone
+//   below zero, the CPU stops (out_of_cycles, which stores the next PC). The count is the compiler's, kept while it
+//   writes the code in order, not one the code keeps as it runs: a delay slot is compiled into its branch, so its
+//   cycles are taken off with the branch's and the CPU never stops between them; a conditional branch's subtraction
+//   sits on its taken path but zeroes the count, so the path not taken loses the cycles gathered before it; and where
+//   the generated code jumps away before the subtraction it emitted (after an interrupt check, at TRAPA), the cycles
+//   gathered are never taken off.
+// - Every memory access through the generated accessors pays access_penalty at once (drc_access), and every
+//   instruction of groups 0, 4 and 15 starts with drc_update_icache: access_penalty for m_sh2_state->pc, which the
+//   generated code stores only now and then (drc_pc_), not the instruction's own address. Instructions the generated
+//   code leaves to the interpreter's body (a C function) charge what that body takes off icount.
+// - Interrupts are looked for when the CPU starts (the entry point), at the interrupt checks after LDC SR, LDC.L SR
+//   and RTE, and when the CPU jumps to code not yet compiled (the nocode handler stores the PC and leaves; the code is
+//   compiled and the entry point runs again).
+void Sh3::run_until_cache() {
+  enum { kActNone, kActTake, kActTakeJump, kActCheck, kActDrop, kActLose };
+  const DrcTable &table = drc_table();
+  if (s_.delay) {
+    // Only a save state made under interpreter timing (which can stop between a delayed branch and its slot; the
+    // generated code never does) gets here: finish the slot as the interpreter would before the entry point's
+    // interrupt check, so no interrupt lands between the two.
+    if (trace_) trace_line();
+    const uint16_t opcode = bus_.read16(s_.pc & SH34_AM);
+    s_.pc = s_.delay;
+    s_.delay = 0;
+    slot_update_ = kSlotNone;
+    execute_one(opcode);
+    icount_--;
+  }
+  // static_generate_entry_point: callc CHECKIRQ, then hashjmp [pc] (the PC the CPU stopped at).
+  drc_pc_ = s_.pc;
+  drc_check_irq();
+  uint32_t at = drc_jump();  // where the generated code is: the instruction about to run, outside a delay slot
+  for (;;) {
+    if (trace_) trace_line();
+    const uint32_t insn_pc = s_.pc;
+    const uint16_t opcode = bus_.read16(insn_pc & SH34_AM);
+    const bool in_slot = s_.delay != 0;
+    // The generated code follows the instructions as they run, so it is always at the PC. (Should an instruction
+    // leave the PC anywhere else, the CPU goes on from the code compiled for there.)
+    if (!in_slot && code_.desc(at).pc != insn_pc) at = drc_jump();
+    if (in_slot) {
+      s_.pc = s_.delay;
+      s_.delay = 0;
+    } else {
+      s_.pc += 2;
+    }
+    const DrcOp &d = table.op[opcode];
+    // generate_sequence_instruction: a driver-selected PC flush, then the cycles join the sequence's.
+    for (uint32_t f : pc_flushes_)
+      if (f == insn_pc) drc_pc_ = insn_pc;
+    pending_ += d.cycles;
+    // sh7709s_device::generate_group_0/4/15: callc cfunc_drc_update_icache before the instruction.
+    const uint32_t group = opcode >> 12;
+    if (group == 0 || group == 4 || group == 15) {
+      cache_.update_icache_tick();
+      icount_ -= static_cast<int>(cache_.access_penalty(drc_pc_, false));
+    }
+    if (d.arg0) arg0_ = opcode;
+    if (d.illegal) drc_pc_ = insn_pc;
+    const bool t = (s_.sr & SH_T) != 0;
+    int act = kActNone;
+    if (d.kind == kDrcSleep && !in_slot) {
+      // generate_group_0 SLEEP: with sleep_mode 2 it becomes 0 and the code goes on (on a path whose count the
+      // other one zeroed); otherwise sleep_mode becomes 1, the cycles are taken off, and the CPU stops to come back
+      // to the SLEEP if icount went below zero, else goes on to the next instruction.
+      if (s_.sleep_mode == 2) {
+        s_.sleep_mode = 0;
+        act = kActLose;
+      } else {
+        s_.sleep_mode = 1;
+        icount_ -= pending_;
+        pending_ = 0;
+        if (icount_ < 0) {
+          s_.pc = insn_pc;
+          drc_pc_ = insn_pc;
+          return;
+        }
+      }
+    } else {
+      no_penalty_ = d.no_penalty;
+      interpreter_body_ = d.arg0 && !d.illegal;
+      execute_one(opcode);
+      no_penalty_ = false;
+      interpreter_body_ = false;
+    }
+
+    if (in_slot) {
+      if (slot_update_ == kSlotUpdate) act = kActTakeJump;
+      if (slot_update_ == kSlotRte) act = kActCheck;
+      slot_update_ = kSlotNone;
+    } else {
+      switch (d.kind) {
+        case kDrcAccess: act = kActTake; break;
+        case kDrcCond:
+          // BT taken with T set, BF with T clear
+          act = ((((opcode >> 8) & 15) == 9) == t) ? kActTakeJump : kActLose;
+          break;
+        case kDrcDelayed: slot_update_ = kSlotUpdate; break;
+        case kDrcCondDelayed:
+          if (s_.delay)
+            slot_update_ = kSlotUpdate;
+          else
+            act = kActLose;
+          break;
+        case kDrcRte: slot_update_ = kSlotRte; break;
+        case kDrcLdcSr:
+        case kDrcLdcmSr: act = kActCheck; break;
+        case kDrcTrapa: act = kActDrop; break;
+        default: break;
+      }
+    }
+    switch (act) {
+      case kActTake:
+      case kActTakeJump:
+        // generate_update_cycles: sub icount,icount,cycles; exh out_of_cycles,nextpc when it went negative.
+        icount_ -= pending_;
+        pending_ = 0;
+        if (icount_ < 0) {
+          drc_pc_ = s_.pc;
+          return;
+        }
+        if (act == kActTakeJump) {
+          at = drc_jump();  // hashjmp to the branch target
+          continue;
+        }
+        break;
+      case kActCheck:
+        // generate_update_cycles with checkints: mov [pc],nextpc; callc CHECKIRQ; hashjmp [pc]. The subtraction
+        // emitted after the jump is never reached.
+        pending_ = 0;
+        drc_pc_ = s_.pc;
+        drc_check_irq();
+        at = drc_jump();
+        continue;
+      case kActLose:
+        // A conditional branch not taken (or SLEEP leaving sleep mode): the code after it counts from zero again.
+        pending_ = 0;
+        break;
+      case kActDrop:
+        // TRAPA: mov [pc],pc+2; callc TRAPA (which leaves the vector in [pc]); hashjmp [pc]. No subtraction.
+        pending_ = 0;
+        drc_pc_ = s_.pc;
+        at = drc_jump();
+        continue;
+      default: break;
+    }
+    // A delayed branch: its delay slot runs next, compiled into it.
+    if (s_.delay) continue;
+
+    if (!(code_.desc(at).flags & ShDrcCode::kEndSequence)) {
+      ++at;  // the next instruction of the sequence
+      continue;
+    }
+    // code_compile_block at a sequence end: generate_update_cycles(nextpc), then the next sequence of the block if it
+    // starts at nextpc, else hashjmp nextpc.
+    if (pending_ > 0) {
+      icount_ -= pending_;
+      pending_ = 0;
+      if (icount_ < 0) {
+        drc_pc_ = s_.pc;
+        return;
+      }
+    }
+    uint32_t following = 0;
+    if (code_.next(at, following) && code_.desc(following).pc == s_.pc &&
+        !(code_.desc(following).flags & ShDrcCode::kRedirect)) {
+      at = following;
+      // generate_checksum_block: code changed since it was compiled goes to the nocode handler.
+      if (!code_.valid(at, bus_)) at = drc_nocode();
+    } else {
+      at = drc_jump();
+    }
+  }
+}
+
+// static_generate_memory_accessor (sh7709s.cpp): an address below 0xE0000000 is stored in arg0 first; one at or
+// above it jumps past that store, so access_penalty then charges for whatever arg0 last held.
+void Sh3::drc_access(uint32_t address, bool write) {
+  if (no_penalty_) return;
+  if (address < 0xe0000000) arg0_ = address;
+  icount_ -= static_cast<int>(cache_.access_penalty(arg0_, write));
+}
+
+// func_CHECKIRQ: sh4_check_pending_irq when an interrupt may be pending; a taken interrupt leaves its vector in [pc].
+void Sh3::drc_check_irq() {
+  if (test_irq_) check_pending_irq();
+  drc_pc_ = s_.pc;
+}
+
+// hashjmp [pc],nocode: to the code compiled for the PC, through its check that the code there is unchanged.
+uint32_t Sh3::drc_jump() {
+  uint32_t at = 0;
+  if (code_.find(s_.pc, at) && code_.valid(at, bus_)) return at;
+  return drc_nocode();
+}
+
+// The nocode handler stores the PC and leaves; execute_run_drc compiles the block there (code_compile_block), and the
+// entry point runs again: an interrupt check, then hashjmp [pc].
+uint32_t Sh3::drc_nocode() {
+  for (;;) {
+    drc_pc_ = s_.pc;
+    code_.compile(s_.pc, bus_);
+    drc_check_irq();
+    uint32_t at = 0;
+    if (code_.find(s_.pc, at) && code_.valid(at, bus_)) return at;
+  }
+}
+
+// sh7709s_device::cache_address_array_w: flushing a dirty line costs its write-back at once.
+void Sh3::cache_address_array_write(uint32_t offset, uint32_t data) {
+  const unsigned cycles = cache_.address_array_write(offset, data);
+  if (running_) icount_ -= static_cast<int>(cycles);
 }
 
 void Sh3::trace_line() {
@@ -307,12 +716,35 @@ void Sh3::report_unimplemented(uint16_t opcode) {
 
 // sh34_base_device::read_byte and friends with the MMU off: P0 and P1-P3 are masked to 29 bits, the on-chip area at
 // 0xE0000000 and above is not.
-uint8_t Sh3::read_byte(uint32_t a) { return bus_.read8(a >= 0xe0000000 ? a : a & SH34_AM); }
-uint16_t Sh3::read_word(uint32_t a) { return bus_.read16(a >= 0xe0000000 ? a : a & SH34_AM); }
-uint32_t Sh3::read_long(uint32_t a) { return bus_.read32(a >= 0xe0000000 ? a : a & SH34_AM); }
-void Sh3::write_byte(uint32_t a, uint8_t d) { bus_.write8(a >= 0xe0000000 ? a : a & SH34_AM, d); }
-void Sh3::write_word(uint32_t a, uint16_t d) { bus_.write16(a >= 0xe0000000 ? a : a & SH34_AM, d); }
-void Sh3::write_long(uint32_t a, uint32_t d) { bus_.write32(a >= 0xe0000000 ? a : a & SH34_AM, d); }
+// With cache timing each access then pays access_penalty, after the device has seen it, as the recompiler's memory
+// accessors call it after the read or write (drc_access).
+uint8_t Sh3::read_byte(uint32_t a) {
+  const uint8_t v = bus_.read8(a >= 0xe0000000 ? a : a & SH34_AM);
+  if (cache_timing_) drc_access(a, false);
+  return v;
+}
+uint16_t Sh3::read_word(uint32_t a) {
+  const uint16_t v = bus_.read16(a >= 0xe0000000 ? a : a & SH34_AM);
+  if (cache_timing_) drc_access(a, false);
+  return v;
+}
+uint32_t Sh3::read_long(uint32_t a) {
+  const uint32_t v = bus_.read32(a >= 0xe0000000 ? a : a & SH34_AM);
+  if (cache_timing_) drc_access(a, false);
+  return v;
+}
+void Sh3::write_byte(uint32_t a, uint8_t d) {
+  bus_.write8(a >= 0xe0000000 ? a : a & SH34_AM, d);
+  if (cache_timing_) drc_access(a, true);
+}
+void Sh3::write_word(uint32_t a, uint16_t d) {
+  bus_.write16(a >= 0xe0000000 ? a : a & SH34_AM, d);
+  if (cache_timing_) drc_access(a, true);
+}
+void Sh3::write_long(uint32_t a, uint32_t d) {
+  bus_.write32(a >= 0xe0000000 ? a : a & SH34_AM, d);
+  if (cache_timing_) drc_access(a, true);
+}
 
 // sh34_base_device::sh4_change_register_bank
 void Sh3::change_register_bank(int to) {
@@ -369,57 +801,57 @@ void Sh3::ANDM(uint32_t i) {
   s_.ea = s_.gbr + s_.r[0];
   uint32_t temp = i & read_byte(s_.ea);
   write_byte(s_.ea, static_cast<uint8_t>(temp));
-  icount_ -= 2;
+  extra_cycles(2);
 }
 
 void Sh3::BF(uint32_t d) {
   if ((s_.sr & SH_T) == 0) {
     s_.pc = s_.ea = s_.pc + sext8(d) * 2 + 2;
-    icount_ -= 2;
+    extra_cycles(2);
   }
 }
 
 void Sh3::BFS(uint32_t d) {
   if ((s_.sr & SH_T) == 0) {
     s_.delay = s_.ea = s_.pc + sext8(d) * 2 + 2;
-    icount_--;
+    extra_cycles(1);
   }
 }
 
 // MAME's BUSY_LOOP_HACKS are 0 in 0.289, so `BRA $` gets no special treatment.
 void Sh3::BRA(uint32_t d) {
   s_.delay = s_.ea = s_.pc + sext12(d) * 2 + 2;
-  icount_--;
+  extra_cycles(1);
 }
 
 void Sh3::BRAF(uint32_t m) {
   s_.delay = s_.pc + s_.r[m] + 2;
-  icount_--;
+  extra_cycles(1);
 }
 
 void Sh3::BSR(uint32_t d) {
   s_.pr = s_.pc + 2;
   s_.delay = s_.ea = s_.pc + sext12(d) * 2 + 2;
-  icount_--;
+  extra_cycles(1);
 }
 
 void Sh3::BSRF(uint32_t m) {
   s_.pr = s_.pc + 2;
   s_.delay = s_.pc + s_.r[m] + 2;
-  icount_--;
+  extra_cycles(1);
 }
 
 void Sh3::BT(uint32_t d) {
   if ((s_.sr & SH_T) != 0) {
     s_.pc = s_.ea = s_.pc + sext8(d) * 2 + 2;
-    icount_ -= 2;
+    extra_cycles(2);
   }
 }
 
 void Sh3::BTS(uint32_t d) {
   if ((s_.sr & SH_T) != 0) {
     s_.delay = s_.ea = s_.pc + sext8(d) * 2 + 2;
-    icount_--;
+    extra_cycles(1);
   }
 }
 
@@ -624,7 +1056,7 @@ void Sh3::DMULS(uint32_t m, uint32_t n) {
   }
   s_.mach = res2;
   s_.macl = res0;
-  icount_--;
+  extra_cycles(1);
 }
 
 void Sh3::DMULU(uint32_t m, uint32_t n) {
@@ -645,7 +1077,7 @@ void Sh3::DMULU(uint32_t m, uint32_t n) {
   res2 = res2 + (res1 >> 16) + temp3;
   s_.mach = res2;
   s_.macl = res0;
-  icount_--;
+  extra_cycles(1);
 }
 
 void Sh3::DT(uint32_t n) {
@@ -667,7 +1099,7 @@ void Sh3::JMP(uint32_t m) { s_.delay = s_.ea = s_.r[m]; }
 void Sh3::JSR(uint32_t m) {
   s_.pr = s_.pc + 2;
   s_.delay = s_.ea = s_.r[m];
-  icount_--;
+  extra_cycles(1);
 }
 
 void Sh3::LDCGBR(uint32_t m) { s_.gbr = s_.r[m]; }
@@ -677,14 +1109,14 @@ void Sh3::LDCMGBR(uint32_t m) {
   s_.ea = s_.r[m];
   s_.gbr = read_long(s_.ea);
   s_.r[m] += 4;
-  icount_ -= 2;
+  extra_cycles(2);
 }
 
 void Sh3::LDCMVBR(uint32_t m) {
   s_.ea = s_.r[m];
   s_.vbr = read_long(s_.ea);
   s_.r[m] += 4;
-  icount_ -= 2;
+  extra_cycles(2);
 }
 
 void Sh3::LDSMACH(uint32_t m) { s_.mach = s_.r[m]; }
@@ -759,7 +1191,7 @@ void Sh3::MAC_L(uint32_t m, uint32_t n) {
     s_.mach = res2;
     s_.macl = res0;
   }
-  icount_ -= 2;
+  extra_cycles(2);
 }
 
 void Sh3::MAC_W(uint32_t m, uint32_t n) {
@@ -785,7 +1217,7 @@ void Sh3::MAC_W(uint32_t m, uint32_t n) {
     s_.mach += static_cast<uint32_t>(tempn);
     if (templ > s_.macl) s_.mach += 1;
   }
-  icount_ -= 2;
+  extra_cycles(2);
 }
 
 void Sh3::MOV(uint32_t m, uint32_t n) { s_.r[n] = s_.r[m]; }
@@ -966,7 +1398,7 @@ void Sh3::MOVT(uint32_t n) { s_.r[n] = s_.sr & SH_T; }
 
 void Sh3::MULL(uint32_t m, uint32_t n) {
   s_.macl = s_.r[n] * s_.r[m];
-  icount_--;
+  extra_cycles(1);
 }
 
 void Sh3::MULS(uint32_t m, uint32_t n) {
@@ -995,7 +1427,7 @@ void Sh3::OR(uint32_t m, uint32_t n) { s_.r[n] |= s_.r[m]; }
 // MAME charges OR #imm,R0 two extra cycles, and OR.B #imm,@(R0,GBR) none.
 void Sh3::ORI(uint32_t i) {
   s_.r[0] |= i;
-  icount_ -= 2;
+  extra_cycles(2);
 }
 
 void Sh3::ORM(uint32_t i) {
@@ -1030,7 +1462,7 @@ void Sh3::ROTR(uint32_t n) {
 
 void Sh3::RTS() {
   s_.delay = s_.ea = s_.pr;
-  icount_--;
+  extra_cycles(1);
 }
 
 void Sh3::SETT() { s_.sr |= SH_T; }
@@ -1058,7 +1490,7 @@ void Sh3::SHLR(uint32_t n) {
 void Sh3::SLEEP() {
   // 0 = normal mode, 1 = enters into power-down mode, 2 = go out the power-down mode after an exception
   if (s_.sleep_mode != 2) s_.pc -= 2;
-  icount_ -= 2;
+  extra_cycles(2);
   if (s_.sleep_mode == 0)
     s_.sleep_mode = 1;
   else if (s_.sleep_mode == 2)
@@ -1069,21 +1501,21 @@ void Sh3::STCMSR(uint32_t n) {
   s_.r[n] -= 4;
   s_.ea = s_.r[n];
   write_long(s_.ea, s_.sr);
-  icount_--;
+  extra_cycles(1);
 }
 
 void Sh3::STCMGBR(uint32_t n) {
   s_.r[n] -= 4;
   s_.ea = s_.r[n];
   write_long(s_.ea, s_.gbr);
-  icount_--;
+  extra_cycles(1);
 }
 
 void Sh3::STCMVBR(uint32_t n) {
   s_.r[n] -= 4;
   s_.ea = s_.r[n];
   write_long(s_.ea, s_.vbr);
-  icount_--;
+  extra_cycles(1);
 }
 
 void Sh3::STSMMACH(uint32_t n) {
@@ -1151,7 +1583,7 @@ void Sh3::TAS(uint32_t n) {
     s_.sr &= ~SH_T;
   temp |= 0x80;
   write_byte(s_.ea, static_cast<uint8_t>(temp));
-  icount_ -= 3;
+  extra_cycles(3);
 }
 
 void Sh3::TST(uint32_t m, uint32_t n) {
@@ -1175,7 +1607,7 @@ void Sh3::TSTM(uint32_t i) {
     s_.sr |= SH_T;
   else
     s_.sr &= ~SH_T;
-  icount_ -= 2;
+  extra_cycles(2);
 }
 
 void Sh3::XOR(uint32_t m, uint32_t n) { s_.r[n] ^= s_.r[m]; }
@@ -1184,7 +1616,7 @@ void Sh3::XORI(uint32_t i) { s_.r[0] ^= i & 0x000000ff; }
 void Sh3::XORM(uint32_t i) {
   s_.ea = s_.gbr + s_.r[0];
   write_byte(s_.ea, static_cast<uint8_t>(read_byte(s_.ea) ^ static_cast<uint8_t>(i)));
-  icount_ -= 2;
+  extra_cycles(2);
 }
 
 void Sh3::XTRCT(uint32_t m, uint32_t n) { s_.r[n] = (s_.r[n] >> 16) | (s_.r[m] << 16); }
@@ -1205,7 +1637,7 @@ void Sh3::LDCMSR(uint16_t opcode) {
   s_.sr = read_long(s_.ea) & SH34_FLAGS;
   if ((old & sRB) != (s_.sr & sRB)) change_register_bank(s_.sr & sRB ? 1 : 0);
   s_.r[REG_N(opcode)] += 4;
-  icount_ -= 2;
+  extra_cycles(2);
   exception_recompute();
 }
 
@@ -1213,7 +1645,7 @@ void Sh3::RTE() {
   s_.delay = s_.ea = s_.spc;
   if ((s_.ssr & sRB) != (s_.sr & sRB)) change_register_bank(s_.ssr & sRB ? 1 : 0);
   s_.sr = s_.ssr;
-  icount_--;
+  extra_cycles(1);
   exception_recompute();
 }
 
@@ -1230,7 +1662,7 @@ void Sh3::TRAPA(uint32_t i) {
   exception_recompute();
   expevt_ = 0x00000160;
   s_.pc = s_.vbr + 0x00000100;
-  icount_ -= 7;
+  extra_cycles(7);
 }
 
 void Sh3::STCRBANK(uint16_t opcode) {
@@ -1242,7 +1674,7 @@ void Sh3::STCMRBANK(uint16_t opcode) {
   s_.r[n] -= 4;
   s_.ea = s_.r[n];
   write_long(s_.ea, s_.rbnk[s_.sr & sRB ? 0 : 1][REG_M(opcode) & 7]);
-  icount_--;
+  extra_cycles(1);
 }
 
 void Sh3::LDCRBANK(uint16_t opcode) {

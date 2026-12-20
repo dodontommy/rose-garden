@@ -45,6 +45,8 @@ void Cv1kBus::attach(Sh3 &cpu) {
   cpu_ = &cpu;
   onchip_.attach(cpu);
   blitter_.attach(cpu);
+  // install_speedups: sh2drc_add_pcflush(idlepc + 2), which only the recompiler uses (the CPU's cache timing).
+  cpu.add_pc_flush(kIdlePc + 2);
 }
 
 // speedup_r: the handler returns the RAM; before that it spins the CPU when it is in the idle loop. `now` is the
@@ -152,8 +154,23 @@ void Cv1kBus::write_device_byte(uint32_t a, uint8_t d) {
   report("a write", a);
 }
 
+bool Cv1kBus::writable(uint32_t address) const { return address - kRamBase < kRamSize; }
+
+// The SH7709S's own map (cache_7709s_map) takes 0xF0000000-0xF0FFFFFF over cv1k.cpp's RAM there: MAME builds the
+// CPU's internal map last, so it wins (address_map's constructor, src/emu/addrmap.cpp). With the CPU's cache timing
+// the runner does the same; without it the RAM stays, as the interpreter-matched runner had it. A 32-bit handler:
+// an access reads or writes its bytes of the word it falls in.
+bool Cv1kBus::cache_array(uint32_t address) const {
+  return address - kCacheRam < kCacheRamSize && cpu_->cache_timing();
+}
+
 uint32_t Cv1kBus::read_other(uint32_t address, int size) {
   if (Sh7709sOnChip::claims(address)) return onchip_.read(address, size);
+  if (cache_array(address)) {
+    const int shift = 8 * (4 - size - static_cast<int>(address & 3));
+    const uint32_t word = cpu_->cache_address_array_read((address - kCacheRam) >> 2);
+    return size == 4 ? word : (word >> shift) & ((1u << (8 * size)) - 1);
+  }
   if (address - Cv1kBlitter::kBase <= Cv1kBlitter::kLast - Cv1kBlitter::kBase) {
     // blitter_r is a 32-bit handler: the access reads its bytes of the word it falls in.
     const uint32_t offset = (address - Cv1kBlitter::kBase) & ~3u;
@@ -181,6 +198,11 @@ uint32_t Cv1kBus::read_other(uint32_t address, int size) {
 void Cv1kBus::write_other(uint32_t address, int size, uint32_t data) {
   if (Sh7709sOnChip::claims(address)) {
     onchip_.write(address, size, data);
+    return;
+  }
+  if (cache_array(address)) {
+    const int shift = 8 * (4 - size - static_cast<int>(address & 3));
+    cpu_->cache_address_array_write((address - kCacheRam) >> 2, size == 4 ? data : data << shift);
     return;
   }
   if (address - Cv1kBlitter::kBase <= Cv1kBlitter::kLast - Cv1kBlitter::kBase) {
