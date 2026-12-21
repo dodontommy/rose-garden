@@ -149,7 +149,7 @@ allowed_paths = ["app/**", "runner/**", "docs/notes/findings.md", "scenarios/**"
 [[task]]
 id = "gadgets-boss"
 kind = "app"
-depends_on = ["gadgets-rank", "achievements", "select-polish"]
+depends_on = ["gadgets-rank", "achievements", "before-rom"]
 goal = """Boss health and timer, and score pace against the best.
 
 - Boss. While a boss or mid-boss is on screen: its health as a bar (per part where the boss has parts that
@@ -449,3 +449,38 @@ Self-test steps (run when the game's set is in `ROSEGARDEN_SELFTEST_ROMS`, repor
 events once each and no others; a casual credit and a watched replay fire none; the list loads and every event
 the tracker can fire is in it)."""
 allowed_paths = ["app/**", "runner/**", "packaging/**", "docs/notes/findings.md", "scenarios/**"]
+
+[[task]]
+id = "before-rom"
+kind = "app"
+depends_on = ["select-polish"]
+goal = """The screens before a ROM set look like the board, not like a web page.
+
+The owner on the "Choose your ROM set" screen: "very AI-ish gradient and plain font". Before a set is loaded
+the program has none of the game's art or lettering (they are cut from the ROM), so these screens fell back to a
+soft colour gradient, a serif text face and a large faded kanji. Replace that look on every screen shown with no
+set loaded (no set, a wrong or damaged set and its list of problems, the file picker wait):
+
+- An arcade board's own self-check screen: a black screen, one small fixed-width pixel face in capitals drawn at
+  whole-number scale (a face original to this project or under a licence that allows shipping it, listed in
+  THIRD_PARTY.md; never a face taken from a ROM), text on a character grid, two or three flat colours from the
+  boards' check screens (white, with red for a fault and green for OK). No gradients, no glow, no soft shadows,
+  no serif or sans text face, no decorative kanji. Japanese text uses the shipped Japanese face at a size that
+  sits on the same grid.
+- What it says is laid out as the board lays out a ROM check: the three games, and for the set being read each
+  file by its socket name with OK, MISSING or BAD beside it (the facts the screens give today, in that form).
+  Keys in the footer as now. Copy by the copy-pass rules.
+- With a first-run guide to follow, the guide's own pages are unchanged (they have the game's art by then);
+  and when the ROM sets came on the command line (the launcher's Easy Setup), the guide has no ROM set page:
+  it goes from Welcome to Screen to Controls.
+- A stick with no Guide button and no stick click must be able to open the pause menu: holding 1P Start for
+  one second opens it (a shorter press is Start as the game sees it, sent on release so the game never sees
+  the long one), on by default for pads, shown on the Controls page with the other pause inputs and able to be
+  turned off there.
+
+Self-test steps: `before-rom-look` (pictures of the no-set, wrong-set and many-problems screens; measured: the
+background is one colour, every glyph pixel is one of the palette's colours with no intermediate shades, glyphs
+sit on the grid), `guide-skips-rom-page` (sets given on the command line: the guide's pages are Welcome,
+Screen, Controls) and `hold-start-pauses` (a one-second hold opens the pause menu and the game saw no Start; a
+short press reaches the game as Start)."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
