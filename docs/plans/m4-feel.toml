@@ -521,7 +521,7 @@ allowed_paths = ["app/**", "docs/notes/findings.md"]
 [[task]]
 id = "release-0-1-1"
 kind = "app"
-depends_on = ["zip-in-zip"]
+depends_on = ["next-drop-true"]
 goal = """Version 0.1.1: the checksum file reads on every system.
 
 The release's `RoseGarden-<version>-windows-x64.zip.sha256` (written by packaging/make_release.cmake) ends its
@@ -559,4 +559,40 @@ Self-test step: `zip-in-zip` (the self-test's own good set wrapped stored and wr
 sub-folder: each accepted as its game, remembered as the outer path, loaded again on a second start; an outer
 zip with two inner zips, and one whose inner set has a damaged file: each refused, the screen naming the inner
 zip and the problem; pictures of both)."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "next-drop-true"
+kind = "app"
+depends_on = ["zip-in-zip"]
+goal = """The Next Drop gadget is right for every item a player sees.
+
+The owner, after playing Ibara and Pink Sweets: "I don't think the next item is working right ... Its either
+updating too slow or just wrong, I can't tell which." The gadget was checked only against drops of item
+carriers taking the next code of the drop order, over short scripted credits (findings.md, "The drop order"
+and the Pink Sweets items). A player sees every item that comes into the air, whatever made it.
+
+Find out which it is, from the games' code and from real play, and make the gadget true:
+
+- Evidence first. The owner's own two credits are replays at C:/fw/ibara/_owner-replays/ (ibara-20261221-160352.toml
+  and pinkswts-20261221-160751.toml; read them there, never copy them into the repository). Play them, and long
+  scripted credits that reach at least the first boss in each of the three games, and list every item that
+  came into the air: the frame, its kind, what spawned it (the caller of the spawn routine), and what the
+  gadget showed in the frames before. Record in findings.md how many matched and, for each kind of mismatch,
+  the cause: a spawn that does not take from the order (scenery, bombed ground, a boss part, a fixed drop, the
+  1UP rule), the order's place moving without a drop, a late or stale reading, or a wrong table.
+- Then the gadget. It shows only what it can know. If only carriers follow the order, it says so in its own
+  words (the panel's title and line name the carrier's next item, not every drop), and a drop from another
+  source never makes it look wrong: it does not flash, advance or claim that item. If the place can move
+  without a visible drop, the gadget follows the game's place in the same frame. If anything was read late,
+  it is read in the frame the game changes it. Pink Sweets' rule that a carrier shot down in the upper half
+  gives a 1UP when the hits are there is shown in this panel too when it applies (the next carrier's item
+  then depends on where it dies: say both).
+- Black Label gets the same check and the same fix.
+
+Self-test step: `next-drop-true` (in each game, over a credit to the first boss and over the owner's replay
+when the file is there (skipped with a note when it is not): for every item that came into the air from a
+source the panel claims to predict, the panel showed it the frame before, 100 percent; for every other item,
+the panel did not change because of it; pictures of the panel before a carrier's drop and before another
+source's drop)."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
