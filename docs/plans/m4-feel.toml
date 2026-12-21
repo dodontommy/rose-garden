@@ -382,8 +382,17 @@ goal = """A Games entry on the title menu, and even game cards.
   them (its docs, DEVELOPERS.md "saves": folders or single files under `{data}`). The `manifest-valid` step
   checks both.
 
+- recomplauncher.json, two more things from the same test. (1) Play on the release itself (not on a game's
+  tile) runs `start.args` only, so the program got no ROM set and asked for one although Easy Setup had all
+  three: move the three `--rom=<id>={input:rom-<id>}` arguments into `start.args` (the launcher leaves out an
+  argument whose file was not chosen) and leave each game's `args` as `--play=<id>` alone. Started with ROM
+  sets and no `--play`, the program opens the game select with those cards ready and never asks for a set it
+  was given. (2) The setup screen's text read as machine-written to the owner: each input's `label` is the
+  game and the file, nothing more ("Ibara ROM set (ibara.zip)"), and its `help` one short line ("MAME set, as
+  a zip or a folder."). No explanations, no reassurance, no sentences about what the program will do.
+
 Self-test steps: `title-games-entry` (the entry opens the select screen from each game's title menu and Back
-returns to that game's menu; Quit still ends the program) and `cards-even` (the three cards' outer boxes, art
+returns to that game's menu; Quit still ends the program) `start-args-open-select` (started as the manifest's `start.args` alone would start it, with two of the three sets: the game select opens, those two cards ready, no ROM set asked for), and `cards-even` (the three cards' outer boxes, art
 boxes and title baselines measured equal at 1920x1080 and 1280x720; Black Label's art differs from Ibara's by a
 stated margin)."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
