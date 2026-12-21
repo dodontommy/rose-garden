@@ -125,6 +125,11 @@ struct App::SelfTest {
   // of a set finished and its outcome; the idle loop on (as for a player) and what it drew; the language steps.
   std::optional<std::filesystem::path> planted_pick;
   int picks = 0;
+  bool hold_pick = false;  // the next picker stays open
+  // guide-skips-rom-page: the guide's pages as they came, and the steps along the top of its second.
+  std::vector<Page> guide_pages;
+  std::vector<std::string> guide_steps;
+  bool guide_shot = false;
   bool check_done = false, check_ok = false;
   bool idle_test = false;
   uint64_t idle_draws0 = 0, idle_frame0 = 0, idle_loops0 = 0, idle_t0 = 0;

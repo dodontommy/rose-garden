@@ -200,6 +200,40 @@ bool no_break_after(char32_t c) {
 }  // namespace
 
 std::vector<std::string> Text::wrap(std::string_view utf8, Weight w, float px, float max_width) const {
+  return wrap_text(utf8, [&](std::string_view line) { return width(line, w, px); }, max_width);
+}
+
+const std::vector<uint8_t> *Text::cell_glyph(char32_t c, Weight w, int em) {
+  const stbtt_fontinfo &info = face(w).info;
+  if (face(w).data.empty() || em < 1) return nullptr;
+  const uint64_t key = (static_cast<uint64_t>(w) << 62) | (static_cast<uint64_t>(em) << 32) | c;
+  if (const auto it = cells_.find(key); it != cells_.end()) return it->second.empty() ? nullptr : &it->second;
+  std::vector<uint8_t> &dots = cells_[key];
+  if (stbtt_FindGlyphIndex(&info, static_cast<int>(c)) == 0) return nullptr;
+  dots.assign(static_cast<size_t>(em) * em, 0);
+  const float s = scale(w, em);
+  int advance = 0, lsb = 0, x0, y0, x1, y1;
+  stbtt_GetCodepointHMetrics(&info, static_cast<int>(c), &advance, &lsb);
+  stbtt_GetCodepointBitmapBox(&info, static_cast<int>(c), s, s, &x0, &y0, &x1, &y1);
+  const int bw = x1 - x0, bh = y1 - y0;
+  if (bw <= 0 || bh <= 0) return &dots;
+  std::vector<unsigned char> cover(static_cast<size_t>(bw) * bh);
+  stbtt_MakeCodepointBitmap(&info, cover.data(), bw, bh, bw, s, s, static_cast<int>(c));
+  // The em box fills the cell: its baseline 0.88 down, as the Japanese faces are drawn; a narrower letter centred,
+  // and one that would hang out of the cell moved into it.
+  auto inside = [em](int at, int size) { return size >= em ? 0 : std::clamp(at, 0, em - size); };
+  const int left = inside(x0 + static_cast<int>(std::lround((static_cast<float>(em) - s * static_cast<float>(advance)) / 2)), bw);
+  const int top = inside(y0 + static_cast<int>(std::lround(static_cast<float>(em) * 0.88f)), bh);
+  // A dot is on from a little over half covered, so close strokes in small kanji stay apart.
+  constexpr int kOn = 140;
+  for (int y = 0; y < std::min(bh, em); ++y)
+    for (int x = 0; x < std::min(bw, em); ++x)
+      dots[static_cast<size_t>(top + y) * em + left + x] = cover[static_cast<size_t>(y) * bw + x] >= kOn;
+  return &dots;
+}
+
+std::vector<std::string> wrap_text(std::string_view utf8, const std::function<float(std::string_view)> &width,
+                                   float max_width) {
   // Pieces that stay together: a word with the space before it (a path's folders apart), or one Japanese character
   // with what may not be parted from it.
   std::vector<std::string> pieces;
@@ -226,7 +260,7 @@ std::vector<std::string> Text::wrap(std::string_view utf8, Weight w, float px, f
   std::string line;
   for (const std::string &piece : pieces) {
     const std::string trial = line + piece;
-    if (!line.empty() && width(trial, w, px) > max_width) {
+    if (!line.empty() && width(trial) > max_width) {
       lines.push_back(line);
       line = piece[0] == ' ' ? piece.substr(1) : piece;
     } else {

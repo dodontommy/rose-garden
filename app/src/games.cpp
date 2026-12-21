@@ -130,7 +130,6 @@ constexpr TypeFaceSpec kPinkFaces[] = {
 // selected item is pink, the words white.
 constexpr Palette kPinkPalette{
     0xc81060,  // crimson: the logo's deep pink
-    0x5a0830,  // deep crimson
     0x4a1a42,  // navy: a berry plum
     0x240a20,  // deep navy
     0xf8d8e8,  // pale rose

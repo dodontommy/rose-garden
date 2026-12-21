@@ -29,7 +29,7 @@ enum Id {
   kIdRotation, kIdWindow, kIdScaling, kIdSmoothing, kIdFilter, kIdStrength, kIdBrightness, kIdVsync, kIdSide,
   kIdShotKey,
   kIdVolume, kIdGameVolume, kIdLatency, kIdUiSounds,
-  kIdRebind, kIdFreePlay, kIdSwapPads, kIdResetAll, kIdResetPage,
+  kIdRebind, kIdFreePlay, kIdHoldStart, kIdSwapPads, kIdResetAll, kIdResetPage,
   kIdOperator, kIdResetScores,
   kIdLanguage, kIdDataFolder, kIdGuide, kIdAbout, kIdCheckUpdates, kIdCheckNow,
   kIdGdCheck, kIdGdChange, kIdGdChoose, kIdGdFolder, kIdGdImport, kIdGdExport, kIdGdForget, kIdAskYes, kIdAskNo,
@@ -135,8 +135,8 @@ struct Ui::CtlRow {
   K kind;
 };
 
-Ui::Ui(SDL_Renderer *r, Text &text, Backdrop &backdrop, ArtTextures &art, Audio &audio, Settings &settings)
-    : r_(r), text_(text), backdrop_(backdrop), art_(art), audio_(audio), set_(settings) {
+Ui::Ui(SDL_Renderer *r, Text &text, ArtTextures &art, Audio &audio, Settings &settings)
+    : r_(r), text_(text), art_(art), audio_(audio), set_(settings) {
   tab_ = std::clamp(settings.settings_tab, 0, 5);
   sel_[Page::kTitle] = remembered_title(settings.title_index);
   sel_[Page::kOrientation] = settings.rotation / 90;
@@ -523,6 +523,7 @@ bool Ui::toggle_on(int id) const {
     case kIdSmoothing: return set_.smoothing;
     case kIdVsync: return set_.vsync;
     case kIdFreePlay: return set_.controls.free_play;
+    case kIdHoldStart: return set_.controls.hold_start_pause;
     case kIdCheckUpdates: return set_.check_updates;
     case kIdGadgetSpeed: return set_.gadget_speed;
     case kIdGadgetInputs: return set_.gadget_inputs;
@@ -812,7 +813,7 @@ void Ui::nav(Nav n, Device d) {
       }
       if (n == Nav::kConfirm) {
         play(UiSound::kPage);
-        if (p == Page::kWelcome) push(st_ && st_->game ? Page::kRomCheck : Page::kOrientation);
+        if (p == Page::kWelcome) push(guide_shows_set() ? Page::kRomCheck : Page::kOrientation);
         if (p == Page::kRomCheck) push(Page::kOrientation);
         if (p == Page::kOrientation) push(Page::kControlsIntro);
         if (p == Page::kControlsIntro) actions.push_back(Action::kFirstRunDone);
@@ -1252,7 +1253,9 @@ void Ui::draw_piece(const char *name, float cx, float top, int scale, float alph
 void Ui::draw_backdrop(float dim) {
   const float W = static_cast<float>(W_), H = static_cast<float>(H_), u = s_;
   const float art_a = art_.ok() ? ease((now_ - art_.appeared_at) / 0.9f) : 0.0f;
-  if (art_a < 1) backdrop_.draw(r_, W_, H_);
+  // Until the game's art is there, plain night, flat: nothing the program draws stands in for the art.
+  if (art_a < 1) fill_rect(r_, {0, 0, W, H}, rgb(kBackNight));
+  if (!st_ || !st_->game) return;
   if (SDL_Texture *sky = art_.sky_soft(); sky && art_a > 0) {
     // The title screen's sky, as the poster has it: the huge pale rose in the crimson sky with its dark cloud, at a
     // whole-number scale that fills the height, standing at the right; smoothed, not blurred, so it stays a picture.
@@ -2328,6 +2331,8 @@ void Ui::draw_game_select(const UiState &st) {
       SDL_SetTextureAlphaModFloat(picture, running ? art_a * e : e);
       SDL_RenderTexture(r_, picture, nullptr, &art);
       SDL_SetTextureAlphaModFloat(picture, 1);
+    } else if (!st.game) {
+      fill_rect(r_, art, rgb(g.ground, e));  // no game's art behind the cards: this one's colour, flat
     } else {
       fill_gradient_v(r_, art, rgb(g.ground, e), rgb(kDeepNavy, e));
       const char *mark = g.id == std::string("ibarablk") ? "黒" : g.id == std::string("pinkswts") ? "桃" : "薔";
@@ -2407,6 +2412,12 @@ void Ui::draw_game_select(const UiState &st) {
              {cap(Nav::kBack), tr(st.machine_running ? S::kBack : S::kQuit)}});
 }
 
+bool Ui::guide_shows_set() const {
+  // Its ROM set page is for a set chosen in the program: one that came on the command line was chosen, and checked,
+  // before the program opened.
+  return st_ && st_->game && !st_->set_given;
+}
+
 void Ui::draw_first_run(const UiState &st) {
   const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
   const Page p = page();
@@ -2420,13 +2431,14 @@ void Ui::draw_first_run(const UiState &st) {
   {
     const S names[4] = {S::kStepWelcome, S::kStepRomSet, S::kStepScreen, S::kStepControls};
     const int at = p == Page::kWelcome ? 0 : p == Page::kRomCheck ? 1 : p == Page::kOrientation ? 2 : 3;
+    const bool with_set = guide_shows_set() || p == Page::kRomCheck;
     float x = left;
     const float cy = std::round(84 * u);
     for (int i = 0; i < 4; ++i) {
-      if (i == 1 && !st.game) continue;
+      if (i == 1 && !with_set) continue;
       const bool done = i < at, now = i == at;
       const float a = now ? 1.0f : done ? 0.78f : 0.66f;
-      const std::string n = std::to_string(i + 1 - (!st.game && i > 1 ? 1 : 0));
+      const std::string n = std::to_string(i + 1 - (!with_set && i > 1 ? 1 : 0));
       float end = type_mid(n, x, cy, Face::kNumerals, 2, Weight::kBold, 26 * u, SDL_FColor{1, 1, 1, a});
       end = type_mid(tr(names[i]), end + 14 * u, cy, Face::kSmall, 3, now ? Weight::kBold : Weight::kRegular, 23 * u,
                      rgb(kCream, a));
@@ -2646,10 +2658,7 @@ void Ui::draw(const UiState &st, int width, int height, float now) {
   now_ = now;
   hits_.clear();
   SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
-  if (text_.ok())
-    draw_page(st);
-  else
-    backdrop_.draw(r_, width, height);
+  if (text_.ok()) draw_page(st);
   last_now_ = now;
 }
 
@@ -2732,8 +2741,12 @@ std::vector<Ui::CtlRow> Ui::ctl_rows() const {
     for (int a = 0; a < kActs; ++a)
       rows.push_back({bind_index(ctl_tab_, static_cast<Act>(a)), -1, kActLabels[a], kActNotes[a], K::kKey});
   } else {
-    for (int s = 0; s < kSystems; ++s)
+    for (int s = 0; s < kSystems; ++s) {
       rows.push_back({bind_index(static_cast<Sys>(s)), -1, kSysLabels[s], kSysNotes[s], K::kKey});
+      // With the pause menu's keys and buttons, the other way a pad opens it.
+      if (static_cast<Sys>(s) == Sys::kPause)
+        rows.push_back({-1, kIdHoldStart, S::kHoldStart, S::kHoldStartNote, K::kToggle});
+    }
     rows.push_back({-1, kIdFreePlay, S::kFreePlay, S::kFreePlayNote, K::kToggle});
     rows.push_back({-1, kIdSwapPads, S::kSwapPads, S::kSwapPadsNote, K::kAction});
   }
@@ -2804,14 +2817,18 @@ void Ui::ctl_activate(const CtlRow &row, int col, bool alt) {
   }
   switch (row.id) {
     case kIdFreePlay:
-      set_.controls.free_play = !set_.controls.free_play;
+    case kIdHoldStart: {
+      bool &on = row.id == kIdFreePlay ? set_.controls.free_play : set_.controls.hold_start_pause;
+      on = !on;
       play(UiSound::kAdjust);
       settings_changed = true;
       return;
+    }
     case kIdResetPage:
       for (int i = 0; i < kBinds; ++i)
         if (ctl_tab_ == 2 ? is_system(i) : player_of(i) == ctl_tab_)
           set_.controls.bind[static_cast<size_t>(i)] = default_binding(i);
+      if (ctl_tab_ == 2) set_.controls.hold_start_pause = Controls{}.hold_start_pause;  // a way to the pause menu, as its buttons
       play(UiSound::kConfirm);
       toast(tr(S::kControlsReset));
       settings_changed = true;

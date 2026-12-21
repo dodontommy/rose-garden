@@ -232,6 +232,8 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
       s.controls.bind[bind_index(Sys::kScreenshot)].pad = inputs_of({v.s});
     } else if (key == "controls.free_play" && v.type == T::kBool) {
       s.controls.free_play = v.b;
+    } else if (key == "controls.hold_start_pause" && v.type == T::kBool) {
+      s.controls.hold_start_pause = v.b;
     } else if ((key == "controls.pad_p1" || key == "controls.pad_p2") && v.type == T::kString) {
       s.controls.pad_guid[key.back() == '1' ? 0 : 1] = v.s;
     } else if (int index = 0, part = 0;
@@ -322,6 +324,8 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
        "# \"lefty-\" for the left stick up; \"lefttrigger\"), two at most; [] for none. Rapid-fire buttons have a rate\n"
        "# in presses a second: 5, 6, 8, 10, 12, 15, 20 or 30.\n";
   o << "free_play = " << (s.controls.free_play ? "true" : "false") << "  # Start puts a coin in first\n";
+  o << "hold_start_pause = " << (s.controls.hold_start_pause ? "true" : "false")
+    << "  # player 1's pad Start held for a second opens the pause menu\n";
   o << "pad_p1 = " << quoted(s.controls.pad_guid[0]) << "  # the pad each player chose (SDL's GUID); \"\": the first plugged in\n";
   o << "pad_p2 = " << quoted(s.controls.pad_guid[1]) << "\n";
   for (int i = 0; i < kBinds; ++i) {

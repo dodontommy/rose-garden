@@ -32,6 +32,13 @@ inline void push_key(SDL_Window *window, SDL_Scancode sc, bool down) {
   SDL_PushEvent(&e);
 }
 
+// In capitals (ASCII letters only), as the game's small face sets words.
+inline std::string upper(std::string t) {
+  for (char &c : t)
+    if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+  return t;
+}
+
 inline std::string hex32(uint32_t v) {
   char b[16];
   std::snprintf(b, sizeof b, "%08x", v);

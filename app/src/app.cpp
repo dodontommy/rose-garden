@@ -57,7 +57,6 @@ App::~App() {
   input_.close();
   audio_.close();
   text_.release();
-  backdrop_.release();
   art_.release();
   cards_.release();
   screen_.release();
@@ -121,7 +120,7 @@ bool App::init_sdl() {
   const std::filesystem::path assets = path_from_utf8(base ? base : "") / "assets";
   if (std::string e = text_.init(renderer_, assets / "fonts"); !e.empty()) warn(e + "; using plain type");
   if (!audio_.open()) warn(std::string("no sound: ") + SDL_GetError());
-  ui_ = std::make_unique<Ui>(renderer_, text_, backdrop_, art_, audio_, settings_);
+  ui_ = std::make_unique<Ui>(renderer_, text_, art_, audio_, settings_);
   ui_->load_legal(assets / "legal");
   if (!ui_->legal_ok()) warn("the licence texts are missing from " + path_to_utf8(assets / "legal"));
   return true;
@@ -188,15 +187,25 @@ float App::ui_now() const {
 void App::show_message(std::function<Message()> make) {
   message_make_ = std::move(make);
   message_ = message_make_();
-  message_shown_ns_ = SDL_GetTicksNS();
   mode_ = Mode::kMessage;
   if (!selftest_mode()) SDL_ShowCursor();
+  poke();
 }
 
-float App::message_seconds() const {
-  // The self-test pictures the screen once it has settled.
-  if (selftest_mode()) return 10.0f;
-  return static_cast<float>(static_cast<double>(SDL_GetTicksNS() - message_shown_ns_) / 1e9);
+void App::show_no_set() {
+  show_message([this] { return no_rom_set_message(game_marks()); });
+}
+
+std::vector<RomMark> App::game_marks() const {
+  std::vector<RomMark> out;
+  for (const GameDesc &g : games()) {
+    const auto known = set_marks_.find(g.id);
+    const auto kept = settings_.rom_set.find(g.id);
+    out.push_back(known != set_marks_.end()                              ? known->second
+                  : kept != settings_.rom_set.end() && !kept->second.empty() ? RomMark::kUnread
+                                                                             : RomMark::kMissing);
+  }
+  return out;
 }
 
 std::string App::shown_path(const std::filesystem::path &path) {
@@ -206,26 +215,35 @@ std::string App::shown_path(const std::filesystem::path &path) {
   return path_to_utf8(full.lexically_normal().make_preferred());
 }
 
-void App::show_reading(const std::string &shown) {
-  show_message([shown] { return reading_message(shown); });
-  message_shown_ns_ = 0;  // already settled: it is shown for one frame
-  render();
-  present();
+RomSetResult App::read_shown(const std::filesystem::path &path, const GameDesc *want) {
+  const std::string shown = shown_path(path);
+  auto show = [&](const GameDesc *game, const RomMarks &files) {
+    show_message([this, shown, game, files] { return reading_message(shown, game, files, game_marks()); });
+    render();
+    present();
+  };
+  show(want, {});
+  RomSetResult r = read_rom_set(path, want, [&](const GameDesc &g, const RomMarks &files) { show(&g, files); });
+  // How the game's set stands is changed by a good set and by its own: a stray file or a wrong set offered leaves the
+  // game with the set it has, or with none.
+  if (r.game) {
+    const auto kept = settings_.rom_set.find(r.game->id);
+    if (r.problems.empty())
+      set_marks_[r.game->id] = RomMark::kOk;
+    else if (kept != settings_.rom_set.end() && kept->second == shown)
+      set_marks_[r.game->id] = RomMark::kBad;
+  }
+  return r;
 }
 
 bool App::open_rom_set(const std::filesystem::path &path, const GameDesc *want) {
   const std::string shown = shown_path(path);
-  show_reading(shown);
-  RomSetResult r = read_rom_set(path, want);
+  RomSetResult r = read_shown(path, want);
   if (!r.problems.empty()) {
     std::fprintf(stderr, "RoseGarden: the ROM set %s cannot be played:\n%s", shown.c_str(), describe(r.problems).c_str());
     const std::vector<RomProblem> problems = r.problems;
     const GameDesc *game = r.game;
-    show_message([shown, problems, game] {
-      std::vector<std::pair<std::string, std::string>> rows;
-      for (const RomProblem &p : problems) rows.emplace_back(p.file, describe(p));
-      return bad_rom_set_message(shown, rows, game);
-    });
+    show_message([this, shown, problems, game] { return bad_rom_set_message(shown, problems, game, game_marks()); });
     return false;
   }
   start_game(std::move(r), shown, true);
@@ -253,6 +271,7 @@ void App::start_game(RomSetResult r, const std::string &shown, bool menu) {
   game_ = r.game;
   set_shown_ = shown;
   refused_sets_.erase(game_->id);
+  set_marks_[game_->id] = RomMark::kOk;
   apply_game_sound();
   cards_.release();  // the game that ran before may have cut its art: its card reads it again
   // Where the set is, for the next start without --game and for the game data panel.
@@ -590,6 +609,11 @@ bool App::pump_events() {
     }
   }
   if (mode_ == Mode::kMenu) poll_pad_directions();
+  // Player 1's pad Start held for a second opens the pause menu, for a stick with no Guide button.
+  if (input_.start_held(ui_now(), mode_ == Mode::kGame)) {
+    pause();
+    any = true;
+  }
   return any;
 }
 
@@ -710,6 +734,11 @@ UiState App::ui_state() const {
   UiState s;
   s.game = game_;
   s.set_path = set_shown_;
+  if (game_) {
+    const auto given = opt_.roms.find(game_->id);
+    s.set_given = (given != opt_.roms.end() && shown_path(given->second) == set_shown_) ||
+                  (opt_.game && shown_path(*opt_.game) == set_shown_);
+  }
   s.machine_running = machine_ != nullptr;
   s.machine_frame = machine_ ? machine_->frame() : 0;
   s.game_tex = game_tex_;
@@ -851,7 +880,7 @@ void App::render() {
     ui_->draw(st, canvas_w_, canvas_h_, ui_now());
   } else {
     SDL_SetRenderTarget(renderer_, canvas_);
-    message_fit_ = draw_message(renderer_, text_, backdrop_, canvas_w_, canvas_h_, message_, message_seconds());
+    message_fit_ = draw_message(renderer_, text_, canvas_w_, canvas_h_, message_, pick_ != nullptr);
   }
 }
 
@@ -874,10 +903,12 @@ void App::present() {
   // A note (a screenshot taken, a pad come or gone) for a moment over the window, never in a picture taken: at the
   // foot of the screen in play, at the top right over the menus (whose keys are at the foot).
   const float age = static_cast<float>(static_cast<double>(SDL_GetTicksNS() - note_ns_) / 1e9);
-  if (!note_.empty() && age < 2.8f && text_.ok()) {
+  int w = 0, h = 0;
+  SDL_GetCurrentRenderOutputSize(renderer_, &w, &h);
+  if (!note_.empty() && age < 2.8f && mode_ == Mode::kMessage) {
+    draw_board_note(renderer_, text_, w, h, note_);  // before a ROM set: in that screen's own type, on its last row
+  } else if (!note_.empty() && age < 2.8f && text_.ok()) {
     using namespace palette;
-    int w = 0, h = 0;
-    SDL_GetCurrentRenderOutputSize(renderer_, &w, &h);
     const float u = static_cast<float>(h) / 1080.0f, a = std::clamp(age / 0.12f, 0.0f, 1.0f) * std::clamp((2.8f - age) / 0.5f, 0.0f, 1.0f);
     const float px = 22 * u, tw = text_.width(note_, Weight::kRegular, px);
     const bool play = mode_ == Mode::kGame;

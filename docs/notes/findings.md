@@ -1072,3 +1072,31 @@ sample values; LUFS is ITU-R BS.1770 integrated loudness of the mono signal, res
 - **The guide waits for a game.** It is about one game (its set, its screen), so a first start with no game named opens
   the game select, and the guide comes when a card is chosen, before that game's title menu.
 - **Games on the title menu** is never the entry a start opens on, nor is Quit: the menu then starts on Play.
+
+## The screens before a ROM set, and Start held (the `before-rom` task, 2026-12-21)
+
+- **The face is this project's own.** The check screens' letters (app/src/board_type.cpp) were drawn by hand for the
+  program: 7 x 7 dots in a cell of 8 x 8, capitals only. No glyph comes from a ROM or from another font, so
+  THIRD_PARTY.md has nothing to list for it.
+- **The grid.** One scale for everything on a screen, the largest whole number of pixels a dot that leaves 53 columns
+  and 33 rows: 4 at 1920 x 1080 (60 x 33 cells), 8 at 3840 x 2160. Where that is under 4, 30 rows do: 3 at 1280 x 720
+  (53 x 30). A screen with more to say than fits takes a smaller scale. Lines stand on every second row where there is
+  room (a set with one bad file has it from 1080p up), a note always right under the line it is about.
+- **A game's mark** in the check's table is that of the set it has: a stray file or a wrong set offered changes none.
+- **Japanese** is the shipped Noto Sans JP Bold, one character a cell, each dot on or off (on from 55% covered): 16 dots
+  a side at even scales, which reads down to 鋳薔薇; 24 at scale 3.
+- **The colours** are full white, red and green at the board's 5 bits a channel (0xf8), on black.
+  GUESS: that the CV1000 boards' own check screens use exactly these; they were not measured.
+- **Sockets.** A MAME file's name ends in its socket (ibarablk_u4 is U4), so the check names the socket and the file.
+- **The gate's blank-picture test** (16 colours or more) cannot take a screen of three or four colours, so the steps that
+  picture these screens report no `shot` and name their pictures in their notes. They read the picture back instead: the
+  colours, every cell against the face's own dots, and the words and marks each screen must hold.
+- **The gradient is gone everywhere.** While a game's art is still being cut its menus stand on the flat night colour
+  they keep at their left edge.
+- **The guide's ROM set page** is for a set chosen in the program. One given with `--rom` or `--game` was chosen before
+  it opened, so the guide goes from Welcome to Screen to Controls.
+- **Forgetting the last set** goes back to the no-set screen: cards with no game behind them have no art to show.
+- **Start held.** Whether a press is Start or the menu is known only when it ends, so player 1's pad Start reaches the
+  game as it is let go, for 6 frames (what the scenarios press it for), and never when it was held for a second. The
+  keyboard's Start and player 2's go to the game as they are pressed. A Start still down from a menu counts for nothing
+  until it is let go. With the hold turned off (Controls, System) player 1's pad Start is as it was.

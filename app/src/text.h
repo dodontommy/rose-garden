@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -17,6 +18,10 @@
 namespace rg {
 
 enum class Weight { kRegular, kBold, kDisplay };
+
+// Text::wrap for any type: `width` measures a line.
+std::vector<std::string> wrap_text(std::string_view utf8, const std::function<float(std::string_view)> &width,
+                                   float max_width);
 
 class Text {
  public:
@@ -45,6 +50,10 @@ class Text {
   // closing punctuation or after opening punctuation).
   std::vector<std::string> wrap(std::string_view utf8, Weight w, float px, float max_width) const;
 
+  // The character as dots, on or off, for the check screens' grid (board_type.h): a square of `em` x `em`, row by
+  // row, one byte a dot. Null when the face has no glyph for it, or without the fonts.
+  const std::vector<uint8_t> *cell_glyph(char32_t c, Weight w, int em);
+
  private:
   struct Face {
     std::vector<unsigned char> data;
@@ -65,6 +74,7 @@ class Text {
   SDL_Texture *atlas_ = nullptr;
   Face faces_[3];
   std::unordered_map<uint64_t, Glyph> glyphs_;
+  std::unordered_map<uint64_t, std::vector<uint8_t>> cells_;  // cell_glyph's; empty for a character not in the face
   int shelf_x_ = 0, shelf_y_ = 0, shelf_h_ = 0;
   static constexpr int kAtlas = 2048;
 };

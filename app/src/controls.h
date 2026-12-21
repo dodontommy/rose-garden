@@ -41,6 +41,7 @@ struct Binding {
 struct Controls {
   std::array<Binding, kBinds> bind;
   bool free_play = false;  // Start puts a coin in first
+  bool hold_start_pause = true;  // player 1's pad Start held for a second opens the pause menu
   // The pad each player chose (by SDL's GUID, written when the players' pads are swapped): it takes that player's
   // place whenever it is plugged in. Empty: the first pad plugged in is player 1's.
   std::array<std::string, 2> pad_guid;

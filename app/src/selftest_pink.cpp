@@ -43,7 +43,7 @@ struct Shared {
   std::map<std::string, Listing> before, after_pink;     // the other games' folders before start 10 and after it
   Listing pink_mid;                                      // pinkswts/ once start 11 went over to Ibara
   std::filesystem::path pink_shot_native;
-  bool welcome_pink = false, romcheck_pink = false;
+  bool welcome_pink = false, screen_pink = false;
   std::string switch_note;
   bool switched = false;
 };
@@ -68,11 +68,6 @@ BandInk band_ink(const std::vector<uint8_t> &rgb, int w, int h) {
       if (g > r + 10 && bl > r + 10 && g > 90) ++b.teal;
     }
   return b;
-}
-
-std::string upper(std::string t) {
-  for (char &ch : t) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-  return t;
 }
 
 }  // namespace
@@ -285,7 +280,8 @@ void App::add_pink_steps() {
   if (opt_.selftest_phase == 10) {
     S_.push_back(art_ready);
     S_.push_back(wait(70));
-    // The guide: Pink Sweets is the first game this folder was given, so its set's check is the guide's second step.
+    // The guide: Pink Sweets is the first game this folder was given; its set came on the command line, so the guide's second step
+    // is the screen's.
     S_.push_back([this, &pink] {
       g_pink.welcome_pink = mode_ == Mode::kMenu && ui_->page() == Page::kWelcome && game_ == &pink;
       return true;
@@ -293,7 +289,7 @@ void App::add_pink_steps() {
     press(SDL_SCANCODE_RETURN);
     S_.push_back(wait(kSettle));
     S_.push_back([this, &pink, picture] {
-      g_pink.romcheck_pink = ui_->page() == Page::kRomCheck && game_ == &pink && set_shown_ == shown_path(g_pink.pink_set);
+      g_pink.screen_pink = ui_->page() == Page::kOrientation && game_ == &pink && set_shown_ == shown_path(g_pink.pink_set);
       picture("pink-first-run.png");  // for a person to look at; checked in pink-title-menu
       return true;
     });
@@ -328,7 +324,7 @@ void App::add_pink_steps() {
         std::string w;
         return load_settings(opt_.data, w);
       }();
-      const bool guide = g_pink.welcome_pink && g_pink.romcheck_pink && disk.first_run_done;
+      const bool guide = g_pink.welcome_pink && g_pink.screen_pink && disk.first_run_done;
       const bool all = set.pieces.size() == pink.art.pieces.size() && art_.ok();
       const bool type = art_.type().ok(Face::kSmall) && art_.type().ok(Face::kLarge);
       const bool ok = mode_ == Mode::kMenu && ui_->page() == Page::kTitle && game_ == &pink && machine_ && guide &&
@@ -337,7 +333,7 @@ void App::add_pink_steps() {
       std::string note =
           std::string("started with --play pinkswts in a fresh folder: the guide ") +
           (g_pink.welcome_pink ? "opened for Pink Sweets" : "did NOT open for Pink Sweets") + ", its second step " +
-          (g_pink.romcheck_pink ? "showed Pink Sweets' set checked (pink-first-run.png)" : "did NOT show its set") +
+          (g_pink.screen_pink ? "set up the screen (pink-first-run.png)" : "was NOT the screen's") +
           ", skipped to " + (ui_->page() == Page::kTitle ? "the title menu" : "SOMETHING ELSE") + " of " +
           (game_ ? game_->title_en : "NO GAME") + (disk.first_run_done ? "" : "; settings.toml does NOT record the guide") +
           "; " + std::to_string(set.pieces.size()) + " of " + std::to_string(pink.art.pieces.size()) +
@@ -775,9 +771,7 @@ void App::add_pink_steps() {
       // Pink Sweets, naming its MAME set.
       const std::filesystem::path gone = opt_.data / "moved-away" / "pinkswts.zip";
       const RomSetResult moved = read_rom_set(gone, &pink);
-      std::vector<std::pair<std::string, std::string>> moved_rows;
-      for (const RomProblem &p : moved.problems) moved_rows.emplace_back(p.file, describe(p));
-      const Message mm = bad_rom_set_message(shown_path(gone), moved_rows, moved.game);
+      const Message mm = bad_rom_set_message(shown_path(gone), moved.problems, moved.game);
       const std::string lead = mm.paragraphs.empty() ? "" : mm.paragraphs[0];
       const bool moved_ok = moved.game == &pink && !moved.problems.empty() && lead.find(pink.mame_set) != std::string::npos;
       const bool ok = wrong->opened && wrong->panel && st_->check_done && v.checked && !v.check_ok && named && each &&

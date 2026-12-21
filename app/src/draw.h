@@ -1,5 +1,5 @@
-// What the program draws itself: the palette taken from the game's 2005 arcade poster (docs/spec/app.md, "Menus"),
-// shapes, and the backdrop used before any of the game's art is available.
+// What the program draws itself: the palette taken from the game's 2005 arcade poster (docs/spec/app.md, "Menus")
+// and shapes.
 #pragma once
 #include <SDL3/SDL.h>
 
@@ -20,7 +20,6 @@ constexpr SDL_FColor rgb(uint32_t hex, float a = 1.0f) {
 // game changes is in the new game's colours.
 namespace palette {
 inline const uint32_t &kCrimson = palette_detail::now.crimson;
-inline const uint32_t &kDeepCrimson = palette_detail::now.deep_crimson;
 inline const uint32_t &kNavy = palette_detail::now.navy;
 inline const uint32_t &kDeepNavy = palette_detail::now.deep_navy;
 inline const uint32_t &kPaleRose = palette_detail::now.pale_rose;
@@ -56,23 +55,5 @@ void thick_line(SDL_Renderer *r, float x0, float y0, float x1, float y1, float w
 void stroke_arc(SDL_Renderer *r, float cx, float cy, float radius, float width, float a0, float a1, SDL_FColor c);
 
 float ease_out_cubic(float t);
-
-// The ground before any of the game's art is there (no ROM set yet, or while its art is being cut): plain colour in
-// the poster's terms, crimson high into navy at the foot with warm gold light low in the frame. No picture: nothing
-// the program draws stands in for the game's art. Made once for each output size.
-class Backdrop {
- public:
-  Backdrop() = default;
-  Backdrop(const Backdrop &) = delete;
-  Backdrop &operator=(const Backdrop &) = delete;
-  ~Backdrop() { release(); }
-  void release();  // before the renderer goes
-  void draw(SDL_Renderer *r, int width, int height, float alpha = 1.0f);
-
- private:
-  SDL_Texture *texture_ = nullptr;
-  int width_ = 0, height_ = 0;
-  Palette made_with_ = kIbaraPalette;  // made again when the palette changes
-};
 
 }  // namespace rg

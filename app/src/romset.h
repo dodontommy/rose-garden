@@ -2,8 +2,10 @@
 // their names and sizes) against the descriptor table (games.h); then every file of that game is found by name and
 // checked by size and CRC-32 against MAME 0.289's cv1k.cpp.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -41,6 +43,13 @@ struct RomFiles {
   std::vector<uint8_t> data[4];
 };
 
+// How a file of the set stands, or a game's set as a whole, as the ROM check shows it (screens.h).
+enum class RomMark { kUnread, kReading, kOk, kMissing, kBad };
+using RomMarks = std::array<RomMark, 4>;  // in the descriptor's order
+
+// Told how the set's files stand before each one is read, and once after the last.
+using RomProgress = std::function<void(const GameDesc &, const RomMarks &)>;
+
 struct RomSetResult {
   const GameDesc *game = nullptr;    // what the set was taken for (the closest match; Ibara when nothing matches)
   std::vector<RomProblem> problems;  // empty when the set is good
@@ -49,8 +58,19 @@ struct RomSetResult {
 
 // Reads and checks the set at `path` (a .zip file or a folder). Never throws. With `want` (the set was offered to
 // that game's card, or named for it), the set is checked as that game's, file by file; when its files are another
-// game's, a first problem (kSetOfOtherGame, for the set itself) says whose.
-RomSetResult read_rom_set(const std::filesystem::path &path, const GameDesc *want = nullptr);
+// game's, a first problem (kSetOfOtherGame, for the set itself) says whose. `progress` hears of each file as it is
+// read.
+RomSetResult read_rom_set(const std::filesystem::path &path, const GameDesc *want = nullptr,
+                          const RomProgress &progress = {});
+
+// How `game`'s files stand after a check that found `problems`: all unread when the set itself could not be read.
+RomMarks rom_marks(const GameDesc &game, const std::vector<RomProblem> &problems);
+// The problem as the ROM check notes it under the file (or the set), whose name, mark, size and CRC-32 it shows
+// already: "Found 1,000 bytes". Empty when the mark says it all.
+std::string check_note(const RomProblem &p);
+// 1,234,567, and a CRC-32 as eight hex digits.
+std::string grouped(uint64_t n);
+std::string hex8(uint64_t v);
 
 // The problem saying the set is another game's, or null.
 const RomProblem *other_game_problem(const std::vector<RomProblem> &problems);

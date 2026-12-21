@@ -42,13 +42,15 @@ bool App::open_first_screen(RefusedSets &refused) {
       // The launcher gives every set at each start: the one already kept checked out when it was, and is checked
       // again as its game starts, so it is not read here.
       if (const auto it = settings_.rom_set.find(id); it != settings_.rom_set.end() && it->second == shown) continue;
-      show_reading(shown);  // a second or two for each set new to it
-      RomSetResult r = read_rom_set(path, g);
+      RomSetResult r = read_shown(path, g);  // a second or two for each set new to it
       if (!r.problems.empty() || r.game != g) {
         warn("the ROM set " + shown + " given for " + g->title_en + " is not right, so it is not kept:\n" +
              (r.problems.empty() ? std::string("  it is ") + (r.game ? r.game->title_en : "another game") + "'s set\n"
                                  : describe(r.problems)));
         refused[id] = {path, std::move(r.problems)};
+        // The launcher's set for this game, and the only one it has: bad, as the ROM check's table then says.
+        if (const auto kept = settings_.rom_set.find(id); kept == settings_.rom_set.end() || kept->second.empty())
+          set_marks_[id] = RomMark::kBad;
         continue;
       }
     }
@@ -118,7 +120,7 @@ void App::open_game_select(const GameDesc *card) {
     if (!selftest_mode()) SDL_ShowCursor();
   } else {
     // Nothing known yet: the screen that says how to supply a set (and takes one dropped on the window).
-    show_message([] { return no_rom_set_message(); });
+    show_no_set();
     return;
   }
   if (card) {

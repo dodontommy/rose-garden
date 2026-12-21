@@ -99,6 +99,7 @@ enum class Device { kKeyboard, kPad, kMouse };
 struct UiState {
   const GameDesc *game = nullptr;
   std::string set_path;          // as given
+  bool set_given = false;        // on the command line, as the launcher's Easy Setup does: the guide says nothing of it
   bool machine_running = false;  // a machine exists (the set is good)
   uint64_t machine_frame = 0;
   SDL_Texture *game_tex = nullptr;  // the live picture, upright 240 x 320
@@ -150,7 +151,7 @@ constexpr float kTitleRow = 80;
 
 class Ui {
  public:
-  Ui(SDL_Renderer *r, Text &text, Backdrop &backdrop, ArtTextures &art, Audio &audio, Settings &settings);
+  Ui(SDL_Renderer *r, Text &text, ArtTextures &art, Audio &audio, Settings &settings);
   Ui(const Ui &) = delete;
   Ui &operator=(const Ui &) = delete;
   ~Ui();
@@ -267,6 +268,7 @@ class Ui {
   void draw_settings(const UiState &st);
   void draw_about(const UiState &st);
   void draw_game_select(const UiState &st);
+  bool guide_shows_set() const;  // the guide has its ROM set page
   void draw_first_run(const UiState &st);
   void draw_restarting(const UiState &st);
   // The page itself (draw() and the pages drawn under a dialog).
@@ -373,7 +375,6 @@ class Ui {
 
   SDL_Renderer *r_;
   Text &text_;
-  Backdrop &backdrop_;
   ArtTextures &art_;
   Audio &audio_;
   Settings &set_;

@@ -10,7 +10,6 @@ namespace rg {
 
 struct Palette {
   uint32_t crimson;       // the strong accent: rules, the mark at a band's end
-  uint32_t deep_crimson;  // the plain backdrop's middle
   uint32_t navy;          // panels' lighter ground
   uint32_t deep_navy;     // panels' ground, dimming
   uint32_t pale_rose;     // soft light, faults' words
@@ -34,7 +33,7 @@ struct Palette {
 };
 
 // Ibara's (and Black Label's): the poster's crimson, navy, pale rose, violet, cream, gold and grey-teal.
-inline constexpr Palette kIbaraPalette{0x9e1b32, 0x4a0a18, 0x141c40, 0x0a0e22, 0xf3d8de, 0x7d5ca3, 0xf4ead5,
+inline constexpr Palette kIbaraPalette{0x9e1b32, 0x141c40, 0x0a0e22, 0xf3d8de, 0x7d5ca3, 0xf4ead5,
                                        0xe3b45c, 0x6e8b8e, 0x56716f, 0x7d999b, 0xb9cfcf, 0x2b3a3c, 0x1e2a2c,
                                        0x12040c, 0x260a18, 0x0e0410, 0x0a0612, 0x08060e, 0x090b16, 0x161d3e};
 

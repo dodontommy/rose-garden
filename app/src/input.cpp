@@ -16,6 +16,11 @@ constexpr int kTriggerThreshold = 11000;
 // game has counted the coin (findings.md, "Free play").
 constexpr int kFreeCoinFrames = 6, kFreeStartAt = 30, kFreeStartFrames = 6;
 
+// A pad's Start held this long opens the pause menu; a shorter press is given to the game for this many frames, as long
+// as a quick press by hand lasts.
+constexpr float kStartHoldSeconds = 1.0f;
+constexpr int kStartTapFrames = 6;
+
 }  // namespace
 
 void Input::close() {
@@ -141,9 +146,35 @@ bool Input::pad_input_held(SDL_Gamepad *pad, const PadInput &in) const {
   return SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(in.code));
 }
 
-bool Input::held(int i) const {
+bool Input::key_held(int i) const {
   for (const SDL_Scancode sc : keys_of_[static_cast<size_t>(i)])
     if (keys_[sc]) return true;
+  return false;
+}
+
+bool Input::held(int i) const { return key_held(i) || pad_held(i); }
+
+bool Input::start_held(float now, bool live) {
+  if (!live || !controls_.hold_start_pause) {
+    start_pad_ = StartPad::kSpent;
+    start_tap_ = 0;
+    return false;
+  }
+  if (!pad_held(bind_index(0, Act::kStart))) {
+    if (start_pad_ == StartPad::kDown) start_tap_ = kStartTapFrames;  // let go in time: it was Start
+    start_pad_ = StartPad::kUp;
+    return false;
+  }
+  if (start_pad_ == StartPad::kUp) {
+    start_pad_ = StartPad::kDown;
+    start_since_ = now;
+  }
+  if (start_pad_ != StartPad::kDown || now - start_since_ < kStartHoldSeconds) return false;
+  start_pad_ = StartPad::kSpent;
+  return true;
+}
+
+bool Input::pad_held(int i) const {
   const auto &pads = pad_of_[static_cast<size_t>(i)];
   if (pads.empty()) return false;
   auto on_pad = [&](SDL_Gamepad *p) {
@@ -202,6 +233,11 @@ void Input::apply(ibara::Machine &m, bool live) {
   for (int i = 0; i < kBinds; ++i) {
     ibara::Button b;
     if (!live || is_rapid(i) || !board_button(i, b)) continue;
+    if (i == bind_index(0, Act::kStart) && controls_.hold_start_pause) {
+      if (start_tap_ > 0) --start_tap_, set(b);  // the pad's, once start_held() knows what the press was
+      if (key_held(i)) set(b);
+      continue;
+    }
     if (held(i)) set(b);
   }
   for (int p = 0; p < 2; ++p) {

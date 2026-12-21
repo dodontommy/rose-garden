@@ -51,6 +51,7 @@ add_executable(RoseGarden WIN32
   src/art.cpp
   src/command_line.cpp
   src/audio.cpp
+  src/board_type.cpp
   src/card_art.cpp
   src/controls.cpp
   src/cpu_time.cpp
@@ -74,6 +75,7 @@ add_executable(RoseGarden WIN32
   src/romset.cpp
   src/screen.cpp
   src/screens.cpp
+  src/selftest_before_rom.cpp
   src/selftest_blk.cpp
   src/selftest_pink.cpp
   src/selftest_packaging.cpp

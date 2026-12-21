@@ -64,6 +64,7 @@ struct SelftestLog {
   bool one_set_games = false;
   std::string one_set_note;
   std::string start_line;  // start-args-open-select: the command line its start was given
+  std::filesystem::path pick_set;  // the set chosen on the no-set screen (the start with no set given)
 };
 
 struct Options {
@@ -141,8 +142,14 @@ class App {
   // The game select, the game played last behind it if its set is remembered, the card of `card` selected (null:
   // the game played last). With no set known for any game, the screen that says how to supply one.
   void open_game_select(const GameDesc *card);
-  // Says that the set at `shown` is being read (a second or two for the zip), while it is.
-  void show_reading(const std::string &shown);
+  // Reads and checks the set at `path`, shown while it is (a second or two for the zip), each file marked as it is
+  // read; a good set, or the game's own gone bad, is kept for the ROM check's table (set_marks_).
+  RomSetResult read_shown(const std::filesystem::path &path, const GameDesc *want);
+  // How each game's set stands as far as this run knows, in games()' order, for the screens before a ROM set.
+  std::vector<RomMark> game_marks() const;
+  std::map<std::string, RomMark> set_marks_;  // by game id: the sets read in this run
+  // Every ROM set forgotten: the screen that says how to supply one.
+  void show_no_set();
   // Reads and checks the set; on success starts the game (and remembers where its set is), otherwise shows what is
   // wrong (and prints it on stderr). Returns true if the game started. `want`: the game the set was named for (it is
   // checked as that game's set, and another game's is refused, named as such).
@@ -178,7 +185,6 @@ class App {
   void save_eeprom_now();
   std::optional<Eeprom> startup_eeprom();
   void shutdown_game();
-  float message_seconds() const;
   bool handle_actions();  // true when there was one (or a setting changed)
   void apply_settings(bool first);
   void apply_game_sound();  // the amplifier for the game running, and the player's volume for it
@@ -225,6 +231,15 @@ class App {
   void add_loudness_steps();
   // The game select's starts (selftest_select.cpp).
   void add_select_steps();
+  // Before a ROM set (selftest_before_rom.cpp): the board screens measured, a set chosen on the no-set screen and the
+  // guide's page for it, that screen again once it is forgotten; and player 1's pad Start held in play.
+  void add_before_rom_steps();
+  void add_hold_start_steps();
+  bool before_rom_look(std::string &note);
+  // What is wrong with a picture of the message screen `m`, read back dot by dot; empty: nothing.
+  std::string board_problems(const std::vector<uint8_t> &rgb, int w, int h, const Message &m, bool waiting);
+  std::vector<uint8_t> target_pixels();       // the render target, as RGB
+  std::vector<std::string> guide_header();    // the words along the top of the guide's page, left to right
   // What leaves the program for the device while what `put` queues plays, start to end. `least_gain`: the most the
   // limiter turned it down, as a gain.
   std::vector<float> sound_out(const std::function<void()> &put, double *least_gain = nullptr);
@@ -341,7 +356,6 @@ class App {
 
   Settings settings_;
   Text text_;
-  Backdrop backdrop_;
   Audio audio_;
   Input input_;
   ArtJob art_job_;
@@ -373,7 +387,6 @@ class App {
   Message message_;
   std::function<Message()> message_make_;  // rebuilds the message (in another language)
   bool message_fit_ = false;               // the last message drawn fitted whole (draw_message)
-  uint64_t message_shown_ns_ = 0;
   bool quit_ = false;
   bool fullscreen_ = false;             // the window is full screen now
   WindowMode last_full_ = WindowMode::kBorderless;  // the full-screen kind F11 returns to from a window

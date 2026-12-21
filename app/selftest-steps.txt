@@ -101,3 +101,8 @@ start-args-open-select
 cards-even
 game-data-covers-cards
 start-args-bad-set-said
+before-rom-look
+guide-skips-rom-page
+hold-start-pauses
+forget-last-set
+stray-file-marks-nothing

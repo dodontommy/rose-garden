@@ -12,6 +12,22 @@
 #include "utf8.h"
 
 namespace rg {
+
+std::string grouped(uint64_t n) {
+  std::string digits = std::to_string(n), out;
+  for (size_t i = 0; i < digits.size(); ++i) {
+    if (i != 0 && (digits.size() - i) % 3 == 0) out += ',';
+    out += digits[i];
+  }
+  return out;
+}
+
+std::string hex8(uint64_t v) {
+  char b[17];
+  std::snprintf(b, sizeof b, "%08llx", static_cast<unsigned long long>(v));
+  return b;
+}
+
 namespace {
 
 // Files of sets on the same board that are not games of their own here (MAME clones and revisions, cv1k.cpp), so a
@@ -56,21 +72,6 @@ std::string lower(std::string s) {
 std::string base_name(const std::string &stored) {
   const size_t slash = stored.find_last_of("/\\");
   return lower(slash == std::string::npos ? stored : stored.substr(slash + 1));
-}
-
-std::string grouped(uint64_t n) {
-  std::string digits = std::to_string(n), out;
-  for (size_t i = 0; i < digits.size(); ++i) {
-    if (i != 0 && (digits.size() - i) % 3 == 0) out += ',';
-    out += digits[i];
-  }
-  return out;
-}
-
-std::string hex8(uint64_t v) {
-  char b[17];
-  std::snprintf(b, sizeof b, "%08llx", static_cast<unsigned long long>(v));
-  return b;
 }
 
 // One file the set holds.
@@ -207,7 +208,7 @@ int score(const GameDesc &g, const std::vector<Entry> &entries) {
 
 }  // namespace
 
-RomSetResult read_rom_set(const std::filesystem::path &path, const GameDesc *want) {
+RomSetResult read_rom_set(const std::filesystem::path &path, const GameDesc *want, const RomProgress &progress) {
   RomSetResult result;
   // A set that cannot be read is said of the game it was given for (else the default one).
   result.game = want ? want : &default_game();
@@ -266,7 +267,15 @@ RomSetResult read_rom_set(const std::filesystem::path &path, const GameDesc *wan
     return nullptr;
   };
 
+  RomMarks marks{};
+  auto tell = [&](int reading) {
+    if (!progress) return;
+    for (int i = 0; i < reading; ++i) marks[static_cast<size_t>(i)] = rom_marks(game, result.problems)[static_cast<size_t>(i)];
+    if (reading < 4) marks[static_cast<size_t>(reading)] = RomMark::kReading;
+    progress(game, marks);
+  };
   for (int i = 0; i < 4; ++i) {
+    tell(i);
     const RomFileSpec &spec = game.files[i];
     const Entry *pick = nullptr;
     for (const Entry &e : source->entries()) {
@@ -331,6 +340,7 @@ RomSetResult read_rom_set(const std::filesystem::path &path, const GameDesc *wan
     }
     result.files.data[i] = std::move(data);
   }
+  tell(4);
   if (!result.problems.empty()) result.files = RomFiles{};
   return result;
 }
@@ -363,7 +373,47 @@ std::string describe_with(const RomProblem &p, const char *(*t)(S), const std::s
   return {};
 }
 
+// The set itself could not be read, or is not one this release plays: nothing is known of its files.
+bool set_unread(const RomProblem &p) {
+  using K = RomProblem::Kind;
+  return p.kind == K::kNotFound || p.kind == K::kNotZip || p.kind == K::kLaterGame;
+}
+
 }  // namespace
+
+RomMarks rom_marks(const GameDesc &game, const std::vector<RomProblem> &problems) {
+  RomMarks out;
+  out.fill(std::any_of(problems.begin(), problems.end(), set_unread) ? RomMark::kUnread : RomMark::kOk);
+  for (const RomProblem &p : problems)
+    for (size_t i = 0; i < out.size(); ++i)
+      if (p.file == game.files[i].name && p.kind != RomProblem::Kind::kSetOfOtherGame && !set_unread(p))
+        out[i] = p.kind == RomProblem::Kind::kMissing || p.kind == RomProblem::Kind::kMissingOther ? RomMark::kMissing
+                                                                                                    : RomMark::kBad;
+  return out;
+}
+
+std::string check_note(const RomProblem &p) {
+  using K = RomProblem::Kind;
+  const std::string game = japanese() ? p.game_ja : p.game_en;
+  // The game alone, where its file's name or the check's own table gives its MAME set.
+  const std::string title = game.substr(0, std::min(game.find(" (MAME "), game.find("（MAME ")));
+  switch (p.kind) {
+    case K::kMissing: return {};
+    case K::kNotFound: return tr(S::kCheckNotFound);
+    case K::kNotZip: return tr(S::kCheckNotZip);
+    case K::kMissingOther: return format(tr(S::kCheckMissingOther), {p.other, title});
+    case K::kWrongSize: return format(tr(S::kCheckWrongSize), {grouped(p.size)});
+    case K::kOtherGame: return format(tr(S::kCheckOtherGame), {game});
+    case K::kBadCrc: return format(tr(S::kCheckBadCrc), {hex8(p.size)});
+    case K::kZipDamaged: return tr(S::kCheckZipDamaged);
+    case K::kUnpackFailed: return format(tr(S::kCheckUnpackFailed), {p.detail});
+    case K::kOpenFailed: return tr(S::kCheckOpenFailed);
+    case K::kReadFailed: return tr(S::kCheckReadFailed);
+    case K::kLaterGame: return format(tr(S::kCheckLaterGame), {game});
+    case K::kSetOfOtherGame: return format(tr(S::kCheckSetOtherGame), {title});
+  }
+  return {};
+}
 
 const RomProblem *other_game_problem(const std::vector<RomProblem> &problems) {
   for (const RomProblem &p : problems)

@@ -7,30 +7,6 @@
 namespace rg {
 namespace {
 
-struct Col {
-  float r, g, b;
-};
-
-Col col(uint32_t hex) {
-  return {static_cast<float>((hex >> 16) & 0xff), static_cast<float>((hex >> 8) & 0xff),
-          static_cast<float>(hex & 0xff)};
-}
-
-Col mix(Col a, Col b, float t) { return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t}; }
-
-float smoothstep(float e0, float e1, float x) {
-  const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
-  return t * t * (3 - 2 * t);
-}
-
-uint32_t hash(int x, int y, uint32_t seed) {
-  uint32_t h = static_cast<uint32_t>(x) * 0x8da6b343u ^ static_cast<uint32_t>(y) * 0xd8163841u ^ seed * 0xcb1ab31fu;
-  h ^= h >> 13;
-  h *= 0x5bd1e995u;
-  h ^= h >> 15;
-  return h;
-}
-
 void vertex(std::vector<SDL_Vertex> &v, float x, float y, SDL_FColor c) { v.push_back({{x, y}, c, {0, 0}}); }
 
 }  // namespace
@@ -164,54 +140,6 @@ float ease_out_cubic(float t) {
   t = std::clamp(t, 0.0f, 1.0f);
   const float u = 1 - t;
   return 1 - u * u * u;
-}
-
-void Backdrop::release() {
-  if (texture_) SDL_DestroyTexture(texture_);
-  texture_ = nullptr;
-  width_ = height_ = 0;
-}
-
-void Backdrop::draw(SDL_Renderer *r, int width, int height, float alpha) {
-  if (width <= 0 || height <= 0) return;
-  if (!texture_ || width != width_ || height != height_ || !(made_with_ == current_palette())) {
-    if (texture_) SDL_DestroyTexture(texture_);
-    made_with_ = current_palette();
-    texture_ = SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STATIC, width, height);
-    width_ = width;
-    height_ = height;
-    if (!texture_) return;
-    std::vector<uint32_t> px(static_cast<size_t>(width) * height);
-    // Plain colour, no picture: nothing here stands in for the game's art (the sky, the rose, the cloud come from the
-    // ROM set once it is supplied, ui.cpp draw_backdrop). Crimson high, deepening, into navy at the foot, with warm
-    // light low in the frame and a vignette.
-    const Col crimson = col(palette::kCrimson), deep = col(palette::kDeepCrimson), navy = col(palette::kNavy);
-    const Col gold = col(palette::kGold);
-    const float h = static_cast<float>(height), aspect = static_cast<float>(width) / h;
-    for (int y = 0; y < height; ++y) {
-      const float v = static_cast<float>(y) / h;
-      const Col sky = v < 0.55f ? mix(crimson, deep, smoothstep(0.0f, 0.55f, v))
-                                : mix(deep, navy, smoothstep(0.55f, 1.0f, v));
-      for (int x = 0; x < width; ++x) {
-        const float u = static_cast<float>(x) / h;  // in heights, so the light stays round on any screen
-        Col c = sky;
-        // Warm gold light low in the frame.
-        const float gx = u - aspect * 0.30f, gy = v - 1.10f;
-        const float g = std::exp(-(gx * gx + gy * gy) / (0.55f * 0.55f) * 2.2f);
-        c = {c.r + gold.r * 0.45f * g, c.g + gold.g * 0.45f * g, c.b + gold.b * 0.45f * g};
-        // Vignette, and a little noise so the dark gradients do not band.
-        const float vx = u / aspect - 0.5f, vy = v - 0.5f;
-        const float k = 1.0f - 0.42f * (vx * vx + vy * vy) * 2.0f;
-        const float grain = (static_cast<float>(hash(x, y, 99) & 0xff) / 255.0f - 0.5f) * 1.6f;
-        auto chan = [&](float ch) { return static_cast<uint32_t>(std::clamp(ch * k + grain, 0.0f, 255.0f)); };
-        px[static_cast<size_t>(y) * width + x] = (chan(c.r) << 16) | (chan(c.g) << 8) | chan(c.b);
-      }
-    }
-    SDL_UpdateTexture(texture_, nullptr, px.data(), width * 4);
-  }
-  SDL_SetTextureBlendMode(texture_, alpha < 1.0f ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_NONE);
-  SDL_SetTextureAlphaModFloat(texture_, alpha);
-  SDL_RenderTexture(r, texture_, nullptr, nullptr);
 }
 
 }  // namespace rg

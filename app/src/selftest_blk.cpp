@@ -38,7 +38,7 @@ struct Shared {
   Listing ibara_before, ibara_after_blk;  // ibara/ before start 8 and after it
   Listing blk_mid;                        // ibarablk/ once start 9 went over to Ibara
   std::filesystem::path blk_shot_native, blk_shot_shown;
-  bool welcome_blk = false, romcheck_blk = false;
+  bool welcome_blk = false, screen_blk = false;
   std::string switch_note;
   bool switched = false;
 };
@@ -210,7 +210,8 @@ void App::add_blk_steps() {
   if (opt_.selftest_phase == 8) {
     S_.push_back(art_ready);
     S_.push_back(wait(70));
-    // The guide: Black Label is the first game this folder was given, so its set's check is the guide's second step.
+    // The guide: Black Label is the first game this folder was given; its set came on the command line, so the guide's second step
+    // is the screen's.
     S_.push_back([this, &blk] {
       g_blk.welcome_blk = mode_ == Mode::kMenu && ui_->page() == Page::kWelcome && game_ == &blk;
       return true;
@@ -218,7 +219,7 @@ void App::add_blk_steps() {
     press(SDL_SCANCODE_RETURN);
     S_.push_back(wait(kSettle));
     S_.push_back([this, &blk, picture] {
-      g_blk.romcheck_blk = ui_->page() == Page::kRomCheck && game_ == &blk && set_shown_ == shown_path(g_blk.blk_set);
+      g_blk.screen_blk = ui_->page() == Page::kOrientation && game_ == &blk && set_shown_ == shown_path(g_blk.blk_set);
       picture("blk-first-run.png");  // for a person to look at; checked in blk-title-menu
       return true;
     });
@@ -237,14 +238,14 @@ void App::add_blk_steps() {
         std::string w;
         return load_settings(opt_.data, w);
       }();
-      const bool guide = g_blk.welcome_blk && g_blk.romcheck_blk && disk.first_run_done;
+      const bool guide = g_blk.welcome_blk && g_blk.screen_blk && disk.first_run_done;
       const bool all = !set.pieces.empty() && set.pieces.size() == blk.art.pieces.size() && art_.ok();
       const bool ok = mode_ == Mode::kMenu && ui_->page() == Page::kTitle && game_ == &blk && machine_ && guide &&
                       all && f.match >= 0.9f && fi.match < 0.5f && c.wrote;
       std::string note =
           std::string("started with --play ibarablk in a fresh folder: the guide ") +
           (g_blk.welcome_blk ? "opened for Black Label" : "did NOT open for Black Label") + ", its second step " +
-          (g_blk.romcheck_blk ? "showed Black Label's set checked (blk-first-run.png)" : "did NOT show its set") +
+          (g_blk.screen_blk ? "set up the screen (blk-first-run.png)" : "was NOT the screen's") +
           ", skipped to " + (ui_->page() == Page::kTitle ? "the title menu" : "SOMETHING ELSE") + " of " +
           (game_ ? game_->title_en : "NO GAME") + (disk.first_run_done ? "" : "; settings.toml does NOT record the guide") +
           "; " + std::to_string(set.pieces.size()) + " of " + std::to_string(blk.art.pieces.size()) +
@@ -544,9 +545,7 @@ void App::add_blk_steps() {
       // Black Label, naming its MAME set.
       const std::filesystem::path gone = opt_.data / "moved-away" / "ibarablk.zip";
       const RomSetResult moved = read_rom_set(gone, &blk);
-      std::vector<std::pair<std::string, std::string>> moved_rows;
-      for (const RomProblem &p : moved.problems) moved_rows.emplace_back(p.file, describe(p));
-      const Message mm = bad_rom_set_message(shown_path(gone), moved_rows, moved.game);
+      const Message mm = bad_rom_set_message(shown_path(gone), moved.problems, moved.game);
       const std::string lead = mm.paragraphs.empty() ? "" : mm.paragraphs[0];
       const bool moved_ok = moved.game == &blk && !moved.problems.empty() &&
                             lead.find(blk.mame_set) != std::string::npos;

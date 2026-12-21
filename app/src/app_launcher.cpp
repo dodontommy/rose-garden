@@ -17,16 +17,6 @@ namespace {
 
 void warn(const std::string &s) { std::fprintf(stderr, "RoseGarden: %s\n", s.c_str()); }
 
-// 1,234,567
-std::string grouped(uint64_t v) {
-  std::string s = std::to_string(v), out;
-  for (size_t i = 0; i < s.size(); ++i) {
-    if (i && (s.size() - i) % 3 == 0) out += ',';
-    out += s[i];
-  }
-  return out;
-}
-
 // A file's last change in local time, as the menus show a time.
 std::string shown_mtime(const std::filesystem::path &p) {
   std::error_code ec;
@@ -68,7 +58,7 @@ void App::pick(PickFor what, int game) {
   if (st_) {
     // The self-test opens no window: the answer is the one it planted (none: as if the player let the picker be).
     std::lock_guard<std::mutex> lock(pick_->m);
-    pick_->done = true;
+    pick_->done = !st_->hold_pick;
     pick_->path = st_->planted_pick;
     st_->planted_pick.reset();
     ++st_->picks;
@@ -292,9 +282,12 @@ void App::forget_rom_set(int game) {
   const GameDesc &g = games()[static_cast<size_t>(game)];
   settings_.rom_set.erase(g.id);
   refused_sets_.erase(g.id);
+  set_marks_.erase(g.id);
   save_settings_now();
   if (game_ == &g) stop_game();  // its credit kept, its scores saved; the rest stays in the data folder
   gd_ = GameData{};
+  if (std::none_of(settings_.rom_set.begin(), settings_.rom_set.end(), [](const auto &s) { return !s.second.empty(); }))
+    return show_no_set();  // none left: as on a first start, not cards without any art behind them
   refresh_game_data(game);
   gd_.message = tr(S::kGdForgotten);
   gd_.message_bad = false;
@@ -512,7 +505,7 @@ bool App::wants_draw(int ran) {
   const uint64_t now = SDL_GetTicksNS();
   if (now < redraw_until_ns_) return true;
   if (!note_.empty() && now - note_ns_ < 2'900'000'000ull) return true;  // a note fading over the menu
-  if (mode_ == Mode::kMessage) return message_seconds() < 1.2f;           // the screen easing in
+  if (mode_ == Mode::kMessage) return false;                              // nothing on it moves
   if (ran && ui_->shows_game()) return true;                             // a page with the live game on it
   return ui_->animating(ui_now());
 }

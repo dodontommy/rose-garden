@@ -1,6 +1,8 @@
-// The program's own screens before the game runs: the message screen (no ROM set yet, a ROM set that cannot be
-// played, the set being read). Plain colour and type in the menus' layout (docs/spec/app.md, "Menus": before the
-// ROM set is supplied the menu uses no art): the poster's crimson sky, its grey-teal band carrying the title.
+// The program's own screens before the game runs (no ROM set yet, a ROM set that cannot be played, the set being
+// read, the file picker open), as an arcade board's self-check: a black screen, one small pixel face in capitals on a
+// grid of characters (board_type.h), and the ROM check laid out as the board lays one out. The three games with how
+// each one's set stands, then the set being read, each file by its socket with OK, MISSING or BAD beside it, and the
+// keys along the foot. Nothing here is taken from a ROM: there is none yet.
 #pragma once
 #include <SDL3/SDL.h>
 
@@ -8,31 +10,52 @@
 #include <utility>
 #include <vector>
 
-#include "draw.h"
+#include "board_type.h"
 #include "games.h"
+#include "romset.h"
 #include "text.h"
 
 namespace rg {
 
 struct Message {
-  std::string title;                                    // in the band
-  std::string context;                                  // a small line under the band (the set's path)
-  std::vector<std::pair<std::string, std::string>> rows;  // a file and what is wrong with it
+  struct Game {
+    const GameDesc *game = nullptr;
+    RomMark mark = RomMark::kMissing;  // kMissing: no set known for it
+  };
+  struct File {
+    const RomFileSpec *spec = nullptr;
+    RomMark mark = RomMark::kUnread;
+    std::vector<std::string> notes;  // what was found instead
+  };
+  std::string title;
+  bool fault = false;                                     // the title says what is wrong: in red
+  std::string context;                                    // the set's path
+  std::vector<std::string> set_notes;                     // what is wrong with the set as a whole
+  std::vector<Game> games;                                // in games()' order
+  std::vector<File> files;                                // the set's, by socket; empty with no set
   std::vector<std::string> paragraphs;
-  std::vector<std::pair<std::string, std::string>> keys;  // key cap, what it does
+  std::vector<std::pair<std::string, std::string>> keys;  // key, what it does
+  std::string hint;                                       // what else can be done, under the keys
+
+  // The files that are not right, "u24" for one, and the marks of the rest: for the log and the self-test.
+  std::vector<const File *> faults() const;
 };
 
-// Draws the screen filling `width` x `height`, `seconds` after it appeared (it eases in over the first second).
-// Below the band the words are set smaller when needed so they end above the keys, and a long path is shortened in
-// the middle. Returns true if everything was drawn whole in its place (false also without the fonts).
-bool draw_message(SDL_Renderer *r, Text &text, Backdrop &backdrop, int width, int height, const Message &m,
-                  float seconds);
+// Draws the screen filling `width` x `height`. `waiting`: the system's file picker is open over it. Returns true if
+// everything was drawn whole in its place.
+bool draw_message(SDL_Renderer *r, Text &text, int width, int height, const Message &m, bool waiting);
+// The grid that screen is set on (the largest scale at which it fits).
+BoardGrid message_grid(Text &text, int width, int height, const Message &m, bool waiting);
+// A note for a moment (a pad come or gone) on such a screen's last row.
+void draw_board_note(SDL_Renderer *r, Text &text, int width, int height, const std::string &note);
 
-// The screens' words.
-Message no_rom_set_message();
+// The screens' words. `sets`: how each game's set stands (games()' order; none given: no set for any).
+Message no_rom_set_message(const std::vector<RomMark> &sets = {});
 // `game`: the game the set was taken for (null: Ibara), whose MAME set the lead names.
-Message bad_rom_set_message(const std::string &set_path, const std::vector<std::pair<std::string, std::string>> &rows,
-                            const GameDesc *game = nullptr);
-Message reading_message(const std::string &set_path);
+Message bad_rom_set_message(const std::string &set_path, const std::vector<RomProblem> &problems,
+                            const GameDesc *game = nullptr, const std::vector<RomMark> &sets = {});
+// `game` null: which game's set it is is not known yet.
+Message reading_message(const std::string &set_path, const GameDesc *game = nullptr, const RomMarks &files = {},
+                        const std::vector<RomMark> &sets = {});
 
 }  // namespace rg

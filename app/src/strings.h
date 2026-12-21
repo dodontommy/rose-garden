@@ -81,7 +81,12 @@ namespace rg {
   X(GadgetRank) X(GadgetRankNote) X(GadgetMedal) X(GadgetMedalNote) X(GadgetItems) X(GadgetItemsNote) \
   X(GadgetBombs) X(GadgetBombsNote) X(GadgetNotThisGame) X(GadgetsCrowded) \
   X(RecordsEarnedCount) X(RecordsPoints) X(RecordsBest) X(RecordsNoList) X(RecordsNotEarned) X(RecordsEarnedOn) \
-  X(RecordsOffline) X(RecordsBonus) X(RecordsAchievements) X(RecordsNoScore)
+  X(RecordsOffline) X(RecordsBonus) X(RecordsAchievements) X(RecordsNoScore) \
+  X(CheckHead) X(CheckGame) X(CheckMameSet) X(CheckSocket) X(CheckFile) X(CheckBytes) X(MarkOk) X(MarkMissing) \
+  X(MarkBad) X(MarkReading) X(MarkNoSet) X(MarkUnread) X(CheckNotFound) X(CheckNotZip) X(CheckMissingOther) \
+  X(CheckWrongSize) X(CheckOtherGame) X(CheckBadCrc) X(CheckZipDamaged) X(CheckUnpackFailed) X(CheckOpenFailed) \
+  X(CheckReadFailed) X(CheckLaterGame) X(CheckSetOtherGame) \
+  X(HoldStart) X(HoldStartNote)
 
 enum class S {
 #define RG_ENUM(name) k##name,

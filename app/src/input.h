@@ -8,6 +8,10 @@
 // Rapid fire: while a rapid button is held its button is pressed for the first half of each 1 / rate seconds and let
 // go for the second, counted in the board's frames from the moment it is pressed. Free play: Start puts a coin in
 // first, then presses Start for the player.
+//
+// Start held (Controls::hold_start_pause): player 1's Start on a pad opens the pause menu when it is held for a
+// second. Whether a press is that or Start is known only when it ends, so the game is given Start as a short press
+// is let go, and nothing of a long one. The keyboard's Start, and player 2's, go to the game as they are pressed.
 #pragma once
 #include <SDL3/SDL.h>
 
@@ -44,6 +48,10 @@ class Input {
   // The program presses a button itself (starting a credit for the player, opening the test menu).
   void press(ibara::Button b, bool down) { forced_[static_cast<size_t>(b)] = down; }
   void release_forced() { forced_.fill(false); }
+
+  // Once a loop, at `now` seconds; `live`: the game is on screen. True when player 1's pad Start has been held for a
+  // second since it was pressed there (once a press; never for one that began in a menu).
+  bool start_held(float now, bool live);
 
   // Binding i is held now (a key, or an input on a pad it works on).
   bool held(int i) const;
@@ -87,6 +95,8 @@ class Input {
   void add_pad(SDL_JoystickID id);
   void remove_pad(SDL_JoystickID id);
   bool pad_input_held(SDL_Gamepad *pad, const PadInput &in) const;
+  bool key_held(int i) const;
+  bool pad_held(int i) const;
   static PadInput resolve_pad(const std::string &name);
   static bool axis_on(int axis, int dir, int value);
 
@@ -106,6 +116,11 @@ class Input {
   std::array<std::array<int, 4>, 2> rapid_frames_{};
   std::array<int, 2> free_play_at_{-1, -1};
   std::array<bool, 2> start_was_{};
+  // Player 1's pad Start: up; down since `start_since_`; or down and not to be counted until it is let go (its hold
+  // opened the menu, or it was pressed in one). `start_tap_`: frames left of the Start given for a short press.
+  enum class StartPad { kUp, kDown, kSpent } start_pad_ = StartPad::kSpent;
+  float start_since_ = 0;
+  int start_tap_ = 0;
 };
 
 }  // namespace rg

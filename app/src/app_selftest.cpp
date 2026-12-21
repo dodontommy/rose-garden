@@ -11,7 +11,8 @@
 //      are read back; start 1's credit played back from the Replays page; free play turned on and a credit begun
 //      with Start alone, then slow motion and frame advance;
 //   3. a folder laid out as the first versions left it (saves/eeprom.nv): the save is carried into ibara/saves;
-//   4. no --game: the screen that says how to supply the set;
+//   4. no --game: the screen that says how to supply the set, measured with the others of its kind; Ibara's set
+//      chosen there, the guide with its ROM set page, the set forgotten again (selftest_before_rom.cpp);
 //   5. a fresh folder again: the gadgets (gadgets_selftest.cpp): their Settings page, a credit with them full and
 //      compact, the speed meter against the machine's own count, the pace by the clock, CPU timing in replays;
 //   6. a fresh folder again: the play gadgets (gadgets_play_selftest.cpp): a credit, its rank, medal chain, drop
@@ -31,10 +32,13 @@
 #include "ink_log.h"
 #include "miniz.h"
 #include "selftest_state.h"
+#include "selftest_util.h"
 #include "utf8.h"
 
 namespace rg {
 namespace {
+
+using selftest::upper;
 
 // The game part follows scenarios/coin-start.toml: power on, wait out the loading screen, coin, start, fire.
 constexpr uint64_t kBootShotFrom = 700, kBootShotTo = 1150;  // the loading screen (drawn from frame 538)
@@ -823,13 +827,12 @@ bool App::copy_fits(const std::string &file, std::string &note) {
                      RomProblem size{"u2", RomProblem::Kind::kWrongSize, 1000, 138412032};
                      RomProblem crc{"u23", RomProblem::Kind::kBadCrc, 0x1fdb1005, 0xee5e585d};
                      RomProblem gone{"u24", RomProblem::Kind::kMissing};
-                     std::vector<std::pair<std::string, std::string>> rows;
-                     for (const RomProblem &p : {other, size, crc, gone}) rows.emplace_back(p.file, describe(p));
-                     message_ = bad_rom_set_message(set_path, rows);
+                     message_ = bad_rom_set_message(set_path, {other, size, crc, gone});
                    }});
   shots.push_back({"message-reading", [this, set_path] {
                      mode_ = Mode::kMessage;
-                     message_ = reading_message(set_path);
+                     message_ = reading_message(set_path, &default_game(),
+                                                {RomMark::kOk, RomMark::kReading, RomMark::kUnread, RomMark::kUnread});
                    }});
 
   std::error_code ec;
@@ -1059,16 +1062,14 @@ void App::selftest_begin() {
     });
     S_.push_back(key(SDL_SCANCODE_RETURN));
     S_.push_back(wait(kSettle));
+    // Its set came on the command line, as the launcher gives one: the next page is the screen's, step 2 of 3.
     S_.push_back([=, this] {
       std::string note;
-      const bool ok = ui_->page() == Page::kRomCheck && game_ && game_->id == std::string("ibara");
-      note = ok ? "the guide shows the set's four files, checked, as " + std::string(game_->title_en)
-                : "NOT on the ROM set page";
-      const bool wrote = shoot("first-run-romset.png", note);
-      step("first-run-romset", ok && wrote, "first-run-romset.png", note);
+      st_->guide_pages = {Page::kWelcome, ui_->page()};
+      st_->guide_steps = guide_header();
+      st_->guide_shot = shoot("guide-skips-rom-page.png", note);
       return true;
     });
-    S_.push_back(key(SDL_SCANCODE_RETURN));
     S_.push_back(wait(10));
     S_.push_back(key(SDL_SCANCODE_RIGHT));  // turned right: the preview turns with it
     S_.push_back(wait(kSettle));
@@ -1095,6 +1096,7 @@ void App::selftest_begin() {
                          std::to_string(settings_.rotation);
       const bool wrote = shoot("first-run-controls.png", note);
       step("first-run-controls", ok && wrote, "first-run-controls.png", note);
+      st_->guide_pages.push_back(ui_->page());
       return true;
     });
     S_.push_back(key(SDL_SCANCODE_RETURN));  // Finish
@@ -1108,6 +1110,19 @@ void App::selftest_begin() {
                          " the guide as done; " + art_note();
       const bool wrote = shoot("title-menu.png", note);
       step("title-menu", ok && wrote, "title-menu.png", note);
+      return true;
+    });
+    S_.push_back([=, this] {
+      const std::vector<Page> want = {Page::kWelcome, Page::kOrientation, Page::kControlsIntro};
+      const std::vector<std::string> steps = {"1", upper(tr(S::kStepWelcome)), "2", upper(tr(S::kStepScreen)),
+                                              "3", upper(tr(S::kStepControls))};
+      const bool pages = st_->guide_pages == want && ui_->page() == Page::kTitle;
+      std::string head;
+      for (const std::string &w : st_->guide_steps) head += (head.empty() ? "" : " ") + w;
+      step("guide-skips-rom-page", pages && st_->guide_steps == steps && st_->guide_shot, "guide-skips-rom-page.png",
+           std::string("the set given on the command line: the guide went ") +
+               (pages ? "Welcome, Screen, Controls and on to the title menu" : "ANOTHER way than Welcome, Screen, Controls") +
+               "; its steps read \"" + head + "\"" + (st_->guide_steps == steps ? "" : " (NOT those three)"));
       return true;
     });
     S_.push_back([=, this] {
@@ -1472,7 +1487,12 @@ void App::selftest_begin() {
                                                              : "NO message screen") +
                          (message_fit_ ? "; everything fits above the keys" : "; it does NOT fit");
       const bool wrote = shoot("no-romset-screen.png", note);
-      step("no-romset-screen", ok && wrote, "no-romset-screen.png", note);
+      std::vector<uint8_t> rgb;
+      int w = 0, h = 0;
+      const std::string trouble = read_canvas(rgb, w, h) ? board_problems(rgb, w, h, message_, false) : "no picture";
+      // The picture is named here, not as the step's: the gate takes one of so few colours for a blank.
+      step("no-romset-screen", ok && wrote && trouble.empty(), "",
+           note + (trouble.empty() ? "" : "; " + trouble) + " (no-romset-screen.png)");
       return true;
     });
     // Its keys: F opens the picker for a folder, Enter the one for a zip (the self-test lets each be).
@@ -1493,6 +1513,7 @@ void App::selftest_begin() {
                 ", Enter " + (zip ? "the zip picker" : "NOT the zip picker");
       return true;
     });
+    add_before_rom_steps();  // selftest_before_rom.cpp
     S_.push_back(key(SDL_SCANCODE_ESCAPE));  // Esc on the message screen ends the program
   }
   if (opt_.selftest_phase >= 5 && opt_.selftest_phase <= 7) add_packaging_steps();  // selftest_packaging.cpp
@@ -2295,6 +2316,8 @@ void App::add_controls_steps() {
       want[port] = static_cast<uint8_t>(want[port] & ~p.bit);
       const bool idle = (st_->probe_before[port] & p.bit) != 0;
       const bool seen = idle && machine_->input_ports() == want;
+      // Player 1's Start is the game's once it is let go (held, it opens the pause menu).
+      if (!p.second && p.code == SDL_GAMEPAD_BUTTON_START && st_->stage_frames == 3) probe_set(p, false);
       if (!seen && st_->stage_frames < 8) return false;
       st_->probe_ok.back() = seen;
       probe_set(p, false);
@@ -2321,13 +2344,22 @@ void App::add_controls_steps() {
     return true;
   });
 
+  add_hold_start_steps();  // selftest_before_rom.cpp
+
   // Swap, then swap back, from the pause menu's Controls > System.
   press(SDL_SCANCODE_ESCAPE);
   select_entry(5);
   press(SDL_SCANCODE_RETURN);
-  press(SDL_SCANCODE_E);
-  press(SDL_SCANCODE_E);
-  select_entry(kSystems + 1);  // Swap the players' pads
+  S_.push_back([this] {  // to System, from whichever of the page's tabs was open last
+    if (ui_->controls_tab() == 2) return true;
+    if (st_->stage_frames % 4 == 0) {
+      push_key(window_, SDL_SCANCODE_E, true);
+      push_key(window_, SDL_SCANCODE_E, false);
+    }
+    return false;
+  });
+  S_.push_back(wait(4));
+  select_entry(kSystems + 2);  // Swap the players' pads
   press(SDL_SCANCODE_RETURN);
   S_.push_back([this] {
     const Settings disk = settings_on_disk(opt_.data);
@@ -2398,7 +2430,7 @@ void App::add_free_play_steps() {
   press(SDL_SCANCODE_RETURN);
   press(SDL_SCANCODE_E);
   press(SDL_SCANCODE_E);
-  select_entry(kSystems);  // the row after the system's bindings
+  select_entry(kSystems + 1);  // the row after the system's bindings and Hold Start
   press(SDL_SCANCODE_RETURN);
   S_.push_back(wait(kSettle));
   S_.push_back([this] {
@@ -3581,7 +3613,7 @@ void App::selftest_finish() {
 
   // bad-romset-message: the same set with one byte of u24 changed gives the message screen naming u24.
   {
-    SelftestLog::Step step{"bad-romset-message", false, "bad-romset-message.png", ""};
+    SelftestLog::Step step{"bad-romset-message", false, "", ""};
     const std::filesystem::path bad = opt_.data / "selftest-bad-set";
     std::error_code ec;
     std::filesystem::remove_all(bad, ec);
@@ -3599,33 +3631,31 @@ void App::selftest_finish() {
     machine_.reset();
     const bool started = made && open_rom_set(bad);
     std::filesystem::remove_all(bad, ec);
-    const bool names_it = mode_ == Mode::kMessage && message_.rows.size() == 1 && message_.rows[0].first == "u24";
+    const std::vector<const Message::File *> faults = message_.faults();
+    const bool names_it = mode_ == Mode::kMessage && message_.files.size() == 4 && faults.size() == 1 &&
+                          faults[0]->spec->name == std::string("u24") && faults[0]->mark == RomMark::kBad &&
+                          faults[0]->notes.size() == 1;
     std::vector<uint8_t> rgb;
     int w = 0, h = 0;
     render();
     const bool read = read_canvas(rgb, w, h);
     present();
-    size_t colours = 0;
-    if (read) {
-      std::set<uint32_t> seen;
-      for (size_t i = 0; i + 2 < rgb.size() && seen.size() < 256; i += 3 * 7)
-        seen.insert((rgb[i] << 16) | (rgb[i + 1] << 8) | rgb[i + 2]);
-      colours = seen.size();
-    }
-    const bool wrote = read && write_png(t.out / step.shot, rgb, w, h);
-    step.ok = made && !started && names_it && text_.ok() && colours >= 16 && wrote;
+    const std::string trouble = read ? board_problems(rgb, w, h, message_, false) : "no picture";
+    const bool wrote = read && write_png(t.out / "bad-romset-message.png", rgb, w, h);
+    step.ok = made && !started && names_it && text_.ok() && trouble.empty() && message_fit_ && wrote;
     step.note = std::string(made ? "" : "could not make the corrupted set; ") +
                 (started ? "the corrupted set STARTED the game" : "the corrupted set was refused") + "; " +
-                (names_it ? "the screen names " + message_.rows[0].first + ": " + message_.rows[0].second
-                          : "the screen does NOT name u24 alone") +
-                (text_.ok() ? "" : "; fonts missing") + (wrote ? "" : "; the picture could not be written");
+                (names_it ? "the screen marks u24 bad (" + faults[0]->notes[0] + ") and the other three OK"
+                          : "the screen does NOT mark u24 alone") +
+                (trouble.empty() ? "" : "; " + trouble) + (text_.ok() ? "" : "; fonts missing") +
+                (wrote ? " (bad-romset-message.png)" : "; the picture could not be written");
     t.log->steps.push_back(step);
   }
 
   // bad-romset-many-problems: the worst screen a wrong set gives, Black Label's file names (two rows that wrap)
   // and two files of the wrong size, in a folder with a very long path: everything stays whole and above the keys.
   {
-    SelftestLog::Step step{"bad-romset-many-problems", false, "bad-romset-many-problems.png", ""};
+    SelftestLog::Step step{"bad-romset-many-problems", false, "", ""};
     const std::filesystem::path other =
         opt_.data / "a-rom-set-kept-somewhere-deep-inside-a-folder-whose-name-is-much-longer-than-any-screen-"
                     "line-can-hold-so-the-path-must-be-shortened" / "ibarablk";
@@ -3641,37 +3671,45 @@ void App::selftest_finish() {
     }
     const bool started = made && open_rom_set(other);
     std::filesystem::remove_all(other.parent_path(), ec);
-    const bool rows_ok = mode_ == Mode::kMessage && message_.rows.size() == 4 && message_.rows[0].first == "ibara_u4" &&
-                         message_.rows[0].second.find("ibarablk_u4") != std::string::npos &&
-                         message_.rows[1].first == "u2" &&
-                         message_.rows[1].second.find("ibarablk_u2") != std::string::npos;
+    const std::vector<const Message::File *> faults = message_.faults();
+    auto notes = [&](size_t i, const char *what) {
+      return i < faults.size() && faults[i]->notes.size() == 1 && faults[i]->notes[0].find(what) != std::string::npos;
+    };
+    const bool rows_ok = mode_ == Mode::kMessage && faults.size() == 4 && faults[0]->mark == RomMark::kMissing &&
+                         notes(0, "ibarablk_u4") && faults[1]->mark == RomMark::kMissing && notes(1, "ibarablk_u2") &&
+                         faults[2]->mark == RomMark::kBad && notes(2, "1,000") && faults[3]->mark == RomMark::kBad;
     std::vector<uint8_t> rgb;
     int w = 0, h = 0;
     render();
     const bool fit = message_fit_;
     const bool read = read_canvas(rgb, w, h);
     present();
-    const bool wrote = read && write_png(t.out / step.shot, rgb, w, h);
-    step.ok = made && !started && rows_ok && message_.context.size() > 160 && fit && wrote;
+    const bool wrote = read && write_png(t.out / "bad-romset-many-problems.png", rgb, w, h);
+    const std::string trouble = read ? board_problems(rgb, w, h, message_, false) : "no picture";
+    step.ok = made && !started && rows_ok && message_.context.size() > 160 && fit && trouble.empty() && wrote;
     step.note = std::string(made ? "" : "could not make the set; ") +
                 (started ? "the set STARTED the game" : "the set was refused") + " with " +
-                std::to_string(message_.rows.size()) + " problems" + (rows_ok ? ", naming Black Label's files" : "") +
+                std::to_string(faults.size()) + " problems" + (rows_ok ? ", naming Black Label's files" : "") +
                 "; a " + std::to_string(message_.context.size()) + "-character path; " +
                 (fit ? "everything drawn whole above the keys" : "the screen does NOT fit") +
-                (wrote ? "" : "; the picture could not be written");
+                (trouble.empty() ? "" : "; " + trouble) +
+                (wrote ? " (bad-romset-many-problems.png)" : "; the picture could not be written");
     t.log->steps.push_back(step);
   }
 }
 
 int App::selftest_bad_set_exit() {
   // The set given cannot be played: picture the message screen, say so, and fail.
-  SelftestLog::Step step{"rom-set", false, "rom-set-message.png", ""};
+  SelftestLog::Step step{"rom-set", false, "", ""};
   render();
   std::vector<uint8_t> rgb;
   int w = 0, h = 0;
-  if (!(read_canvas(rgb, w, h) && write_png(st_->out / step.shot, rgb, w, h))) step.shot.clear();
+  if (read_canvas(rgb, w, h)) write_png(st_->out / "rom-set-message.png", rgb, w, h);
   present();
-  for (const auto &[file, what] : message_.rows) step.note += file + ": " + what + "; ";
+  for (const std::string &n : message_.set_notes) step.note += n + "; ";
+  for (const Message::File *f : message_.faults())
+    step.note += std::string(f->spec->name) + ": " + (f->mark == RomMark::kMissing ? tr(S::kMarkMissing) : tr(S::kMarkBad)) +
+                 (f->notes.empty() ? "" : ", " + f->notes[0]) + "; ";
   st_->log->steps.push_back(step);
   return 2;
 }
@@ -3768,7 +3806,15 @@ int run_selftest(const Options &options) {
     start(kPlayGadgetSelftestPhase, play, true);
     ach_selftests(log, options, first);  // the achievements' starts (ach_selftest.cpp)
   }
-  start(4, fresh("selftest-noset"), false);
+  {
+    // No set given, and Ibara's to choose on the screen that asks for one; the art the first start cut is at hand.
+    const std::filesystem::path noset = fresh("selftest-noset");
+    std::filesystem::create_directories(game_dir(noset, "ibara") / "cache", ec);
+    for (const auto &f : std::filesystem::directory_iterator(game_dir(first, "ibara") / "cache", ec))
+      std::filesystem::copy_file(f.path(), game_dir(noset, "ibara") / "cache" / f.path().filename(), ec);
+    log.pick_set = *options.game;
+    start(4, noset, false);
+  }
   packaging_selftests(log, options, first);
   blk_selftests(log, options, first);
   pink_selftests(log, options, first);
