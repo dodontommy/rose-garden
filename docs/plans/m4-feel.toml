@@ -399,7 +399,7 @@ Self-test steps: `title-games-entry` (the entry opens the select screen from eac
 returns to that game's menu; Quit still ends the program) `start-args-open-select` (started as the manifest's `start.args` alone would start it, with two of the three sets: the game select opens, those two cards ready, no ROM set asked for), and `cards-even` (the three cards' outer boxes, art
 boxes and title baselines measured equal at 1920x1080 and 1280x720; Black Label's art differs from Ibara's by a
 stated margin)."""
-allowed_paths = ["app/**", "docs/notes/findings.md"]
+allowed_paths = ["app/**", "packaging/**", "recomplauncher.json", "docs/notes/findings.md"]
 
 [[task]]
 id = "sound-level"
