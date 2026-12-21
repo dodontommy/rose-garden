@@ -1,6 +1,6 @@
 // A snapshot of the machine as bytes (Machine::save_state), and reading one back (Machine::load_state). The program
-// the player runs keeps save states with it (app/); the headless runner never uses it, so nothing here changes what
-// the machine computes.
+// the player runs keeps save states with it (app/); the headless runner only for its research aids --state-out and
+// --state-in, so nothing here changes what the machine computes.
 //
 // The bytes are for this build of the machine: each device writes its own fields in a fixed order, and a snapshot
 // starts with a version that changes whenever that order does. Large memories (work RAM, the blitter's video RAM)

@@ -1,7 +1,8 @@
 // ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--game SET] [--cputrace FIRST LAST FILE]
 //                [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--ram FIRST LAST FILE] [--wav OUT.wav]
 //                [--ram-window BASE LENGTH] [--ram-every N] [--watch FILE ADDR:LENGTH[,...]]
-//                [--poke FRAME ADDR:HEX]... [--cpu-timing interpreter|cache]
+//                [--poke FRAME ADDR:HEX]... [--state-out FRAME FILE]... [--state-in FILE]
+//                [--cpu-timing interpreter|cache]
 // Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
 // --game names the game by MAME's set name (game.h: ibara, the default, ibarablk or pinkswts); DIR holds that set's
 // files as MAME names them.
@@ -33,6 +34,11 @@
 // before FRAME is run, as nothing on the board does. A research aid for what takes the game an hour to reach
 // (Machine::poke_work_ram; docs/notes/findings.md, "Gadgets for Black Label and Pink Sweets"): such a run follows no
 // reference trace from there on, and no check uses it.
+// --state-out FRAME FILE, which may be given more than once, writes the whole machine at the end of FRAME
+// (Machine::save_state); --state-in FILE starts from one of them instead of from power-on, at the frame after it, with
+// the inputs and pokes from there on. A research aid for what comes late in a credit (docs/notes/findings.md,
+// "Achievements for Black Label and Pink Sweets"): the trace holds only the frames run, so no check uses it. A file is
+// for the build of the runner and the game that wrote it.
 // Exit 0 when frame N is written, 2 for a bad command line or ROM set, 1 if a trace, picture or sound file cannot be
 // written.
 #include <charconv>
@@ -42,6 +48,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <sstream>
@@ -55,6 +62,7 @@
 #include "png.h"
 #include "power_on_clock.h"
 #include "roms.h"
+#include "state.h"
 #include "trace.h"
 #include "wav.h"
 #include "ymz770.h"
@@ -65,7 +73,7 @@ constexpr const char *kUsage =
     "usage: ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--game SET] "
     "[--cputrace FIRST LAST FILE] [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--ram FIRST LAST FILE] "
     "[--wav OUT.wav] [--ram-window BASE LENGTH] [--ram-every N] [--watch FILE ADDR:LENGTH[,...]] "
-    "[--poke FRAME ADDR:HEX]... "
+    "[--poke FRAME ADDR:HEX]... [--state-out FRAME FILE]... [--state-in FILE] "
     "[--cpu-timing interpreter|cache]";
 
 struct Options {
@@ -82,6 +90,8 @@ struct Options {
   std::filesystem::path watch_file;                      // --watch: empty for none
   std::vector<std::pair<uint32_t, uint32_t>> watch;      // its pieces of work RAM: address, length
   std::multimap<uint64_t, std::pair<uint32_t, std::vector<uint8_t>>> pokes;  // --poke: frame -> address, bytes
+  std::multimap<uint64_t, std::filesystem::path> states;  // --state-out: frame -> file
+  std::filesystem::path state_in;                        // --state-in: empty for power-on
   std::filesystem::path wav;                             // empty: no sound file
   ibara::Machine::CpuTiming cpu_timing = ibara::Machine::CpuTiming::interpreter;
   const ibara::Game *game = &ibara::game_ibara();
@@ -235,6 +245,14 @@ std::string parse_options(int argc, char **argv, Options &out) {
       i += 2;
       continue;
     }
+    if (name == "--state-out") {
+      if (i + 2 >= argc) return "option --state-out needs FRAME FILE";
+      const auto frame = parse_count(argv[i + 1]);
+      if (!frame) return std::string("--state-out takes a frame number, not `") + argv[i + 1] + "`";
+      out.states.emplace(*frame, std::filesystem::path(argv[i + 2]));
+      i += 2;
+      continue;
+    }
     if (name == "--vram") {
       if (i + 2 >= argc) return "option --vram needs FRAME FILE";
       const auto frame = parse_count(argv[i + 1]);
@@ -244,7 +262,7 @@ std::string parse_options(int argc, char **argv, Options &out) {
       continue;
     }
     if (name != "--rom-dir" && name != "--inputs" && name != "--frames" && name != "--trace" && name != "--wav" &&
-        name != "--cpu-timing" && name != "--game")
+        name != "--cpu-timing" && name != "--game" && name != "--state-in")
       return "unknown option `" + name + "`; " + kUsage;
     if (given.count(name)) return "option " + name + " given twice";
     if (i + 1 >= argc) return "option " + name + " needs a value";
@@ -260,6 +278,9 @@ std::string parse_options(int argc, char **argv, Options &out) {
   if (out.ram_last > out.frames) return "--ram asks for frame " + std::to_string(out.ram_last) + ", past --frames";
   if (!out.vrams.empty() && out.vrams.rbegin()->first > out.frames)
     return "--vram asks for frame " + std::to_string(out.vrams.rbegin()->first) + ", past --frames";
+  if (!out.states.empty() && out.states.rbegin()->first > out.frames)
+    return "--state-out asks for frame " + std::to_string(out.states.rbegin()->first) + ", past --frames";
+  if (given.count("--state-in")) out.state_in = std::filesystem::path(given["--state-in"]);
   out.rom_dir = std::filesystem::path(given["--rom-dir"]);
   out.inputs = std::filesystem::path(given["--inputs"]);
   if (given.count("--wav")) out.wav = std::filesystem::path(given["--wav"]);
@@ -323,6 +344,18 @@ int run(int argc, char **argv) {
   machine.set_frame_end_ram_read(opt.cpu_first == 0);
   machine.set_sound_recording(!opt.wav.empty());
   machine.set_cpu_timing(opt.cpu_timing);
+  if (!opt.state_in.empty()) {
+    std::ifstream in(opt.state_in, std::ios::binary);
+    if (!in) return fail(2, "cannot open the state " + opt.state_in.string());
+    const std::vector<uint8_t> state((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    try {
+      machine.load_state(state);
+    } catch (const ibara::StateError &e) {
+      return fail(2, opt.state_in.string() + ": " + e.what());
+    }
+    if (machine.frame() >= opt.frames)
+      return fail(2, "the state is of frame " + std::to_string(machine.frame()) + ", not before --frames");
+  }
 
   ibara::TraceWriter trace(opt.trace);
   if (!trace.ok()) return fail(1, "cannot write the trace " + opt.trace.string());
@@ -341,7 +374,8 @@ int run(int argc, char **argv) {
     if (!watch_out) return fail(1, "cannot write the watched RAM " + opt.watch_file.string());
   }
   size_t next = 0;
-  for (uint64_t frame = 1; frame <= opt.frames; ++frame) {
+  while (next < events.size() && events[next].frame <= machine.frame()) ++next;  // before the state it starts from
+  for (uint64_t frame = machine.frame() + 1; frame <= opt.frames; ++frame) {
     for (; next < events.size() && events[next].frame == frame; ++next)
       machine.set_button(events[next].button, events[next].down);
     const auto [pfirst, plast] = opt.pokes.equal_range(frame);
@@ -384,6 +418,13 @@ int run(int argc, char **argv) {
       if (!ibara::write_png(it->second, machine.screen(), ibara::Machine::kScreenWidth,
                             ibara::Machine::kScreenHeight))
         return fail(1, "cannot write the picture " + it->second.string());
+    const auto [sfirst, slast] = opt.states.equal_range(frame);
+    for (auto it = sfirst; it != slast; ++it) {
+      const std::vector<uint8_t> state = machine.save_state();
+      std::ofstream out(it->second, std::ios::binary | std::ios::trunc);
+      out.write(reinterpret_cast<const char *>(state.data()), static_cast<std::streamsize>(state.size()));
+      if (!out) return fail(1, "cannot write the state " + it->second.string());
+    }
     const auto [vfirst, vlast] = opt.vrams.equal_range(frame);
     for (auto it = vfirst; it != vlast; ++it) {
       const std::vector<uint32_t> &vram = machine.video_ram();

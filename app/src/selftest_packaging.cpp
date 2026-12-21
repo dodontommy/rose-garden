@@ -157,7 +157,10 @@ void release_steps(SelftestLog &log, const Options &options) {
                                 "licences/RoseGarden.txt", "licences/THIRD_PARTY.md", "licences/MAME.txt",
                                 "licences/SDL3.txt",       "licences/miniz.txt",      "licences/stb_truetype.txt",
                                 "licences/Noto-fonts-OFL.txt", "licences/RecompAchievements.txt",
-                                "licences/rcheevos.txt",       "licences/cJSON.txt"};
+                                "licences/rcheevos.txt",       "licences/cJSON.txt",
+                                // Each game's own achievement list.
+                                "assets/achievements/ibara.json", "assets/achievements/ibarablk.json",
+                                "assets/achievements/pinkswts.json"};
   std::set<std::string> same;  // files the zip must hold as the build has them beside the program
   for (const char *dir : {"assets", "lang"})
     for (const auto &[rel, facts] : snapshot(exe_dir / dir))
@@ -272,8 +275,8 @@ void release_steps(SelftestLog &log, const Options &options) {
   }
   contents.ok = bad.empty() && started;
   contents.note = zip.filename().string() + ": " + std::to_string(names.size()) + " files; RoseGarden.exe (the " +
-                  "build's own), recomplauncher.json and README.txt at its top, assets/ and lang/ as the build has "
-                  "them, licences/ (7 texts), the Visual C++ runtime (" + listed(runtime) + "); the program imports " +
+                  "build's own), recomplauncher.json and README.txt at its top, assets/ (with the achievement lists of all "
+                  "three games) and lang/ as the build has them, licences/ (7 texts), the Visual C++ runtime (" + listed(runtime) + "); the program imports " +
                   std::to_string(imports.size()) + " DLLs, each Windows' own or beside it" +
                   (bad.empty() ? "; nothing else is in it" : "; PROBLEMS: " + listed(bad)) + "; " + start_note;
   log.steps.push_back(contents);

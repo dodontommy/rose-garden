@@ -112,6 +112,12 @@ void versus_selftests(SelftestLog &log, const Options &options, const std::files
 // Black Label and one of Pink Sweets where ROSEGARDEN_SELFTEST_ROMS holds the set, else that step reported skipped.
 constexpr int kRankGaugeSelftestPhase = 32, kBlkGadgetsSelftestPhase = 33, kPinkGadgetsSelftestPhase = 34;
 void games_gadget_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int only = 0);
+// Black Label's and Pink Sweets' achievements (games_ach_selftest.cpp), after their gadgets': two starts each where
+// ROSEGARDEN_SELFTEST_ROMS holds the set (and one more of Pink Sweets, for its endless ships), else that step reported
+// skipped. `only`: the second start's phase of one.
+constexpr int kBlkAchPlainSelftestPhase = 35, kBlkAchSelftestPhase = 36, kPinkAchPlainSelftestPhase = 37,
+              kPinkAchSelftestPhase = 38, kPinkAchSixSelftestPhase = 39;
+void games_ach_selftests(SelftestLog &log, const Options &options, int only = 0);
 // This process was started by the release-zip-contents step, from the unpacked release, for one start of its own.
 bool selftest_release_child();
 
@@ -265,6 +271,10 @@ class App {
   void add_games_gadget_steps();
   void games_gadget_inputs();
   void games_gadget_after_frame();
+  // Their achievements (games_ach_selftest.cpp), the same way.
+  void add_games_ach_steps();
+  void games_ach_inputs();
+  void games_ach_after_frame();
   // Under --selftest the board runs one frame a loop; for pace-by-clock it keeps the board's rate as for a player.
   bool real_timing_ = false;
   void selftest_tick();  // once a loop, before the frame

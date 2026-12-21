@@ -1035,7 +1035,8 @@ Drawn by 0x0C0703C0, called from 0x0C06CA14.
 - **Ships in stock: past five the game's display is wrong, and at six the stock never goes down.**
   - Drawn by 0x0C078300 from the table at 0x0C107C4C, which has pictures for 1 to 5; 6 and 7 read on into two icons.
   - A 1UP (0x0C084700) adds one while there are five or fewer, so six is the most; at six it gives score instead.
-  - A ship lost is taken 60 frames after the hit by a jump table at 0x0C07EB68 (offsets 1E, 3E x 5, 58): 0 is the game
+  - A ship lost is taken as it is back in play, 240 frames after the hit and 60 after it starts coming back (0xA0), by a
+    jump table at 0x0C07EB68 (offsets 1E, 3E x 5, 58): 0 is the game
     over, 1 to 5 lose one, and **6 jumps past the subtraction**: the ship comes back and six stay. Past 6 the ship
     never comes back (seen with 9 set). Mode 3 takes none at all (read in the code, not played).
   - Verified in one credit, five ships and the hits for a 1UP set in memory: 5 to 4 by a loss, 4 to 5 and 5 to 6 by real
@@ -1064,9 +1065,10 @@ Drawn by 0x0C0703C0, called from 0x0C06CA14.
   where the score rose by 100,080 (in two other credits by 10,000 and 10,020 for the same boss; why was not looked for).
   Its health was set to 2 after 900 frames; the falls before that are the game's own.
 
-GUESS: a core scores 50,000 or more in these two games as in Ibara. Seen in their first stages only.
+A core scores 50,000 or more in these two games as in Ibara: a guess from their first stages, since seen in every stage
+("Achievements for Black Label and Pink Sweets").
 
-Not looked at: player 2's values in either game (the gadgets show player 1's), and the later stages' bosses.
+Not looked at: player 2's values in either game (the gadgets show player 1's).
 
 ## Achievements and leaderboards (the `achievements` task, 2026-12-20)
 
@@ -1169,9 +1171,80 @@ checks the list against the tracker (`ach-list-valid`) and the events and scores
 - GUESS: the score marks (1,000,000 and 5,000,000) are picked without a known one-credit score; the long run's
   random play made about 100,000 a stage with continues.
 - Not looked at: the 2-ALL loop (none was seen after the ending), player 2's own achievements (the tracker reads
-  player 1's block and counts nothing in a credit player 2 plays), and Black
-  Label and Pink Sweets, which have no row in the tracker's `kMemory` (`ach_memory` gives none: no events) and no
-  list (the Records page says the game has none yet).
+  player 1's block and counts nothing in a credit player 2 plays). Black Label and Pink Sweets are in the next section.
+
+## Achievements for Black Label and Pink Sweets (the `games-achievements` task, 2026-12-21)
+
+The tracker (`app/src/ach_tracker.cpp`) reads player 1's block, stage, bombs, medal, shield, speed, items and enemies
+where the gadgets do (above); `kMemory` there holds what only the achievements need, a row a game. Found as the gadgets'
+were, and read in each game's code. What comes late in a credit was reached with a new research aid of the runner's,
+`--state-out FRAME FILE` and `--state-in FILE` (`Machine::save_state`, `load_state`): random play in pieces of 1,000 frames,
+the ships topped up and the bosses worn down between them (`--poke`), 85,000 frames of Black Label and 116,000 of Pink
+Sweets, each through its ending. Then each game was played whole the same way through the program's own tracker, by a
+hook thrown away since.
+
+| | Black Label | Pink Sweets |
+|---|---|---|
+| Stage ends (frames in the long run) | 9178, 21702, 31264, 43930, 57680 | 8772, 20652, 33732, 47892, 58694, 94227 |
+| Last boss's end | 72169 | 108592 |
+| Out of the credit | 75745 | 109755 |
+
+- **The stages.** Black Label's counter is Ibara's: 2 to 7, and 8 as the ending's picture begins (Ibara's goes to 0), the
+  score still there. Pink Sweets has seven stages, its byte 0 to 6. That byte reads 0 already while the ship takes off
+  (258 frames, the scene's byte 1, the shield able to charge), then 0xFF for a frame as the stage is set up, then 0: the
+  credit is counted from there. After its last boss the scene's byte goes to 0 and the stage's stays 6.
+- **A boss is a core worth 100,000 in its slot**, health of its own, in every stage of both games; a mid-boss's is worth
+  50,000. Some parts of bosses are worth 100,000 too, but their health is linked (0x4000). This answers the gadgets' guess about the later stages. A beaten boss's bonus does not land in one
+  frame as Ibara's does (3,020 in the frame of Black Label's first), so a boss is beaten when its last core's health runs
+  out. Slots worth 100,000 whose health was never above 0 are not bosses.
+- **Bosses of two forms.** The second core's health is linked to the first (flag 0x4000) until the first one's runs out,
+  then its own. In Pink Sweets' last boss (slots 0 and 28) that is the same frame (107112). In Black Label's fifth (slots 52
+  and 78) it is two frames later (56061 and 56063); its waiting core is linked and big (0x8000) at once, as no other
+  100,000 core of either game is, so the tracker takes the boss as still there. Black Label's last boss leaves a longer gap:
+  its first core (100,000) runs out near 71500, a second worth **300,000** comes at 71643 and runs out at 72169. Only a
+  300,000 one ends that game.
+- **The rank gauge pays through the roses (Black Label).** The roses bombs leave are items of kind 7.
+  - Its worth (+0x54) as it comes is (0x1000000 - rank) >> 16, at least 1, and 300 when the gauge is full (0x0C07CE20): the
+    "x N" the game shows. 32 of 32 came with exactly the gauge's.
+  - It takes others in as they touch and grows, +8 from 0 to 3, its worth doubling each time (up to 2,400; seen frame by frame
+    from a full gauge).
+  - Collected (0x0C07E440), it adds (worth + chain) x 10 to the score, the chain at +0x58, and makes the rank easier. Others
+    fade. The tracker calls one collected when it goes out within 64 pixels of the ship as the score rises by that much: of
+    17 that went out there, 16 were paid and 1 was not.
+- **The graze chain (Black Label)**: a long word at +0x280 of the block, one more for each bullet grazed (0x0C06F0F2), at most
+  39,999. The game shows "+N", a quarter of it. Every fourth sets the timer at +0x284 to 0x80; the chain is lost when that
+  runs out or a bomb is used.
+- **Modes.** Black Label's 0x0C297490 picks the score table; it is 0 unless the program is told to start past the first stage
+  (0x0C239464), and only 0 counts. Pink Sweets' 0x0C4535F6: up held on the title gives 1 (HARDER), down 2 (EXTENDED), buttons
+  1 and 2 held 3 (S.ATTACK, whose ships are never taken). In 1 and 2 the first stage ends just as in 0 (played to there),
+  so they earn achievements but send no scores; 3 earns nothing.
+- **Player 2's blocks** follow player 1's in both games (+0x2A0 and +0x2B8), checked by a credit started with Start 2: state,
+  lives and score moved there while player 1's state stayed 0. A credit player 2 plays counts for nothing, as in Ibara.
+- **Six ships in stock are endless in Pink Sweets** (above), and the fault earns nothing. No achievement asks for a stock;
+  one asks for a 1UP picked up. "Without losing a ship" goes by the hit, not the stock. A ship lost and not taken shows in
+  the frame it is back in play (0xA0 to 0xCE), the stock 6 before and after where 5 goes to 4 (watched with each). From
+  there the credit counts as a continued one: the score it has then, made without the fault's help, is sent as its own,
+  and no one-credit achievement, stage score or score mark comes after (a continue starts the score again, this does not).
+  Clears still count, as they do with continues. Reaching six is not held against a credit, only a loss there.
+- **Score marks.** Black Label's are the last and first places of its own table as it comes (0x0C06C140: 10,000,000 down to
+  1,000,000). GUESS: Pink Sweets' (1,000,000 and 3,000,000) are what a good run on one credit reaches; its table starts at
+  10,000 and tells nothing, and random play with endless ships passed a million in the fourth stage.
+- **The whole games through the tracker**: on one credit each, ships topped up, Black Label's to frame 80,000 and
+  Pink Sweets' to 118,000. Every stage's clear fired once, then the game's and the one-credit clear in the frame the last
+  boss's health ran out (71243 and 103212), and the credit's score was sent once as it was left (6,140,290 at 74824 and
+  2,382,300 at 104355). Nothing fired after that, the attract demo with them. Black Label's fifth boss counted twice there,
+  its two cores two frames apart; with the rule above it counts once (played again from a state).
+- The runner notes reads that are not modelled from Pink Sweets in some later stages (0x0334AB32, 0x125B274F and others).
+  Not looked into.
+
+**The lists.** `packaging/achievements/ibarablk.json` (26, 500 points) and `pinkswts.json` (25, 345 points), games
+`rose-garden--ibarablk` and `rose-garden--pinkswts`, with Ibara's leaderboards (Pink Sweets one more, for its sixth
+stage). `blk-achievements` and `pink-achievements` (`app/src/games_ach_selftest.cpp`) play a plain and a scripted credit
+in Test Mode (Pink Sweets' also one that loses ships at six) and compare every event and score, by frame, with their own
+reading of the memory; the clear again from a
+state and the plain credit as a replay give nothing.
+
+- Not looked at: a second loop, and a second player joining in the middle of a credit.
 
 ## The sound's level (the `sound-level` task, 2026-12-20)
 

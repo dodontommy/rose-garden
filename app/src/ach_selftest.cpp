@@ -259,7 +259,7 @@ void App::ach_inputs() {
   if (!g.first_over && !g.p2 && tk.game_overs() > 0) g.first_over = tk.game_over_frame();
   // Player 2's game over, in start 25: their state from play to 0 (findings.md: their block moves as player 1's).
   if (g.p2) {
-    if (!g.first_over && AchTracker::Reading::in_play(g.p2_last) && tk.now().p2_state == 0 && tk.now().in_credit())
+    if (!g.first_over && tk.now().in_play(g.p2_last) && tk.now().p2_state == 0 && tk.now().in_credit())
       g.first_over = machine_->frame();
     g.p2_last = tk.now().p2_state;
   }

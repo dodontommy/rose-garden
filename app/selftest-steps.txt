@@ -98,6 +98,8 @@ gadget-score-pace
 rank-gauge-direction
 blk-gadgets
 pink-gadgets
+blk-achievements
+pink-achievements
 loudness-equal
 menu-sound-level
 game-volume-trim
