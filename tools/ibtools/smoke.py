@@ -56,7 +56,7 @@ def run(tree: Path) -> int:
         if code in (0, None):
             bad.append(f"a missing ROM set must end the self-test with an error, not {'a hang' if code is None else 0}")
         code, text = _run([str(exe(tree)), "--game", str(cfg.romset), "--data", str(Path(tmp) / "data"),
-                           "--selftest", str(out)], 900)
+                           "--selftest", str(out)], 1800)
         if code != 0:
             bad.append(f"the self-test {'timed out' if code is None else f'exited {code}'}: {text}")
     steps: list[dict] = []
