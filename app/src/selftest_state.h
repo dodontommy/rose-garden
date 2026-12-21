@@ -20,6 +20,8 @@ struct PlayGadgetProbe;  // the play gadgets' (gadgets_play_selftest.cpp)
 // scenarios/long-play.toml's presses: whether button `b` is held `since_coin` frames after its coin
 // (gadgets_selftest.cpp).
 bool long_play_held(ibara::Button b, uint64_t since_coin);
+// The achievements' credit's presses, the same way (ach_selftest.cpp).
+bool ach_play_held(ibara::Button b, uint64_t since_coin);
 
 struct App::SelfTest {
   SelftestLog *log = nullptr;

@@ -894,6 +894,79 @@ game in every run (`gadget-rank-moves`, `gadget-medal-chain`, `gadget-item-order
   page says the four are not available for the game). The option types' names are not known: the gadget says
   OPTION. Player 2's values are at the same offsets in their block but were not checked; the gadgets show player 1's.
 
+## Bosses: health and time on screen (the `gadgets-boss` task, 2026-12-21)
+
+Ibara's, read in the program (unidasm, as in "Rank, medals, items and bombs") and in dumps of the enemy slots from the
+headless runner (`--ram-window 0C26CD40 8700`, `--cpu-timing cache`, the RTC at 2026-12-18T06:12:00): the
+achievements' self-test's credit to frame 13,500 (every third frame), and a credit with the same kind of presses that
+continues through all six stages to the ending, 130,000 frames (every twentieth). In `app/src/boss_watch.*`.
+
+- **The enemy slots: 192 of 0xB4 bytes from 0x0C26CD40.** +0x00 flags (0 free), +0x04 the kind (which death handler, in
+  the table at 0x0C1D97A8), +0x24 and +0x28 the place (16.16: up from the playfield's foot, 0 to 319 inside it, and
+  across with 512 at the middle), **+0x3C the health, a word** (the word after it is something else: 0x8080 on stage
+  1's boss), +0x40 the score, +0x7C the slot it hangs from, +0x82 a word that differs each time a slot is used again,
+  +0x84 frames left of the flash a hit sets (from 6).
+- **Flags.** 0x80000000 live; 0x02000000 and 0x01000000 a shot can hit it; 0x4000 fixed to another, which takes its
+  damage (0x0C0A03F0), so its health is not its own; 0x8000 a big enemy's body, what the ship's options hold on to
+  (0x0C06A39C); 0x100 in the fight: a part copies it from what it hangs from (0x0C0A0670), and with it is drawn before
+  the ground and offered to the shots, without it neither. Stage 1's boss passes over the whole screen under the
+  hangar's roof and out into the bay before the bit is set.
+- **Damage** (0x0C0A0730: the player, the slot, the weapon, the damage) comes off the word at +0x3C; when none is left it
+  is set to 0 and the kind's handler runs. The callers add the score at +0x40 (0x0C05E8xx, 0x0C05ECxx), though not
+  always: of the long credit's nine cores whose health ran out, four brought no bonus (one while the player was being
+  hit; why the others was not looked for). So the gadget goes by the health.
+- **No time-out to show.** No counter common to the bosses was found: each boss's handler has its own clock and limits.
+  Stage 2's and stage 3's bosses left with health to spare 9,060 and 9,040 frames after they came into the slots, with
+  no bonus; stage 4's was still there after 12,000. So the gadget counts up, in the game's own frames (0x0C286298),
+  60 to the second, and says ESCAPED of one that went with health left. After a game over with
+  the boss still there the game empties all the slots at once (frame 9990 of the self-test's credit left alone from
+  7425) and the stage counter (0x0C392B08) goes back below 2 only later (11730): with nobody in play and no enemy live
+  the panel is blank, not ESCAPED.
+- **What is a boss.** A big enemy (0x8000) with health of its own that scores 50,000 or more; the highest score, then
+  health, is the core. Over the long credit that picked these and nothing else (frames to the nearest 20):
+
+  | Stage | Kind | Core's score and health | In the fight from | To | |
+  |---|---|---|---|---|---|
+  | 1 | 0x05 | 100,000, 188 | 7091 | 11071 | beaten |
+  | 2 | 0x2D | 100,000, 90 | 18671 | 27531 | escaped |
+  | 3, mid | 0x30 | 50,000, 26 | 31111 | 31747 | beaten |
+  | 3 | 0x33 | 100,000, 253 | 35891 | 44911 | escaped |
+  | 4, mid | 0x29 | 50,000, 61 | 48551 | 49651 | beaten |
+  | 4 | 0x2A | 100,000, 500 | 57771 | 69811 | beaten |
+  | 5 | 0x41 | 100,000, 312 | 86031 | 91451 | beaten |
+  | 6, mid | 0x45 | 50,000, 125 | 98291 | 101071 | beaten |
+  | 6 | 0x4A | 100,000, 318 | 104711 | 114711 | beaten |
+  | 6, last | 0x4A | 300,000, 377 | 115371 | 122711 | beaten |
+
+  GUESS: the 50,000. Other big enemies score up to 40,000 (kinds 0x19 and 0x1B, health 19 at most; 0x2C 10,000), so the
+  line stands between two values that were seen, not on one the program names; no mark of the game's own for "boss" was
+  found.
+- **It has come** in the first frame an enemy of the core's kind, with health of its own and the 0x100 bit, is inside the
+  playfield. Stage 2's boss is in layers and its core only joins last (25951), so any of its kind counts.
+- **Its parts** are the others of its kind with health of their own that a shot can hit now. GUESS: only those that score
+  10,000 or more get a bar; stage 1's boss alone has some thirty small ones worth 1,000 to 5,000.
+- **Verified on stage 1's boss** (`gadget-boss-bar`): in the self-test's credit it comes at frame 7041 with 187, in all
+  its frames the health shown is the slot's word, every fall is in a frame that starts the hit flash, and it reaches 0 at
+  11880, the frame the score goes up by 100,010. The clock moves with the counter in every frame, over the one frame of
+  slowdown in the fight, and ends at 4838 (80.63 s).
+- **Save states** carry a `gadgets` line in their head: the counter at the stage's start and at the boss's, and what each
+  part's health was at its most. A state without the line loads as before; a boss already there has no time then.
+
+## Score pace (the `gadgets-boss` task, 2026-12-21)
+
+- **The same point of the game** is the stage (the byte at 0x0C392B08, "Achievements and leaderboards") and the game's
+  frames (0x0C286298) since that byte changed. The frames of the ship select and of slowdown so count for nothing. The
+  long word at 0x0C21F880 counts the credit's frames from Start and goes on over a stage's end; the word at 0x0C283CA4
+  starts again with each stage but is the stage script's own time.
+- **The best credit's curve** is `{data}/<game id>/saves/best-pace.txt`: each stage's length, then a line for each change
+  of the score. A credit past the best's end is held against its last score.
+- **A credit's run ends** at its first game over, at the ending, or as the player leaves it for the title menu or
+  closes the program; continues add nothing, and a credit player 2 joined, or with a state loaded, slow motion or frame
+  advance in it, is shown and never kept.
+- **Verified** (`gadget-score-pace`): three credits, each frame's difference against the first's scores as the self-test
+  noted them from the game's memory.
+- Black Label and Pink Sweets have neither gadget: their addresses were not looked for.
+
 ## Achievements and leaderboards (the `achievements` task, 2026-12-20)
 
 **The library.** Recomp Achievements built from source in the program's build (`app/CMakeLists.txt`, FetchContent of

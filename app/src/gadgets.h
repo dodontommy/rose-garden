@@ -12,22 +12,29 @@
 // - Inputs: the stick and buttons as the game received them in the last frame (Machine::input_ports), player 2's
 //   too once player 2 has pressed anything.
 //
-// And four from the game's own memory (gadgets_play.cpp), for a game whose addresses are found and verified
-// (docs/notes/findings.md, "Rank, medals, items and bombs"); absent, not empty, for a game without them:
+// And six from the game's own memory (gadgets_play.cpp, gadgets_versus.cpp), for a game whose addresses are found and
+// verified (docs/notes/findings.md, "Rank, medals, items and bombs", "Bosses: health and time on screen" and "Score
+// pace"); absent, not empty, for a game without them:
 // - Rank: the game's rank as a number, and a graph of it over the whole credit, compressed as the credit grows.
 // - Medal: what the next medal is worth, and the chain's step.
 // - Items: what the next item carrier drops, from the game's drop order, and the drops after it.
 // - Bombs: whole bombs and bomb pieces.
+// - Boss: a boss's or mid-boss's health and its parts', and how long it has been on screen (boss_watch.h).
+// - Score pace: the score against the best credit's at the same point, and that difference over the credit
+//   (score_pace.h). It alone keeps a file: the best credit's curve.
 #pragma once
 #include <SDL3/SDL.h>
 
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "boss_watch.h"
+#include "score_pace.h"
 #include "screen.h"
 #include "settings.h"
 
@@ -59,11 +66,14 @@ struct GadgetMemory {
   uint32_t drop_order = 0;   // bytes: the carriers' drop codes, 0xFF after the last
   uint32_t drop_place = 0;   // byte per stage: where in the order the next carrier's code is
   uint32_t stage = 0;        // byte: the stage, from 0
+  uint32_t enemies = 0;      // the enemy slots (boss_watch.h, EnemySlot)
+  uint32_t stage_counter = 0;  // byte: 0 no credit, 1 the ship select, 2 the first stage and up
   static constexpr uint32_t kItemSlots = 0x140, kItemSize = 0x54;
+  static constexpr uint32_t kPlayerSize = 0x280;  // player 2's block follows player 1's
   bool plays() const { return rank != 0; }
 };
 const GadgetMemory *gadget_memory(std::string_view game_id);
-// Whether `game_id` has the rank, medal, item and bomb gadgets.
+// Whether `game_id` has the gadgets read from play: rank, medal, items, bombs, boss and score pace.
 bool gadget_play_known(std::string_view game_id);
 // The counter's value in `m`'s work RAM, or 0 when `mem` is null.
 uint32_t read_frame_counter(const ibara::Machine &m, const GadgetMemory *mem);
@@ -83,6 +93,9 @@ const char *gadget_item_name(int kind);
 struct PlayReading {
   bool known = false;    // the game has the addresses
   bool in_play = false;  // player 1 is in a credit: on, hit or coming back
+  bool out = false;      // player 1 is out: the state is 0
+  bool p2_in_play = false;
+  int stage_counter = 0;
   uint32_t rank_raw = 0;
   int rank = 0;  // as shown: (0x1000000 - raw) / 256, so it rises as the game gets harder
   int lives = 0, bombs = 0, pieces = 0;
@@ -100,26 +113,6 @@ constexpr int kRankShift = 8;
 constexpr int rank_shown(uint32_t raw) {
   return raw >= 0x1000000u ? 0 : static_cast<int>((0x1000000u - raw) >> kRankShift);
 }
-
-// The rank over the whole credit: a point for every so many frames, each holding the lowest and highest value of
-// its frames; when they fill, two become one and each point holds twice the frames.
-class RankHistory {
- public:
-  static constexpr int kPoints = 120;
-  struct Point {
-    int lo = 0, hi = 0;
-    bool life_lost = false;
-  };
-  void reset() { *this = RankHistory{}; }
-  void add(int rank, bool life_lost);
-  const std::vector<Point> &points() const { return points_; }
-  int frames() const { return frames_; }
-  int per_point() const { return per_; }
-
- private:
-  std::vector<Point> points_;
-  int per_ = 1, in_last_ = 0, frames_ = 0;
-};
 
 // The speed meter's model: fed once after every board frame.
 class SpeedMeter {
@@ -160,24 +153,33 @@ struct GadgetPlan {
   bool fell_back = false;
   bool crowded = false;  // too many on one side: some there are not placed
   SDL_FRect speed{}, inputs{};  // empty (w 0) when not shown
-  SDL_FRect rank{}, medal{}, items{}, bombs{};
+  SDL_FRect rank{}, medal{}, items{}, bombs{}, boss{}, pace{};
   SDL_FRect column[2]{};        // the room beside the game, left and right
   bool shown() const {
-    return speed.w > 0 || inputs.w > 0 || rank.w > 0 || medal.w > 0 || items.w > 0 || bombs.w > 0;
+    for (const SDL_FRect &b : boxes())
+      if (b.w > 0) return true;
+    return false;
   }
   // Every panel, shown or not, in the order they stack.
-  std::array<SDL_FRect, 6> boxes() const { return {speed, inputs, rank, medal, items, bombs}; }
+  std::array<SDL_FRect, 8> boxes() const { return {speed, inputs, rank, medal, items, bombs, boss, pace}; }
 };
 // `inputs_rows`: player rows the input display holds (1, or 2 when two play). `play_known`: the game has the rank,
-// medal, item and bomb gadgets (gadget_play_known); without them those are not placed.
+// medal, item, bomb, boss and score pace gadgets (gadget_play_known); without them those are not placed.
 GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows = 1, bool play_known = true);
 
 class Gadgets {
  public:
-  // A new board (power-on, a replay's board): what was read of the old one goes.
-  void reset(std::string_view game_id);
-  // After each board frame.
-  void after_frame(const ibara::Machine &m, uint64_t now_ns);
+  // A new board (power-on, a replay's board, a state loaded): what was read of the old one goes. The best credit's
+  // curve is the one in `data`; `mark` is what the state loaded kept (mark()).
+  void reset(std::string_view game_id, const std::filesystem::path &data, std::string_view mark = {});
+  // After each board frame. `plain`: the credit may be kept as the best one (played, and not casual).
+  void after_frame(const ibara::Machine &m, uint64_t now_ns, bool plain);
+  // The player leaves the credit (the board goes): its score stands.
+  void leave_credit() { pace_.leave(); }
+  // What a save state keeps for them: where the stage and the boss on screen began by the game's frame counter.
+  std::string mark() const;
+  // An error with the best credit's curve, once.
+  std::string take_problem() { return pace_.take_problem(); }
   // Draws them over the screen as shown on the current target, `w` x `h`, beside the game as `s` places it. Returns
   // the plan drawn.
   GadgetPlan draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Settings &s, int w, int h, uint64_t now_ns);
@@ -190,6 +192,10 @@ class Gadgets {
   const RankHistory &rank_history() const { return history_; }
   // The self-test's: the play gadgets show `p` until the next board frame is read.
   void show_for_test(const PlayReading &p) { play_ = p; }
+  BossWatch &boss() { return boss_; }
+  // Where the last draw put the boss's own bar.
+  const SDL_FRect &boss_bar() const { return boss_bar_; }
+  ScorePace &pace() { return pace_; }
   uint32_t counter() const { return counter_; }
   // The ports as the game received them in the last frame: C, D (player 1), L (player 2), active low.
   const std::array<uint8_t, 3> &ports() const { return ports_; }
@@ -206,6 +212,11 @@ class Gadgets {
   void draw_medal(const SDL_FRect &box, bool full);
   void draw_items(const SDL_FRect &box, bool full);
   void draw_bombs(const SDL_FRect &box, bool full);
+  // gadgets_versus.cpp
+  void draw_boss(const SDL_FRect &box, bool full);
+  void draw_pace(const SDL_FRect &box, bool full);
+  // A small word at the right end of the title band, on the title's foot.
+  void band_right(const SDL_FRect &box, std::string_view s, bool full, SDL_FColor c);
   // The largest whole-number scale up to `k` at which `s` is no wider than `room`.
   int fit_k(std::string_view s, int face, int k, float room) const;
   // "--" in the numerals' place while no credit is in play.
@@ -228,6 +239,9 @@ class Gadgets {
   bool two_ = false;
   PlayReading play_;
   RankHistory history_;
+  BossWatch boss_;
+  SDL_FRect boss_bar_{};
+  ScorePace pace_;
   bool was_in_play_ = false;
   GadgetPlan last_;
 };

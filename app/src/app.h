@@ -104,6 +104,10 @@ void loudness_selftests(SelftestLog &log, const Options &options, const std::fil
 // game's title menu, and the three cards measured. `first`: the first start's data folder (its art is copied).
 constexpr int kStartArgsSelftestPhase = 27, kGamesEntrySelftestPhase = 28, kBadSetSelftestPhase = 29;
 void select_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// The boss and score pace gadgets (gadgets_versus_selftest.cpp), after the achievements': two starts of Ibara. `first`:
+// the first start's data folder (its art is copied). `only`: one of the two.
+constexpr int kBossSelftestPhase = 30, kPaceSelftestPhase = 31;
+void versus_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int only = 0);
 // This process was started by the release-zip-contents step, from the unpacked release, for one start of its own.
 bool selftest_release_child();
 
@@ -249,6 +253,10 @@ class App {
   void add_play_gadget_steps();
   void play_gadget_tick();
   void play_gadget_after_frame(uint64_t frame);
+  // The boss and score pace gadgets (gadgets_versus_selftest.cpp), against the game's own memory frame by frame.
+  void add_versus_steps();
+  void versus_inputs();       // before each board frame: the presses, by the frame
+  void versus_after_frame();  // after each board frame
   // Under --selftest the board runs one frame a loop; for pace-by-clock it keeps the board's rate as for a player.
   bool real_timing_ = false;
   void selftest_tick();  // once a loop, before the frame

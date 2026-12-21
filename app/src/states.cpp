@@ -60,6 +60,7 @@ std::string head_text(const StateHead &h) {
   std::ostringstream o;
   o << "game = " << h.game << "\nsaved = " << h.saved << "\nstage = " << h.stage << "\nscore = " << h.score
     << "\nframe = " << h.frame << "\ncasual = " << (h.casual ? "true" : "false") << "\n";
+  if (!h.gadgets.empty()) o << "gadgets = " << h.gadgets << "\n";
   return o.str();
 }
 
@@ -75,6 +76,7 @@ void parse_head(const std::string &text, StateHead &h) {
     if (k == "score") h.score = std::strtoll(v.c_str(), nullptr, 10);
     if (k == "frame") h.frame = std::strtoull(v.c_str(), nullptr, 10);
     if (k == "casual") h.casual = v == "true";
+    if (k == "gadgets") h.gadgets = v;
   }
 }
 

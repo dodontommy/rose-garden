@@ -35,7 +35,7 @@ enum Id {
   kIdGdCheck, kIdGdChange, kIdGdChoose, kIdGdFolder, kIdGdImport, kIdGdExport, kIdGdForget, kIdAskYes, kIdAskNo,
   kIdUpdOpen, kIdUpdLater, kIdUpdSkip,
   kIdGadgetLayout, kIdGadgetSpeed, kIdGadgetSpeedSide, kIdGadgetInputs, kIdGadgetInputsSide, kIdGadgetRank,
-  kIdGadgetMedal, kIdGadgetItems, kIdGadgetBombs, kIdCpuTiming,
+  kIdGadgetMedal, kIdGadgetItems, kIdGadgetBombs, kIdGadgetBoss, kIdGadgetPace, kIdCpuTiming,
 };
 
 enum class K { kAction, kLink, kChoice, kSlider, kToggle, kLocked, kKey };
@@ -230,7 +230,9 @@ std::vector<Ui::Item> Ui::items(Page p) const {
                   {kIdGadgetRank, S::kGadgetRank, note(S::kGadgetRankNote), K::kChoice},
                   {kIdGadgetMedal, S::kGadgetMedal, note(S::kGadgetMedalNote), K::kChoice},
                   {kIdGadgetItems, S::kGadgetItems, note(S::kGadgetItemsNote), K::kChoice},
-                  {kIdGadgetBombs, S::kGadgetBombs, note(S::kGadgetBombsNote), K::kChoice}};
+                  {kIdGadgetBombs, S::kGadgetBombs, note(S::kGadgetBombsNote), K::kChoice},
+                  {kIdGadgetBoss, S::kGadgetBoss, note(S::kGadgetBossNote), K::kChoice},
+                  {kIdGadgetPace, S::kGadgetPace, note(S::kGadgetPaceNote), K::kChoice}};
         }
         default: {
           // Updates are the launcher's when it started the program: the rows say so and do nothing.
@@ -475,6 +477,8 @@ std::string Ui::row_value(S label) const {
       case kIdGadgetMedal: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_medal)]);
       case kIdGadgetItems: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_items)]);
       case kIdGadgetBombs: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_bombs)]);
+      case kIdGadgetBoss: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_boss)]);
+      case kIdGadgetPace: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_pace)]);
       case kIdShotKey: {
         const Binding &b = set_.controls.bind[bind_index(Sys::kScreenshot)];
         std::string v;
@@ -599,6 +603,8 @@ void Ui::adjust(const Item &it, int dir) {
     case kIdGadgetMedal: set_.gadget_medal = step3(set_.gadget_medal, dir); break;
     case kIdGadgetItems: set_.gadget_items = step3(set_.gadget_items, dir); break;
     case kIdGadgetBombs: set_.gadget_bombs = step3(set_.gadget_bombs, dir); break;
+    case kIdGadgetBoss: set_.gadget_boss = step3(set_.gadget_boss, dir); break;
+    case kIdGadgetPace: set_.gadget_pace = step3(set_.gadget_pace, dir); break;
     case kIdCpuTiming:
       set_.cpu_cache_timing = !set_.cpu_cache_timing;
       // The board running now keeps its timing; a credit started from here takes the new one (App::start_machine).
@@ -1741,7 +1747,7 @@ void Ui::draw_rows(const std::vector<Item> &list, float x, float y, float w, flo
 }
 
 bool Ui::gadget_row_idle(int id) const {
-  if (id < kIdGadgetSpeed || id > kIdGadgetBombs) return false;
+  if (id < kIdGadgetSpeed || id > kIdGadgetPace) return false;
   const bool plays = st_ && st_->game && gadget_play_known(st_->game->id);
   if (id >= kIdGadgetRank && !plays) return true;
   const GadgetPlan plan = plan_gadgets(set_, W_, H_, 1, plays);
@@ -1750,6 +1756,12 @@ bool Ui::gadget_row_idle(int id) const {
   if (id == kIdGadgetSpeedSide) return !set_.gadget_speed;
   if (id == kIdGadgetInputsSide) return !set_.gadget_inputs;
   return false;
+}
+
+int Ui::rows_in_use() const {
+  int n = 0;
+  for (const Item &it : items(Page::kSettings)) n += gadget_row_idle(it.id) ? 0 : 1;
+  return n;
 }
 
 void Ui::draw_gadgets_preview(const UiState &st, float x, float y, float w) {
@@ -2062,9 +2074,9 @@ void Ui::draw_settings(const UiState &st) {
     draw_tabs(names, tab_, std::round(250 * u), 1);
   }
   const std::vector<Item> list = items(Page::kSettings);
-  // The Display page has ten rows and the Gadgets page nine: set closer, so they stand clear of the keys at the foot.
+  // The Display page has ten rows and the Gadgets page eleven: set closer, so they stand clear of the keys at the foot.
   const float pw = std::min(940 * u, W * 0.52f), py = 330 * u,
-              row_h = row_for(Face::kLarge, 2, (tab_ == 0 || tab_ == 5 ? 60 : 70) * u);
+              row_h = row_for(Face::kLarge, 2, (tab_ == 5 ? 54 : tab_ == 0 ? 60 : 70) * u);
   draw_rows(list, left, py, pw, row_h);
   // The Sound and Game pages' rows say what they do under them (their pictures stand where the other pages' notes are).
   if (tab_ == 1 || tab_ == 3)

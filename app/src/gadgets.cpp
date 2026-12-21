@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <sstream>
 
 #include "art.h"
 #include "draw.h"
@@ -19,23 +20,25 @@ namespace {
 // Each game's main loop adds one to a long word each time it finishes a frame; the board's frames in which it does not
 // (slowdown) repeat the picture before (Ibara's in the same board frame, Black Label's in the next). Found and
 // verified in docs/notes/findings.md, "The game's frame counter". Ibara's rank, player, medal and item addresses:
-// the same, "Rank, medals, items and bombs" (Black Label's are not found yet: it has no play gadgets).
+// the same, "Rank, medals, items and bombs", and its enemy slots, "Bosses: health and time on screen" (Black Label's
+// are not found yet: it has no play gadgets).
 constexpr GadgetMemory kMemory[] = {
     {"ibara", 0x0C286298, 0x0C27DFF8, 0x0C283794, 0x0C392D78, 0x0C177790, 0x0C38C064, 0x0C177840, 0x0C275DC8,
-     0x0C21CA15},
+     0x0C21CA15, 0x0C26CD40, 0x0C392B08},
     {"ibarablk", 0x0C2B039C},
 };
 
-// Sizes in 1080p pixels, scaled with the screen. They start below the play marks' plates at the top left, two at most
+// Sizes in 1080p pixels, scaled with the screen. On the left they start below the play marks' plates, two at most
 // (Ui::draw_play_marks): a replay's (36 to 124, with its hint and progress bar) or fast-forward's (36 to 110), and
-// under it, 12 lower, frame advance's or slow motion's (74 high): down to 210 at the most.
-constexpr float kMargin = 30, kGap = 26, kTop = 228;
+// under it, 12 lower, frame advance's or slow motion's (74 high): down to 210 at the most. Nothing stands at the right.
+// The left column as it is by default (speed, rank, bombs) ends above the casual mark at the foot (from 1008).
+constexpr float kMargin = 30, kFullGap = 20, kCompactGap = 26, kTop[2] = {222, 30};
 constexpr float kFullW = 400, kCompactW = 280;
 constexpr float kFullHeader = 46, kCompactHeader = 42;
 constexpr float kFullSpeedH = 306, kCompactSpeedH = 186;
-constexpr float kFullRow = 104, kCompactRow = 70;
-// The play gadgets: rank, medal, items, bombs.
-constexpr float kFullPlayH[4] = {300, 168, 180, 162}, kCompactPlayH[4] = {200, 126, 134, 120};
+constexpr float kFullRow = 84, kCompactRow = 70;
+// The play gadgets: rank, medal, items, bombs, boss, score pace.
+constexpr float kFullPlayH[6] = {284, 168, 180, 150, 172, 190}, kCompactPlayH[6] = {200, 126, 134, 120, 126, 130};
 
 float inputs_h(bool full, int rows) {
   return full ? kFullHeader + 16 + kFullRow * static_cast<float>(rows) : kCompactHeader + 12 + kCompactRow * static_cast<float>(rows);
@@ -143,10 +146,11 @@ GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows, bool p
   if (s.gadget_speed) want.push_back({&GadgetPlan::speed, s.gadget_speed_side ? 1 : 0, kFullSpeedH, kCompactSpeedH, false});
   if (s.gadget_inputs) want.push_back({&GadgetPlan::inputs, s.gadget_inputs_side ? 1 : 0, 0, 0, true});
   if (play_known) {
-    const GadgetPlace places[4] = {s.gadget_rank, s.gadget_medal, s.gadget_items, s.gadget_bombs};
-    SDL_FRect GadgetPlan::*const boxes[4] = {&GadgetPlan::rank, &GadgetPlan::medal, &GadgetPlan::items,
-                                             &GadgetPlan::bombs};
-    for (int i = 0; i < 4; ++i)
+    const GadgetPlace places[6] = {s.gadget_rank, s.gadget_medal, s.gadget_items,
+                                   s.gadget_bombs, s.gadget_boss, s.gadget_pace};
+    SDL_FRect GadgetPlan::*const boxes[6] = {&GadgetPlan::rank, &GadgetPlan::medal, &GadgetPlan::items,
+                                             &GadgetPlan::bombs, &GadgetPlan::boss, &GadgetPlan::pace};
+    for (int i = 0; i < 6; ++i)
       if (places[i] != GadgetPlace::kOff)
         want.push_back({boxes[i], places[i] == GadgetPlace::kRight ? 1 : 0, kFullPlayH[i], kCompactPlayH[i], false});
   }
@@ -172,8 +176,9 @@ GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows, bool p
     return true;
   };
   auto tall = [&](GadgetLayout lay) {
-    float hh[2] = {kTop, kTop};
-    for (const Want &g : want) hh[g.side] += height(g, lay == GadgetLayout::kFull, 2) + kGap;
+    const bool full = lay == GadgetLayout::kFull;
+    float hh[2] = {kTop[0], kTop[1]};
+    for (const Want &g : want) hh[g.side] += height(g, full, 2) + (full ? kFullGap : kCompactGap);
     return hh[0] * u <= static_cast<float>(h) && hh[1] * u <= static_cast<float>(h);
   };
   GadgetLayout lay = s.gadget_layout;
@@ -188,7 +193,7 @@ GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows, bool p
   p.layout = lay;
   const bool full = lay == GadgetLayout::kFull;
   const float gw = std::round((full ? kFullW : kCompactW) * u);
-  float y[2] = {std::round(kTop * u), std::round(kTop * u)};
+  float y[2] = {std::round(kTop[0] * u), std::round(kTop[1] * u)};
   // Too many on one side even compact: those that fit are placed in order, the rest wait for room (the page says so).
   for (const Want &g : want) {
     const float bh = std::round(height(g, full, tall(lay) ? inputs_rows : 2) * u);
@@ -198,7 +203,7 @@ GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows, bool p
     }
     const SDL_FRect &c = p.column[g.side];
     p.*(g.box) = {std::round(c.x + (c.w - gw) / 2), y[g.side], gw, bh};
-    y[g.side] += bh + std::round(kGap * u);
+    y[g.side] += bh + std::round((full ? kFullGap : kCompactGap) * u);
   }
   return p;
 }
@@ -206,7 +211,7 @@ GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows, bool p
 // ---------------------------------------------------------------------------------------------------------------
 // Reading the board
 
-void Gadgets::reset(std::string_view game_id) {
+void Gadgets::reset(std::string_view game_id, const std::filesystem::path &data, std::string_view mark) {
   mem_ = gadget_memory(game_id);
   speed_.reset();
   counter_ = 0;
@@ -215,9 +220,30 @@ void Gadgets::reset(std::string_view game_id) {
   play_ = PlayReading{};
   history_.reset();
   was_in_play_ = false;
+  const std::string id(game_id);
+  boss_.reset();
+  pace_.reset(reads_play() ? pace_file(data, id) : std::filesystem::path{}, id);
+  // The mark: "stage <its first frame>", or "over" once the credit's run is, then "boss " and the watch's own.
+  if (!reads_play()) return;
+  if (const size_t at = mark.find("stage "); at != std::string_view::npos) {
+    uint32_t from = 0;
+    if (std::istringstream in{std::string(mark.substr(at + 6))}; in >> from) pace_.resume(from);
+  } else if (mark.substr(0, 4) == "over") {
+    pace_.resume_over();
+  }
+  if (const size_t at = mark.find("boss "); at != std::string_view::npos) boss_.resume(mark.substr(at + 5));
 }
 
-void Gadgets::after_frame(const ibara::Machine &m, uint64_t now_ns) {
+std::string Gadgets::mark() const {
+  if (!reads_play()) return {};
+  std::string out;
+  if (pace_.stage_known()) out = "stage " + std::to_string(pace_.stage_from());
+  if (pace_.state() == ScorePace::State::kOver) out = "over";
+  if (const std::string boss = boss_.mark(); !boss.empty()) out += (out.empty() ? "boss " : " boss ") + boss;
+  return out;
+}
+
+void Gadgets::after_frame(const ibara::Machine &m, uint64_t now_ns, bool plain) {
   ports_ = m.input_ports();
   // Player 2 plays once they press anything, or their Start.
   if (ports_[2] != 0xff || !(ports_[0] & 0x20)) two_ = true;
@@ -235,6 +261,24 @@ void Gadgets::after_frame(const ibara::Machine &m, uint64_t now_ns) {
   if (play_.in_play && !was_in_play_ && play_.score == 0) history_.reset();
   if (play_.in_play) history_.add(play_.rank, before.in_play && play_.lives < before.lives);
   was_in_play_ = play_.in_play;
+  // The boss, in a credit only (the title's demonstration has stages too). A game over empties the slots a while before
+  // the stage counter goes back: a boss that went so did not escape, and goes from the panel with the game.
+  const EnemySlots enemies = read_enemies(m, mem_);
+  const bool emptied = !play_.in_play && !play_.p2_in_play &&
+                       std::none_of(enemies.begin(), enemies.end(), [](const EnemySlot &e) { return e.live(); });
+  if (play_.stage_counter >= 2 && play_.stage_counter < 0x80 && !emptied)
+    boss_.frame(enemies, counter_);
+  else
+    boss_.reset();
+  ScorePace::Reading r;
+  r.stage_counter = play_.stage_counter;
+  r.game_frame = counter_;
+  r.score = play_.score;
+  r.playing = play_.in_play;
+  r.out = play_.out;
+  r.p2_playing = play_.p2_in_play;
+  r.plain = plain;
+  pace_.frame(r);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -387,7 +431,7 @@ void Gadgets::draw_inputs(const SDL_FRect &box, bool full) {
     const int lk = full ? 3 : 2;
     type(who, box.x + std::round((full ? 24 : 18) * u), cy - type_h(0, lk) / 2, 0, lk, rgb(kCream, 0.9f));
     // The stick: a gate, and the knob leaning where it is pushed.
-    const float sr = std::round((full ? 38 : 24) * u), scx = box.x + std::round((full ? 128 : 84) * u);
+    const float sr = std::round((full ? 34 : 24) * u), scx = box.x + std::round((full ? 128 : 84) * u);
     fill_circle(r_, scx, cy, sr, rgb(0x000000, 0.45f));
     stroke_arc(r_, scx, cy, sr, std::max(1.5f, 2 * u), 0, 6.2832f, rgb(kCream, 0.30f));
     const int dx = (down(3) ? 1 : 0) - (down(2) ? 1 : 0), dy = (down(1) ? 1 : 0) - (down(0) ? 1 : 0);
@@ -456,6 +500,14 @@ GadgetPlan Gadgets::draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Se
   if (p.bombs.w > 0) {
     const InkLog::Region region(ink_log(), "the bomb gadget", p.bombs);
     draw_bombs(p.bombs, full);
+  }
+  if (p.boss.w > 0) {
+    const InkLog::Region region(ink_log(), "the boss gadget", p.boss);
+    draw_boss(p.boss, full);
+  }
+  if (p.pace.w > 0) {
+    const InkLog::Region region(ink_log(), "the score pace gadget", p.pace);
+    draw_pace(p.pace, full);
   }
   return p;
 }

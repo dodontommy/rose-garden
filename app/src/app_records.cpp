@@ -115,6 +115,7 @@ void App::save_state(int slot) {
   h.score = hud_.found ? hud_.score1 : -1;
   h.frame = machine_->frame();
   h.casual = rec_.casual;
+  h.gadgets = gadgets_.mark();
   h.picture = upright_;
   std::vector<uint8_t> machine = machine_->save_state();
   std::string recording = replay_text(rec_, true);
@@ -167,7 +168,7 @@ bool App::load_state(int slot) {
   // was made under the interpreter's), whatever Settings say now, so the credit's replay plays back under one timing.
   // The machine state holds the cache timing model's own state, so the switch continues the run as it was made.
   machine_->set_cpu_timing(rec_.cpu_timing);
-  gadgets_.reset(game_id());
+  gadgets_.reset(game_id(), opt_.data, h.gadgets);
   ach_.forget();  // the credit from here is casual: it reports nothing, and is not one followed from its start
   stepping_ = false;
   update_picture();
@@ -185,6 +186,8 @@ bool App::load_state(int slot) {
 void App::finish_credit() {
   if (!machine_ || !game_ || player_) return;
   if (!rec_.credit || rec_.frames == 0) return;  // the attract mode alone: nothing to keep
+  gadgets_.leave_credit();  // left before its end: its score stands for the score pace
+  if (const std::string e = gadgets_.take_problem(); !e.empty()) warn(e);
   Replay r = rec_;
   r.recorded = local_time_now();
   const HudText hud = find_hud(machine_->work_ram());
@@ -241,7 +244,7 @@ bool App::watch_replay(const std::filesystem::path &file) {
   machine_ = std::make_unique<ibara::Machine>(std::move(roms), r.clock);
   machine_->set_sound_recording(true);
   machine_->set_cpu_timing(r.cpu_timing);  // as it was recorded, whatever Settings say now
-  gadgets_.reset(game_id());
+  gadgets_.reset(game_id(), opt_.data);
   ach_.board(game_id());  // a replay's board: watched, never reported
   machine_->set_eeprom(r.eeprom);
   player_.emplace(r);

@@ -101,8 +101,12 @@ PlayReading read_play(const ibara::Machine &m, const GadgetMemory *mem) {
   if (!mem || !mem->plays()) return p;
   const Ram ram(m);
   p.known = true;
+  auto in_play = [](uint32_t state) { return state == kStateOn || state == kStateHit || state == kStateBack; };
   const uint32_t state = ram.u8(mem->player);
-  p.in_play = state == kStateOn || state == kStateHit || state == kStateBack;
+  p.in_play = in_play(state);
+  p.out = state == 0;
+  p.p2_in_play = in_play(ram.u8(mem->player + GadgetMemory::kPlayerSize));
+  p.stage_counter = static_cast<int>(ram.u8(mem->stage_counter));
   p.rank_raw = ram.u32(mem->rank);
   p.rank = rank_shown(p.rank_raw);
   p.lives = static_cast<int>(ram.u8(mem->player + 0x253));
@@ -143,29 +147,6 @@ PlayReading read_play(const ibara::Machine &m, const GadgetMemory *mem) {
     }
   }
   return p;
-}
-
-void RankHistory::add(int rank, bool life_lost) {
-  ++frames_;
-  if (points_.empty() || in_last_ >= per_) {
-    if (static_cast<int>(points_.size()) >= kPoints) {
-      // Full: two points become one, each holding twice the frames.
-      std::vector<Point> half;
-      for (size_t i = 0; i + 1 < points_.size(); i += 2)
-        half.push_back({std::min(points_[i].lo, points_[i + 1].lo), std::max(points_[i].hi, points_[i + 1].hi),
-                        points_[i].life_lost || points_[i + 1].life_lost});
-      points_ = std::move(half);
-      per_ *= 2;
-    }
-    points_.push_back({rank, rank, life_lost});
-    in_last_ = 1;
-    return;
-  }
-  Point &p = points_.back();
-  p.lo = std::min(p.lo, rank);
-  p.hi = std::max(p.hi, rank);
-  p.life_lost = p.life_lost || life_lost;
-  ++in_last_;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

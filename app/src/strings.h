@@ -80,6 +80,7 @@ namespace rg {
   X(GadgetsOffNoRoom) X(GadgetsOffNone) X(CpuTiming) X(CpuTimingNote) X(CpuTimingNext) \
   X(GadgetRank) X(GadgetRankNote) X(GadgetMedal) X(GadgetMedalNote) X(GadgetItems) X(GadgetItemsNote) \
   X(GadgetBombs) X(GadgetBombsNote) X(GadgetNotThisGame) X(GadgetsCrowded) \
+  X(GadgetBoss) X(GadgetBossNote) X(GadgetPace) X(GadgetPaceNote) \
   X(RecordsEarnedCount) X(RecordsPoints) X(RecordsBest) X(RecordsNoList) X(RecordsNotEarned) X(RecordsEarnedOn) \
   X(RecordsOffline) X(RecordsBonus) X(RecordsAchievements) X(RecordsNoScore) \
   X(CheckHead) X(CheckGame) X(CheckMameSet) X(CheckSocket) X(CheckFile) X(CheckBytes) X(MarkOk) X(MarkMissing) \

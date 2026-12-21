@@ -316,7 +316,7 @@ void App::start_machine(ibara::Roms roms) {
   machine_->set_sound_recording(true);
   // The CPU's timing as Settings say at power-on: a credit keeps the timing its board started with.
   machine_->set_cpu_timing(wanted_timing());
-  gadgets_.reset(game_id());
+  gadgets_.reset(game_id(), opt_.data);
   ach_.board(game_id());
   saved_eeprom_ = startup_eeprom();
   if (saved_eeprom_) machine_->set_eeprom(*saved_eeprom_);
@@ -671,13 +671,16 @@ void App::run_frame(bool live) {
   if (player_) {
     player_->apply(*machine_);  // a replay: the inputs it recorded, not the player's
   } else {
-    if (st_) ach_inputs();  // the achievements' self-test presses (ach_selftest.cpp); nothing outside it
+    if (st_) ach_inputs(), versus_inputs();  // two self-tests' presses, by the frame; nothing outside them
     input_.apply(*machine_, live);
     rec_.note(*machine_);  // what the board is given, frame by frame, for the credit's replay
   }
   machine_->run_frame();
-  gadgets_.after_frame(*machine_, SDL_GetTicksNS());  // they read; they change nothing
-  ach_.after_frame(*machine_, !player_ && !rec_.casual);  // reads too; reports a plain credit's
+  const bool plain = !player_ && !rec_.casual;
+  gadgets_.after_frame(*machine_, SDL_GetTicksNS(), plain);  // they read; they change nothing
+  if (const std::string e = gadgets_.take_problem(); !e.empty()) warn(e);
+  if (st_) versus_after_frame();
+  ach_.after_frame(*machine_, plain);  // reads too; reports a plain credit's
   sound_.clear();
   machine_->take_sound(sound_);
   const bool slow = slow_ && !fast_ && live;

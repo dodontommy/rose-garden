@@ -3,6 +3,7 @@
 //
 //   {data}/settings.toml
 //   {data}/<game id>/saves/eeprom.nv    the board's EEPROM: scores and operator settings
+//   {data}/<game id>/saves/best-pace.txt  the best credit's score as it went (score_pace.h)
 //   {data}/<game id>/states/ replays/ screenshots/
 //   {data}/<game id>/cache/             what the program made from the player's own set (the menu's art)
 #pragma once

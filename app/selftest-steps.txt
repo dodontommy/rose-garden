@@ -93,6 +93,8 @@ ach-score-sent
 ach-outside-noop
 records-page
 ach-player2-silent
+gadget-boss-bar
+gadget-score-pace
 loudness-equal
 menu-sound-level
 game-volume-trim

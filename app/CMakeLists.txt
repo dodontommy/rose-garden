@@ -57,11 +57,15 @@ add_executable(RoseGarden WIN32
   src/cpu_time.cpp
   src/data_dir.cpp
   src/draw.cpp
+  src/boss_watch.cpp
   src/gadgets.cpp
   src/gadgets_page.cpp
   src/gadgets_play.cpp
   src/gadgets_play_selftest.cpp
   src/gadgets_selftest.cpp
+  src/gadgets_versus.cpp
+  src/gadgets_versus_selftest.cpp
+  src/score_pace.cpp
   src/game_type.cpp
   src/games.cpp
   src/hud.cpp

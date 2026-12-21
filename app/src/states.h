@@ -25,6 +25,7 @@ struct StateHead {
   long long score = -1;       // player 1's score, or -1
   uint64_t frame = 0;         // the machine's frame
   bool casual = false;        // the credit was casual before it was saved
+  std::string gadgets;        // where the stage and the boss began, for the gadgets (Gadgets::mark), or empty
   std::vector<uint32_t> picture;  // the board's picture, upright 240 x 320, 0x--RRGGBB
   std::string problem;        // the file is there but cannot be read
 };

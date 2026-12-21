@@ -446,8 +446,13 @@ void App::add_gadget_steps() {
     std::string note = g.off_note + "on the Gadgets page, turned: " +
                        (page ? "the status says \"" + std::string(tr(S::kGadgetsOffRotated)) + "\""
                              : "NOT shown as off for the turn");
+    // Every row but Layout is dimmed: none of the gadgets does anything on a turned screen.
+    const int rows = ui_->entries(Page::kSettings), in_use = ui_->rows_in_use();
+    const bool dimmed = rows > 1 && in_use == 1;
+    note += "; " + std::to_string(rows - in_use) + " of the " + std::to_string(rows) + " rows dimmed" +
+            (dimmed ? " (all but Layout)" : ", NOT all but Layout");
     const bool wrote = shoot("gadgets-off-rotated.png", note);
-    step("gadgets-off-rotated", g.off_ok && page && wrote, "gadgets-off-rotated.png", note);
+    step("gadgets-off-rotated", g.off_ok && page && dimmed && wrote, "gadgets-off-rotated.png", note);
     settings_.rotation = 0;
     ui_->settings_changed = true;
     return true;

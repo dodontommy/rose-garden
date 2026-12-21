@@ -221,6 +221,8 @@ class Ui {
   void set_tab(int t);
   // The value shown for a settings row with this label on the current tab (for the self-test).
   std::string row_value(S label) const;
+  // How many of the settings rows on the Gadgets tab are not dimmed as doing nothing (for the self-test).
+  int rows_in_use() const;
 
   // The Display page shows the screen as the game would: the program makes the picture for it before each draw.
   // The Gadgets page shows it too, with the gadgets drawn over it.

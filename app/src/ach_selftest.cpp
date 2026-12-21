@@ -152,6 +152,8 @@ Presses g_presses;
 
 }  // namespace
 
+bool ach_play_held(ibara::Button b, uint64_t since_coin) { return g_presses.held(b, since_coin); }
+
 void ach_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first) {
   std::error_code ec;
   g = Shared{};
