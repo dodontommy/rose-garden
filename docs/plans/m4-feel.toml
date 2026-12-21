@@ -149,7 +149,7 @@ allowed_paths = ["app/**", "runner/**", "docs/notes/findings.md", "scenarios/**"
 [[task]]
 id = "gadgets-boss"
 kind = "app"
-depends_on = ["gadgets-rank", "achievements"]
+depends_on = ["gadgets-rank", "achievements", "select-polish"]
 goal = """Boss health and timer, and score pace against the best.
 
 - Boss. While a boss or mid-boss is on screen: its health as a bar (per part where the boss has parts that
@@ -362,7 +362,7 @@ allowed_paths = ["app/**", "runner/**", "packaging/**", "THIRD_PARTY.md", "docs/
 [[task]]
 id = "select-polish"
 kind = "app"
-depends_on = ["games-achievements"]
+depends_on = ["sound-level"]
 goal = """A Games entry on the title menu, and even game cards.
 
 - The title menu of every game gains an entry "Games" directly above Quit (Japanese text as well, in the
@@ -384,7 +384,7 @@ allowed_paths = ["app/**", "docs/notes/findings.md"]
 [[task]]
 id = "sound-level"
 kind = "app"
-depends_on = ["select-polish"]
+depends_on = ["achievements"]
 goal = """The games play at a healthy, equal loudness.
 
 The owner could barely hear Pink Sweets with his system volume raised by half. Measured on MAME's own
