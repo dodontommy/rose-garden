@@ -395,11 +395,11 @@ bool App::type_descenders(const std::string &file, std::string &note) {
   const SDL_FColor ground = rgb(kGround);
   SDL_SetRenderDrawColorFloat(renderer_, ground.r, ground.g, ground.b, 1);
   SDL_RenderClear(renderer_);
-  // The title menu's geometry (ui.cpp, draw_title and draw_list): three times the letters, rows 84 px apart, the band
+  // The title menu's geometry (ui.cpp, draw_title and draw_list): three times the letters, its rows' height, the band
   // 6 px inside its row, the line's whole depth (capitals to tails) centred on the row.
   const float u = static_cast<float>(canvas_h_) / 1080.0f;
   const int k = std::max(1, static_cast<int>(std::lround(3 * u)));
-  const float row_h = std::round(84 * u), inset = std::round(6 * u), x0 = std::round(150 * u);
+  const float row_h = std::round(kTitleRow * u), inset = std::round(6 * u), x0 = std::round(150 * u);
   const std::string line = "Play Replays Settings Display jiggy quay";
   const float mid = static_cast<float>(gt.cap_top(Face::kLarge) + gt.baseline(Face::kLarge) + gt.descent(Face::kLarge)) / 2;
   struct Drawn {
@@ -559,7 +559,9 @@ bool App::title_both_languages(const std::string &file, std::string &note) {
   present();
   // What each language's entries are set in: English in the game's own chrome letters, Japanese in the shipped face
   // (which must have every glyph).
-  const S labels[] = {S::kPlay, S::kPractice, S::kReplays, S::kSettings, S::kControls, S::kRecords, S::kQuit};
+  const S labels[] = {S::kPlay, S::kPractice, S::kReplays, S::kSettings, S::kControls, S::kRecords,
+                      S::kGamesKey, S::kQuit};
+  constexpr int kLabels = static_cast<int>(std::size(labels));
   int game_set = 0, shipped_ok = 0;
   set_language("en");
   for (const S l : labels) game_set += art_.type().covers(Face::kLarge, tr(l));
@@ -584,10 +586,10 @@ bool App::title_both_languages(const std::string &file, std::string &note) {
   char d[32];
   std::snprintf(d, sizeof d, "%.1f", diff);
   note = std::string(ui_->page() == Page::kTitle ? "the title menu" : "NOT the title menu") + ", English beside Japanese; " +
-         std::to_string(game_set) + " of 7 English entries in the game's chrome letters, " + std::to_string(shipped_ok) +
-         " of 7 Japanese ones in the shipped face with every glyph; the entries differ by " + d + " on average" +
+         std::to_string(game_set) + " of " + std::to_string(kLabels) + " English entries in the game's chrome letters, " +
+         std::to_string(shipped_ok) + " of " + std::to_string(kLabels) + " Japanese ones in the shipped face with every glyph; the entries differ by " + d + " on average" +
          (wrote ? "" : "; the picture could not be written");
-  return ui_->page() == Page::kTitle && read && game_set == 7 && shipped_ok == 7 && diff > 1.0f && wrote;
+  return ui_->page() == Page::kTitle && read && game_set == kLabels && shipped_ok == kLabels && diff > 1.0f && wrote;
 }
 
 namespace {
@@ -766,6 +768,31 @@ bool App::copy_fits(const std::string &file, std::string &note) {
                      gd_words();
                    },
                    Page::kGameData, true});
+  // Sets given at start that are not right: the cards of a game that has a good one and of a game with none, and the
+  // panel that says what is wrong.
+  auto given_bad = [this] {
+    const RomProblem crc{"u24", RomProblem::Kind::kBadCrc, 0x1fdb1005, 0xee5e585d};
+    refused_sets_["ibara"] = {"C:\\Games\\Arcade\\roms\\old\\ibara.zip", {crc}};
+    refused_sets_["ibarablk"] = {"C:\\Games\\Arcade\\roms\\ibarablk (1).zip",
+                                 {{"ibarablk_u4", RomProblem::Kind::kMissing}, crc}};
+  };
+  auto none_bad = [this] { refused_sets_.clear(); };
+  shots.push_back({"game-select-bad-set", [this, given_bad] {
+                     given_bad();
+                     ui_->open(Page::kGameSelect);
+                     ui_->set_selection(Page::kGameSelect, 1);
+                   },
+                   Page::kGameSelect, true, none_bad});
+  shots.push_back({"game-data-bad-set", [this, given_bad] {
+                     given_bad();
+                     ui_->open(Page::kGameSelect);
+                     ui_->set_selection(Page::kGameSelect, 1);
+                     ui_->push(Page::kGameData);
+                     gd_ = GameData{};
+                     refresh_game_data(1);
+                     show_refused_set(1);
+                   },
+                   Page::kGameData, true, none_bad});
   shots.push_back({"game-data-ask", [this, gd_words] {
                      ui_->open(Page::kGameSelect);
                      ui_->set_selection(Page::kGameSelect, 0);
@@ -1145,6 +1172,27 @@ void App::selftest_begin() {
     });
     S_.push_back(key(SDL_SCANCODE_RETURN));  // into Ibara's menu
     S_.push_back(wait(6));
+    // The Games entry with one game's set alone, there and back (title-games-entry, selftest_select.cpp, reports it).
+    select_entry(6);
+    S_.push_back(key(SDL_SCANCODE_RETURN));
+    S_.push_back(wait(12));
+    S_.push_back([this] {
+      size_t sets = 0;
+      for (const auto &[id, path] : settings_.rom_set) sets += !path.empty();
+      st_->log->one_set_games = sets == 1 && ui_->page() == Page::kGameSelect && mode_ == Mode::kMenu && !quit_;
+      return true;
+    });
+    S_.push_back(key(SDL_SCANCODE_ESCAPE));
+    S_.push_back(wait(6));
+    S_.push_back([this] {
+      SelftestLog &log = *st_->log;
+      const bool back = ui_->page() == Page::kTitle && game_ == &default_game();
+      log.one_set_note = std::string("with Ibara's set alone Games ") +
+                         (log.one_set_games ? "opened the game select" : "did NOT open the game select") +
+                         (back ? " and Back returned" : " and Back did NOT return");
+      log.one_set_games = log.one_set_games && back;
+      return true;
+    });
     // Replays before any credit was played: the empty page (replays-page, the second start, reports it).
     select_entry(2);
     S_.push_back(key(SDL_SCANCODE_RETURN));
@@ -1307,7 +1355,7 @@ void App::selftest_begin() {
       log.casual_replay_marked = !last_replay_.empty() && load_replay(last_replay_, r).empty() && r.casual;
       return true;
     });
-    select_entry(6);  // Quit, from the menu: the program must end by itself from here
+    select_entry(7);  // Quit, from the menu: the program must end by itself from here
     S_.push_back(key(SDL_SCANCODE_RETURN));
   } else if (opt_.selftest_phase == 2) {
     S_.push_back(art_ready);
@@ -1451,6 +1499,8 @@ void App::selftest_begin() {
   if (opt_.selftest_phase == 8 || opt_.selftest_phase == 9) add_blk_steps();     // selftest_blk.cpp
   if (opt_.selftest_phase == 10 || opt_.selftest_phase == 11) add_pink_steps();  // selftest_pink.cpp
   if (opt_.selftest_phase == kLoudnessSelftestPhase) add_loudness_steps();       // loudness_selftest.cpp
+  if (opt_.selftest_phase >= kStartArgsSelftestPhase && opt_.selftest_phase <= kBadSetSelftestPhase)
+    add_select_steps();  // selftest_select.cpp
   if (opt_.selftest_phase >= kAchOffSelftestPhase && opt_.selftest_phase <= kAchPlayer2SelftestPhase)
     add_ach_steps();  // ach_selftest.cpp
 }
@@ -3673,6 +3723,12 @@ int run_selftest(const Options &options) {
     start(4, fresh("selftest-noset"), false);
     return write_json() ? 0 : 1;
   }
+  // While working on the game select: its starts alone, on the art an earlier run left in --data. The gate asks for
+  // every step, so a run like this can never pass it.
+  if (const char *only = SDL_getenv("ROSEGARDEN_SELFTEST_ONLY"); only && std::string(only) == "select") {
+    select_selftests(log, options, options.data / "selftest-run");
+    return write_json() ? 0 : 1;
+  }
   const std::filesystem::path first = fresh("selftest-run");
   if (const int code = start(1, first, true); code != 0) {
     write_json();
@@ -3717,6 +3773,7 @@ int run_selftest(const Options &options) {
   blk_selftests(log, options, first);
   pink_selftests(log, options, first);
   loudness_selftests(log, options, first);
+  select_selftests(log, options, first);
   return write_json() ? 0 : 1;
 }
 

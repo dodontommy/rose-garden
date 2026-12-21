@@ -96,3 +96,8 @@ ach-player2-silent
 loudness-equal
 menu-sound-level
 game-volume-trim
+title-games-entry
+start-args-open-select
+cards-even
+game-data-covers-cards
+start-args-bad-set-said

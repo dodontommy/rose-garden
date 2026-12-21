@@ -425,8 +425,7 @@ The menus are drawn with the game's own pictures, taken from the player's ROM se
 
 - **Per game.** Each game keeps its files in `{data}/<game id>/` (`saves`, `states`, `replays`, `screenshots`,
   `cache`); `settings.toml` is shared at `{data}/`. A `saves/eeprom.nv` left by the first versions is moved to
-  `ibara/saves/eeprom.nv` at start (left alone if that exists). `recomplauncher.json`'s `saves` entry still names
-  `{data}/saves`; it is outside this task's paths and wants changing to `{data}/ibara/saves`.
+  `ibara/saves/eeprom.nv` at start (left alone if that exists).
 - **Telling the sets apart.** Ibara Kuro Black Label (`ibarablk`: `ibarablk_u4` ee1f1f77, `ibarablk_u2` 5e46be44,
   `u23` a436bb22, `u24` d11ab6b6) and Pink Sweets (`pinkswts`: `pinkswts_u4` 5d812c9e, `pinkswts_u2` a2fa5363, `u23`
   4b82d250, `u24` e93f0627) run on the same board (MAME 0.289 cv1k.cpp; both use `init_pinkswts`, whose idle-loop
@@ -624,7 +623,7 @@ The menus are drawn with the game's own pictures, taken from the player's ROM se
   second line (`1 COIN`, `1 CREDIT`, `PLEASE!`, `CREDIT  0`). Ibara's rule (the name ends at two spaces) misses the
   first and third, so `find_hud` falls back to the 19-cell text's first 8 cells. GUESS: every stage's name fits those
   8 cells (only ROSEBASE was seen in play; OCEAN in the attract demo).
-- **The game select with three real cards.** Pink Sweets' card picture is a 128 x 128 portrait where the other two
+- **The game select with three real cards** (as it was; changed since, "The game select's cards" below). Pink Sweets' card picture is a 128 x 128 portrait where the other two
   have the 205 x 224 warning card: at 1920 x 1080 they show at 3x and 2x (384 and 410 px wide), at 1280 x 720 at 2x
   and 1x (256 x 256 and 205 x 224, the card's picture area being 273 x 299). Each picture used to stand centred in
   its area on a box of its game's ground colour, so at 1280 x 720 Ibara's navy box framed a picture smaller than
@@ -636,8 +635,6 @@ The menus are drawn with the game's own pictures, taken from the player's ROM se
   centred (207 px either side at 1920, 138 at 1280, gaps 48 and 32-33 px), all between the heading and the key line,
   every word inside its card; and the pictures found on screen: their tops in line, the shortest at least 3/4 of the
   tallest, and no picture's foot more than 100 px (at 1080 rows) above its card's title.
-- **Not changed here:** `packaging/README.txt` still says the other two games come in a later release; it is outside
-  this task's paths, for the packaging task to update.
 - **Gadgets** for it are the `games-gadgets` task's: `gadget_memory` has no entry for `pinkswts`.
 
 ## The CPU's cache timing (the `cpu-timing` task, 2026-12-19)
@@ -731,8 +728,9 @@ Read: github.com/elripalda/RecompLauncher at commit 39e0b4fd68296cee0b7ff27b8169
 
 - **A file goes with its flag, in one argument.** SETUP-INPUTS.md: "put the flag and token in the same argument";
   an argument naming an input that is not chosen is left out whole, and "when one game of several is played, the
-  other games' inputs ... are left out". So each game's `args` are `--play=<id>` and `--rom=<id>={input:rom-<id>}`,
-  not `--play <id> --rom ...` as launcher.md writes them; the program takes `--option=value` as well as
+  other games' inputs ... are left out". So the arguments are `--play=<id>` (a game's `args`) and
+  `--rom=<id>={input:rom-<id>}` (in `start.args` since the `select-polish` task, below), not `--play <id> --rom ...`
+  as launcher.md writes them; the program takes `--option=value` as well as
   `--option value` for every option.
 - **Never update when `RECOMPLAUNCHER=1`.** The launcher sets `RECOMPLAUNCHER=1` for every program it starts and
   `RECOMPLAUNCHER_DATA` only for one with a manifest. The program skipped its update check for `RECOMPLAUNCHER_DATA`
@@ -740,9 +738,9 @@ Read: github.com/elripalda/RecompLauncher at commit 39e0b4fd68296cee0b7ff27b8169
 - **`{data}` is `{install}/recompdata`**, made by the launcher before the program starts and also passed as
   `RECOMPLAUNCHER_DATA` (through Proton as `Z:\...`). `start.args` keeps `--data {data}` (two arguments are fine for
   a value that is always there).
-- **Saves per game.** Each game lists `{data}/<id>/saves` (where `eeprom_path` puts its EEPROM); there is no
-  top-level `saves` (launcher.md's draft had `{data}/saves`): with games' own `saves` the docs make each game's its
-  own, and the program keeps nothing per game outside them. The docs forbid "copying old files over on first start"
+- **Saves per game.** Each game lists `{data}/<id>/saves` (where `eeprom_path` puts its EEPROM) and
+  `{data}/<id>/replays`; the top-level `saves` names what the three share, `{data}/settings.toml` (both since the
+  `select-polish` task, below). The docs forbid "copying old files over on first start"
   after a move; `carry_over_legacy_saves` (data_dir.cpp) moves a pre-release `{data}/saves/eeprom.nv` inside the data
   folder. No release ever had that layout, so it concerns no player; left as it is (not this task's code).
 - **Easy Setup for each game.** The rule (`easy-setup-cases.json`): `start`, and a required input of role `game` or
@@ -1044,3 +1042,33 @@ sample values; LUFS is ITU-R BS.1770 integrated loudness of the mono signal, res
   default volume -20.72, -20.69 and -20.61 dBFS RMS (Ibara, Black Label, Pink Sweets), 9.5, 9.7 and 14.0 dB over the
   same path without the amplifier at the same volume; at 100% the highest sample in play 0.877, 0.969 and 0.834, and
   from the coin on the limiter turned Black Label down by 6.5 dB at most (its coin's sound), the others not at all.
+
+## The game select's cards, and Play on the release (the `select-polish` task, 2026-12-20)
+
+- **One frame for the three.** The framed cards the games keep themselves are 205 x 224 (Ibara), 205 x 223 (Black
+  Label) and none for Pink Sweets, which stood in with a 128 x 128 portrait; and Black Label's is Ibara's in another
+  tint. Each card's picture is now laid from pieces already cut for the menus (`CardLayer`, app/src/games.cpp), in one
+  frame of 230 x 224, shown at exactly 2x at 1080 rows: Ibara, its title's rose and logo; Black Label, its title's sky
+  with the white-haired figure over the sisters, and its logo 鋳薔薇黒 ブラックレーベル; Pink Sweets, its title's roses,
+  the twin and the logo. No piece was added or moved, so the art caches of earlier versions still serve. The framed
+  cards stay in the guide and on Settings' Game page.
+- **How far apart.** Over a 20 x 20 grid of blocks, the mean difference of colour (0 to 255 a channel) between Ibara's
+  picture and Black Label's is 58.3 on the screen at both sizes; between the two framed cards it was 15.7. `cards-even`
+  asks for at least 45.
+- **Scales that are not whole.** At 1280 x 720 the frame is 307 x 299, 1.33 times its size. It is drawn with SDL's
+  `SDL_SCALEMODE_PIXELART`, which keeps the pixels sharp and even; at whole scales with the nearest pixel, as before.
+- **Titles.** All three at one size, on one line or two, the second line's room kept on every card; the selected card
+  no longer rises out of the row. It has its game's colour round it and the menus' band behind its title.
+- **Play on the release itself** runs `start.args` alone (the owner's test of the 0.1.0 zip), so the three `--rom`
+  arguments are there, and each game's `args` are `--play=<id>`. On a game's tile the other games' inputs are left out,
+  so nothing changes for it. The launcher gives the sets again at every start: one already remembered at the same path
+  is not read again until its game starts, a new one is read and checked before the cards are shown.
+- **A set given that is not right** is not remembered, and its game's card says so for as long as it holds: "This ROM
+  set won't work" with the file's name across the head of its picture, and "ROM set error" where the game has no other
+  set (one with a set that works stays ready). Its Game data panel opens on the check's result, file by file. A good set
+  for that game, or Forget, ends it. When no game has a set that works, the first refused one has the full screen.
+- **The Game data panel** covers the row of cards whole (1660 wide at 1080 rows, the row 1650 with the selected card's
+  border) and is solid.
+- **The guide waits for a game.** It is about one game (its set, its screen), so a first start with no game named opens
+  the game select, and the guide comes when a card is chosen, before that game's title menu.
+- **Games on the title menu** is never the entry a start opens on, nor is Quit: the menu then starts on Play.

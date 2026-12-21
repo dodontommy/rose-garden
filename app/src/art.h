@@ -36,6 +36,10 @@ struct ArtSet {
 // too few colours (the game had not uploaded it) is left out and named in `missing`.
 ArtSet cut_art(const std::vector<uint32_t> &vram, const ArtRecipe &recipe, std::string &missing);
 
+// The game's picture on the game select, laid from its pieces as `recipe` says: kCardPictureW x kCardPictureH, opaque.
+// Empty (no pixels) when a piece it needs is not there.
+ArtImage card_picture(const ArtSet &set, const ArtRecipe &recipe);
+
 // The art an earlier start cut for `game` and kept in `cache_dir` ({data}/<game>/cache), read without running
 // anything. False when there is none (or it was made by another recipe or from another set).
 bool read_art_cache(const std::filesystem::path &cache_dir, const GameDesc &game, ArtSet &out);
@@ -69,6 +73,9 @@ class ArtJob {
   std::string problem_;
 };
 
+// An image as a texture that keeps its pixels sharp at whole-number scales; null when it has none.
+SDL_Texture *texture_of(SDL_Renderer *r, const ArtImage &im);
+
 // The pieces as textures, made on the render thread, plus what the menus derive from them: the sky as a backdrop
 // (smoothed when scaled, not blurred: the rose and the cloud stay recognisable) and the game's lettering. A missing
 // piece gives a null texture; the menus then draw without it.
@@ -83,6 +90,8 @@ class ArtTextures {
   bool ok() const { return !tex_.empty(); }
   // The piece's texture and its size, or null.
   SDL_Texture *get(const std::string &name, int *w = nullptr, int *h = nullptr) const;
+  // The game's picture on the game select (card_picture), or null.
+  SDL_Texture *card() const { return card_; }
   // The title's sky, 240 x 240, with smoothing when it is scaled: the menus' backdrop.
   SDL_Texture *sky_soft() const { return sky_soft_; }
   // The game's own alphabets (game_type.h).
@@ -100,6 +109,7 @@ class ArtTextures {
   };
   std::map<std::string, Tex> tex_;
   SDL_Texture *sky_soft_ = nullptr;
+  SDL_Texture *card_ = nullptr;
   GameType type_;
 };
 

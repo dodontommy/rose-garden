@@ -28,9 +28,10 @@ bool App::finish_switch(int game, bool ok) {
     settings_.last_game = game_->id;
     save_settings_now();
   }
-  // Its title menu on Play (not where the other game's was left), the game select under it with its card selected.
+  // Its title menu (after the guide, on a first start) on Play (not where the other game's was left), the game select
+  // under it with its card selected.
   ui_->set_selection(Page::kTitle, 0);
-  ui_->open(Page::kTitle);
+  ui_->enter_game();
   ui_->set_selection(Page::kGameSelect, game);
   poke();
   return true;

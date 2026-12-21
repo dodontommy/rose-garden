@@ -69,12 +69,22 @@ struct TypeFaceSpec {
   std::span<const GlyphDrop> drops = {};
 };
 
+// A game's picture on the game select (docs/notes/findings.md, "The game select's cards"): some of its own pieces laid
+// one over the other in one frame, the same for every game, so the cards are even whatever shapes a game keeps its
+// art in. The first layer covers the frame.
+constexpr int kCardPictureW = 230, kCardPictureH = 224;
+struct CardLayer {
+  const char *piece;
+  int x, y;  // the piece's top-left in the frame, upright pixels; what falls outside the frame is cut off
+};
+
 struct ArtRecipe {
   std::span<const ArtInput> inputs;
   uint32_t capture_frame = 0;
   std::span<const ArtPieceSpec> pieces;
   uint32_t version = 0;  // part of the cache's name: a change of recipe makes it again
   std::span<const TypeFaceSpec> faces;
+  std::span<const CardLayer> card;
 };
 
 struct GameDesc {

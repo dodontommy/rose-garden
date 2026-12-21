@@ -440,9 +440,7 @@ void App::add_pink_steps() {
       for (const GameDesc &g : games()) {
         if (&g != &pink && !g_pink.others.count(g.id)) continue;
         const ArtSet set = kept_art(g);
-        const auto card = set.pieces.find("card");
-        const Found f = card == set.pieces.end() ? Found{}
-                                                 : find_piece(c.rgb, c.w, c.h, card->second, 1, 3, card->second.h * 2 / 3);
+        const Found f = find_piece(c.rgb, c.w, c.h, card_picture(set, g.art), 1, 3);
         all_found = all_found && f.match >= 0.9f;
         found += "; " + found_note((std::string(g.title_en) + "'s card art").c_str(), f);
         if (f.match > 0) order.emplace_back(f.x, g.id);
@@ -492,20 +490,17 @@ void App::add_pink_steps() {
       for (const auto &[w, h] : {std::pair{1920, 1080}, std::pair{1280, 720}}) {
         const std::string file = "three-games-select-" + std::to_string(w) + "x" + std::to_string(h) + ".png";
         const Sized s = sized(w, h, file);
-        // The cards, from the boxes their words were set in.
+        // The cards, from the boxes their words were set in, and their pictures, found on the picture itself.
+        const std::vector<CardSeen> seen = measure_cards(s.c.rgb, s.c.w, s.c.h, s.boxes);
         std::vector<SDL_FRect> cards;
+        for (const CardSeen &c : seen) cards.push_back(c.card);
         int outside = 0;
         for (const InkBox &b : s.boxes) {
           if (b.region != "its card") continue;
-          bool known = false;
-          for (const SDL_FRect &r : cards)
-            known = known || (std::abs(r.x - b.region_rect.x) < 0.5f && std::abs(r.w - b.region_rect.w) < 0.5f);
-          if (!known) cards.push_back(b.region_rect);
           const SDL_FRect &r = b.region_rect, &i = b.ink;
           if (i.x < r.x - 0.5f || i.y < r.y - 0.5f || i.x + i.w > r.x + r.w + 0.5f || i.y + i.h > r.y + r.h + 0.5f)
             ++outside;
         }
-        std::sort(cards.begin(), cards.end(), [](const SDL_FRect &a, const SDL_FRect &b) { return a.x < b.x; });
         bool same = cards.size() == games().size(), inside = same, apart = same;
         float left = 0, right = 0, gap0 = 0, gap1 = 0;
         if (same) {
@@ -520,47 +515,33 @@ void App::add_pink_steps() {
           gap1 = cards[2].x - (cards[1].x + cards[1].w);
           apart = gap0 > 0 && gap1 > 0;
         }
-        // The selected card stands a little higher and may shake: the measure allows two pixels.
         const bool centred = same && std::abs(left - right) <= 2.5f && std::abs(gap0 - gap1) <= 2.5f;
-        // The pictures, found on the screen in their cards (each card is its game's, in the list's order): their tops
-        // in line, their heights near each other, and no card left with a wide empty band between its picture's foot
-        // and its title's first ink. A fresh measure of what the player sees, not of the layout's own numbers.
+        // Each card's picture is its own game's, their tops in line, one height, and no wide empty band between a
+        // picture's foot and its title's first ink. A fresh measure of what the player sees, not of the layout's own
+        // numbers.
         const float scale = static_cast<float>(h) / 1080.0f;
         bool pictures = same;
-        float top0 = 0, gap_most = 0, tall_least = 1e9f, tall_most = 0;
+        float gap_most = 0;
         std::string tops, gaps, talls;
         for (size_t i = 0; same && i < games().size(); ++i) {
-          const ArtSet set = kept_art(games()[i]);
-          const auto card = set.pieces.find("card");
-          const Found f = card == set.pieces.end()
-                              ? Found{}
-                              : find_piece(s.c.rgb, s.c.w, s.c.h, card->second, 1, 3, card->second.h * 2 / 3);
-          const SDL_FRect &r = cards[i];
-          float word_top = r.y + r.h;
-          for (const InkBox &b : s.boxes)
-            if (b.region == "its card" && std::abs(b.region_rect.x - r.x) < 0.5f) word_top = std::min(word_top, b.ink.y);
-          const bool in = f.match >= 0.9f && static_cast<float>(f.x) >= r.x && static_cast<float>(f.x) < r.x + r.w;
-          pictures = pictures && in;
-          if (!in) {
-            tops += std::string(tops.empty() ? "" : ", ") + games()[i].id + " NOT FOUND in its card";
-            continue;
-          }
-          const float top = static_cast<float>(f.y) - r.y, tall = static_cast<float>(card->second.h * f.k);
-          const float gap = word_top - (static_cast<float>(f.y) + tall);
-          if (i == 0) top0 = top;
-          pictures = pictures && std::abs(top - top0) <= 2.5f;
+          const CardSeen &c = seen[i];
+          const ArtImage own = card_picture(kept_art(games()[i]), games()[i].art);
+          const float off = own.px.empty() || c.art.h == 0 ? 255 : picture_difference(s.c.rgb, s.c.w, c.art, own);
+          float word_top = c.card.y + c.card.h;
+          for (const InkBox &b : c.words) word_top = std::min(word_top, b.ink.y);
+          const float gap = word_top - static_cast<float>(c.art.y + c.art.h);
+          pictures = pictures && off <= 6 && c.art.y == seen[0].art.y && c.art.h == seen[0].art.h;
           gap_most = std::max(gap_most, gap);
-          tall_least = std::min(tall_least, tall);
-          tall_most = std::max(tall_most, tall);
           char p[96];
-          std::snprintf(p, sizeof p, "%s%s %.0f", tops.empty() ? "" : ", ", games()[i].id, top);
+          std::snprintf(p, sizeof p, "%s%s %.0f%s", i ? ", " : "", games()[i].id, static_cast<float>(c.art.y) - c.card.y,
+                        off <= 6 ? "" : " (NOT ITS GAME'S PICTURE)");
           tops += p;
-          std::snprintf(p, sizeof p, "%s%.0f", gaps.empty() ? "" : ", ", gap);
+          std::snprintf(p, sizeof p, "%s%.0f", i ? ", " : "", gap);
           gaps += p;
-          std::snprintf(p, sizeof p, "%s%.0f (%dx)", talls.empty() ? "" : ", ", tall, f.k);
+          std::snprintf(p, sizeof p, "%s%d", i ? ", " : "", c.art.h);
           talls += p;
         }
-        const bool balanced = pictures && gap_most <= 100 * scale && tall_least >= 0.75f * tall_most;
+        const bool balanced = pictures && gap_most <= 100 * scale;
         const bool here = same && inside && apart && centred && outside == 0 && balanced && s.c.wrote;
         ok = ok && here;
         char b[640];

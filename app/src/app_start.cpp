@@ -1,8 +1,10 @@
 // Where the program opens (docs/spec/launcher.md, "A pack of three games", and the owner's decision under it):
 // started for one game (--play, as each game's tile in the launcher starts it, or --game with a set) it opens at
-// that game's title menu; started with no game named it opens the game select. A --rom for a game a later release
-// plays is remembered as given: its card says the set is kept, and nothing about it stops the start. One for a game
-// this release plays is remembered only once it checks out.
+// that game's title menu; started with no game named (the launcher's Play on the release itself, which gives every set
+// the player chose) it opens the game select with those cards ready. A --rom for a game a later release plays is
+// remembered as given: its card says the set is kept, and nothing about it stops the start. One for a game this
+// release plays is remembered only once it checks out; else its card names it and the game data panel says what is
+// wrong with it.
 #include <cstdio>
 
 #include "app.h"
@@ -17,10 +19,17 @@ void warn(const std::string &s) { std::fprintf(stderr, "RoseGarden: %s\n", s.c_s
 }  // namespace
 
 bool App::open_named_game() {
+  RefusedSets refused;
+  const bool opened = open_first_screen(refused);
+  // Kept only now: the game behind the game select has just started from the set that works, and starting a game
+  // lets go of what was wrong with its last one.
+  refused_sets_ = std::move(refused);
+  return opened;
+}
+
+bool App::open_first_screen(RefusedSets &refused) {
   const GameDesc *named = opt_.play ? game_by_id(*opt_.play) : nullptr;
   bool changed = false;
-  std::optional<std::filesystem::path> refused;  // a set given for a game this release plays that is not right
-  const GameDesc *refused_for = nullptr;          // and that game
   for (const auto &[id, path] : opt_.roms) {
     const GameDesc *g = game_by_id(id);
     if (!g) continue;
@@ -30,13 +39,16 @@ bool App::open_named_game() {
       // never replaces the set that works. The named game's is checked as it opens (start_game remembers it); any
       // other's here.
       if (g == named) continue;
-      const RomSetResult r = read_rom_set(path, g);
+      // The launcher gives every set at each start: the one already kept checked out when it was, and is checked
+      // again as its game starts, so it is not read here.
+      if (const auto it = settings_.rom_set.find(id); it != settings_.rom_set.end() && it->second == shown) continue;
+      show_reading(shown);  // a second or two for each set new to it
+      RomSetResult r = read_rom_set(path, g);
       if (!r.problems.empty() || r.game != g) {
         warn("the ROM set " + shown + " given for " + g->title_en + " is not right, so it is not kept:\n" +
              (r.problems.empty() ? std::string("  it is ") + (r.game ? r.game->title_en : "another game") + "'s set\n"
                                  : describe(r.problems)));
-        refused = path;
-        refused_for = g;
+        refused[id] = {path, std::move(r.problems)};
         continue;
       }
     }
@@ -72,7 +84,8 @@ bool App::open_named_game() {
   bool playable_known = false;
   for (const auto &[id, path] : settings_.rom_set)
     if (const GameDesc *g = game_by_id(id); g && g->playable && !path.empty()) playable_known = true;
-  if (refused && !playable_known) return open_rom_set(*refused, refused_for);
+  if (!refused.empty() && !playable_known)
+    return open_rom_set(refused.begin()->second.path, game_by_id(refused.begin()->first));
   open_game_select(nullptr);
   return true;
 }
@@ -95,7 +108,8 @@ void App::open_game_select(const GameDesc *card) {
 
   if (!remembered.empty()) {
     if (!open_rom_set(path_from_utf8(remembered), behind)) return;  // its message says what is wrong with it
-    if (!settings_.first_run_done) return;  // the first start's guide comes first; it ends on the title menu
+    // On a first start too: the guide is a game's (its set, its art, how its screen stands), so it comes when one is
+    // chosen and ends on that game's title menu (Ui::enter_game).
     ui_->open(Page::kGameSelect);
   } else if (any_set) {
     // Only sets of games a later release plays: the cards, with no game behind them.

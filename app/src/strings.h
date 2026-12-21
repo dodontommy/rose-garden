@@ -14,7 +14,7 @@ namespace rg {
 #define RG_STRINGS(X) \
   X(Select) X(Back) X(Next) X(Skip) X(Change) X(Tabs) X(Quit) X(On) X(Off) X(Later) X(LaterNote) X(Locked) \
   X(Confirm) X(Scroll) X(LanguageKey) X(Play) X(PlayNote) X(Practice) X(PracticeNote) X(Replays) X(ReplaysNote) \
-  X(Settings) X(SettingsNote) X(Controls) X(ControlsNote) X(Records) X(RecordsNote) X(QuitNote) X(GamesKey) \
+  X(Settings) X(SettingsNote) X(Controls) X(ControlsNote) X(Records) X(RecordsNote) X(QuitNote) X(GamesKey) X(GamesNote) \
   X(BootingNote) X(ReadyNote) X(ArtMaking) X(Paused) X(Resume) X(ResumeNote) X(SaveState) X(SaveStateNote) \
   X(LoadState) X(LoadStateNote) X(RestartCredit) X(RestartCreditNote) X(QuitToMenu) X(QuitToMenuNote) X(Restarting) \
   X(RestartingNote) X(Frozen) X(TabDisplay) X(TabSound) X(TabControls) X(TabGame) X(TabSystem) X(Orientation) \
@@ -51,7 +51,7 @@ namespace rg {
   X(ReplayExact) X(ReplayDiffers) X(WatchAgain) X(WatchAgainNote) X(BackToReplays) X(BackToReplaysNote) \
   X(StopReplay) X(StopReplayNote) X(RestartReplay) X(RestartReplayNote) X(ReplayCount) X(ReplayStage) \
   X(ReplayScore) X(ReplayFrames) \
-  X(CardSetKept) X(CardSetKeptNote) \
+  X(CardSetKept) X(CardSetKeptNote) X(CardSetBad) X(GdSetGivenBad) \
   X(LanguageAuto) X(PadDpad) X(PadLStick) X(Player2Line) X(HudStage) X(HudScore) X(HudTop) X(Months) X(DateFormat) \
   X(PadDpadUp) X(PadDpadDown) X(PadDpadLeft) X(PadDpadRight) X(PadLsLeft) X(PadLsRight) X(PadLsUp) X(PadLsDown) \
   X(PadRsLeft) X(PadRsRight) X(PadRsUp) X(PadRsDown) X(PadShare) X(PadTouchpad) \

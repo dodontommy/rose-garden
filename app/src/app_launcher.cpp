@@ -209,6 +209,44 @@ void App::check_rom_set(int game, const std::filesystem::path &path, bool new_se
   check_job_ = std::async(std::launch::async, [path, want] { return read_rom_set(path, want); });
 }
 
+void App::show_check(const GameDesc &g, const std::vector<RomProblem> &problems) {
+  gd_.checked = true;
+  gd_.check_ok = problems.empty();
+  gd_.files.clear();
+  // A set that could not be read at all says nothing of its files.
+  const bool read = std::none_of(problems.begin(), problems.end(), [](const RomProblem &p) {
+    return p.kind == RomProblem::Kind::kNotFound || p.kind == RomProblem::Kind::kNotZip ||
+           p.kind == RomProblem::Kind::kLaterGame;
+  });
+  std::vector<bool> used(problems.size(), false);
+  if (read) {
+    for (const RomFileSpec &f : g.files) {
+      std::string what;
+      for (size_t i = 0; i < problems.size(); ++i)
+        if (problems[i].file == f.name && !used[i]) {
+          what += (what.empty() ? "" : "; ") + describe(problems[i]);
+          used[i] = true;
+        }
+      gd_.files.emplace_back(f.name, what);
+    }
+  }
+  // A set of another game's is said in the headline, not as a file.
+  const RomProblem *other = other_game_problem(problems);
+  for (size_t i = 0; i < problems.size(); ++i)
+    if (!used[i] && &problems[i] != other) gd_.files.emplace_back(problems[i].file, describe(problems[i]));
+}
+
+void App::show_refused_set(int game) {
+  const GameDesc &g = games()[static_cast<size_t>(game)];
+  const auto it = refused_sets_.find(g.id);
+  if (it == refused_sets_.end()) return;
+  show_check(g, it->second.problems);
+  // Named by its place: the panel may show another set above, the one that works.
+  const std::string shown = shown_path(it->second.path);
+  const RomProblem *other = other_game_problem(it->second.problems);
+  gd_.verdict = other ? shown + " " + describe(*other) : format(tr(S::kGdSetGivenBad), {shown});
+}
+
 bool App::collect_check() {
   if (!check_job_.valid() || check_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
   RomSetResult r = check_job_.get();
@@ -216,25 +254,8 @@ bool App::collect_check() {
   const auto all = games();
   if (gd_.game < 0 || gd_.game >= static_cast<int>(all.size())) return true;
   const GameDesc &g = all[static_cast<size_t>(gd_.game)];
-  // Each of the game's files, and what is wrong with it; then what concerns the set as a whole.
-  std::vector<std::pair<std::string, std::string>> files;
-  std::vector<bool> used(r.problems.size(), false);
-  if (r.game == &g) {
-    for (const RomFileSpec &f : g.files) {
-      std::string what;
-      for (size_t i = 0; i < r.problems.size(); ++i)
-        if (r.problems[i].file == f.name && !used[i]) {
-          what += (what.empty() ? "" : "; ") + describe(r.problems[i]);
-          used[i] = true;
-        }
-      files.emplace_back(f.name, what);
-    }
-  }
-  // A set of another game's is said in the headline, not as a file.
-  const RomProblem *other = other_game_problem(r.problems);
-  for (size_t i = 0; i < r.problems.size(); ++i)
-    if (!used[i] && &r.problems[i] != other) files.emplace_back(r.problems[i].file, describe(r.problems[i]));
-  const bool ok = r.problems.empty() && r.game == &g;
+  const std::vector<RomProblem> problems = r.problems;
+  const bool ok = problems.empty() && r.game == &g;
   if (!r.problems.empty())
     warn("the ROM set " + shown_path(check_path_) + " is not right:\n" + describe(r.problems));
   // A set picked for the panel is taken only while the panel is still open over the menus: a player who has gone
@@ -256,9 +277,8 @@ bool App::collect_check() {
     gd_.message = tr(S::kGdSetChanged);
     gd_.message_bad = false;
   }
-  gd_.checked = true;
-  gd_.check_ok = ok;
-  gd_.files = std::move(files);
+  show_check(g, problems);
+  const RomProblem *other = other_game_problem(problems);
   gd_.verdict = other ? describe_other_game(*other) : check_new_ && !ok ? tr(S::kGdSetRejected) : "";
   if (st_) {
     st_->check_done = true;
@@ -271,6 +291,7 @@ bool App::collect_check() {
 void App::forget_rom_set(int game) {
   const GameDesc &g = games()[static_cast<size_t>(game)];
   settings_.rom_set.erase(g.id);
+  refused_sets_.erase(g.id);
   save_settings_now();
   if (game_ == &g) stop_game();  // its credit kept, its scores saved; the rest stays in the data folder
   gd_ = GameData{};
@@ -418,6 +439,7 @@ void App::game_data_action(Action a) {
     case Action::kOpenGameData:
       gd_ = GameData{};
       refresh_game_data(game);
+      show_refused_set(game);
       break;
     case Action::kCheckRomSet:
       if (const auto it = settings_.rom_set.find(g.id); it != settings_.rom_set.end())

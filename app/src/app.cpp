@@ -206,13 +206,16 @@ std::string App::shown_path(const std::filesystem::path &path) {
   return path_to_utf8(full.lexically_normal().make_preferred());
 }
 
-bool App::open_rom_set(const std::filesystem::path &path, const GameDesc *want) {
-  const std::string shown = shown_path(path);
-  // Say what is happening while the set is read (a second or two for the zip).
+void App::show_reading(const std::string &shown) {
   show_message([shown] { return reading_message(shown); });
   message_shown_ns_ = 0;  // already settled: it is shown for one frame
   render();
   present();
+}
+
+bool App::open_rom_set(const std::filesystem::path &path, const GameDesc *want) {
+  const std::string shown = shown_path(path);
+  show_reading(shown);
   RomSetResult r = read_rom_set(path, want);
   if (!r.problems.empty()) {
     std::fprintf(stderr, "RoseGarden: the ROM set %s cannot be played:\n%s", shown.c_str(), describe(r.problems).c_str());
@@ -249,6 +252,7 @@ void App::start_game(RomSetResult r, const std::string &shown, bool menu) {
   if (machine_ || game_) stop_game();
   game_ = r.game;
   set_shown_ = shown;
+  refused_sets_.erase(game_->id);
   apply_game_sound();
   cards_.release();  // the game that ran before may have cut its art: its card reads it again
   // Where the set is, for the next start without --game and for the game data panel.
@@ -787,6 +791,10 @@ UiState App::ui_state() const {
   s.fast_key = first_key(Sys::kFastForward);
   if (mode_ == Mode::kMenu && (ui_->page() == Page::kGameData || ui_->page() == Page::kGameSelect))
     s.data = game_data_view();
+  s.refused_sets.resize(games().size());
+  for (size_t i = 0; i < games().size(); ++i)
+    if (const auto it = refused_sets_.find(games()[i].id); it != refused_sets_.end())
+      s.refused_sets[i] = path_to_utf8(path_from_utf8(shown_path(it->second.path)).filename());
   if (offered_) s.update = {offered_->version, program_version()};
   s.updates_by_launcher = launcher_;
   s.update_checking = update_manual_ && update_.running();

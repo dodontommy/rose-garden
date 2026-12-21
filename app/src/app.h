@@ -60,6 +60,10 @@ struct SelftestLog {
   std::string casual_note;
   std::filesystem::path first_replay;  // the replay the first start's credit left
   bool replays_empty_shown = false;    // the first start showed the empty Replays page before its credit
+  // title-games-entry: the first start, which holds one game's set, chose the title menu's Games entry.
+  bool one_set_games = false;
+  std::string one_set_note;
+  std::string start_line;  // start-args-open-select: the command line its start was given
 };
 
 struct Options {
@@ -95,6 +99,10 @@ void ach_selftests(SelftestLog &log, const Options &options, const std::filesyst
 // The sound's level (loudness_selftest.cpp), after those: a start for each game whose set is at hand.
 constexpr int kLoudnessSelftestPhase = 26;
 void loudness_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// The game select (selftest_select.cpp), last: the launcher's Play on the release itself, the Games entry of each
+// game's title menu, and the three cards measured. `first`: the first start's data folder (its art is copied).
+constexpr int kStartArgsSelftestPhase = 27, kGamesEntrySelftestPhase = 28, kBadSetSelftestPhase = 29;
+void select_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // This process was started by the release-zip-contents step, from the unpacked release, for one start of its own.
 bool selftest_release_child();
 
@@ -121,9 +129,20 @@ class App {
   // at its title menu; with no game named, the game select. Returns false when the set of the game named cannot be
   // played (its message is on screen).
   bool open_named_game();
+  // A set given at start for a game this release plays that is not right, and what is wrong with it. It is not
+  // remembered; its game's card says so until that game gets a good one.
+  struct RefusedSet {
+    std::filesystem::path path;
+    std::vector<RomProblem> problems;
+  };
+  using RefusedSets = std::map<std::string, RefusedSet>;  // by game id
+  RefusedSets refused_sets_;
+  bool open_first_screen(RefusedSets &refused);
   // The game select, the game played last behind it if its set is remembered, the card of `card` selected (null:
   // the game played last). With no set known for any game, the screen that says how to supply one.
   void open_game_select(const GameDesc *card);
+  // Says that the set at `shown` is being read (a second or two for the zip), while it is.
+  void show_reading(const std::string &shown);
   // Reads and checks the set; on success starts the game (and remembers where its set is), otherwise shows what is
   // wrong (and prints it on stderr). Returns true if the game started. `want`: the game the set was named for (it is
   // checked as that game's set, and another game's is refused, named as such).
@@ -204,6 +223,8 @@ class App {
   // The sound's level (loudness_selftest.cpp): a credit's sound measured where it leaves for the device, the menus'
   // sounds against it, and the game's own volume.
   void add_loudness_steps();
+  // The game select's starts (selftest_select.cpp).
+  void add_select_steps();
   // What leaves the program for the device while what `put` queues plays, start to end. `least_gain`: the most the
   // limiter turned it down, as a gain.
   std::vector<float> sound_out(const std::function<void()> &put, double *least_gain = nullptr);
@@ -410,6 +431,9 @@ class App {
   GameDataView game_data_view() const;
   void check_rom_set(int game, const std::filesystem::path &path, bool new_set);
   bool collect_check();
+  // What a check of `g`'s set found, on the panel: each of the game's files, then what concerns the set as a whole.
+  void show_check(const GameDesc &g, const std::vector<RomProblem> &problems);
+  void show_refused_set(int game);  // the panel opens on what is wrong with the set given at start, if one was refused
   void forget_rom_set(int game);
   // MAME's nvram: the file picked, or the eeprom file inside the folder picked; read and checked (512 bytes, the
   // form both keep), then put in place at once or after the player says yes.

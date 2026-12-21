@@ -13,6 +13,8 @@
 
 namespace rg {
 
+struct Options;  // app.h
+
 // The zip the build makes beside the program: <exe dir>/package/RoseGarden-<version>-windows-x64.zip.
 std::filesystem::path release_zip(const std::filesystem::path &exe_dir);
 
@@ -60,15 +62,20 @@ int run_program(const std::filesystem::path &exe, const std::vector<std::string>
                 int seconds, std::string &error);
 
 // The arguments the launcher gives the program for `game` (its Play on that game's tile): start.args, then the game's
-// args, with {install}, {data} and {input:<id>} filled in from `inputs`. An argument naming an input not given is
-// left out whole, as the launcher leaves it (SETUP-INPUTS.md).
+// args; with no game (""), its Play on the release itself: start.args alone. Each with {install}, {data} and
+// {input:<id>} filled in from `inputs`. An argument naming an input not given is left out whole, as the launcher
+// leaves it (SETUP-INPUTS.md).
 std::vector<std::string> launcher_args(const json::Value &manifest, const std::string &game,
                                        const std::filesystem::path &install, const std::filesystem::path &data,
                                        const std::map<std::string, std::filesystem::path> &inputs);
 
+// `args` read by the program's own parser into `o`: what it refuses, or "". `line`: the arguments, for a message.
+std::string read_as_program(const std::vector<std::string> &args, Options &o, std::string &line);
+
 // What is wrong with the manifest for this program, beyond its schema: the games it lists against the program's
-// table, each game's own ROM set input, its saves folder against where the program keeps them, and the command
-// line each game's tile gives, read by the program's own parser. Each problem in words; empty when right.
+// table, each game's own ROM set input and its words, what it calls saves (the settings file; each game's EEPROM and
+// replays) against where the program keeps them, and the command lines Play gives, on the release itself and on each
+// game's tile, read by the program's own parser. Each problem in words; empty when right.
 std::vector<std::string> manifest_problems(const json::Value &manifest);
 
 }  // namespace rg

@@ -8,6 +8,8 @@
 
 #include "app.h"
 #include "miniz.h"
+#include "replay.h"
+#include "settings.h"
 #include "update.h"
 #include "utf8.h"
 
@@ -398,6 +400,15 @@ std::vector<std::string> launcher_args(const json::Value &manifest, const std::s
   return out;
 }
 
+std::string read_as_program(const std::vector<std::string> &args, Options &o, std::string &line) {
+  std::vector<std::string> keep = {"RoseGarden.exe"};
+  keep.insert(keep.end(), args.begin(), args.end());
+  std::vector<char *> argv;
+  for (std::string &s : keep) argv.push_back(s.data());
+  for (const std::string &a : args) line += (line.empty() ? "" : " ") + a;
+  return parse_options(static_cast<int>(argv.size()), argv.data(), o);
+}
+
 std::vector<std::string> manifest_problems(const json::Value &m) {
   using T = json::Value::Type;
   std::vector<std::string> out;
@@ -421,6 +432,57 @@ std::vector<std::string> manifest_problems(const json::Value &m) {
   }
   const std::filesystem::path data = path_from_utf8("C:/Games/Rose Garden/recompdata");
   const std::filesystem::path install = path_from_utf8("C:/Games/Rose Garden");
+  const auto set_of = [](const GameDesc &g) {
+    return path_from_utf8("D:/MAME roms/" + std::string(g.mame_set) + ".zip");
+  };
+  // A `saves` list, with {data} filled in, against the paths the program itself writes: the same, in any order.
+  const auto saved_paths = [&](const json::Value *saves, std::vector<std::filesystem::path> want,
+                               const std::string &where) {
+    std::vector<std::filesystem::path> got;
+    if (saves && saves->is(T::kArray))
+      for (const json::Value &v : saves->array) {
+        std::string s = v.string;
+        if (s.rfind("{data}/", 0) != 0) {
+          out.push_back(where + ": its save \"" + s + "\" is not under {data}");
+          continue;
+        }
+        got.push_back(path_from_utf8(s.replace(0, 6, path_to_utf8(data))).lexically_normal());
+      }
+    for (std::filesystem::path &w : want) {
+      w = w.lexically_normal();
+      const auto it = std::find(got.begin(), got.end(), w);
+      if (it == got.end())
+        out.push_back(where + ": its saves leave out " + path_to_utf8(w) + ", which the program writes");
+      else
+        got.erase(it);
+    }
+    for (const std::filesystem::path &g : got)
+      out.push_back(where + ": its saves name " + path_to_utf8(g) + ", which the program does not keep there");
+  };
+  // What all the games share: the settings file.
+  saved_paths(m.get("saves"), {settings_path(data)}, "the release");
+  // Play on the release itself, start.args alone, as the program reads it: with every set chosen, with two of the
+  // three, and with none. It names no game, gives the data folder, and exactly the sets chosen, each as its game's.
+  for (size_t left_out = 0; left_out <= all.size() + 1; ++left_out) {
+    std::map<std::string, std::filesystem::path> given, want;
+    for (size_t i = 0; i < all.size(); ++i)
+      if (i != left_out && left_out <= all.size()) {
+        given["rom-" + std::string(all[i].id)] = set_of(all[i]);
+        want[all[i].id] = set_of(all[i]);
+      }
+    Options o;
+    std::string line;
+    const std::string err = read_as_program(launcher_args(m, "", install, data, given), o, line);
+    const std::string as = "Play on the release with " + std::to_string(given.size()) + " sets (" + line + ")";
+    if (!err.empty()) {
+      out.push_back(as + ": the program refuses it: " + err);
+      continue;
+    }
+    if (o.play || o.game) out.push_back(as + ": names a game, so it would not open the game select");
+    if (o.data != data) out.push_back(as + ": does not give the program the data folder");
+    if (std::map<std::string, std::filesystem::path>(o.roms.begin(), o.roms.end()) != want)
+      out.push_back(as + ": does not give the program exactly those sets, each as its own game's");
+  }
   for (size_t i = 0; i < all.size(); ++i) {
     const GameDesc &g = all[i];
     const json::Value &e = list->array[i];
@@ -452,18 +514,14 @@ std::vector<std::string> manifest_problems(const json::Value &m) {
             for (const json::Value &x : ext->array) zip = zip || x.string == "zip";
         }
       if (!zip || !folder) out.push_back(rom + ": does not take both a zip and a folder");
-      if (in.str("label").find(std::string(g.mame_set) + ".zip") == std::string::npos)
-        out.push_back(rom + ": its label does not name " + std::string(g.mame_set) + ".zip");
+      // The setup screen's words: the game and the file, then one short line.
+      const std::string label = std::string(g.title_en) + " ROM set (" + g.mame_set + ".zip)";
+      if (in.str("label") != label) out.push_back(rom + ": its label is not \"" + label + "\"");
+      if (const std::string help = in.str("help"); help.empty() || help.size() > 40)
+        out.push_back(rom + ": its help is not one short line");
     }
-    // Its saves: where the program keeps the game's EEPROM.
-    const json::Value *saves = e.get("saves");
-    const std::string want = "{data}/" + id + "/saves";
-    if (!saves || saves->array.size() != 1 || saves->array[0].string != want) {
-      out.push_back(where + ": its saves are not [\"" + want + "\"]");
-    } else if (path_from_utf8(path_to_utf8(data) + "/" + id + "/saves").lexically_normal() !=
-               eeprom_path(data, id).parent_path().lexically_normal()) {
-      out.push_back(where + ": the program keeps its saves elsewhere: " + path_to_utf8(eeprom_path(data, id).parent_path()));
-    }
+    // Its saves: the folders where the program keeps the game's EEPROM and its replays.
+    saved_paths(e.get("saves"), {eeprom_path(data, id).parent_path(), replays_dir(data, id)}, where);
     // A file reaches the program as one argument with its flag, so a file not chosen leaves no flag hanging.
     for (const json::Value *a : {m.get("start") ? m.get("start")->get("args") : nullptr, e.get("args")})
       if (a)
@@ -472,19 +530,13 @@ std::vector<std::string> manifest_problems(const json::Value &m) {
                                                          (v.string.rfind("--", 0) != 0 || v.string.find('=') > at))
             out.push_back(where + ": the argument \"" + v.string + "\" does not carry its flag with the file");
     // Its tile's Play, as the program reads it: with the set chosen, and with it left out.
-    const std::filesystem::path set = path_from_utf8("D:/MAME roms/" + std::string(g.mame_set) + ".zip");
+    const std::filesystem::path set = set_of(g);
     for (const bool chosen : {true, false}) {
       std::map<std::string, std::filesystem::path> given;
       if (chosen) given[rom] = set;
-      std::vector<std::string> args = launcher_args(m, id, install, data, given);
-      std::vector<std::string> keep = {"RoseGarden.exe"};
-      keep.insert(keep.end(), args.begin(), args.end());
-      std::vector<char *> argv;
-      for (std::string &s : keep) argv.push_back(s.data());
       Options o;
-      const std::string err = parse_options(static_cast<int>(argv.size()), argv.data(), o);
       std::string line;
-      for (const std::string &a : args) line += (line.empty() ? "" : " ") + a;
+      const std::string err = read_as_program(launcher_args(m, id, install, data, given), o, line);
       const std::string as = where + (chosen ? ", with its set" : ", with no set chosen") + " (" + line + ")";
       if (!err.empty()) {
         out.push_back(as + ": the program refuses it: " + err);

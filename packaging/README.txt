@@ -1,8 +1,7 @@
 Rose Garden @VERSION@
 
 Cave's arcade shooters Ibara, Ibara Kuro Black Label and Pink Sweets: Ibara Sorekara, played from your own
-arcade ROM sets. This version plays Ibara; the other two come in later releases (a set you give for one of them
-now is kept for it).
+arcade ROM sets.
 
 This download contains no game data. You need your own dump of each arcade board you want to play.
 
@@ -12,14 +11,14 @@ HOW TO PLAY
 
 1. Unzip this folder anywhere (no installer, no administrator rights).
 2. Start RoseGarden.exe.
-3. Give it your Ibara ROM set: the file MAME calls ibara.zip, as it is, or the folder it unpacks to.
-   Choose it on the first screen, or drop it on the window.
+3. Give it a ROM set: the file MAME calls ibara.zip, ibarablk.zip or pinkswts.zip, as it is, or the folder it
+   unpacks to. Choose it on the first screen, or drop it on the window.
 
-The set must be the 2005 arcade version in MAME's format, with the files ibara_u4, u2, u23 and u24. Rose Garden
-checks every file and says which one is wrong if the set is incomplete or another version. Nothing is written
-beside your ROM set.
+One game's set is enough to start. Give the others theirs on the game select, which Games on the title menu opens.
+Rose Garden checks every file and says which one is wrong if a set is incomplete or another version. Nothing is
+written beside your ROM sets.
 
-A short guide on the first start sets up the screen and the controls. Everything can be changed later under
+A short guide before your first game sets up the screen and the controls. Everything can be changed later under
 Settings and Controls. Esc opens the pause menu in play; F11 switches between full screen and a window.
 
 
@@ -27,7 +26,8 @@ WITH RECOMPLAUNCHER
 -------------------
 
 Rose Garden is three games in one install. RecompLauncher lists each game with its own page: give each one its
-ROM set in Easy Setup, and Play opens Rose Garden at that game's title menu.
+ROM set in Easy Setup. Play on a game's page opens that game's title menu. Play on Rose Garden itself opens the
+game select.
 
 
 WHERE YOUR FILES GO

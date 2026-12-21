@@ -284,10 +284,8 @@ void App::add_blk_steps() {
       const std::vector<InkBox> boxes = words();
       const Canvas c = picture("blk-card-ready.png");
       const ArtSet own = kept_art(blk), ibara = kept_art(*game_by_id("ibara"));
-      const auto bc = own.pieces.find("card"), ic = ibara.pieces.find("card");
-      // Each picture's upper two thirds: under a title of two lines its foot fades into the card.
-      const Found fb = bc == own.pieces.end() ? Found{} : find_piece(c.rgb, c.w, c.h, bc->second, 1, 3, bc->second.h * 2 / 3);
-      const Found fi = ic == ibara.pieces.end() ? Found{} : find_piece(c.rgb, c.w, c.h, ic->second, 1, 3, ic->second.h * 2 / 3);
+      const ArtImage bc = card_picture(own, blk.art), ic = card_picture(ibara, game_by_id("ibara")->art);
+      const Found fb = find_piece(c.rgb, c.w, c.h, bc, 1, 3), fi = find_piece(c.rgb, c.w, c.h, ic, 1, 3);
       int ready = 0;
       // The chip is set in the game's small face, in capitals.
       auto upper = [](std::string t) {
@@ -297,7 +295,7 @@ void App::add_blk_steps() {
       for (const InkBox &b : boxes) ready += upper(b.text) == upper(tr(S::kCardReady)) && b.region == "its card";
       // Black Label's card is the selected one, right of Ibara's.
       const bool order = fb.match > 0 && fi.match > 0 && fb.x > fi.x;
-      const bool cut_ok = !cut->kept_before && cut->began && cut->ended && ic != ibara.pieces.end();
+      const bool cut_ok = !cut->kept_before && cut->began && cut->ended && !ic.px.empty();
       const bool ok = ui_->page() == Page::kGameSelect && ui_->selection(Page::kGameSelect) == blk_index &&
                       fb.match >= 0.9f && fi.match >= 0.9f && order && ready == 2 && cut_ok && c.wrote;
       char secs[32];
@@ -305,7 +303,7 @@ void App::add_blk_steps() {
       std::string note = std::string(ui_->page() == Page::kGameSelect ? "the game select" : "NOT the game select") +
                          ", Black Label's card " +
                          (ui_->selection(Page::kGameSelect) == blk_index ? "selected" : "NOT selected") + "; " +
-                         found_note("Black Label's own card art (its upper two thirds)", fb) + "; " +
+                         found_note("Black Label's own card art", fb) + "; " +
                          found_note("Ibara's card art", fi) + "; Ibara's art " +
                          (cut->kept_before ? "WAS ALREADY KEPT (nothing to cut)"
                           : !cut->began    ? "was NOT cut while the cards were shown"

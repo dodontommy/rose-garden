@@ -40,6 +40,9 @@ constexpr ArtPieceSpec kIbaraPieces[] = {
     {"type", 1536, 0, 256, 256, 0, 0.4f},
 };
 
+// The game select's picture: the title screen's pale rose whole, the logo across its foot.
+constexpr CardLayer kIbaraCard[] = {{"sky", -5, -4}, {"logo", 8, 153}};
+
 // In both faces the cells of $ @ \ ~ hold other signs, as the game's character set has them.
 constexpr CodeSwap kIbaraSwaps[] = {{U'$', U'♪'}, {U'@', U'©'}, {U'\\', U'¥'}, {U'~', U'‾'}};
 
@@ -88,6 +91,9 @@ constexpr ArtPieceSpec kBlackLabelPieces[] = {
     {"type", 1536, 0, 256, 256, 0, 0.4f},
 };
 
+// The white-haired figure in red over the sisters, under a sepia sky, and the logo with ブラックレーベル across that sky.
+constexpr CardLayer kBlackLabelCard[] = {{"sky", -5, -16}, {"logo", 9, 4}};
+
 // Pink Sweets' art (docs/notes/findings.md, "Pink Sweets in the program"). No presses: its attract sequence shows the
 // characters' profiles (frames 1900-2100) and then its title (2200-2600), and at frame 2300 every piece below is in
 // video RAM, the same from 2200 to 2500. Its pictures lie elsewhere than Ibara's.
@@ -108,6 +114,9 @@ constexpr ArtPieceSpec kPinkPieces[] = {
     // keeps its gold numerals, a middle-sized alphabet the program does not use.
     {"type", 2048, 0, 256, 256, 0, 0.4f},
 };
+
+// The title's twin with her wand on its pink roses, the logo across her skirts.
+constexpr CardLayer kPinkCard[] = {{"sky", -5, -8}, {"sisters", 18, 6}, {"logo", 16, 162}};
 
 // Its alphabets are Ibara's small and large faces; it has no gold numerals (the guide's step numbers are set in the
 // shipped face).
@@ -152,19 +161,19 @@ const std::array<GameDesc, 3> kGames = {{
      // MAME 0.289, src/mame/cave/cv1k.cpp, ROM_START( ibara ).
      {{"ibara_u4", kProgram, 0xd5fb6657}, {"u2", kNand, 0x55840976}, {"u23", kSound, 0xee5e585d},
       {"u24", kSound, 0xf0aa3cb6}},
-     true, 0x022f0, 0x0c04a0aa, 1500, 3.0f, ArtRecipe{kIbaraInputs, 1770, kIbaraPieces, 3, kIbaraFaces}, 0x9e1b32, 0x141c40},
+     true, 0x022f0, 0x0c04a0aa, 1500, 3.0f, ArtRecipe{kIbaraInputs, 1770, kIbaraPieces, 3, kIbaraFaces, kIbaraCard}, 0x9e1b32, 0x141c40},
     {"ibarablk", "ibarablk", "Ibara Kuro Black Label", "鋳薔薇 黒 ブラックレーベル", "Cave · 2006", "ケイブ · 2006",
      // ROM_START( ibarablk ).
      {{"ibarablk_u4", kProgram, 0xee1f1f77}, {"ibarablk_u2", kNand, 0x5e46be44}, {"u23", kSound, 0xa436bb22},
       {"u24", kSound, 0xd11ab6b6}},
      true, 0x02310, 0x0c05176a, 1500, 3.04f,
-     ArtRecipe{kBlackLabelInputs, 1980, kBlackLabelPieces, 1, kIbaraFaces}, 0x9b59c9, 0x120e18},
+     ArtRecipe{kBlackLabelInputs, 1980, kBlackLabelPieces, 1, kIbaraFaces, kBlackLabelCard}, 0x9b59c9, 0x120e18},
     {"pinkswts", "pinkswts", "Pink Sweets: Ibara Sorekara", "ピンクスゥイーツ 〜鋳薔薇それから〜", "Cave · 2006",
      "ケイブ · 2006",
      // ROM_START( pinkswts ).
      {{"pinkswts_u4", kProgram, 0x5d812c9e}, {"pinkswts_u2", kNand, 0xa2fa5363}, {"u23", kSound, 0x4b82d250},
       {"u24", kSound, 0xe93f0627}},
-     true, 0x02310, 0x0c05176a, 1500, 5.0f, ArtRecipe{{}, 2300, kPinkPieces, 1, kPinkFaces}, 0xe0559a, 0x2a1024,
+     true, 0x02310, 0x0c05176a, 1500, 5.0f, ArtRecipe{{}, 2300, kPinkPieces, 1, kPinkFaces, kPinkCard}, 0xe0559a, 0x2a1024,
      &kPinkPalette},
 }};
 

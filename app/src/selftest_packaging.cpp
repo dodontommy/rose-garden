@@ -141,9 +141,11 @@ void release_steps(SelftestLog &log, const Options &options) {
                    (by_schema.empty() ? "valid" : std::to_string(by_schema.size()) + " PROBLEMS: " + listed(by_schema)) +
                    "; against the program: " +
                    (by_program.empty()
-                        ? "each game is the program's own, with its own required ROM set input (a zip or a folder), "
-                          "its saves where the program keeps them, and its tile's arguments read by the program as "
-                          "--play <id> with the set as that game's (and no set when none is chosen)"
+                        ? "the release's saves are the settings file; each game is the program's own, with its own "
+                          "required ROM set input (a zip or a folder, labelled with the game and the file) and its "
+                          "saves and replays folders where the program keeps them; Play on a game's tile is read by "
+                          "the program as --play <id> with the set as that game's (and no set when none is chosen), "
+                          "Play on the release as no game named and exactly the sets chosen (all three, any two, none)"
                         : std::to_string(by_program.size()) + " PROBLEMS: " + listed(by_program));
     }
     log.steps.push_back(valid);
@@ -486,13 +488,22 @@ void App::add_packaging_steps() {
       const auto it = disk.rom_set.find("ibara");
       const bool kept = it != disk.rom_set.end() && it->second == set_shown_ && !set_shown_.empty() &&
                         set_shown_ != mistyped;
+      // Its card stays ready and says which set was refused.
+      const std::vector<InkBox> card = words();
+      const std::string file = path_to_utf8(path_from_utf8(mistyped).filename());
+      const InkBox *says = drawn(card, tr(S::kBadSetTitle)), *name = drawn(card, file);
+      const bool told = says && name && says->region == "its card" && name->region == "its card" &&
+                        inside(says->region_rect, says->ink) && inside(name->region_rect, name->ink);
       const bool ok = opened && ui_->page() == Page::kGameSelect && game_ && game_->id == std::string("ibara") &&
-                      machine_ && sel >= 0 && &all[static_cast<size_t>(sel)] == game_ && kept;
+                      machine_ && sel >= 0 && &all[static_cast<size_t>(sel)] == game_ && kept && told;
       std::string note = std::string("started with no game named and a mistyped --rom ibara=") + mistyped + ": " +
                          (opened ? "it opened on the game select"
                                  : first->page == Page::kTitle ? "it opened on a TITLE MENU" : "it did NOT open on the game select") +
                          ", " + (game_ ? std::string(game_->title_en) + " (played last) ready behind it" : "NO game behind it") +
-                         ", its card selected; settings.toml " +
+                         ", its card selected and " +
+                         (told ? "saying \"" + std::string(tr(S::kBadSetTitle)) + "\" with the name " + file
+                               : "NOT saying that " + file + " was refused") +
+                         "; settings.toml " +
                          (kept ? "still keeps the set that works, " + set_shown_
                                : "does NOT keep the set that works (it holds " +
                                      (it == disk.rom_set.end() ? std::string("nothing") : it->second) + ")");

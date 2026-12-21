@@ -77,6 +77,7 @@ add_executable(RoseGarden WIN32
   src/selftest_blk.cpp
   src/selftest_pink.cpp
   src/selftest_packaging.cpp
+  src/selftest_select.cpp
   src/settings.cpp
   src/side_art.cpp
   src/states.cpp

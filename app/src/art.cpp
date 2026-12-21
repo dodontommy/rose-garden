@@ -123,6 +123,40 @@ bool read_art_cache(const std::filesystem::path &cache_dir, const GameDesc &game
   return load_cache(path_from_utf8(cache_file(cache_dir, game.art)), game, out);
 }
 
+ArtImage card_picture(const ArtSet &set, const ArtRecipe &recipe) {
+  ArtImage out;
+  if (recipe.card.empty()) return out;
+  for (const CardLayer &l : recipe.card)
+    if (!set.pieces.count(l.piece)) return out;
+  out.w = kCardPictureW;
+  out.h = kCardPictureH;
+  out.px.assign(static_cast<size_t>(out.w) * out.h, 0xff000000u);
+  for (const CardLayer &l : recipe.card) {
+    const ArtImage &im = set.pieces.at(l.piece);
+    for (int y = std::max(0, l.y); y < std::min(out.h, l.y + im.h); ++y)
+      for (int x = std::max(0, l.x); x < std::min(out.w, l.x + im.w); ++x) {
+        const uint32_t s = im.px[static_cast<size_t>(y - l.y) * im.w + (x - l.x)], a = s >> 24;
+        uint32_t &d = out.px[static_cast<size_t>(y) * out.w + x];
+        uint32_t p = 0xff000000u;
+        for (const int shift : {16, 8, 0})
+          p |= (((s >> shift & 0xff) * a + (d >> shift & 0xff) * (255 - a) + 127) / 255) << shift;
+        d = p;
+      }
+  }
+  return out;
+}
+
+SDL_Texture *texture_of(SDL_Renderer *r, const ArtImage &im) {
+  if (im.px.empty()) return nullptr;
+  SDL_Texture *t = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, im.w, im.h);
+  if (t) {
+    SDL_UpdateTexture(t, nullptr, im.px.data(), im.w * 4);
+    SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST);  // whole-number scales, sharp pixels
+  }
+  return t;
+}
+
 ArtSet cut_art(const std::vector<uint32_t> &vram, const ArtRecipe &recipe, std::string &missing) {
   ArtSet set;
   if (vram.size() != static_cast<size_t>(VW) * VH) return set;
@@ -252,6 +286,8 @@ void ArtTextures::release() {
   tex_.clear();
   if (sky_soft_) SDL_DestroyTexture(sky_soft_);
   sky_soft_ = nullptr;
+  if (card_) SDL_DestroyTexture(card_);
+  card_ = nullptr;
   type_.release();
 }
 
@@ -259,11 +295,8 @@ void ArtTextures::make(SDL_Renderer *r, const ArtSet &set, const ArtRecipe &reci
   release();
   for (const auto &[name, im] : set.pieces) {
     Tex t;
-    t.t = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, im.w, im.h);
+    t.t = texture_of(r, im);
     if (!t.t) continue;
-    SDL_UpdateTexture(t.t, nullptr, im.px.data(), im.w * 4);
-    SDL_SetTextureBlendMode(t.t, SDL_BLENDMODE_BLEND);
-    SDL_SetTextureScaleMode(t.t, SDL_SCALEMODE_NEAREST);  // whole-number scales, sharp pixels
     t.w = im.w;
     t.h = im.h;
     double sum[3] = {0, 0, 0};
@@ -289,6 +322,7 @@ void ArtTextures::make(SDL_Renderer *r, const ArtSet &set, const ArtRecipe &reci
       SDL_SetTextureScaleMode(sky_soft_, SDL_SCALEMODE_LINEAR);
     }
   }
+  card_ = texture_of(r, card_picture(set, recipe));
   type_.make(r, set, recipe);
 }
 

@@ -137,10 +137,16 @@ struct UiState {
   UpdateView update;
   bool updates_by_launcher = false;  // started by the launcher, which updates the program: no checks of its own
   bool update_checking = false;      // a check asked for now is under way
-  // Each game's card picture when it is not the one running (games() order; null: none kept), from card_art.h.
+  // Each game's picture on the game select when it is not the one running (games() order; null: none kept), from
+  // card_art.h.
   std::vector<SDL_Texture *> card_art;
+  // Each game's set given at start that is not right (games() order), by its file's name, or empty.
+  std::vector<std::string> refused_sets;
   RecordsView records;  // on the Records page
 };
+
+// The title menu's rows, in 1080ths of the screen's height (type-descenders, in the self-test, draws at them).
+constexpr float kTitleRow = 80;
 
 class Ui {
  public:
@@ -158,6 +164,8 @@ class Ui {
   void open(Page p);
   void push(Page p);
   void back();
+  // The menu of the game running, from its card: its title menu, or on a first start its guide (which ends there).
+  void enter_game();
   Page page() const { return stack_.empty() ? Page::kTitle : stack_.back(); }
   size_t depth() const { return stack_.size(); }
   bool covers_game() const;  // the pause stack (the machine is frozen)
@@ -247,6 +255,8 @@ class Ui {
   void activate(const Item &it);
   void adjust(const Item &it, int dir);
   int count(Page p) const;
+  // The title entry a start opens on when `i` was the last: `i`, or Play for the entries that leave the menu.
+  int remembered_title(int i) const;
   void move(int delta);
   void play(UiSound s, float pitch = 1.0f);
 

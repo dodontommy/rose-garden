@@ -4,6 +4,8 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -13,6 +15,8 @@
 #include <vector>
 
 #include "art.h"
+#include "games.h"
+#include "ink_log.h"
 #include "utf8.h"
 
 namespace rg::selftest {
@@ -73,17 +77,15 @@ inline std::string listed(const std::vector<std::string> &v, size_t most = 6) {
 
 // Where a piece of art is drawn whole on the canvas `rgb` (w x h), at a whole-number scale from `kmin` to `kmax`:
 // every sampled opaque pixel of the piece found, at the centre of its block, in the colour it has (within 6 a
-// channel). The share of the samples that matched at the best place. With `rows`, only the piece's first rows are
-// sampled (a card's foot fades under a title that rises into it).
+// channel). The share of the samples that matched at the best place.
 struct Found {
   int k = 0, x = 0, y = 0;
   float match = 0;
 };
-inline Found find_piece(const std::vector<uint8_t> &rgb, int w, int h, const ArtImage &im, int kmin, int kmax,
-                        int rows = -1) {
+inline Found find_piece(const std::vector<uint8_t> &rgb, int w, int h, const ArtImage &im, int kmin, int kmax) {
   Found best;
   std::vector<std::pair<int, int>> opaque;
-  for (int y = 0; y < (rows < 0 ? im.h : std::min(rows, im.h)); ++y)
+  for (int y = 0; y < im.h; ++y)
     for (int x = 0; x < im.w; ++x)
       if ((im.px[static_cast<size_t>(y) * im.w + x] >> 24) == 0xff) opaque.emplace_back(x, y);
   if (opaque.size() < 50 || rgb.size() < static_cast<size_t>(w) * h * 3) return best;
@@ -130,6 +132,111 @@ inline std::string found_note(const char *what, const Found &f) {
     std::snprintf(b, sizeof b, "%s found at %d,%d at %dx (%.0f%% of its sampled pixels exact)", what, f.x, f.y, f.k,
                   f.match * 100);
   return b;
+}
+
+// A card of the game select as the player sees it, left to right: its outer box and its words (from the ink log), and
+// its picture's box, found on the picture itself: from the middle of the card's upper half outward to where whole
+// lines of pixels are the card's own ground again (as it is beside them, at the card's edge). Empty when not found.
+struct CardSeen {
+  SDL_FRect card{};
+  SDL_Rect art{};
+  std::vector<InkBox> words;
+};
+inline std::vector<CardSeen> measure_cards(const std::vector<uint8_t> &rgb, int w, int h, const std::vector<InkBox> &boxes) {
+  std::vector<CardSeen> out;
+  for (const InkBox &b : boxes) {
+    if (b.region != "its card") continue;
+    auto it = std::find_if(out.begin(), out.end(), [&](const CardSeen &c) { return std::abs(c.card.x - b.region_rect.x) < 0.5f; });
+    if (it == out.end()) it = out.insert(out.end(), CardSeen{b.region_rect, {}, {}});
+    it->words.push_back(b);
+  }
+  std::sort(out.begin(), out.end(), [](const CardSeen &a, const CardSeen &b) { return a.card.x < b.card.x; });
+  if (rgb.size() < static_cast<size_t>(w) * h * 3) return out;
+  for (CardSeen &c : out) {
+    const int x0 = static_cast<int>(c.card.x), x1 = x0 + static_cast<int>(c.card.w) - 1;
+    const int y0 = static_cast<int>(c.card.y), y1 = y0 + static_cast<int>(c.card.h) - 1;
+    if (x0 < 0 || y0 < 0 || x1 >= w || y1 >= h || x1 - x0 < 60) continue;
+    const int mx = (x0 + x1) / 2, my = y0 + (y1 - y0) / 3, in = std::max(2, (x1 - x0) / 100);
+    auto px = [&](int x, int y) { return &rgb[(static_cast<size_t>(y) * w + x) * 3]; };
+    auto ground = [&](int x, int y) {
+      const uint8_t *p = px(x, y), *q = px(x < mx ? x0 + in : x1 - in, y);
+      return std::abs(p[0] - q[0]) <= 10 && std::abs(p[1] - q[1]) <= 10 && std::abs(p[2] - q[2]) <= 10;
+    };
+    // A line of the picture: a fifth of its pixels or more are not the card's ground.
+    auto column = [&](int x) {
+      int n = 0, all = 0;
+      for (int y = my - (y1 - y0) / 5; y <= my + (y1 - y0) / 5; ++y, ++all) n += !ground(x, y);
+      return n * 5 >= all;
+    };
+    auto row = [&](int y) {
+      int n = 0, all = 0;
+      for (int x = mx - (x1 - x0) / 3; x <= mx + (x1 - x0) / 3; ++x, ++all) n += !ground(x, y);
+      return n * 5 >= all;
+    };
+    if (!column(mx) || !row(my)) continue;
+    int l = mx, r = mx, t = my, b = my;
+    while (l > x0 + in && column(l - 1)) --l;
+    while (r < x1 - in && column(r + 1)) ++r;
+    while (t > y0 && row(t - 1)) --t;
+    while (b < y1 && row(b + 1)) ++b;
+    c.art = {l, t, r - l + 1, b - t + 1};
+  }
+  return out;
+}
+
+// Where the lines of a card's English title stand, from its picture's foot down: their letters' ink ends on the
+// baseline (none of the three titles has a letter with a tail).
+inline std::vector<float> title_baselines(const CardSeen &c, const GameDesc &g) {
+  std::vector<float> out;
+  for (const InkBox &b : c.words)
+    if (b.ink.y >= static_cast<float>(c.art.y + c.art.h) && std::string(g.title_en).find(b.text) != std::string::npos)
+      out.push_back(b.ink.y + b.ink.h);
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+// The mean colour of each block of a grid laid over part of a picture (`at(x, y)`: its pixel as r, g, b).
+constexpr int kGridX = 20, kGridY = 20;
+template <typename At>
+std::vector<std::array<float, 3>> grid_of(const SDL_Rect &r, const At &at) {
+  std::vector<std::array<float, 3>> out(static_cast<size_t>(kGridX) * kGridY);
+  for (int gy = 0; gy < kGridY; ++gy)
+    for (int gx = 0; gx < kGridX; ++gx) {
+      const int xa = r.x + r.w * gx / kGridX, xb = r.x + r.w * (gx + 1) / kGridX;
+      const int ya = r.y + r.h * gy / kGridY, yb = r.y + r.h * (gy + 1) / kGridY;
+      std::array<float, 3> sum{};
+      for (int y = ya; y < yb; ++y)
+        for (int x = xa; x < xb; ++x) {
+          const std::array<int, 3> p = at(x, y);
+          for (size_t c = 0; c < 3; ++c) sum[c] += static_cast<float>(p[c]);
+        }
+      const float n = static_cast<float>(std::max(1, (xb - xa) * (yb - ya)));
+      for (size_t c = 0; c < 3; ++c) out[static_cast<size_t>(gy) * kGridX + gx][c] = sum[c] / n;
+    }
+  return out;
+}
+inline float grid_difference(const std::vector<std::array<float, 3>> &a, const std::vector<std::array<float, 3>> &b) {
+  float sum = 0;
+  for (size_t i = 0; i < a.size(); ++i)
+    for (size_t c = 0; c < 3; ++c) sum += std::abs(a[i][c] - b[i][c]);
+  return sum / static_cast<float>(a.size() * 3);
+}
+inline std::vector<std::array<float, 3>> screen_grid(const std::vector<uint8_t> &rgb, int w, const SDL_Rect &r) {
+  return grid_of(r, [&](int x, int y) {
+    const uint8_t *p = &rgb[(static_cast<size_t>(y) * w + x) * 3];
+    return std::array<int, 3>{p[0], p[1], p[2]};
+  });
+}
+// How far what the canvas shows in `r` is from the picture `im` drawn over all of it, and from what it shows in
+// `other`: the mean difference of their colours, 0 to 255 a channel. The same at any scale.
+inline float picture_difference(const std::vector<uint8_t> &rgb, int w, const SDL_Rect &r, const ArtImage &im) {
+  return grid_difference(screen_grid(rgb, w, r), grid_of({0, 0, im.w, im.h}, [&](int x, int y) {
+    const uint32_t p = im.px[static_cast<size_t>(y) * im.w + x];
+    return std::array<int, 3>{static_cast<int>(p >> 16 & 0xff), static_cast<int>(p >> 8 & 0xff), static_cast<int>(p & 0xff)};
+  }));
+}
+inline float screen_difference(const std::vector<uint8_t> &rgb, int w, const SDL_Rect &r, const SDL_Rect &other) {
+  return grid_difference(screen_grid(rgb, w, r), screen_grid(rgb, w, other));
 }
 
 }  // namespace rg::selftest

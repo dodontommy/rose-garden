@@ -9,16 +9,6 @@
 namespace rg {
 namespace {
 
-SDL_Texture *texture_of(SDL_Renderer *r, const ArtImage &im) {
-  SDL_Texture *t = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, im.w, im.h);
-  if (t) {
-    SDL_UpdateTexture(t, nullptr, im.px.data(), im.w * 4);
-    SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
-    SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST);  // whole-number scales, sharp pixels
-  }
-  return t;
-}
-
 // The set remembered for `game`, read and checked as its own, as the machine for it takes it; none when it is not
 // right (its card then stays plain; choosing it says what is wrong).
 std::optional<ibara::Roms> read_roms(const std::filesystem::path &path, const GameDesc &game) {
@@ -56,7 +46,7 @@ std::vector<SDL_Texture *> CardArt::textures(SDL_Renderer *r, const std::filesys
       SDL_Texture *t = nullptr;
       ArtSet art;
       if (read_art_cache(game_dir(data_dir, g.id) / "cache", g, art)) {
-        if (const auto card = art.pieces.find("card"); card != art.pieces.end()) t = texture_of(r, card->second);
+        t = texture_of(r, card_picture(art, g.art));
       } else if (const auto f = fresh_.find(g.id); f != fresh_.end()) {
         t = texture_of(r, f->second);
       }
@@ -92,15 +82,16 @@ bool CardArt::poll(const std::filesystem::path &data_dir, const GameDesc *runnin
     if (!job_.done()) return false;
     ArtSet set = job_.take();
     if (!job_.problem().empty()) problem_ = job_.problem();
-    const auto card = set.pieces.find("card");
-    if (card != set.pieces.end()) fresh_[cutting_->id] = card->second;
+    ArtImage card = card_picture(set, cutting_->art);
+    const bool made = !card.px.empty();
+    if (made) fresh_[cutting_->id] = std::move(card);
     // Its card reads its art again (from the cache the cut wrote, else from what was cut).
     if (const auto it = tex_.find(cutting_->id); it != tex_.end()) {
       if (it->second) SDL_DestroyTexture(it->second);
       tex_.erase(it);
     }
     cutting_ = nullptr;
-    return card != set.pieces.end();
+    return made;
   }
   if (!may_start) return false;
   // The first ready card that looked for its art and found none.
