@@ -496,3 +496,24 @@ sit on the grid), `guide-skips-rom-page` (sets given on the command line: the gu
 Screen, Controls) and `hold-start-pauses` (a one-second hold opens the pause menu and the game saw no Start; a
 short press reaches the game as Start)."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "rom-check-rows"
+kind = "app"
+depends_on = ["games-achievements"]
+goal = """ROM check screens: no line of text touches another.
+
+On the screen shown for a damaged ROM set (self-test picture bad-romset-message.png at 1920x1080) the second
+line under a bad file ("FOUND 1FDB1005. DAMAGED OR ANOTHER VERSION") is drawn half a row below the file's own
+row, so its capitals touch the row above; and the footer's two lines ("ENTER=ZIP FILE ..." and "OR DROP ANOTHER
+ROM SET HERE") are drawn the same half row apart. The no-set screen, with room to spare, spaces every line a
+whole row apart and looks right.
+
+Every line on every screen shown before a ROM set sits on a whole row of the character grid, with at least the
+no-set screen's gap between any two lines, in English and Japanese at every tested size. When a screen has more
+to say than whole rows allow (a set with many problems, a long path), it shows fewer lines or shortens them and
+says how many more there are; it never squeezes rows together.
+
+Self-test step: `rom-check-rows` (on every picture `before-rom-look` takes, plus the damaged-set and
+many-problems screens: no two lines of text are closer than one whole row, measured from the pixels)."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
