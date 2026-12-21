@@ -375,6 +375,13 @@ goal = """A Games entry on the title menu, and even game cards.
   to fill it. Black Label's card must read as Black Label at a glance, from art in its own set, not Ibara's
   card with darker roses.
 
+- recomplauncher.json: RecompLauncher's Developer tab (the owner's test of the 0.1.0 zip, 2026-12-20) passes the
+  pack, the format, the three inputs and the start line, and marks one thing yellow: no top-level `saves`. Add a
+  top-level `saves` naming what all three games share (`{data}/settings.toml`), and add each game's replays
+  folder to that game's own `saves` beside its saves folder, so the launcher's backups and cloud saves carry
+  them (its docs, DEVELOPERS.md "saves": folders or single files under `{data}`). The `manifest-valid` step
+  checks both.
+
 Self-test steps: `title-games-entry` (the entry opens the select screen from each game's title menu and Back
 returns to that game's menu; Quit still ends the program) and `cards-even` (the three cards' outer boxes, art
 boxes and title baselines measured equal at 1920x1080 and 1280x720; Black Label's art differs from Ibara's by a
