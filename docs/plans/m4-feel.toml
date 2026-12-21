@@ -517,3 +517,21 @@ says how many more there are; it never squeezes rows together.
 Self-test step: `rom-check-rows` (on every picture `before-rom-look` takes, plus the damaged-set and
 many-problems screens: no two lines of text are closer than one whole row, measured from the pixels)."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "release-0-1-1"
+kind = "app"
+depends_on = ["rom-check-rows"]
+goal = """Version 0.1.1: the checksum file reads on every system.
+
+The release's `RoseGarden-<version>-windows-x64.zip.sha256` (written by packaging/make_release.cmake) ends its
+line with a carriage return and a line feed. `sha256sum -c` on Linux and macOS takes the carriage return as part
+of the file's name and reports the zip missing. Write the file with a line feed alone: one line,
+`<sha-256 in lower case>  <zip name>` and a line feed, nothing else. The release workflow's own comparison of
+that line (.github/workflows/release.yml reads its first line) must still hold; do not change the workflow.
+
+Then set app/VERSION to 0.1.1, with everything that states the version following from it as it does today.
+
+Self-test: the step that checks the release zip (`release-zip-contents`) also reads the `.sha256` beside it and
+fails when it holds a carriage return, when it is not exactly that one line, or when its sum is not the zip's."""
+allowed_paths = ["app/**", "packaging/**", "docs/notes/findings.md"]
