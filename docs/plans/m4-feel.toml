@@ -521,7 +521,7 @@ allowed_paths = ["app/**", "docs/notes/findings.md"]
 [[task]]
 id = "release-0-1-1"
 kind = "app"
-depends_on = ["rom-check-rows"]
+depends_on = ["zip-in-zip"]
 goal = """Version 0.1.1: the checksum file reads on every system.
 
 The release's `RoseGarden-<version>-windows-x64.zip.sha256` (written by packaging/make_release.cmake) ends its
@@ -535,3 +535,28 @@ Then set app/VERSION to 0.1.1, with everything that states the version following
 Self-test: the step that checks the release zip (`release-zip-contents`) also reads the `.sha256` beside it and
 fails when it holds a carriage return, when it is not exactly that one line, or when its sum is not the zip's."""
 allowed_paths = ["app/**", "packaging/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "zip-in-zip"
+kind = "app"
+depends_on = ["rom-check-rows"]
+goal = """A ROM set zip packed inside another zip is read as the set.
+
+The owner gave Pink Sweets a download named Pink-Sweets-Ibara-Sorekara_Arcade_EN.zip and was told the set is
+bad. That zip holds one file, pinkswts.zip (stored), and that inner zip is the correct MAME set. Sets are often
+passed around wrapped this way, and a player cannot tell from "this ROM set won't work" what to do.
+
+When the zip given (on the ROM check screen, by drop, in the game data panel, with --rom, --game, or from the
+launcher's Easy Setup) holds none of a set's files itself but holds exactly one zip, at any folder depth, read
+that inner zip as the set, from memory or a temporary file in the data folder, never written beside the
+player's file. The path remembered in settings.toml is the outer zip the player chose, and it loads again on the
+next start. The same holds for a folder that holds only such a zip. Everything the check says (files, sockets,
+OK, BAD, MISSING) is about the inner set, and the screen names the inner zip once so the player knows what was
+read. When the zip holds several zips, or the inner zip is itself wrong, the screen says so in the copy-pass
+manner: what was found, and what to give instead; it does not guess between several.
+
+Self-test step: `zip-in-zip` (the self-test's own good set wrapped stored and wrapped deflated, one level in a
+sub-folder: each accepted as its game, remembered as the outer path, loaded again on a second start; an outer
+zip with two inner zips, and one whose inner set has a damaged file: each refused, the screen naming the inner
+zip and the problem; pictures of both)."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
