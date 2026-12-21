@@ -5,8 +5,10 @@
   "repo": "dodontommy/rose-garden",
   "inputs": [
     {
-      "id": "game",
-      "label": "Your Ibara arcade ROM set: the file MAME calls ibara.zip (or the folder it unpacks to).",
+      "id": "rom-ibara",
+      "label": "Ibara ROM set (ibara.zip)",
+      "help": "MAME set, as a zip or a folder.",
+      "role": "game",
       "formats": [
         {
           "type": "file",
@@ -17,8 +19,41 @@
         {
           "type": "folder"
         }
-      ],
-      "help": "Rose Garden needs the 2005 arcade version's ROM set in MAME's format, with the files ibara_u4, u2, u23 and u24. Pick ibara.zip as it is: no need to unpack or rename anything. The game checks every file itself and tells you which one is wrong if the set is incomplete or a different version."
+      ]
+    },
+    {
+      "id": "rom-ibarablk",
+      "label": "Ibara Kuro Black Label ROM set (ibarablk.zip)",
+      "help": "MAME set, as a zip or a folder.",
+      "role": "game",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "zip"
+          ]
+        },
+        {
+          "type": "folder"
+        }
+      ]
+    },
+    {
+      "id": "rom-pinkswts",
+      "label": "Pink Sweets: Ibara Sorekara ROM set (pinkswts.zip)",
+      "help": "MAME set, as a zip or a folder.",
+      "role": "game",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "zip"
+          ]
+        },
+        {
+          "type": "folder"
+        }
+      ]
     }
   ],
   "start": {
@@ -26,13 +61,58 @@
       "RoseGarden.exe"
     ],
     "args": [
-      "--game",
-      "{input:game}",
       "--data",
-      "{data}"
+      "{data}",
+      "--rom=ibara={input:rom-ibara}",
+      "--rom=ibarablk={input:rom-ibarablk}",
+      "--rom=pinkswts={input:rom-pinkswts}"
     ]
   },
   "saves": [
-    "{data}/saves"
+    "{data}/settings.toml"
+  ],
+  "games": [
+    {
+      "id": "ibara",
+      "name": "Ibara",
+      "args": [
+        "--play=ibara"
+      ],
+      "inputs": [
+        "rom-ibara"
+      ],
+      "saves": [
+        "{data}/ibara/saves",
+        "{data}/ibara/replays"
+      ]
+    },
+    {
+      "id": "ibarablk",
+      "name": "Ibara Kuro Black Label",
+      "args": [
+        "--play=ibarablk"
+      ],
+      "inputs": [
+        "rom-ibarablk"
+      ],
+      "saves": [
+        "{data}/ibarablk/saves",
+        "{data}/ibarablk/replays"
+      ]
+    },
+    {
+      "id": "pinkswts",
+      "name": "Pink Sweets: Ibara Sorekara",
+      "args": [
+        "--play=pinkswts"
+      ],
+      "inputs": [
+        "rom-pinkswts"
+      ],
+      "saves": [
+        "{data}/pinkswts/saves",
+        "{data}/pinkswts/replays"
+      ]
+    }
   ]
 }

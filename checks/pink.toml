@@ -1,0 +1,33 @@
+# Pink Sweets: Ibara Sorekara (pinkswts, 2006/04/06 MASTER VER.): the same board and driver as Ibara and Ibara Kuro
+# Black Label, a third game. The runner is started with `--game pinkswts` (the scenarios name the game) and must equal
+# MAME's pinkswts.
+
+# No inputs: power on and let the attract sequence run.
+[[case]]
+id = "pink-attract"
+scenario = "scenarios/pink-attract.toml"
+frames = [1, 3600]
+compare = ["ram", "fb"]
+
+# Coin, start, the how-to-play screen (at about frame 1700), hold fire into play (from about frame 2400), with the
+# sound chip's output.
+[[case]]
+id = "pink-coin-start"
+scenario = "scenarios/pink-coin-start.toml"
+frames = [1, 3600]
+compare = ["ram", "fb", "audio"]
+
+# Five minutes: a credit played with movement, fire and bombs to game over, name entry and back to attract.
+[[case]]
+id = "pink-long-play"
+scenario = "scenarios/pink-long-play.toml"
+frames = [1, 18000]
+compare = ["ram", "fb", "audio"]
+
+# The CPU's cache timing (--cpu-timing cache), the same model as for the other two games with no per-game numbers,
+# against MAME's recompiler over the attract sequence (docs/spec/trace-format.md, "Pace").
+[[case]]
+id = "pink-pace-attract"
+scenario = "scenarios/pink-attract.toml"
+frames = [1, 3600]
+timing = "cache"

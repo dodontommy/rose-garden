@@ -1,0 +1,9 @@
+# Milestone 4: feel. Cases here compare how the game plays, not only what it computes.
+
+# The CPU's cache and memory timing (--cpu-timing cache) against MAME's recompiler: over the whole attract sequence
+# every picture both show must first appear within 4 frames of the reference's (docs/spec/trace-format.md, "Pace").
+[[case]]
+id = "pace-attract-demo"
+scenario = "scenarios/attract-demo.toml"
+frames = [1, 9000]
+timing = "cache"

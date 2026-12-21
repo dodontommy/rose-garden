@@ -1,0 +1,86 @@
+// settings.toml in the data folder: every setting is read from it at start and written to it when it changes
+// (docs/spec/app.md, "--data"). Global, with a [game.<id>] table for what a game keeps of its own.
+#pragma once
+#include <filesystem>
+#include <map>
+#include <string>
+
+#include "controls.h"
+#include "strings.h"
+
+namespace rg {
+
+// How the picture is scaled to the screen (docs/spec/app.md, "The game on screen").
+enum class Scaling { kFit, kInteger, kStretch };
+// The monitor filter: none, the board's scanlines, or an arcade monitor's lines, mask and glow.
+enum class Filter { kOff, kScanlines, kCrt };
+enum class WindowMode { kWindowed, kBorderless, kExclusive };
+// What fills the screen beside the playfield.
+enum class SidePanels { kOff, kPlain, kArt };
+// The gadgets beside the playfield (gadgets.h): none, small panels, or full ones.
+enum class GadgetLayout { kOff, kCompact, kFull };
+// Where one of the play gadgets (gadgets.h, kPlayGadgets) sits: not shown, left or right of the game.
+enum class GadgetPlace { kOff, kLeft, kRight };
+
+struct Settings {
+  // [general]
+  std::string language = "auto";  // "auto" (the system's) or a language file's code: "en", "ja"
+  bool first_run_done = false;  // the first-start guide is shown once
+  std::string last_game = "ibara";
+  // [display]
+  int rotation = 0;  // 0, 90, 180, 270: how far the picture is turned clockwise for a turned monitor
+  Scaling scaling = Scaling::kFit;
+  bool smoothing = false;  // sharp pixels by default
+  Filter filter = Filter::kOff;
+  int filter_strength = 60;  // percent, 10 to 100 in tens
+  int brightness = 100;      // percent, 50 to 150 in fives
+  WindowMode window = WindowMode::kBorderless;
+  bool vsync = true;
+  SidePanels side_panels = SidePanels::kArt;
+  // [gadgets]: the layout, and each gadget on or off and its side (0 left, 1 right).
+  GadgetLayout gadget_layout = GadgetLayout::kFull;
+  bool gadget_speed = true, gadget_inputs = true;
+  int gadget_speed_side = 0, gadget_inputs_side = 1;
+  // The play gadgets, each off or on a side. One choice for the games that have it (gadgets.h says which do).
+  GadgetPlace gadget_rank = GadgetPlace::kLeft, gadget_bombs = GadgetPlace::kLeft;
+  GadgetPlace gadget_power = GadgetPlace::kLeft, gadget_shield = GadgetPlace::kLeft;
+  GadgetPlace gadget_medal = GadgetPlace::kRight, gadget_items = GadgetPlace::kRight;
+  GadgetPlace gadget_lives = GadgetPlace::kRight;
+  GadgetPlace gadget_boss = GadgetPlace::kRight, gadget_pace = GadgetPlace::kRight;
+  // [game]: the CPU's cache timing (on), or MAME's interpreter timing; a new board takes it at power-on.
+  bool cpu_cache_timing = true;
+  // [sound]
+  int master_volume = 80;  // percent
+  int latency_ms = 50;     // the sound kept queued: 30, 50, 80 or 120
+  bool interface_sounds = true;
+  // [controls]: every binding by SDL's names (controls.h), rapid fire's rates, free play, the players' pads.
+  Controls controls = default_controls();
+  // [updates]: whether to ask GitHub for a newer release at start, and the version the player chose to skip.
+  bool check_updates = true;
+  std::string skipped_version;
+  // [game.<id>]: where each game's ROM set is, as last chosen or given by --game (UTF-8). No entry: none.
+  std::map<std::string, std::string> rom_set;
+  // [game.<id>]: each game's own volume, percent (50 to 150 in fives), over the master volume. No entry: 100.
+  std::map<std::string, int> game_volume;
+  int volume_of(const std::string &id) const {
+    const auto it = game_volume.find(id);
+    return it == game_volume.end() ? 100 : it->second;
+  }
+  // [menu]: where the player was
+  int title_index = 0;
+  int settings_tab = 1;
+
+  bool fullscreen() const { return window != WindowMode::kWindowed; }
+
+  static constexpr int kLatencies[4] = {30, 50, 80, 120};
+};
+
+std::filesystem::path settings_path(const std::filesystem::path &data_dir);
+
+// Reads settings.toml. A missing file gives the defaults; an unreadable line is skipped and named in `warning`.
+Settings load_settings(const std::filesystem::path &data_dir, std::string &warning);
+
+// Writes it whole, through a temporary file. Returns an error text, or an empty string.
+std::string save_settings(const std::filesystem::path &data_dir, const Settings &s);
+
+}  // namespace rg

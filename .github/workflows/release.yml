@@ -1,0 +1,64 @@
+# The release (docs/spec/launcher.md, "The release"; packaging/README.md). On a version tag: build RoseGarden.exe on
+# GitHub's Windows runner, pack the zip with packaging/make_release.cmake (the build's rosegarden-zip target runs it),
+# check the zip's manifest against RecompLauncher's pinned schema, and attach the zip and its SHA-256 to a draft
+# release. There is no ROM set here, and nothing in the build reads one.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows-x64:
+    runs-on: windows-2022
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The tag is the program's version (app/VERSION)
+        shell: pwsh
+        run: |
+          $version = (Get-Content app/VERSION -TotalCount 1).Trim()
+          if ($env:TAG -ne "v$version") { throw "the tag $env:TAG is not v$version, the version in app/VERSION" }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build the release and pack the zip (MSVC, Ninja)
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"
+          call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release || exit /b 1
+          cmake --build build/release --target rosegarden-zip || exit /b 1
+
+      - name: The zip's manifest against RecompLauncher's schema
+        shell: pwsh
+        run: |
+          $pin = Get-Content packaging/schema.pin -Raw | ConvertFrom-StringData
+          $schema = "build/release/package/recomplauncher.schema.json"
+          if (-not (Test-Path $schema)) { Invoke-WebRequest -Uri $pin.url -OutFile $schema }
+          if ((Get-FileHash $schema -Algorithm SHA256).Hash.ToLower() -ne $pin.sha256) { throw "the schema is not the pinned one" }
+          python -m pip install --disable-pip-version-check --only-binary :all: jsonschema==4.23.0
+          if ($LASTEXITCODE -ne 0) { throw "jsonschema could not be installed" }
+          python -c "import json, sys, jsonschema; jsonschema.Draft7Validator(json.load(open(sys.argv[1], encoding='utf-8'))).validate(json.load(open(sys.argv[2], encoding='utf-8'))); print('valid')" $schema build/release/package/stage/recomplauncher.json
+          if ($LASTEXITCODE -ne 0) { throw "the manifest does not hold to the schema" }
+
+      - name: A draft release with the zip and its SHA-256
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $name = "RoseGarden-$env:VERSION-windows-x64.zip"
+          $zip = "build/release/package/$name"
+          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ((Get-Content "$zip.sha256" -TotalCount 1) -ne "$sha  $name") { throw "$name.sha256 does not match the zip" }
+          $notes = @(
+            "Rose Garden $env:VERSION for Windows (x64). Unzip anywhere and start RoseGarden.exe; README.txt says which ROM sets it takes. No game data is included.",
+            "",
+            "$name  SHA-256 $sha"
+          ) -join "`n"
+          gh release create $env:TAG --draft --title "Rose Garden $env:VERSION" --notes $notes $zip "$zip.sha256"
+          if ($LASTEXITCODE -ne 0) { throw "the draft release could not be made" }

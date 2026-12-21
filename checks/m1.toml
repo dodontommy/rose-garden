@@ -1,0 +1,26 @@
+# Milestone 1: the SH-3 interpreter runs the boot code with MAME's timing.
+# In frames 1 to 3 the game copies itself from ROM to work RAM, so work RAM at the end of each frame shows whether
+# the interpreter executed and charged cycles exactly as MAME does and ended each frame where MAME does.
+[[case]]
+id = "boot-copy-to-ram"
+scenario = "scenarios/attract.toml"
+frames = [1, 3]
+compare = ["ram"]
+
+# Between the end of the ROM copy and frame 60 the game drives the SH7709S's on-chip timers, interrupt controller and
+# ports and the board's devices, and around frame 33 copies the clock chip's time into RAM at 0x0C286500. Work RAM at
+# the end of each frame shows whether each device it touches behaves as MAME models it.
+[[case]]
+id = "boot-devices-to-clock-read"
+scenario = "scenarios/attract.toml"
+frames = [1, 60]
+compare = ["ram"]
+
+# By frame 560 the game has loaded its graphics from the NAND flash and drawn its first picture (the "NOW LOADING"
+# screen) with the blitter, whose draw delays are part of the timing. Work RAM and the framebuffer at the end of each
+# frame show whether the NAND, the blitter and everything else the boot touches behave as MAME 0.289 models them.
+[[case]]
+id = "boot-to-picture"
+scenario = "scenarios/attract.toml"
+frames = [1, 560]
+compare = ["ram", "fb"]

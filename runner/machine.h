@@ -1,0 +1,136 @@
+// The CV1000 board as the runner models it: the SH-3, its bus, inputs, and one video frame per step.
+// The devices sit behind this object (cv1k_bus.h); the machine runs the CPU between the events MAME's scheduler
+// would stop it for.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+#include "cv1k_bus.h"
+#include "roms.h"
+#include "sh3.h"
+#include "state.h"
+
+namespace ibara {
+
+// The buttons a scenario can press (docs/spec/trace-format.md).
+enum class Button : uint8_t {
+  coin1, coin2, start1, start2, service1, test,
+  p1_up, p1_down, p1_left, p1_right, p1_b1, p1_b2, p1_b3, p1_b4,
+  p2_up, p2_down, p2_left, p2_right, p2_b1, p2_b2, p2_b3, p2_b4,
+  count
+};
+
+std::optional<Button> button_from_name(std::string_view name);
+
+class Machine {
+ public:
+  static constexpr uint32_t kWorkRamBase = Cv1kBus::kRamBase;
+  static constexpr size_t kWorkRamSize = Cv1kBus::kRamSize;
+  static constexpr int kScreenWidth = 320;   // the board's own orientation, before the 270 degree rotation
+  static constexpr int kScreenHeight = 240;
+
+  // Power-on state. Takes the ROM set it runs (which names its game, Roms::game) and the time the clock chip holds
+  // at power-on.
+  Machine(Roms roms, const RtcTime &clock);
+  Machine(const Machine &) = delete;
+  Machine &operator=(const Machine &) = delete;
+
+  // Held from now on until released; the game sees it in the next frame emulated.
+  void set_button(Button b, bool down) { buttons_[static_cast<size_t>(b)] = down; }
+  // Whether it is held now (what the next frame emulated will see).
+  bool button(Button b) const { return buttons_[static_cast<size_t>(b)]; }
+  // The input ports the game read in the last frame emulated: PORT_C (service, test, coins, starts), PORT_D
+  // (player 1) and PORT_L (player 2), active low (run_frame). Reading them changes nothing.
+  std::array<uint8_t, 3> input_ports() const { return bus_->inputs(); }
+
+  // Emulates one video frame, up to where MAME's frame-done notification fires (the start of vertical blank).
+  void run_frame();
+  uint64_t frame() const { return frame_; }
+  // The ROM set it runs (to start another machine from the same set).
+  const Roms &roms() const { return roms_; }
+
+  // Whether work RAM is read through the CPU's address space at the end of each frame, as the reference's trace.lua
+  // does (on by default; see run_frame). `ibara cputrace`'s MAME run reads no memory there, so an instruction trace
+  // to compare with it needs this off.
+  void set_frame_end_ram_read(bool on) { frame_end_ram_read_ = on; }
+
+  // How the CPU's time is counted: as MAME's interpreter counts it (the reference, and the default), or as its
+  // recompiler does, with the SH7709S's cache and memory timing (Sh3::set_cache_timing), under which busy scenes slow
+  // down as they do there (docs/spec/trace-format.md, "Pace"). A setting of the run, not state; set it before the
+  // first frame, or after load_state to the timing the state's run had (the state holds the cache model's own state).
+  enum class CpuTiming : uint8_t { interpreter, cache };
+  void set_cpu_timing(CpuTiming timing) { cpu_->set_cache_timing(timing == CpuTiming::cache); }
+  CpuTiming cpu_timing() const { return cpu_->cache_timing() ? CpuTiming::cache : CpuTiming::interpreter; }
+
+  // While set, every instruction the CPU executes is written to `file` (Sh3::set_trace). Null stops it.
+  void set_cpu_trace(std::FILE *file) { cpu_->set_trace(file); }
+  bool cpu_trace_failed() const { return cpu_->trace_failed(); }
+
+  // Work RAM in address order (big-endian memory as the SH-3 sees it).
+  const std::vector<uint8_t> &work_ram() const { return work_ram_; }
+  // Writes one byte of work RAM (`address` 0x0C000000 to 0x0C7FFFFF) between two frames, as nothing on the board does.
+  // For research and the self-test only: a value the game would reach after an hour's play is set, and what its own
+  // code then does is watched (docs/notes/findings.md, "Gadgets for Black Label and Pink Sweets"). Nothing calls it
+  // while a player plays, nor in a run that is compared with MAME.
+  void poke_work_ram(uint32_t address, uint8_t value) { work_ram_.at(address - kWorkRamBase) = value; }
+  // The visible area of the screen bitmap MAME's screen:pixels() reads at the end of the frame, row by row, one
+  // bitmap_rgb32 pixel each (0x--RRGGBB; the top byte holds the blitter's transparency bit). The screen keeps two
+  // bitmaps and switches them after each update, so this is the drawing of the frame before (see run_frame); the
+  // trace's `fb` hashes it.
+  const std::vector<uint32_t> &picture() const { return picture_; }
+  // The drawing of this frame: what MAME's renderer shows and its snapshots save, in the same form.
+  const std::vector<uint32_t> &screen() const { return drawn_; }
+  // The blitter's 8192 x 4096 video RAM as it stands (Cv1kBlitter::vram): the game's uploaded pictures, before they
+  // are drawn onto the screen. Reading it changes nothing.
+  const std::vector<uint32_t> &video_ram() const { return bus_->blitter().vram(); }
+
+  // Whether the sound the speaker gets is kept, from power-on (off by default; the chip runs either way). Set before
+  // the first frame.
+  void set_sound_recording(bool on) { bus_->sound().set_recording(on); }
+  // What the mono speaker got from power-on to the end of the last frame emulated, one 16-bit sample at 16,000 Hz
+  // each (Ymz770::speaker). Brings the sound chip's stream up to date first: through the sample the end of the frame
+  // falls in, as MAME's stream update at that time would.
+  const std::vector<int16_t> &sound();
+  // The same samples for a player: brings the stream up to date as sound() does, appends what was made since the
+  // last call to `out` and forgets it. The samples do not depend on when they are taken: they are made the same
+  // whether the stream is brought up to date here or only at the chip's next write (ymz770.h).
+  void take_sound(std::vector<int16_t> &out);
+
+  // The clock chip's EEPROM (the game's settings, bookkeeping and high scores), as MAME saves it in its NVRAM file.
+  // Set it before the first frame to start from a saved one instead of a factory-fresh chip.
+  static constexpr size_t kEepromWords = Rtc9701::kEepromWords;
+  std::array<uint16_t, kEepromWords> eeprom() const;
+  void set_eeprom(const std::array<uint16_t, kEepromWords> &words);
+
+  // The hashes a trace line carries (docs/spec/trace-format.md).
+  uint32_t ram_crc() const;
+  uint32_t picture_crc() const;
+
+  // Save states (state.h): everything the machine goes on from, between two frames: the CPU, the devices, the
+  // memories, both screen bitmaps, the buttons held, the frame count and the clock chip's seconds. Restored, the
+  // machine runs on exactly as the one that was saved. A state is for this build of the machine and this ROM set
+  // (its program ROM's CRC-32 is in it). Settings of the run (sound recording, the frame-end RAM read, a CPU trace)
+  // and the CPU timing are not state.
+  std::vector<uint8_t> save_state() const;
+  // Throws StateError, leaving the machine as it was, for a state that is damaged, from another version of the
+  // machine or from another ROM set.
+  void load_state(const std::vector<uint8_t> &state);
+
+ private:
+  Roms roms_;
+  std::vector<uint8_t> work_ram_;
+  std::vector<uint32_t> picture_, drawn_;
+  std::unique_ptr<Cv1kBus> bus_;
+  std::unique_ptr<Sh3> cpu_;
+  std::array<bool, static_cast<size_t>(Button::count)> buttons_{};
+  uint64_t frame_ = 0;
+  uint64_t rtc_ticks_ = 0;  // seconds the clock chip has counted since power-on
+  bool frame_end_ram_read_ = true;
+};
+
+}  // namespace ibara

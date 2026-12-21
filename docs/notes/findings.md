@@ -10,14 +10,28 @@ Each entry says how it was checked. Add to this file; do not restate it elsewher
   SH-3 code starting at address 0.
 - Reset code at 0 sets up the CPU's bus registers, then copies ROM to RAM in four loops and jumps to 0x0C04EB20.
   The first loop copies 0x39508C bytes from 0xA0000000 to 0xAC000000, so the program runs from work RAM at
-  `0x0C000000 + ROM offset`. Read from the disassembly (`unidasm -arch sh4be`), not yet confirmed by execution.
+  `0x0C000000 + ROM offset`. Read from the disassembly (`unidasm -arch sh4be`). The first loop is confirmed by
+  execution (reference `ibara cputrace`, frames 1-3): 73 set-up instructions at 0xA0000000-0xA0000090, then the
+  loop at 0xA0000092 (`MOV.L @R1+,R0; DT R3; MOV.L R0,@R2; BFS; ADD #4,R2`), five instructions per 4 bytes,
+  which runs through all of frames 1 to 3. SR stays 0x700000F0 (BL set) throughout.
+- The set-up code reads port E once (`MOV.B @R1,R0` at 0xA0000062, R1 = 0xA4000128) and gets 0xFF: the NAND's
+  ready bit (0x20) is set. Everything else it does to the on-chip registers is writes (CPG, BSC, SDMR at
+  0xFFFFE880, ICR1, port control registers). Read from the reference cputrace.
+- `ROM_START( ibara )` (cv1k.cpp): `ibara_u4` goes into a 4 MB region with `ROMREGION_ERASEFF` and is loaded twice
+  (`ROM_RELOAD` at 0x200000), so the program ROM is mirrored at 0x200000. `u23` and `u24` are loaded with
+  `ROM_LOAD16_WORD_SWAP` into one 8 MB region, `u23` first (`runner/roms.cpp` now does the same).
 - Function prologues are dense from ROM offset 0x40000 to 0xC0000; 0xC0000 to 0x140000 and beyond look like data.
 
 ## The board, as MAME models it (`src/mame/cave/cv1k.cpp`, `cv1k_v.cpp`, BSD-3-Clause)
 
 - SH7709S at 102.4 MHz, big-endian. 8 MB work RAM at 0x0C000000. Program ROM at 0. NAND I/O at 0x10000000, sound
   chip (YMZ770) at 0x10400000, clock + EEPROM chip (RTC9701) at 0x10C00000, blitter at 0x18000000.
-- Screen 320 by 240, shown rotated 270 degrees. Pixel clock 6.4 MHz, 407 by 262 total.
+- Screen 320 by 240, shown rotated 270 degrees. In MAME 0.289 the screen has no raw timing (no pixel clock, no
+  407 by 262): `set_refresh(HZ_TO_ATTOSECONDS(60.024))` ("measured from ibara PCB rates - 60.024Hz, 262 total
+  lines"), `set_vblank_time(0)`, `set_size(512, 512)`, visible area 320 by 240. Read in cv1k.cpp.
+- The CPU is MAME's `sh7709s_device` (src/devices/cpu/sh/sh7709s.cpp, a `sh3_base_device`). Its cache and memory
+  timing model (`access_penalty`) is called only from the recompiler's generated code, so the reference
+  (`-nodrc`) does not have it. Read in sh7709s.cpp.
 - The blitter models how long each draw takes, from measurements of real hardware ("Blitter Research by buffi").
   That delay is what produces the game's slowdown.
 - MAME flags every CV1000 game as imperfect timing.
@@ -32,3 +46,1304 @@ Each entry says how it was checked. Add to this file; do not restate it elsewher
   the clock is pinned; the reference pins it by playing back an input recording whose start time is fixed.
 - With the clock pinned, two runs give identical RAM and picture hashes for 900 frames (`checks/harness.toml`).
 - Inputs set from a script at the end of frame N are seen by the game during frame N+1.
+- **Instructions per frame.** The reference executes 1,421,664 instructions in frame 1, 1,421,653 in frame 2 and
+  1,421,654 in frame 3 (4,264,971 in frames 1-3; `ibara cputrace scenarios/attract.toml 1 3`, counted lines).
+  Frame 1 ends after the `MOV.L @R1+,R0` at 0xA0000092 that starts at cycle 1,705,983; frame 2 ends after the
+  `BFS` that starts at cycle 3,411,966, before its delay slot.
+
+### How MAME charges cycles (interpreter, src/devices/cpu/sh, read in sh.cpp and sh4.cpp)
+
+- `sh34_base_device::execute_run` takes one cycle off `icount` per instruction, after the instruction runs. An
+  instruction takes more off itself: BF/BT taken 2; BFS/BTS taken, BRA, BRAF, BSR, BSRF, JSR, RTS, RTE 1; JMP 0
+  (commented out in MAME); OR #imm,R0 2 (but OR.B #imm,@(R0,GBR) 0); AND.B/XOR.B/TST.B #imm,@(R0,GBR) 2;
+  TAS.B 3; LDC.L @Rm+,GBR/VBR/SR 2; STC.L SR/GBR/VBR,@-Rn 1; STC.L Rm_BANK,@-Rn 1; MUL.L, DMULS.L, DMULU.L 1;
+  MAC.L, MAC.W 2; SLEEP 2; TRAPA 7. Everything else, loads and stores included, costs 1. No memory wait states.
+  So the copy loop costs 6 cycles per 5 instructions and the 73 set-up instructions 75 (one OR #imm).
+- A delayed branch and its delay slot are two turns of the loop (`m_delay`), so a frame can end between them.
+- `BUSY_LOOP_HACKS` is 0 in 0.289: `BRA $` and `DT`/`BF` loops get no shortcut.
+- The CPU clock is 102.4 MHz with no clock divider, 9,765,625,000 attoseconds a cycle exactly.
+
+### Where a frame ends
+
+- The frame-done notification (where the trace's line is taken) fires at the start of vertical blank. With
+  `set_refresh(HZ_TO_ATTOSECONDS(60.024))` the period is `attoseconds_t(1e18 / 60.024)` = 16,660,002,665,600,426
+  attoseconds, and frame N ends at N times that from power-on: 1,705,984.27 CPU cycles a frame, not the 1,706,188
+  the m1 plan gives for 407 x 262 at 6.4 MHz (which would be 1,706,144 in any case).
+- MAME's scheduler gives the CPU the whole cycles up to the next timer and the CPU runs while `icount > 0`, keeping
+  the cycles it overran. So an instruction runs before the end of frame N exactly when the cycles charged before it
+  are below floor(N x period / cycle): 1,705,984 for frame 1, 3,411,968 for frame 2. Other timers in between do
+  not change this while nothing else takes cycles from the CPU.
+- Verified: the runner (`runner/machine.cpp`, `frame_end_cycle`) ends frames there, its `--cputrace 1 3` output
+  equals the reference cputrace's fields for all 4,264,971 instructions, and `m1/boot-copy-to-ram` passes
+  (2026-12-18).
+
+## The runner (milestone 0)
+
+- GUESS: work RAM and the picture are all zero at power-on (`runner/machine.cpp`). Not read from MAME's source
+  (the session that wrote it could not fetch it). With no CPU the runner's `fb` is the CRC-32 of 320 x 240 x 3 zero
+  bytes every frame; case `m0/blank-screen-before-first-picture` (frames 1-537) checks that against the reference.
+  That session also could not run the check or `ibara snap`, so frame 538 as the first drawn frame still rests
+  only on the measurement above. Since settled for the picture: the screen's bitmaps and the blitter's video RAM
+  are zero at power-on (`bitmap_t::allocate` clears them, src/lib/util/bitmap.cpp), and the game first draws at the
+  end of frame 537, which the trace shows at frame 538 (see "Boot to the first picture").
+- ROM file sizes the runner requires: `ibara_u4` 0x200000, `u2` 0x8400000, `u23` and `u24` 0x400000 each. These
+  match MAME 0.289's `ROM_START( ibara )` (read 2026-12-18).
+- Work RAM all zero at power-on now also holds for RAM: `m1/boot-copy-to-ram` passes with the 5 MB the copy has not
+  reached by frame 3 still zero. Still not read from MAME's source.
+
+## The runner (milestone 1)
+
+- `runner/sh3.cpp` is MAME's SH-3 interpreter (sh.cpp, sh4.cpp) for the integer instructions, with MAME's cycle
+  charges; `runner/cv1k_bus.cpp` is cv1k.cpp's memory map; `runner/sh7709s_onchip.cpp` holds the on-chip
+  registers the game has touched: FRQCR, WTCNT/WTCSR (writes need the 0x5A/0xA5 key), the BSC registers, SDMR
+  writes, ICR0/IPRB/ICR1, the port control registers and port E's data register. All of these only keep what is
+  written in MAME 0.289 (sh3comn.cpp), except port E data, which reads the board's port E.
+- MAME's `init_ibara` calls `install_speedups(0x022f0, 0xc04a0aa, false)` (cv1k.cpp): a read handler over work
+  RAM 0x0C0022F0-0x0C0022F7 that calls `spin_until_time(10 us)` on the CPU when the PC is 0x0C04A0AA or
+  0x0C04A0AC, then returns the RAM. It is installed on the address space, so the interpreter (`-nodrc`) has it too.
+  That spin changes how many cycles the CPU runs in a frame once the game reaches its idle loop. Read in cv1k.cpp
+  (2026-12-18); modelled since (see "Boot to the first picture"). Not reached by frame 60: the reference cputrace
+  has no instruction at 0x0C04A0AA or 0x0C04A0AC in any of frames 33-60, and its instruction count equals the
+  runner's in each of those frames (1,367,866 in frame 33, 1,365,158 to 1,365,184 in frames 34-60; `local/`
+  scripts that ran `ibara cputrace` one frame at a time, 2026-12-18). Frames 33 and 60 also match instruction by
+  instruction.
+- MAME's driver asserts IRQ2 with HOLD_LINE at every vertical blank (`set_vblank_int("screen", irq2_line_hold)`),
+  so from the end of frame 1 the reference CPU has the request pending while SR.BL masks it. The runner now holds
+  it too (`Machine::run_frame` calls `Sh3::hold_irq_line(2)` at the end of each frame); see below.
+- Not modelled yet: floating-point instructions (reported once on stderr, then do nothing), the sound chip
+  (writes at 0x10400000 are reported and dropped; the game writes 0x10400000/1 before frame 60, and no other
+  address of it by frame 900, per the runner's stderr), and device-requested DMA (DMAC RS 2-3, reported). The
+  blitter's drawing and the idle-loop speedup are modelled since (see "Boot to the first picture"), and so is the
+  sound chip (see "The sound chip"). Reads of
+  anything not modelled give 0, MAME's value for unmapped space, writes are dropped, and the first accesses are
+  reported on stderr.
+- Right after the copy (frame 4) the game reads 0xA4000000 (INTEVT2) and 0xFFFFFFEC (CCR), writes 0xA4000016
+  (IPRC), 0xA4000130 (port J data: the blitter's FPGA), 0x18000000 and 0x18000010 (the blitter) and 0x10C00002
+  (the clock/EEPROM chip). Seen from the runner's stderr, 900 frames of `scenarios/attract.toml`.
+
+### Boot to the clock read (frames 4-60), as MAME 0.289 models it
+
+Everything here was read in MAME 0.289's source (cv1k.cpp, cv1k_v.cpp, rtc9701.cpp, dirtc.cpp, nandflash.cpp,
+sh3comn.cpp, sh4.cpp, sh4tmu.cpp, sh4dmac.cpp, sh.cpp, emu/schedule.cpp) and is verified together by
+`m1/boot-devices-to-clock-read` passing (RAM over frames 1-60) and by the runner's `--cputrace 33 33` equalling
+the reference cputrace of frame 33 in all 1,367,866 instruction lines (2026-12-18). Frames 1-32 matched before any
+of it existed: the game spends frames 4-32 uploading the blitter's FPGA, which does not touch RAM.
+
+- **Blitter FPGA upload (port J, frames 4-33).** The game bit-bangs the configuration through port J data
+  (0xA4000130) and polls it in a loop at 0x0C04A3FE until a bit reads 1. cv1k.cpp's `fpga_r` returns 0xFF always;
+  `fpga_w` accumulates bits into a firmware checksum (`runner/cv1k_blitter.cpp`). With port J reading 0 the runner
+  stayed in that loop forever (the first divergence, frame 33).
+- **Port data registers.** PADR-PLDR (0x04000120-0x04000134, every other byte; no port I) all read the board's
+  port and write it (sh3comn.cpp `padr_r`..`pldr_r`). cv1k.cpp's port map has readers for C, D, F and L (the
+  cv1ks input ports, active low, 0xFF idle), E (NAND ready) and J (the FPGA); the other ports read 0, MAME's
+  unmapped value. SCPDR (0x04000136) only keeps what is written. Read in the source; the game reads none of the
+  input ports by frame 60 (no report on the runner's stderr before they were mapped).
+- **Blitter registers** 0x18000000-0x18000057 (`runner/cv1k_blitter.cpp`): 0x10 reads 0x10 (ready), 0x24 and 0x28
+  read 0xFFFFFFFF, 0x50 reads the DIP switches (0 in cv1ks). Up to frame 60 writes are only stored; what an
+  execute write does is under "Boot to the first picture".
+- **Interrupts (`runner/sh3.cpp`).** MAME's SH-3 interrupt controller: per-source priorities from IPRA/IPRB/IPRC
+  (`sh3comn.cpp`), the request list recomputed after LDC SR, LDC.L SR, RTE and TRAPA, and the check made after each
+  instruction that is not in a delay slot. IRQ2 (HOLD_LINE) is taken at 0x0C04A0C4 in frame 33, right after the
+  game's LDC SR lowers the mask: INTEVT2 = 0x640, the handler at VBR + 0x600, register bank 1, SR.BL set, and the
+  hold is dropped when the CPU takes it (`standard_irq_callback`). IRR0 (0xA4000004) writes clear the lines whose
+  bits are 0. Without this the runner kept running the main code past that point.
+- **TRAPA** stores its code in TRA (0xFFFFFFD0) and EXPEVT = 0x160; the game's trap handler reads EXPEVT. CCR
+  (0xFFFFFFEC) and TEA (0xFFFFFFFC) only keep what is written.
+- **TMU (`runner/sh7709s_onchip.cpp`).** The peripheral clock is 25.6 MHz, 4 CPU cycles a tick: a channel underflows
+  after 4 x divider x (TCNT + 1) cycles, reloads TCOR, sets UNF and requests TUNIn if UNIE. A TCNT read is
+  MAME's `(remaining time x 25.6e6) / divider - 1` in doubles, truncated to 32 bits. GUESS: the runner casts
+  through int64 so a negative value wraps like MAME's conversion on x86-64.
+- **DMAC.** With DE and DME set and RS 4-6 (auto-request), a CHCR or DMAOR write copies the whole block at once;
+  SAR/DAR/DMATCR are not written back. An end timer fires 2 x count + 1 cycles later and sets TE, zeroes DMATCR
+  and requests DMTEn if IE. Transfer size 16 bytes copies nothing (as in MAME).
+- **Scheduler.** Arming an on-chip timer aborts the CPU's timeslice (`emu_timer::adjust` makes it the head), so
+  the CPU stops at the instruction after the register write and the timer fires at the floor of its due cycle.
+  `Machine::run_frame` fires vblank, the clock chip's 1 Hz tick and the on-chip timers in time order.
+- **NAND (`runner/nand_flash.cpp`).** Samsung K9F1G08U0M as cv1k.cpp configures it: READ ID returns EC F1 00 15,
+  2048 + 64 byte pages, 65536 pages, 2 column + 2 row address cycles, never busy (port E bit 0x20 always 1). The
+  game reads the ID in frame 33 and checks EC F1. Data comes from `u2`.
+- **RTC9701 (`runner/rtc9701.cpp`).** A byte written at 0x10C00001 goes to EEPROMOUT (`serial_rtc_eeprom_w`
+  offset 1): bit 0 data, bit 1 clock, bit 2 chip select (active low); reads of 0x10C00001 give 0xFE | data bit,
+  other offsets read 0. A write at 0x10C00003 is the NAND's chip enable, which MAME ignores; writes at other
+  offsets (0x10C00002 among them) only log. MAME calls each line's handler only when the bit
+  changes, starting from data 0, clock 0, select 1. The time starts at `IBARA_CLOCK` (`runner/main.cpp`), BCD,
+  year modulo 100, weekday 1 = Sunday, and ticks every 102,400,000 CPU cycles. The EEPROM starts all 0xFFFF.
+  GUESS: a read with a negative bit position shifts by `(pos - 1) & 31`, which is what x86-64 does with MAME's
+  undefined shift.
+- GUESS: the 16 MB cache RAM at 0xF0000000 (cv1k.cpp maps it as RAM) is zero at power-on, like work RAM.
+- `--cputrace FIRST LAST FILE` lines are LF-terminated; the reference's are CRLF on Windows. Compare the reference
+  cut at its `|` (`cut -d'|' -f1`) with the runner's file. The reference's file also has blank lines and lines
+  like `   (interrupted at 0C04A0AC, IRQ 2)` where the debugger notes an interrupt; skip them.
+
+### Boot to the first picture (frames 61-560), as MAME 0.289 models it
+
+Read in MAME 0.289's cv1k.cpp, cv1k_v.cpp, cv1k_v.h, cv1k_v_in.ipp, cv1k_v_pixel.ipp, cv1k_v_blit0/1/4/5/8.cpp,
+emu/diexec.cpp, emu/schedule.cpp, emu/screen.cpp, emu/video.cpp, lib/util/bitmap.cpp and
+frontend/mame/luaengine_mem.cpp. Verified together by `m1/boot-to-picture` passing (RAM and picture over frames
+1-560, 2026-12-18); the runner's trace also equals the reference's in both fields over all 900 frames of
+`scenarios/attract.toml` (`local/` script comparing the two traces).
+
+- **Blitter (`runner/cv1k_blitter.cpp`).** A write with bit 0 set to register 0x04 runs the operation list at
+  register 0x08 from work RAM (words big-endian, address masked to the 8 MB): 0x2xxx uploads ARGB1555 pixels into
+  the 8192 x 4096 video RAM as 32-bit pens (bit 29 the opaque bit), 0x1xxx draws a rectangle of video RAM onto
+  another with flip, tint and the 64 blend modes, 0xCxxx sets the clip window (the 320 x 240 screen at the clip
+  registers 0x40/0x44 with a 32-pixel margin, or the whole video RAM), 0x0xxx and 0xFxxx end the list. MAME runs the
+  list on a worker thread from a copy it makes at once, and waits for it before the next list and before drawing
+  the screen, so running it at the write gives the same result.
+- **Blitter busy time.** The same write sets the busy flag (register 0x10 reads 0 instead of 0x10) and a timer for
+  the list's delay in nanoseconds: per upload (16 + 2 x pixels) / 4 x 20 ns, per draw buffi's VRAM-clock formula x
+  13 ns on the clipped rectangle, 700 ns per 64 bytes of operations that draw nothing, then + (delay / 63,600) x
+  2,160 ns for the video output's line fetches. The timer counts from the CPU's time at the write
+  (`attotime::from_nsec`, 64/625 of a cycle per ns, so it can fall between cycles). The game waits on the busy flag:
+  with the delay multiplied by 100 the RAM first differs at frame 533. With the delay set to 0 all 900 frames still
+  match, so this scenario does not pin the delay's exact value (runner experiments, 2026-12-18).
+- **Screen.** `screen_update` copies the video RAM scrolled by registers 0x14/0x18: pixel (x, y) is
+  VRAM[(y + scroll_y) & 0xFFF][(x + scroll_x) & 0x1FFF]. The screen draws into one of two bitmaps at each vertical
+  blank and `update_quads` then makes the other one current before the frame-done notifiers run, so trace.lua's
+  `screen:pixels()` at frame N reads the drawing of frame N-1, while `ibara snap` (`screen:snapshot`, the renderer's
+  texture) shows the drawing of frame N. Seen in the traces: with the runner hashing its frame-N drawing, its `fb`
+  equalled the reference's at frame N+1 for every frame from 537 to 560; and the reference snapshot of frame 537
+  already shows the "NOW LOADING" screen while the reference `fb` of frame 537 is still blank. The game first draws
+  at the end of frame 537. The runner's `--snap FRAME FILE` writes the frame-N drawing, to match `ibara snap`.
+- **Idle-loop speedup.** The idle loop is at 0x0C04A0A4 (from the ROM's words): `MOV.L @(PC),R2` (R2 =
+  0x0C0022F0), `MOV.L @R2,R1`, then `MOV.L @R2,R0; SUB R1,R0; CMP/HI R0,R4; BT/S 0x0C04A0AA; MOV.L @R2,R0`. MAME's
+  `pc()` is the interpreter's PC, already past the instruction or the branch target in a delay slot, so the read at
+  0x0C04A0A8 (pc 0x0C04A0AA) and the delay-slot read at 0x0C04A0B0 (pc 0x0C04A0AA) spin. `spin_until_time` suspends
+  the CPU (eating its cycles: its time moves on to each scheduler target's whole cycles, and it runs nothing),
+  aborts its timeslice, and sets a timer 10 us = 1,024 cycles from the scheduler's time; the vertical blank IRQ does
+  not wake it (it signals a different trigger). With the speedup modelled, the runner's `--cputrace` of frames 530,
+  531 and 532 equals `ibara cputrace` of the same frames (169,157 instructions in frame 530, 1,650,180 in 531-532).
+- **The reference trace's own read of RAM.** trace.lua hashes work RAM with `read_range`, which reads it byte by
+  byte through the CPU's address space (`space.read_byte`), so the read passes through `speedup_r`. When a frame
+  ends with `pc()` at 0x0C04A0AA or 0x0C04A0AC, the CPU is spun for 10 us from the time of vertical blank (or its
+  spin is moved to end then). This first happens at the end of frame 529: without it the runner's RAM first
+  differed from the reference trace at frame 530 while its instruction trace equalled `ibara cputrace` (whose Lua
+  reads no memory) through frame 532; with it all 900 frames match. So **the reference trace's run and `ibara
+  cputrace`'s run part ways from frame 530 on** (in frame 530 a TMU interrupt lands 61,895 instructions in, at a
+  different place). The runner models the trace's read by default and leaves it out when `--cputrace` is given, so
+  its instruction trace can still be compared with `ibara cputrace`.
+- GUESS: an upload or draw pixel that would land outside the 8192 x 4096 video RAM altogether is not written
+  (`runner/cv1k_blitter.cpp`). MAME writes through a pointer without a bounds check there (undefined behaviour);
+  pixels past the end of a row land in the next row in both. Whether the game ever reaches it was not checked.
+
+## The sound chip (milestone 2), as MAME 0.289 models it
+
+Read in MAME 0.289's src/devices/sound/ymz770.cpp/.h, mpeg_audio.cpp/.h, src/mame/cave/cv1k.cpp, src/emu/sound.cpp/.h,
+speaker.cpp, machine.cpp and schedule.cpp. Verified together by `m2/sound-coin-start` and `m2/sound-long-play`
+passing: all 959,361 and 4,798,081 samples of the reference equal the runner's at offset 0, with RAM and picture
+still matching, and m0, m1 and regress still passing (2026-12-18).
+
+- **Wiring (cv1k.cpp).** `YMZ770(config, "ymz770", 16.384_MHz_XTAL).add_route(1, "mono", 1.0)`: only output 1
+  (right) reaches the one speaker, with gain 1.0. The chip's divider is 1024, so its stream runs at 16,000 Hz, one
+  sample every 6,400 CPU cycles exactly. `map(0x10400000, 0x10400007).w(...)`: write-only (the game reads nothing
+  from it, so it cannot change what the game sees). An even offset selects a register, an odd one writes it. Its ROM
+  is the "ymz770" region, u23 then u24 (`runner/roms.cpp`). In both scenarios every write the game made was a byte
+  (the runner reports a wider one; none was reported).
+- **The chip (`runner/ymz770.cpp`, `runner/mpeg_audio.cpp`, adapted as they are).** Registers 0x00 (mute), 0x01
+  (main volume), 0x02 (boost, clip limiter); 0x40-0x5F the 8 playback channels (phrase, volume, pan, key on/loop);
+  0x80-0xFF the 8 sequencers, which play register/data lists from ROM at 0x400 + 4 x number, one step a sample. A
+  phrase (ROM at 4 x number) is AMM, a variant of MPEG layer 2, decoded 1,152 samples a block in doubles by MAME's
+  `mpeg_audio` (its quirks kept, such as the second joint-band loop in `build_next_segments` that never runs). Every
+  block decoded in both scenarios said 16,000 Hz: the runner reports another rate (MAME would then change the
+  stream's rate through a scheduler synchronize, which also stops the CPU's timeslice), and none was reported.
+  No phrase of the ROM can reach another rate: a channel's read position is only ever set from the 256-entry phrase
+  table, and walking every phrase block by block with `decode_buffer`'s exact bit consumption for AMM (a `local/`
+  script reading u23 + u24 and the tables of mpeg_audio.cpp) found 15,926 blocks, every one at 16,000 Hz; 163
+  phrases end on the short last block (under 1,152 samples) the format ends a phrase with, the rest are empty
+  entries (2026-12-18). So the stream's rate never changes in this game.
+- **When samples are made.** `ymz770_device::write` calls `m_stream->update()` before an odd-offset write.
+  `sound_stream::update` makes every sample up to and including index floor(time x 16,000) ("we want to include the
+  current sample, hence the +1"), where the time is the scheduler's, which while the CPU runs is its local time: in
+  the runner the CPU's cycles (`Sh3::now`) over 6,400. The sound manager's periodic update (every 1/50 s) also only
+  makes samples, so the output depends only on when each write comes. Measured: making the write's sample
+  (cycles + 3,200) / 6,400 instead fails the audio comparison at sample 401,996 (about frame 1508). Moving every
+  write one sample earlier only shifts the whole output by one sample, which the comparer's offset search would
+  absorb, so the checks pin each write's place within the run, not the sound's absolute start.
+- **From the chip to the file (sound.cpp).** `put_int(1, i, mixr, 32768)` stores `float(double(mixr) / 32768)`;
+  the speaker's stream adds it times the route's gain (route 1.0, and every stream gain defaults to 1.0) to a zeroed
+  float; `output_push` records `std::clamp(int(x * 32768), -32768, 32767)`. So the file holds the chip's right mix
+  clamped to 16 bits (exact for |mixr| below 2^24). No resampler is involved: the chip's stream and the speaker's
+  both run at the machine's sample rate, 16,000 Hz with `-samplerate 16000`. The master volume and the audio effects
+  act only on what goes to the OSD, not on the recording. The runner does the same float steps (`Ymz770::speaker_out`).
+- **The WAV file.** `streams_update`, every 1/50 s (320 samples), appends what the speaker stream made since the
+  last one; recording starts before the machine runs (`running_machine::run`), so MAME's file starts at power-on
+  (sample 0) and ends at the last such update before MAME exits: 959,361 samples (2,998 x 320 + 1) for 3,600 frames,
+  4,798,081 for 18,000. The runner's file goes on to the sample the end of the last frame falls in (959,617 for 3,600
+  frames). The comparer found offset 0 between the two.
+- **The sound in the scenarios.** The reference is all zero up to sample 401,764: the attract sequence is silent. The
+  first sound is the coin at sample 401,765 (frame 1507.2). Its samples range from -9,066 to 9,549 over long-play.
+- The decoder's arithmetic is in doubles, including a cosine table from the C library's `cos`; the runner is built
+  with `/fp:precise` (no fused multiply-adds). MSVC's results equalled MAME's build for every sample of both
+  scenarios; that they are bit-equal for every possible input was not shown.
+
+## The program (milestone 3, RoseGarden.exe)
+
+- **ROM set check.** MAME 0.289's `ROM_START( ibara )` (cv1k.cpp, fetched with `ibara mame-source`): `ibara_u4`
+  0x200000 bytes CRC-32 d5fb6657, `u2` 0x8400000 55840976, `u23` 0x400000 ee5e585d, `u24` 0x400000 f0aa3cb6. The
+  owner's `ibara.zip` holds exactly these (its zip directory, 2026-12-19). The other sets on the board that share
+  names or slots, used to name a wrong set: `ibarao_u4` 8e6c155d (ibarao, with ibara's u2/u23/u24), `ibarablk_u4`
+  ee1f1f77, `ibarablk_u2` 5e46be44, `u23` a436bb22 and `u24` d11ab6b6 (ibarablk and ibarablka), `ibarablka_u4`
+  a9d43839, `ibarablka_u2` 33400d96 (`app/src/romset.cpp`).
+- **The EEPROM as NVRAM.** MAME's `rtc9701_device::nvram_read`/`nvram_write` (src/devices/machine/rtc9701.cpp) read
+  and write the chip's 256 words as 0x200 bytes as they lie in memory, so little-endian words on x86; cv1k.cpp
+  names the device `eeprom`, so MAME's file is `nvram/ibara/eeprom`. The program keeps the same bytes in
+  `saves/eeprom.nv` and loads them before the first frame, in place of the factory-fresh 0xFFFF words. Measured:
+  with a fresh data folder, the coin-start run (`--selftest`) leaves 234 of the 256 words changed by frame 2400.
+- **Sound taken at each frame's end changes nothing.** The program brings the sound chip's stream up to date at the
+  end of every frame (`Machine::take_sound`), as MAME's periodic stream updates do; the chip's next write then finds
+  its sample already made and makes no more, which gives the same samples as making it at the write
+  (`runner/ymz770.h`). The headless runner does not do this, so the reference cases are untouched.
+- **The game's on-screen text in work RAM.** The texts the game shows over the picture (the stage name, `CREDIT n`,
+  `1P` and `2P` scores, `TOP`) are kept one character per 32-bit word, ASCII in the word's low byte (address + 3,
+  big-endian), from about 0x0C21F3B0 on. Seen in RAM dumps of the coin-start inputs (a `local/` build of the
+  machine, 2026-12-19): at frame 1950 the words read `PORTTOWN` (stage 1, as the reference picture of frame 1900
+  shows), `CREDIT  0`, `1P      0`, `TOP1000000`, `2P      0`; at 2400 `1P   1930`; with no inputs the attract demo
+  shows `GARDEN` there instead. The self-test's `coin-start-play` step reads them; their exact address is not relied
+  on (it searches work RAM for the stage name).
+- **GUESS: the stage name ends at two spaces.** Saving a state at frame 2797 of the self-test's credit (fire held
+  from 1900, 2026-12-19) the cells before `CREDIT` read `PORTTOWN  TO PLAY`: 2P's blinking message sits in the cells
+  after the name. `find_hud` (app/src/hud.cpp) cuts the name at the first two spaces. A stage whose name holds two
+  spaces would be cut short; none is known. At frame 3100 of the same credit no name was found at all, so the
+  program keeps the last name it read for the credit's replay.
+- **A saved EEPROM changes what the game does.** Booted with the EEPROM a first run left behind (coin-start
+  inputs, frames 1-2400), the attract sequence is no longer silent (57,343 non-zero samples before the coin at frame
+  1500, against none from a factory-fresh chip) and at frame 2400 the text objects read `PLEASE!` `INSERT COIN` where
+  a fresh board shows `CREDIT  0` (`--selftest` on a reused data folder, 2026-12-19). So the self-test runs from a
+  fresh chip in its own folder (`selftest-run` inside `--data`).
+
+## The menu's art (the `menu` task, 2026-12-19)
+
+The menus are drawn with the game's own pictures, taken from the player's ROM set at run time and never shipped.
+
+- **Where the pictures are.** Reference pictures (`ibara snap`, the long-play inputs: coin at frame 1500, start at
+  1560, fire at 1700) show: frames 560-1150 the loading screen, 1250-1450 the warning card (the sisters'
+  silhouettes in a riveted frame), 1530 the title (the logo over a pale rose in a crimson sky, the silhouettes), 1680
+  the ship select, 1750 the Rose sisters' group illustration, 1950 stage 1 (Port Town). The pictures are not drawn
+  from the NAND each frame: the game uploads them once as textures into the blitter's 8192 x 4096 video RAM, where
+  they stay while other screens draw. Dumps of the video RAM (a `local/` build of the headless runner) at frames
+  1250, 1530, 1680, 1740, 1750, 1770 and 1800 show every piece below at frame 1770, the pieces identical from 1740
+  to 1800 and the title's textures (the band, the sky, the logo) unchanged from 1250 to 1800.
+- **How they are cut.** A private `ibara::Machine` (`Machine::video_ram()`, a read-only view added for this) runs on
+  a worker thread with a fixed clock (2026-12-18 06:12:00), a factory-fresh EEPROM and the inputs above, to frame
+  1770; then each piece is read out of video RAM. A pen is opaque when its bit 29 is set; red, green and blue are 5
+  bits each at the top of bits 16-23, 8-15 and 0-7. The textures lie in the board's orientation; turned upright as
+  the screen is (ROT270), the picture's pixel (x, y) is `vram[(y0 + x) * 8192 + (x0 + w - 1 - y)]`. The logo's page
+  is filled with the opaque colour 0x0000F8 where it has no picture; that colour is dropped. Each piece is checked
+  (a minimum share of opaque pixels and at least 32 colours) and its transparent pixels take the colour of their
+  opaque neighbours, so it scales without a dark fringe.
+- **The pieces** (video RAM x, y, width, height; upright size): the title's sky 528, 1792, 240, 240 (240 x 240); the
+  grey-teal band 800, 1792, 56, 240 and its rose emblem 800, 1881, 56, 58; the silhouettes 860, 1803, 83, 220; the
+  warning card 1040, 1810, 224, 205; the logo 1393, 1793, 63, 215 and its Latin `IBARA` 1329, 1799, 61, 199 (filler
+  0x0000F8); the sisters 288, 2048, 224, 240 (240 x 224); a silver rose 800, 2048, 224, 240. The sisters' texture
+  is 261 columns wide (288-548), but its top 37 upright rows (columns 512-548) hold a separate blade; the game
+  shows the 224 rows below it (frame 1750: the illustration spans screen rows 48-271).
+- **Cost and cache.** The machine runs about 150 frames a second here, so the cut takes some 12 seconds the first
+  time; the result is kept in `{data}/ibara/cache/menu-art-<version>.bin` (tied to the set's program and NAND CRCs)
+  and read from there at later starts. The menus draw without the art (the title in type, plain colour) until it
+  is there.
+- **The side panels (the `art-polish` task).** The panels' "Art" setting used to draw a rose of the program's own;
+  it is now composed from the cut pieces (`app/src/side_art.cpp`) on a worker thread: the title's sky scaled once,
+  the same factor both ways (a cubic B-spline, so the 240 x 240 picture is softened rather than blocky), to cover the
+  two panels side by side and the screen's height, so the left panel shows its left part and the right panel the rest,
+  the playfield standing in front of it (1920 x 1080 fit: 555 px panels, the sky at 4.625x, the rose's left two thirds
+  in the left panel). The silhouettes piece is split at its least-inked column in the middle 40% (column 98 of 220,
+  four pixels, where two outlines touch; those go to the figure they adjoin) and each three stand on the screen's foot at a whole-number scale (3x at
+  1080 rows). The sky is drawn at 42% of its brightness, less toward the outer edges, the top and the foot; the
+  silhouettes at 66%. Measured in the self-test (`display-side-art`, stage 1 at frame ~2440): the panels' mean
+  luminance 43 against the playfield's 104, their brightest 1% at 168 against 237. If the cut lacks the sky, the
+  stage's silver rose (`metal_rose`) is the backdrop instead; with neither, the panels are plain.
+- **Nothing drawn stands in for the art.** Before the art is there the menus' ground is plain colour (a crimson to
+  navy gradient with warm light low in the frame; it used to carry a drawn cloud and rose bloom), the side panels are
+  plain navy, and the title list's selected entry has no drawn emblem in place of the game's. Type stays: the large
+  薔薇 set in Noto where the art will be, and the coming games' cards' 黒 and 桃.
+
+## The game's lettering (the `menu-type` task, 2026-12-19)
+
+- **Where it is.** Whole video-RAM dumps (the headless runner's `--vram FRAME FILE`, added for this: 8192 x 4096
+  32-bit pens, little-endian, written at the end of the frame; it reads the machine and changes nothing) of the
+  attract run (frames 700, 1350, 3960) and the coin run (1770, 2400) show one page of lettering at video RAM 1536,
+  0, 256 x 256, identical from frame 1350 to 3960 and so present at the art cut's frame 1770. It is read upright
+  like the other pieces (the `type` piece; art cache version 3).
+- **Three complete sets on that page** (upright pixel positions within the page):
+  - *Small face*, 8 x 8 px cells, rows of 32 from y 8: every code 0x20-0x7E (ASCII; 0x7F is empty). Grey-white
+    capitals and lower case with a 1 px black shadow baked in, slightly slanted. It is the play
+    screen's lettering: the HUD's `1P`, the score, `TOP`, `CREDIT`, `2P` and the stage name are this face tinted
+    (red, magenta, blue, yellow, white).
+  - *Gold numerals*, 16 x 16 px cells from y 32: 0-9 only, slanted, gold with a dark edge (the score's large
+    figures).
+  - *Large face*, 16 x 16 px cells, rows of 16 from y 80: every code 0x20-0x7E. Chrome-shaded slanted serif
+    capitals with swash forms, lower case, full-width lining numerals, no shadow. It is the
+    score table's ("Today's Heroes") lettering.
+  - In both alphabets four cells hold other signs: `$` is ♪, `@` is ©, `\` is ¥, `~` is an overline.
+- **Pictures, not alphabets.** Elsewhere the lettering is pictures of whole words: the item and option labels
+  (`PLAYER`, `3WAY`, `BOMB`… near video RAM 2560, 512), and on the page at 3328, 1792 (512 x 256) the "Today's
+  Heroes" and "Heroes' Histories" banners in script with their mode subtitles, the rank badges 1st-10th, pink
+  numerals 1-19, Japanese phrases, the Cave and AMI logos and 鋳薔薇 / IBARA banners. No complete script alphabet and
+  no Japanese alphabet exist; the program uses only the three sets above.
+- **How the program sets them.** Integer scales only, nearest-neighbour. Glyphs are spaced by their ink, row by row
+  (the faces are slanted, so fixed cells read loose), numerals in equal columns; the small face is set in capitals (its lower case `g` reads as `8` at menu
+  sizes), the large one as the text is written, in mixed case (the `copy-pass` task: an abbreviation such as ROM,
+  MAME or OK keeps its capitals; set as "Rom" or "Mame" it read as a word). Headings, list entries, values and key hints use them;
+  sentences and every Japanese string keep the shipped Noto Sans JP. The self-test's `type-game-glyphs` step checks
+  every drawn glyph pixel against the page's.
+- **The large face's descenders (the `art-polish` task).** The large face's cells are 16 rows deep and every glyph
+  sits whole inside its cell, its small letters standing on row 16 with their tops at row 5 (`a`, `n`, `o`, `u`,
+  `x`). The game's own text has no `p`, `q`, `g`, `y` or `j` in it, and in the cells those five stand on the line
+  like capitals: `p` and `q` start their bodies at row 1 (`q` with a flag at row 0), `g` its bowl at row 1 under an
+  ear at row 0, `y` its arms at rows 2-3, `j` its stem at row 4 under a dot at rows 0-3 (`i`'s stem starts at row 6
+  under its dot at rows 1-4). So set, "Play", "Settings" and "Display" read "PlaY", "SettinGs", "DisPlaY". The
+  program sets them lower without touching their pixels (`GlyphDrop` in `app/src/games.cpp`): `p`, `q`, `g` 4 rows,
+  `y` 3, `j` 2, which brings each body's top to row 5 (`j`'s stem near `i`'s) and hangs the tails 2-4 rows below
+  the line. Beside a dropped glyph the row-by-row spacing compares rows where they land, on their own row
+  only, keeping the bright ink a pixel apart and letting the shaded edge pixels meet: the usual rule (each row also
+  clear of its neighbours) set a dropped `p`'s thin lead-in serif against `s`'s top terminal and left a hole between
+  their bodies ("Dis play"); the new rule sets such pairs one pixel closer, and pairs without a dropped glyph keep
+  the usual rule. A line of that face is then 20 rows deep; the menus centre the whole depth on a row (so a line keeps its
+  place whatever letters it holds; rows elsewhere are deepened where a small window's rounding would bring it within
+  3 px of a row's edge) and the title and pause lists' rows are 84 px (6 px clear above the capitals and
+  below the tails on the band at 3x). Judged on the self-test's `type-descenders` picture at 3x and 6x: all five
+  read as small letters next to their neighbours after the shift; none still reads as a capital. `j` hangs least (2
+  rows), as its hook is short; `g`'s ear stands a row above the small letters' tops, as `q`'s flag does.
+- **Shipped fonts compared** (a scratch script, `local/research/compare_fonts.py`, not kept; 20 OFL faces from
+  google/fonts, italic and bold where they exist: Alegreya, Bitter, Bodoni Moda, Cormorant Garamond, Crimson Pro,
+  EB Garamond, Gelasio, Libre Baskerville, Lora, Merriweather, Noto Serif, Noto Serif Display, Playfair Display,
+  Shippori Mincho, Sorts Mill Goudy, Source Serif 4, Spectral, Zen Antique). Each was rendered at the game's cell
+  size and measured for slant, width, numeral width, ink weight, stem width and serif spread, and compared glyph by
+  glyph (overlap of ink, IoU). The large face measures slant 9.0°, width 0.92 of cap height, numeral width 0.91,
+  weight 0.50, stem 0.19, serif 1.62. The best shape overlap was 0.58 (Alegreya, Bitter, Crimson Pro); Source
+  Serif 4 0.55, Noto Serif Display 0.43. Every candidate's numerals are 0.53-0.79 of cap height wide against the
+  game's 0.91, and none has the swash capitals. The small face's best overlap was 0.61 (Alegreya, Spectral
+  ExtraBold, Noto Serif); its slant cannot be measured reliably at 8 px. **No shipped face is a close match**, so
+  none was added: the game's own glyphs carry the lettering where they cover it, and running text stays in the
+  quiet Noto Sans JP.
+- **The pause menu's stage and score.** At the self-test's pause (frame 2402, coin-start inputs) the HUD's text
+  words in work RAM read `PORTTOWN | CREDIT 0 |1P 2140|TOP1000000|2P 0` (observed). `find_hud` finds `TOP` and its
+  digits, `1P` before it, `CREDIT` before that, and takes the stage name as the nearest run of three or more
+  capitals before `CREDIT`; it does not know an address.
+
+## The data folder and the menus (the `menu` task)
+
+- **Per game.** Each game keeps its files in `{data}/<game id>/` (`saves`, `states`, `replays`, `screenshots`,
+  `cache`); `settings.toml` is shared at `{data}/`. A `saves/eeprom.nv` left by the first versions is moved to
+  `ibara/saves/eeprom.nv` at start (left alone if that exists).
+- **Telling the sets apart.** Ibara Kuro Black Label (`ibarablk`: `ibarablk_u4` ee1f1f77, `ibarablk_u2` 5e46be44,
+  `u23` a436bb22, `u24` d11ab6b6) and Pink Sweets (`pinkswts`: `pinkswts_u4` 5d812c9e, `pinkswts_u2` a2fa5363, `u23`
+  4b82d250, `u24` e93f0627) run on the same board (MAME 0.289 cv1k.cpp; both use `init_pinkswts`, whose idle-loop
+  speedup watches RAM 0x02310 at PC 0x0c05176a, where Ibara's `init_ibara` watches 0x022f0 at 0x0c04a0aa). A zip
+  is matched by CRC and size, a folder by file names and sizes; the game with most matching files wins, Ibara on a
+  tie.
+- **SDL drops a pad's presses when the window has no focus** (`SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS`, off by
+  default): the state does not change either. The self-test's window is hidden, so it sets the hint for its virtual
+  pad.
+
+## Controls (the `controls` task, 2026-12-19)
+
+- **Free play is the program's, not the board's.** With it on, a Start press with nothing else going on drives the
+  coin line (port C bit 2, active low) for 6 frames, then Start (bit 4) for 6 frames from frame +30; the player's own
+  Start is held off meanwhile. GUESS: 6 frames down and a 30-frame gap are long enough for the game's coin and start
+  debouncing; measured in the self-test (`free-play-start`): from a saved EEPROM the credit begins and stage 1
+  (PORTTOWN) starts. The game's own coin settings are untouched.
+- **Rapid fire** toggles the bound button every 60/(2 x rate) frames of the board's 60 Hz while held (down the first
+  half of each period); the rates offered are 5, 6, 8, 10, 12, 15, 20 and 30 a second (30 = every other frame). It is
+  the program's, applied to the input ports; the board knows nothing of it.
+- **The HUD's CREDIT text** is absent once the game has a saved EEPROM from an earlier run in some states (the second
+  self-test start shows "INSERT COIN PLEASE!" in its place), so `free-play-start` reads the stage name and score
+  rather than the credit count.
+- **Fast forward** runs the board 3 frames a loop with the sound dropped (no samples queued), as the self-test's
+  `fast-forward` step measures.
+- **Pads** are given to players in order of connection; a pad's GUID chosen by Swap is kept in `settings.toml`
+  (`pad_p1`, `pad_p2`) and wins its slot when it comes back. A third pad waits until a slot is free. Pulling out a
+  player's pad in play pauses the game. Bindings are per Ibara only (no per-game overrides yet: the program runs one
+  game).
+
+## The launcher (the `launcher-polish` task, 2026-12-19)
+
+- **Idle menus: measured.** The title menu, the art shown, nothing pressed for ten seconds, CPU time of the whole
+  process (all threads, user and kernel, `GetProcessTimes`), release build, the self-test's hidden window on this
+  Windows 11 PC (`ROSEGARDEN_MEASURE_IDLE=1 RoseGarden.exe --selftest ...`, in the third start before
+  `idle-redraw`):
+  - before (the loop as it was: every loop drawn, the board running its attract behind the menu, paced to a 60 Hz
+    display as vsync paced it): **2.05 s of CPU, 602 frames drawn**;
+  - after (a frame is drawn only for 1.3 s after an input or while something moves; otherwise the loop sleeps in
+    `SDL_WaitEventTimeout`, waking every 250 ms): **0.09 s of CPU, 0 frames drawn**.
+  The self-test's `idle-redraw` checks the after case every run: over three idle seconds 0 frames drawn and 14 loops.
+- **The board behind the menus stops at `coin_ready_frame + 60`** (frame 1560 for Ibara) and waits there for Play;
+  under the pause menu it stops as before. The frame is a second past the one the game takes a coin by (games.h), so
+  Play, free play and the self-test's coin steps find it ready (`free-play-start`, `idle-redraw` pass).
+- **MAME's scores file** is `nvram/<set>/eeprom`, the same 512 bytes as the program's `<game>/saves/eeprom.nv` (see
+  "The EEPROM as NVRAM" above): import and export copy the bytes unchanged and refuse any other size. The replaced
+  `eeprom.nv` is kept beside it as `eeprom.nv.<yyyymmdd-hhmmss>.bak`; a running board is started again from the
+  imported bytes (otherwise its own EEPROM would be written over them when it ends).
+- **The update check** asks `https://api.github.com/repos/dodontommy/rose-garden/releases/latest` once, with WinHTTP
+  (a Windows system library), User-Agent `RoseGarden/<version>` and no other header of the user's; timeouts of 5 s (8 s for the answer), an
+  answer of at most 1 MB, only `tag_name` read (a leading `v` dropped, compared number by number). The release page
+  opened is `https://github.com/dodontommy/rose-garden/releases/tag/<tag>`, built from the tag rather than taken
+  from the answer. Not asked under `--selftest` or when `RECOMPLAUNCHER_DATA` is set.
+- **Language files.** `lang/<code>.toml` beside the program, then `lang/` in the data folder (a later file of the same
+  code wins); `language_name` names it in the System page. Auto takes the first of SDL's preferred locales that has a
+  file, else English. A key a file lacks is shown in English.
+
+## Ibara Kuro Black Label (the `blk-port` task, 2026-12-19)
+
+- **What MAME 0.289 does differently for `ibarablk`** (cv1k.cpp, read 2026-12-19): only the ROM files and the init
+  function. `ROM_START( ibarablk )` loads `ibarablk_u4` (program, 2 MB, word-swapped, mirrored at 0x200000),
+  `ibarablk_u2` (NAND, 0x8400000) and `u23`/`u24` (sound, word-swapped), the same regions, sizes and loaders as
+  `ibara`. `GAME( 2006, ibarablk, ..., cv1k, cv1ks, cv1k_state, init_pinkswts, ROT270, ...)`: the same machine
+  config, input ports (cv1ks) and rotation as `ibara`; `init_pinkswts` is `install_speedups(0x02310, 0xc05176a,
+  false)` where `init_ibara` is `install_speedups(0x022f0, 0xc04a0aa, false)`. So the speedup's read handler covers
+  work RAM 0x0C002310-0x0C002317 and spins at PC 0x0C05176A or 0x0C05176C, and the recompiler's PC flush is at
+  0x0C05176C. Pink Sweets and ibarablka use the same init. A comment above `serial_rtc_eeprom_r` says ibarablk draws
+  the clock chip's time in its first attract demo (the reference pins the clock, so the runner's must equal it).
+- **The runner's game descriptor** (`runner/game.h`, `game.cpp`) holds exactly those: the set name, the four file
+  names and the idle RAM offset and PC. `Roms` names its game (`Roms::load(dir, game)`, Ibara by default), the
+  machine passes it to the bus, and the headless runner takes `--game ibarablk` (default `ibara`).
+- **The idle loop is reached.** The runner's `--cputrace 700 700` of blk-attract has the idle loop at 0x0C051764
+  (`R2` = 0x0C002310 at 0x0C05176A, 2,726 instructions at 0x0C05176A/C) and only 290,930 instructions in that frame,
+  the rest spun. Its code is not at ROM offset 0x51764 (Ibara's is at its ROM offset 0x4A0A4), so this game's RAM image
+  is not a plain copy of the ROM at the same offset there; not looked into further.
+- **No hardware use Ibara did not already exercise.** Over blk-attract (3600 frames), blk-coin-start (3600, also with
+  `--cpu-timing cache`) and blk-long-play (18000) the runner reported nothing on stderr: no unmodelled address,
+  on-chip register, port, instruction or DMA request, no sound phrase at a rate other than 16,000 Hz and no
+  wider-than-byte sound chip write (all of which it reports, see above). Long-play Ibara is just as quiet. With only
+  the descriptor added, `checks/blk.toml` passes: blk-attract (RAM and picture, 3600 frames), blk-coin-start and
+  blk-long-play (RAM, picture and sound, 3600 and 18000 frames) equal MAME's interpreter, and blk-pace-attract
+  keeps pace with MAME's recompiler within 4 frames under the same cache timing model, no per-game numbers
+  (`uv run ibara check checks/blk.toml`, 2026-12-19).
+
+## Ibara Kuro Black Label in the program (the `blk-app` task, 2026-12-20)
+
+- **Its art in video RAM.** Dumps of the headless runner's video RAM (`--vram`) with the blk-coin-start inputs
+  (coin 1500, start 1560, fire 1700 and 1800: its ship select takes the ship, then a custom type A-D) at frames 1350,
+  1530, 1770, 1900, 1950 and 2000. The title's textures lie in Ibara's rows (y 1792) at other columns and are the
+  same from 1530 to 2000: the sky (a pale sepia sky round a white-haired figure in red roses, the sisters at its
+  foot) 272, 1792, 240 x 240; the strip under it that the title shows below the sky 688, 1792, 80 x 240 (not used);
+  a silver band 551, 1792, 44 x 240 with a violet rose emblem at 551, 1863, 44 x 44; the sisters' silhouettes 604,
+  1803, 83 x 220 (pale blue, pink roses); the warning card 784, 1792, 240 x 240, whose blue mesh border fills its top
+  17 upright rows and 18 columns each side, cut inside it as 784, 1810, 223 x 205; the logo 鋳薔薇黒 with I BA RA and
+  ブラックレーベル in one piece 1128, 1792, 67 x 213 (filler 0x0000F8). There is no separate Latin logo. The group
+  illustration and the silver rose are at Ibara's places (288, 2048 and 800, 2048) but only from about frame 1950
+  (at 1770-1900 other textures are there), so the cut is taken at frame 1980. The lettering page at 1536, 0 holds
+  the same three alphabets as Ibara's, pixel for pixel (compared upright: small face, numerals and large face
+  identical), so the faces use Ibara's cell table, cut from Black Label's own set.
+- **Its colours.** The logo's violet (most common saturated pen 0x602890, outline magenta) gives the card's accent,
+  0x9b59c9; its ground is near black, 0x120e18. The menus' shared palette (crimson, navy, cream, gold, the grey-teal
+  band) is unchanged.
+- **The machine it runs.** The program made every set's `ibara::Roms` as Ibara's (the default game argument), so a
+  Black Label set would have run with Ibara's idle-loop speedup. It now names the runner's game for the set
+  (`ibara::find_game(mame_set)`), as the headless runner does.
+- **A set offered to the other game's card.** `read_rom_set(path, want)` checks the set as `want`'s, file by file;
+  when the files match another game better, a first problem for the set as a whole names it ("That is the ROM set
+  for Ibara (MAME ibara). Ibara Kuro Black Label needs the MAME ibarablk set."). Ibara's zip offered to Black
+  Label's card gives: ibarablk_u4 missing with ibara_u4 from Ibara in its place, ibarablk_u2 missing, u23 and u24
+  from Ibara.
+- **Its play screen's text.** Read from work RAM dumps of a credit (coin, start, ship and type, fire held) at +100 to
+  +800 frames from the coin: one character per word, in the words' byte 3. Nothing during the ship select; from the
+  stage on, one text of 30 cells, the 1P score (9 cells, right-aligned), the high score (10) and a message (11 cells:
+  `INSERT COIN`, ` 1 CREDIT `, `  TO PLAY  ` or blank, in turn), then `||`, then ` PLAYER-1 `, `|HIGH-CAV ` (the high
+  score's name) and `CREDIT  0` or the message's second line (`PLEASE!`, `1 COIN`, `1 CREDIT`). There is no stage
+  name among them, unlike Ibara's PORTTOWN; `$Bonds of Steel` showed once just before it at +800 and is gone by +900
+  (not taken as the stage: what it names is not known). `find_hud` reads the score and the high score from that line
+  (the pause menu, the states' and replays' scores); Black Label's stage is left empty.
+- **Going from one game to the other.** A card whose game has a set remembered but is not running says Ready and
+  shows its own card art from its art cache ({data}/<id>/cache). A ready card whose game never ran gets its art cut
+  while the game select is shown: its set read and its start-up run on a worker, one game at a time, into the same
+  cache (Ibara's took a few seconds in the self-test); a set that does not read leaves the card plain. Chosen, its set is checked
+  again on the game data panel and the game starts at its title menu (the one running stops first, its credit and
+  scores kept). A card with no set has no Game data button (its "No ROM set" needed the row; Enter opens the panel).
+- **The launcher manifest is unchanged.** RecompLauncher's schema allows `"optional": true` on an input, but
+  `recomplauncher.json` already lists Black Label as a game of its own with its own input `rom-ibarablk` (the
+  `packaging` task), and Easy Setup for a game needs a required input of role game (findings above, "Easy Setup for
+  each game"): marked optional, Black Label's tile would have no Easy Setup. Ibara's tile still asks only for
+  `rom-ibara`.
+- **Gadgets** for it: "Gadgets for Black Label and Pink Sweets" below.
+
+## Pink Sweets: Ibara Sorekara (the `pink-port` task, 2026-12-20)
+
+- **What MAME 0.289 does differently for `pinkswts`** (cv1k.cpp, read 2026-12-20): again only the ROM files and the
+  init function. `ROM_START( pinkswts )` loads `pinkswts_u4` (program, 2 MB, word-swapped, mirrored at 0x200000),
+  `pinkswts_u2` (NAND, 0x8400000) and `u23`/`u24` (sound, word-swapped), the same regions, sizes and loaders as
+  `ibara` and `ibarablk`. `GAME( 2006, pinkswts, 0, cv1k, cv1ks, cv1k_state, init_pinkswts, ROT270, ...)`: the
+  same machine config (`cv1k`, not `cv1k_d`), input ports (cv1ks) and rotation as the other two, and the same init
+  as `ibarablk` (`install_speedups(0x02310, 0xc05176a, false)`). So the descriptor structure holds it unchanged:
+  `runner/game.cpp` has a third entry and nothing else in the runner names a game.
+- **The idle loop is reached at the same PC as ibarablk's.** The runner's `--cputrace 700 700` of pink-attract
+  starts at 0x0C05176A with `R2` = 0x0C002310, has 1,514-1,515 instructions at each of 0x0C05176A-0x0C051770 and
+  140,125 instructions in that frame (local scratch script over the runner's cputrace, 2026-12-20).
+- **No hardware use the other two games did not already exercise.** Over pink-attract (3600 frames, interpreter and
+  `--cpu-timing cache`), pink-coin-start (3600, cache) and pink-long-play (18000) the runner wrote nothing to stderr,
+  so it met no unmodelled address, on-chip register, port, instruction or DMA request, no sound phrase at a rate
+  other than 16,000 Hz and no wider-than-byte sound chip write. Nothing new needed modelling. With only the
+  descriptor added, `checks/pink.toml` passes: pink-attract (RAM and picture), pink-coin-start and pink-long-play
+  (RAM, picture and sound) equal MAME's interpreter, and pink-pace-attract keeps pace with MAME's recompiler within
+  4 frames under the same cache timing model, no per-game numbers (`uv run ibara check checks/pink.toml`,
+  2026-12-20).
+
+## Pink Sweets in the program (the `pink-app` task, 2026-12-20)
+
+- **Its art in video RAM.** Dumps of the headless runner's video RAM (`--vram`) of pink-attract (no inputs) at
+  frames 1950, 2200, 2300, 2500 and 3000, and pictures (`--snap`) of pink-attract and pink-coin-start. The attract
+  sequence: the Cave logo (1530-1650), AMI (1700-1800), the characters' profiles (1900-2100), the title (2200-2600:
+  the logo ピンクスウィーツ over pale pink roses, an old man and the twins in pink), then the demo (2800 on). With a
+  coin at 1500 the title is never shown (an illustration, then how to play 1600-1700, the character select at 1750,
+  the stage, ROSEBASE, from about 2100). So the cut runs the attract with no presses to frame 2300. Pieces (x, y, w,
+  h, board orientation): the roses 3328-3583 x 1024-1263, cut as its middle 240 columns 3336, 1024, 240 x 240 (`sky`);
+  the logo with PinkSweets above and 〜鋳薔薇それから〜 under it 772, 18, 56 x 197 (its top flourish is a separate
+  texture at 839, 0, not taken); the profiles' round "Rosy Future" emblem 897, 130, 78 x 60; twelve 128 x 128
+  character portraits at 4096-4863 x 1536-1791, the twins' at 4096, 1536 and 4096, 1664 (`card`: the first); the
+  title's twin with her wand, whole, 3840, 1024, 256 x 184 (`sisters`; the other twin's boots are packed apart from
+  her figure, so she is not used); the how-to-play screen's silver rose on a pink banner 4936, 1282, 80 x 60
+  (`metal_rose`). The sky, emblem, portraits, twin, banner and lettering are pixel for pixel the same at 2200, 2300 and
+  2500. The logo's pens change from frame to frame (about 7,500 of its 11,000 differ between 2200, 2300 and 2500,
+  the picture looking the same): it shimmers; the cut takes it as frame 2300 has it. No silhouettes like Ibara's
+  sisters exist (the white figures in video RAM are masks of the character art), so Pink Sweets has none: the side
+  panels show its roses alone, and where a page shows the silhouettes (Settings' System tab, About) it shows its
+  emblem.
+- **Its lettering.** The page at video RAM 2048, 0 (256 x 256, the same at 2200-3000) holds Ibara's small face and
+  large face cell for cell (compared upright with Ibara's page at 1536, 0 at frame 1770: the only differing cell in
+  either is code 0x7F, empty in Ibara's, a star in Pink Sweets'). Where Ibara keeps its gold numerals (upright rows
+  32-80) Pink Sweets keeps a third, middle-sized alphabet; the program does not use it, so Pink Sweets has no
+  `kNumerals` face. Where a page sets numbers in the numerals (the guide's step numbers, the slots' and replays'
+  scores) a game without them uses its own large face (`Ui::face_for`), not the shipped font.
+- **Its small pictures on Settings.** The metal rose (80 x 60) and the emblem (78 x 60) would fill Settings' picture
+  room at about 7x. A picture there is now held to a longer side of 480 px at 1080 rows, one shorter than 120 px
+  counted as 120 (so 4x); Ibara's 220-240 px pieces stand at 2x as before. `pink-title-menu` visits Sound and System
+  and finds each piece drawn at no more than 4x.
+- **Its colours.** Counted on the cut pieces: the logo's deep pink 0xc81060 and bright pink 0xf8a0d0 (its most common
+  saturated pens), white 0xf8f8f8, gold 0xf0c000 (PinkSweets), the subtitle's blue-grey 0x6898a8; the roses pale pink
+  0xe8d8d8; the twin's mauve 0xa85888. The menus now take every colour from a palette of roles (`app/src/palette.h`)
+  filled per game; Ibara and Black Label keep Ibara's (the values unchanged), Pink Sweets fills them with its deep and
+  bright pinks, white words, a pink band for titles and the selected entry, and berry-plum grounds where Ibara has
+  navy. The palette is the game running's, so the game select, a game data panel and every menu follow the game being
+  shown; the self-test checks the title list's band is pink for Pink Sweets and grey-teal again once the program has
+  gone over to Ibara.
+- **Its play screen's text.** Work RAM (`--ram`) of pink-coin-start at frames 2300-3000, every 100: the texts read
+  as Ibara's (`1P`, `TOP`, `2P` with their numbers), but the stage name and 2P's blinking message share one text of
+  19 cells, the name in the first 8 and the message in the last 11 with no gap where the message fills them:
+  `ROSEBASE 1 CREDIT  `, `ROSEBASE  TO PLAY  `, `ROSEBASEINSERT COIN`, `ROSEBASE           `; then a text of 2P's
+  second line (`1 COIN`, `1 CREDIT`, `PLEASE!`, `CREDIT  0`). Ibara's rule (the name ends at two spaces) misses the
+  first and third, so `find_hud` falls back to the 19-cell text's first 8 cells. GUESS: every stage's name fits those
+  8 cells (only ROSEBASE was seen in play; OCEAN in the attract demo).
+- **The game select with three real cards** (as it was; changed since, "The game select's cards" below). Pink Sweets' card picture is a 128 x 128 portrait where the other two
+  have the 205 x 224 warning card: at 1920 x 1080 they show at 3x and 2x (384 and 410 px wide), at 1280 x 720 at 2x
+  and 1x (256 x 256 and 205 x 224, the card's picture area being 273 x 299). Each picture used to stand centred in
+  its area on a box of its game's ground colour, so at 1280 x 720 Ibara's navy box framed a picture smaller than
+  Pink Sweets' and the tops did not line up. Now each picture stands at its area's top, centred across it, with its
+  ground only under the picture, and every card's picture area is as deep as the deepest picture shown (the cards
+  shorten by the rest, 43 px at 1280 x 720, and the row stays centred in the room), so no card keeps an empty band
+  between its picture and its title. A title rising into the picture fades the picture's foot only, never the card
+  round it. The self-test's `three-games-select` measures the cards drawn at both sizes: three of one size, the row
+  centred (207 px either side at 1920, 138 at 1280, gaps 48 and 32-33 px), all between the heading and the key line,
+  every word inside its card; and the pictures found on screen: their tops in line, the shortest at least 3/4 of the
+  tallest, and no picture's foot more than 100 px (at 1080 rows) above its card's title.
+- **Gadgets** for it: "Gadgets for Black Label and Pink Sweets" below.
+
+## The CPU's cache timing (the `cpu-timing` task, 2026-12-19)
+
+`--cpu-timing cache` (headless runner) and `Machine::set_cpu_timing(CpuTiming::cache)` (the program) count the CPU's
+time as MAME 0.289's SH-3 recompiler does; without them nothing changes (regress, m1, m2 pass). The instructions still
+run as the interpreter runs them; only when they run moves. Read in sh7709s.cpp, sh.cpp, sh4.cpp, sh_fe.cpp,
+sh4fe.cpp, drcfe.ipp and cv1k.cpp (`runner/sh3.cpp` `run_until_cache`, `runner/sh7709s_cache.*`,
+`runner/sh_drc_code.*`).
+
+- **Base cost.** Each instruction costs its front end's `desc.cycles` (sh_fe.cpp: 1; BRA, BSR, BRAF, RTS, BT/S, BF/S,
+  MUL.L, MULU/MULS.W, DMULU/DMULS.L, STC.L SR 2; BT, BF, MAC.L, MAC.W, LDC.L @Rm+,SR, SLEEP 3; TAS.B, RTE 4;
+  TRAPA 8; JMP, JSR, BSRF 1). The generated code adds them up at compile time (`compiler.cycles`, MAPVAR_CYCLES) and
+  takes the sum off `icount` only in `generate_update_cycles` (sh4.cpp), stopping the CPU (out_of_cycles, the next PC
+  stored) when `icount` went negative. It is called after each memory-accessing instruction outside a delay slot,
+  after MOV.W/MOV.L @(disp,PC) (folded to constants under SH2DRC_FASTEST_OPTIONS, which cv1k.cpp's
+  `install_speedups` sets: no access, no penalty), after a taken branch's delay slot, at LDC.L @Rm+,SR, at SLEEP and
+  at every sequence end. A delay slot is compiled into its branch, so the CPU never stops between them.
+- **Cycles the generated code never takes off** (all follow from the sum being a compile-time count):
+  - BT, BF, BT/S, BF/S not taken: the subtraction is on the taken path (sh.cpp `generate_group_8` cases 9, 11, 13,
+    15), but `generate_update_cycles` zeroes `compiler.cycles` for the code written after it, so the path not taken
+    loses everything gathered since the last subtraction, the branch's own 3 (or 2) included.
+  - With `compiler.checkints` (LDC Rm,SR, LDC.L @Rm+,SR, RTE) `generate_update_cycles` emits `mov [pc]; callc
+    CHECKIRQ; hashjmp [pc]` before its subtraction, which is then never reached.
+  - TRAPA (sh4.cpp `generate_group_12_TRAPA`) jumps to the vector without a subtraction.
+  - SLEEP (sh.cpp `generate_group_0` case 0x1b) with sleep mode 2 goes on along a path the other one zeroed. The other
+    path sets sleep mode 1, subtracts, and goes on to the next instruction: the recompiled SLEEP does not repeat
+    itself as the interpreter's does (it stops the CPU, to come back to the SLEEP, only when `icount` went negative).
+  - Measured (temporary counters) in the busy attract-demo frames 3152-3165, per frame where the CPU never idled:
+    0.78-0.91 M instructions, 0.78-0.92 M base cycles taken off, 0.10-0.12 M lost this way, 0.58-0.87 M cycles of
+    memory penalties (below; about 0.13-0.34 M of them for uncached accesses at 0xA0000000-0xBFFFFFFF), 1.5-1.8 K
+    of instruction-fetch penalties.
+- **C functions.** Where the generated code calls the interpreter's body (`UML_CALLC cfunc_*`: MAC.L, MAC.W, RTE,
+  TRAPA, LDC Rm,SR, LDC.L @Rm+,SR, SHAD, SHLD, DIV1, ADDV, SUBV, the banked and SSR/SPC/SGR/DBR/FPU forms), that body's
+  own `icount -=` still applies: MAC.L, MAC.W, LDC.L @Rm+,SR 2; RTE 1; STC.L Rm_BANK,@-Rn 1; TRAPA 7. Its memory
+  accesses go through the interpreter's `read_*`/`write_*`, so they pay no penalty; it leaves its opcode in `arg0`.
+- **Memory penalties** (sh7709s.cpp, ported unchanged in `sh7709s_cache.cpp`): the generated accessors call
+  `access_penalty(arg0)` after every access; an address at 0xE0000000 or above jumps past the store to `arg0`, so an
+  on-chip register access is charged for whatever `arg0` last held (the previous address, or an opcode). Every
+  instruction of groups 0, 4 and 15 first calls `drc_update_icache`: one tick of the write-back/precharge counters,
+  then `access_penalty(m_sh2_state->pc)` — the PC as the generated code last stored it (the entry point, the nocode and
+  out_of_cycles handlers, interrupt checks, TRAPA, RTE, an unimplemented opcode, and cv1k.cpp's pc flush at
+  0x0C04A0AC), not the instruction's own. The bus timings come from BCR2, WCR1, WCR2 and MCR as the game writes them.
+  CCR's CF bit empties the cache and is not stored (`ccr_w`), and 0xF0000000-0xF0FFFFFF is the cache's address array
+  (the SH7709S's internal map is built last, so it wins over cv1k.cpp's RAM there; src/emu/addrmap.cpp); a flush of a
+  dirty line costs its write-back at once. Both only with the mode: the interpreter-matched runner keeps CCR and the
+  RAM as before.
+  - GUESS: the address array index past way 3 (MAME indexes past its 16 KB array, undefined behaviour) reads 0 and
+    writes nothing. The game was not seen to use such an index.
+- **Blocks** (`sh_drc_code.cpp`). A jump to a PC with no code (the hash table has only sequence heads) goes to the
+  nocode handler: the PC is stored, the block there compiled, and the entry point runs again (an interrupt check,
+  then the jump). A block is what drcfe.ipp describes: the code walked from the PC and from every branch target
+  within 64 bytes back and 256 forward, each walk ending at BRA, BSR, BRAF, BSRF, JMP, JSR, RTS, RTE, TRAPA, LDC SR or
+  LDC.L SR; its sequences end at those, before a branch target, before a gap and after 64 instructions. A sequence
+  head another block already compiled becomes a jump there. A head in RAM checks its first opcode
+  (generate_checksum_block, loose verify) and goes to the nocode handler if it changed. Interrupts are looked for
+  only at the entry point (each timeslice, each compile) and the checkints above. The runner follows the instructions
+  through the compiled sequences; that its place there always matched the PC was checked over attract-demo's frames
+  1-3165 (counted while measuring, 0 mismatches).
+  - Not modelled: MAME flushes the whole code cache when its 32 MB fill up (code_compile_block's abort_compilation);
+    when that happens depends on the size of the x86 code generated, which the runner does not produce. Nor does
+    the runner follow the recompiler's own order inside RTE (the delay slot runs before `cfunc_RTE`): the
+    instructions keep the interpreter's results.
+- **Verified** against MAME's recompiler (`oracle.reference(drc=True)`, `-video none`) on scenarios/attract-demo.toml,
+  9000 frames, `uv run ibara check checks/m4.toml` (pace-attract-demo passes):
+  - before (the interpreter-timed runner): 4519 of 6008 recompiler pictures found; lag (frame, lag) where it changes:
+    (1, 0), (600, -62), (3221, -124), (3228, -125) ... (3260, -129), (3818, -130) ... (3832, -136), (5371, -137),
+    (5379, -138), (5429, -139), (8849, -140), (8852, -141), (8855, -142). Repeated pictures per 1800 frames:
+    1011, 23, 557, 544, 13 (recompiler: 1068, 95, 566, 535, 26).
+  - a first model that took the not-taken branches' cycles off: 5515 found, the runner too slow in busy scenes,
+    worst (8861, +57): (604, 2), (2402, 3) ... (3106, 20), (3126, 30), (3836, 34), (5443, 47), (6476, 52),
+    (8861, 57).
+  - after: 5906 of 6008 found, every one at the recompiler's frame (lag 0 throughout); repeated pictures per 1800
+    frames 1068, 95, 566, 535, 26, the recompiler's exactly. The picture hash equals the recompiler's on 8898 of 9000
+    frames; the other 102 are in 7 runs in frames 604-1209, the NAND loading screen's progress grid. The RAM hash
+    differs from frame 96 on.
+- **Long play** (scenarios/long-play.toml, 18000 frames), pictures repeated from the frame before, per 1800 frames:
+  - interpreter timing: 819, 0, 537, 20, 557, 740, 83, 556, 823, 27 (4162);
+  - cache timing: 820, 9, 590, 65, 495, 557, 178, 398, 840, 258 (4210);
+  - MAME's recompiler: 820, 9, 590, 65, 495, 557, 178, 398, 840, 258 (4210), the cache timing's exactly. 12067 of
+    its 12169 pictures found, all at its frame (lag 0); the picture hash equals it on 17898 of 18000 frames, the
+    other 102 the same NAND loading frames as in attract-demo (the recompiler's trace from `oracle.reference(sc,
+    drc=True)`, compared as check.py's pace comparison compares).
+  The inputs are at fixed frames, so where the two timings put the game differently the play itself differs.
+
+## The release and RecompLauncher's pack (the `packaging` task, 2026-12-20)
+
+Read: github.com/elripalda/RecompLauncher at commit 39e0b4fd68296cee0b7ff27b816951c43bff386c, `docs/DEVELOPERS.md`,
+`docs/SETUP-INPUTS.md`, `docs/ADD-SUPPORT.md`, `docs/easy-setup-cases.json`, `docs/recomplauncher.schema.json`
+(draft-07). Where they differ from docs/spec/launcher.md or the task's text, the docs were followed:
+
+- **A file goes with its flag, in one argument.** SETUP-INPUTS.md: "put the flag and token in the same argument";
+  an argument naming an input that is not chosen is left out whole, and "when one game of several is played, the
+  other games' inputs ... are left out". So the arguments are `--play=<id>` (a game's `args`) and
+  `--rom=<id>={input:rom-<id>}` (in `start.args` since the `select-polish` task, below), not `--play <id> --rom ...`
+  as launcher.md writes them; the program takes `--option=value` as well as
+  `--option value` for every option.
+- **Never update when `RECOMPLAUNCHER=1`.** The launcher sets `RECOMPLAUNCHER=1` for every program it starts and
+  `RECOMPLAUNCHER_DATA` only for one with a manifest. The program skipped its update check for `RECOMPLAUNCHER_DATA`
+  alone; it now skips it for either.
+- **`{data}` is `{install}/recompdata`**, made by the launcher before the program starts and also passed as
+  `RECOMPLAUNCHER_DATA` (through Proton as `Z:\...`). `start.args` keeps `--data {data}` (two arguments are fine for
+  a value that is always there).
+- **Saves per game.** Each game lists `{data}/<id>/saves` (where `eeprom_path` puts its EEPROM) and
+  `{data}/<id>/replays`; the top-level `saves` names what the three share, `{data}/settings.toml` (both since the
+  `select-polish` task, below). The docs forbid "copying old files over on first start"
+  after a move; `carry_over_legacy_saves` (data_dir.cpp) moves a pre-release `{data}/saves/eeprom.nv` inside the data
+  folder. No release ever had that layout, so it concerns no player; left as it is (not this task's code).
+- **Easy Setup for each game.** The rule (`easy-setup-cases.json`): `start`, and a required input of role `game` or
+  `disc` that is not a shared type. Each game lists one such input of its own (`rom-<id>`, a zip or a folder); "Easy
+  Setup for a game asks only for its own and the shared ones", and an input no game lists would be shared, so none
+  is. With Easy Setup skipped the launcher runs the program with no arguments at all: no game named, the game select.
+- **The release's name.** The docs' example is `MyRecomp-v1.2.0-Windows-x64.zip`; the launcher picks the system and
+  the processor from the words in the name, so launcher.md's `RoseGarden-<version>-windows-x64.zip` is kept. A
+  `.sha256` file beside it is never taken for the game.
+- **The schema is GPL-3.0** (RecompLauncher's licence; the file has none of its own). The task asked for a copy in
+  `packaging/`; this repository holds nothing under the GPL, so `packaging/schema.pin` pins its URL, commit and
+  SHA-256 instead, the build fetches it into `build/release/package/` (as it fetches SDL) and the self-test's
+  `manifest-valid` step checks the manifest against it (and the release workflow again with Python's `jsonschema`).
+- **The Visual C++ runtime.** The release build imports `MSVCP140.dll`, `MSVCP140_ATOMIC_WAIT.dll`,
+  `VCRUNTIME140.dll` and `VCRUNTIME140_1.dll` (its import table, read by the self-test), which a fresh Windows does
+  not have. The zip carries Microsoft's redistributable C++ runtime beside the program (app-local, as Visual Studio's
+  licence allows), beyond the task's list of files; `release-zip-contents` checks every import is Windows' own or in
+  the zip. Linking the runtime statically would mean building the machine library (and the headless runner that
+  shares it) differently.
+- **The zip's top level** holds `RoseGarden.exe`, `recomplauncher.json`, `README.txt` (for players), `assets/`,
+  `lang/`, `licences/` (each licence text: MIT asks for its notice with every copy, BSD-3-Clause for its notice in a
+  binary's documentation) and the runtime DLLs. The docs also accept one folder on top; files at the top keep the
+  manifest beside the program literally.
+- **No game named, nothing known.** The owner's decision is that the program started with no game named opens the
+  game select. With no set known for any game (a first start outside the launcher) it opens the screen that says how
+  to supply one, which docs/spec/app.md requires; with any set known, the game select, the game played last ready
+  behind it.
+- **A read-only program folder, from an elevated self-test.** `release-zip-contents` makes the unpacked folder
+  read-only with a deny entry for this user (write data, add file, add folder). A process run as administrator with
+  the backup and restore privileges on (as foreman's worker runs) is let past that entry by `CreateDirectory`, which
+  opens with backup intent: a file was refused but a new folder was not. The self-test turns those two privileges off
+  while the folder is locked (the started program inherits that) and turns them on again after.
+- **Not verified:** how the launcher fills `{input:...}` for a folder input (taken to be the folder's path), how the
+  catalog shows the pack, and whether it reads `help` for an input that is not the copy box. `config` and `settings`
+  (the launcher's own page for settings.toml) are not written yet.
+
+## The game's frame counter (the `gadgets` task, 2026-12-20)
+
+- **Ibara counts its finished frames in the long word at work RAM 0x0C286298** (32 bits, big-endian). It goes up by
+  one in each board frame in which the game's main loop finishes a frame, and stands still in a board frame whose
+  drawing repeats the one before because the game had not finished (slowdown). The speed gadget's percentage is the
+  share of the last 60 board frames in which it changed (`app/src/gadgets.cpp`, `kMemory`).
+- **How it was found.** The headless runner's `--ram FIRST LAST FILE` (a research aid added for this: work RAM at the
+  end of each frame) over scenarios/long-play.toml with `--cpu-timing cache`, frames 3720-3800, where the drawing
+  repeats every other frame (the trace's `fb` of frame n+1 equal to that of frame n). Every aligned 16- and 32-bit
+  word was compared with the frames' "new drawing" flags; six long words go up by exactly one on the new drawings and
+  stand still on the repeats there (0x0C21F880, 0x0C26D15C, 0x0C26E50C, 0x0C286298, 0x0C3914B0, 0x0C391504).
+  0x0C286298 is the one that counts from the game's start: 3119 at frame 3720, 601 frames behind the board, the
+  first picture being drawn at frame 600 (recompiler timing); the others count from the credit or the stage.
+- **Verified.** Frames 2400-2490 of the same run (stage 1, eight repeated drawings 8 frames apart: 2406, 2414,
+  2443, 2451, 2459, 2467, 2475, 2483): 0x0C286298 stands still in exactly those frames and goes up by one in the
+  other 83. Frames 5040-5140 (the credit over, a still screen whose picture repeats now and then although the game
+  runs): it goes up every frame, the repeats being pictures that did not change, not slowdown. So it is the game's
+  frame count, not a count of pictures that differ. Between frames 3800 and 5040 it went up 1240 in 1240 frames
+  (no slowdown there). The self-test repeats the check in play every run (`speed-gadget-tracks`).
+- **The slowdown does not depend on the clock or on when the coin goes in.** The same run with the RTC at the
+  self-test's 2026-12-18T06:12:00 repeats the same 42 drawings from frame 2380 to 3999 (2406 ... 2483, 2902,
+  3729-3785 every other frame, 3788, 3791, 3794, 3797); with every input 70 frames later, the same 42 come 70 frames
+  later. The program's board waits behind the menus at frame 1560, past long-play's coin at 1500, so
+  `speed-gadget-tracks` presses long-play's inputs from a coin 10 frames into play and tracks 850 to 2330 frames
+  after it, over both slowdowns.
+- **Ibara Kuro Black Label counts its finished frames in the long word at work RAM 0x0C2B039C** (32 bits,
+  big-endian), one board frame ahead of the picture: it stands still in the board frame before each one whose drawing
+  repeats the one before. Found as Ibara's was, over scenarios/blk-long-play.toml with `--cpu-timing cache` (a
+  throwaway script under local/, the runner's `--ram`): frames 8261-8330 repeat 7 drawings 8 frames apart (8275 ...
+  8323); no word goes up exactly on the new drawings, and two long words go up by one in every frame but the 7 before
+  them (8274 ... 8322): 0x0C2380B0 (379 at frame 8260, counting from the stage) and 0x0C2B039C (7652 there, 608
+  behind the board: from the game's start). Verified on 0x0C2B039C: frames 13791-13890 (11 repeats, 13802 ... 13882
+  every 8) it stands still in exactly the 11 frames before them (13801 ... 13881); frames 5701-5800 (one repeat at
+  5747) still at 5746 alone; frames 6941-7040 (attract screens whose picture repeats 82 times without slowdown) it
+  goes up every frame. From frame 5700 (5093) to 8260 (7652) and 13790 (13174) it fell behind the board by just the
+  stills counted between. The speed gadget's window of 60 frames makes the one-frame lead of no account.
+- **Pace by the clock.** The program paces the board at 60.024 Hz by `SDL_GetTicksNS`, nudged at most 0.5% to keep
+  the sound queue at its target (App::frames_due). `pace-by-clock` measures ten seconds of play by the clock.
+- **CPU timing in the program.** Settings > Game > CPU timing (on by default) powers each new board on with the cache
+  timing model (`Machine::set_cpu_timing`); off is MAME's interpreter timing. A board that has begun a credit keeps
+  its timing; one still booting or waiting behind the menus is powered on again with the new one. Replays write
+  `cpu_timing = "cache"` or `"interpreter"` and play back with it; a replay without the line was made before the
+  setting, under the interpreter timing. A state loaded switches the board to the timing its recording names (the
+  machine state holds the cache model's state but not the switch), so a credit is under one timing from power-on.
+
+## Rank, medals, items and bombs (the `gadgets-rank` task, 2026-12-20)
+
+Ibara's, read in the program (MAME's unidasm over the byte-swapped `ibara_u4`, `-arch sh4be -basepc 0xC000000`: the
+program runs from work RAM at 0x0C000000, so its tables are read there) and verified by behaviour with the headless
+runner's `--ram FIRST LAST FILE` and two aids added for this task: `--ram-window BASE LENGTH` (only that piece of
+work RAM in each frame) and `--ram-every N` (every Nth frame). The runs: scenarios/long-play.toml's presses 70 frames
+late (as the program's credit has them), `--cpu-timing cache`, the RTC at the self-test's 2026-12-18T06:12:00, and
+for the medal falling, nothing pressed from frame 3000 to 3199 but the stick left from 3000 to 3149 (scripts under
+local/, thrown away). All big-endian. In `app/src/gadgets.cpp`, `kMemory`; the self-test checks each against the
+game in every run (`gadget-rank-moves`, `gadget-medal-chain`, `gadget-item-order`, `gadget-bombs`, from
+`app/src/gadgets_play_selftest.cpp`), and its frames are the ones below, to the frame.
+
+- **Player 1's block at 0x0C283794** (player 2's 0x280 on). +0x000 a long whose top byte is the state: 0xDC in play,
+  0xE0 hit, 0xA0 coming back, 0 after the game is over (before the credit the block holds what was there: the
+  gadgets count only those three as play). +0x253 lives (byte), +0x254 shot level, +0x255 the count toward the next
+  level, **+0x256 whole bombs (byte, 0-4), +0x257 bomb pieces (byte)**, +0x270 score (long). The piece pickup
+  (0x0C06D4C0) adds one, and past 38 makes them a whole bomb (pieces back to 0; at 4 bombs they stay at 40); a whole
+  bomb item (0x0C06D3C0) adds a bomb; coming back after a life adds 20 pieces.
+- **The game's display of bombs** (0x0C05E500 the whole bombs, 0x0C05E560 the pieces: two rows of 20, cells from the
+  table at 0x0C162AB0 written into the text layer at 0x0C21E108). In the upright picture (240 x 320): the pieces'
+  first row is 20 places 4 pixels apart from x 32, each a 4 x 8 icon from y 308 (the even and odd places drawn in
+  slightly different colours); a whole bomb's icon stands at x 1-6, y 303-315. Verified: in the self-test's credit
+  the row counted from the board's picture equals the pieces (to 20) in all 1925 frames checked, over a use at frame
+  1984 (with no whole bomb, a bomb takes 20 pieces: 20 to 0), pickups at 3128, 3212 and 3336 (1, 2, 3), and the 20
+  given back with a life; the icon is there in every frame with a whole bomb (from 3032) and in none of the frames
+  without. Not seen: more than 20 pieces (the second row) and more than one whole bomb; the gadget shows the bytes
+  as the game holds them and the self-test does not claim the second row.
+- **The rank: the long word at 0x0C27DFF8, lower is harder.** The routine at 0x0C05B740, run as a credit starts,
+  sets it and its ceiling (the long word at 0x0C21F5E4) both to an entry of the table at 0x0C161AE0 (0xF80000 down
+  to 0xC00000 by 0x80000), chosen by the byte at 0x0C21F5E0 (3 from frame 215 of the self-test's board: 0xE00000).
+  In the first stage it then takes (word at 0x0C220C36) x 0x4000 from the rank through 0x0C060350 (0x0C05B7A0): that
+  word is 0x40 here (set at 0x0C04EEF8 from the table at 0x0C160448, 0x40 or 0 by bit 0 of the byte at 0x0C21F7F9,
+  whose meaning was not looked for), so the credit starts 0x100000 below its ceiling. Runner dump of the self-test's
+  credit (long-play's presses 70 frames late, cache timing): rank 0 / ceiling 0x20050 until the coin, both written
+  at frame 1577, ceiling 0xE00000 and rank 0xD00000, then 0xCFFFB0 at 1635 (-16 a frame from the start at 1630).
+  0x0C060350(n) takes n from it while it is above n (the rank rises):
+  16 every frame of play, 20 for each shot fired, and for items 0x1000 (power), 0x2000 (piece), 0x10000 (option,
+  shot level), 0x20000 (bomb), 0x80000 (extend), 0x100-0x400 (bonus). 0x0C060D60(n) adds n up to the ceiling (the
+  rank falls), called once, from 0x0C066312, when the counter at +0x269 of the player's block reaches 60 after a
+  hit: n from the table at 0x0C16D400 by lives (0x400000, 0x200000, 0x100000, 0x80000 ...), and the same routine
+  then takes the life (0x0C0663C0), so the rank falls in the very frame the lives go down. The program's own debug
+  display (0x0C05DDA0) prints it after "R". Verified in the self-test's credit: it rose 18.02 a frame over 1199
+  frames with the shot held and 16.50 over 759 without (items' steps left out), and fell at frames 2578 (lives 2 to
+  1, by 0x100000: 0xCEE000 to 0xDEE000) and 3032 (1 to 0, to the ceiling 0xE00000). The gadget shows it as a gauge
+  that fills from the difficulty's entry of that table (empty) to 0 (full), after Black Label's own ("Gadgets for Black
+  Label and Pink Sweets"), with a mark where the ceiling is once the game has lowered it, and the raw word beside it.
+  Another routine (0x0C0615D0) scales the rank, its ceiling and the long word at 0x0C395088 by 3/5; when it runs
+  was not looked for (not before frame 3032 of the self-test's credit, where the second life lost brought the rank
+  back to 0xE00000).
+- **The medal chain: the byte at 0x0C392D78, the step (0-18).** A medal is made with the step in its +8 (0x0C06B7F0);
+  taking it (0x0C06BAD8) sets the step to its own +1 (at most 18) and scores the step's value; when a medal leaves
+  the air untaken and no other medal is in the air (0x0C06B480), the step goes back to 0. The value of each step:
+  item kind 3's table, whose address is at 0x0C177790 + 8 x 3 (0x0C176E44): 16 bytes a step, the score at +4: 100 to
+  900, 1000 to 9000, 10000. Verified: taken at frame 2757 (step 0 to 1, a medal of step 0, the score up by at least
+  100), let fall at 3164 (the medal of step 1 made at 2998 left untaken, none other in the air: back to 0).
+- **The items in the air: 0x140 of 0x54 bytes from 0x0C38C064.** +0 flags (0xD0000004 in the air, 0xC0000000 being
+  taken, 0 free), +4 kind, +8 step or type. The pickup handlers from 0x0C06D0B0 by kind: 0 power (0x0C06B850, toward
+  the next shot level), 1 option (0x0C06BB60, +8 its type), 2 bomb piece (0x0C06D4C0), 3 medal (0x0C06BA60), 4 shot
+  level (0x0C06D1A0, a whole level, to 4), 5 bomb (0x0C06D3C0), 6 extend (0x0C06D290), 7 bonus (0x0C06D370, +8 0-3:
+  100 to 800). A taken item's kind becomes 11 + the player.
+- **The drop order: bytes at 0x0C177840**, `0 3 0 3 13` four times then `0 3 0 3 4`, 0xFF after. An item carrier
+  that dies calls the spawn (0x0C06B730) with code 0, which takes the code at its place (the byte at 0x0C275DC8, or the
+  one after it while the title's demonstration runs: + the byte at 0x0C21CA15), moves the place on, and at 0xFF
+  starts again from the first. Codes (the switch at 0x0C06B76E): 0, 2, 4-7 the kind of that number; 1 an option of a
+  type picked by chance; 3 a medal at the chain's step; 8-14 an option of type code - 8. Verified: the place moved on
+  at frames 2379, 2653, 2689, 2998 and 3587, and each time the item that came into the air was the one the gadget
+  showed the frame before (power, medal of step 0, power, medal of step 1, option of type 5).
+- **Left out.** The other two games' are in "Gadgets for Black Label and Pink Sweets". The option types' names are not
+  known: the gadget says OPTION. Player 2's values are at the same offsets in their block but were not checked; the
+  gadgets show player 1's.
+
+## Bosses: health and time on screen (the `gadgets-boss` task, 2026-12-21)
+
+Ibara's, read in the program (unidasm, as in "Rank, medals, items and bombs") and in dumps of the enemy slots from the
+headless runner (`--ram-window 0C26CD40 8700`, `--cpu-timing cache`, the RTC at 2026-12-18T06:12:00): the
+achievements' self-test's credit to frame 13,500 (every third frame), and a credit with the same kind of presses that
+continues through all six stages to the ending, 130,000 frames (every twentieth). In `app/src/boss_watch.*`.
+
+- **The enemy slots: 192 of 0xB4 bytes from 0x0C26CD40.** +0x00 flags (0 free), +0x04 the kind (which death handler, in
+  the table at 0x0C1D97A8), +0x24 and +0x28 the place (16.16: up from the playfield's foot, 0 to 319 inside it, and
+  across with 512 at the middle), **+0x3C the health, a word** (the word after it is something else: 0x8080 on stage
+  1's boss), +0x40 the score, +0x7C the slot it hangs from, +0x82 a word that differs each time a slot is used again,
+  +0x84 frames left of the flash a hit sets (from 6).
+- **Flags.** 0x80000000 live; 0x02000000 and 0x01000000 a shot can hit it; 0x4000 fixed to another, which takes its
+  damage (0x0C0A03F0), so its health is not its own; 0x8000 a big enemy's body, what the ship's options hold on to
+  (0x0C06A39C); 0x100 in the fight: a part copies it from what it hangs from (0x0C0A0670), and with it is drawn before
+  the ground and offered to the shots, without it neither. Stage 1's boss passes over the whole screen under the
+  hangar's roof and out into the bay before the bit is set.
+- **Damage** (0x0C0A0730: the player, the slot, the weapon, the damage) comes off the word at +0x3C; when none is left it
+  is set to 0 and the kind's handler runs. The callers add the score at +0x40 (0x0C05E8xx, 0x0C05ECxx), though not
+  always: of the long credit's nine cores whose health ran out, four brought no bonus (one while the player was being
+  hit; why the others was not looked for). So the gadget goes by the health.
+- **No time-out to show.** No counter common to the bosses was found: each boss's handler has its own clock and limits.
+  Stage 2's and stage 3's bosses left with health to spare 9,060 and 9,040 frames after they came into the slots, with
+  no bonus; stage 4's was still there after 12,000. So the gadget counts up, in the game's own frames (0x0C286298),
+  60 to the second, and says ESCAPED of one that went with health left. After a game over with
+  the boss still there the game empties all the slots at once (frame 9990 of the self-test's credit left alone from
+  7425) and the stage counter (0x0C392B08) goes back below 2 only later (11730): with nobody in play and no enemy live
+  the panel is blank, not ESCAPED.
+- **What is a boss.** A big enemy (0x8000) with health of its own that scores 50,000 or more; the highest score, then
+  health, is the core. Over the long credit that picked these and nothing else (frames to the nearest 20):
+
+  | Stage | Kind | Core's score and health | In the fight from | To | |
+  |---|---|---|---|---|---|
+  | 1 | 0x05 | 100,000, 188 | 7091 | 11071 | beaten |
+  | 2 | 0x2D | 100,000, 90 | 18671 | 27531 | escaped |
+  | 3, mid | 0x30 | 50,000, 26 | 31111 | 31747 | beaten |
+  | 3 | 0x33 | 100,000, 253 | 35891 | 44911 | escaped |
+  | 4, mid | 0x29 | 50,000, 61 | 48551 | 49651 | beaten |
+  | 4 | 0x2A | 100,000, 500 | 57771 | 69811 | beaten |
+  | 5 | 0x41 | 100,000, 312 | 86031 | 91451 | beaten |
+  | 6, mid | 0x45 | 50,000, 125 | 98291 | 101071 | beaten |
+  | 6 | 0x4A | 100,000, 318 | 104711 | 114711 | beaten |
+  | 6, last | 0x4A | 300,000, 377 | 115371 | 122711 | beaten |
+
+  GUESS: the 50,000. Other big enemies score up to 40,000 (kinds 0x19 and 0x1B, health 19 at most; 0x2C 10,000), so the
+  line stands between two values that were seen, not on one the program names; no mark of the game's own for "boss" was
+  found.
+- **It has come** in the first frame an enemy of the core's kind, with health of its own and the 0x100 bit, is inside the
+  playfield. Stage 2's boss is in layers and its core only joins last (25951), so any of its kind counts.
+- **Its parts** are the others of its kind with health of their own that a shot can hit now. GUESS: only those that score
+  10,000 or more get a bar; stage 1's boss alone has some thirty small ones worth 1,000 to 5,000.
+- **Verified on stage 1's boss** (`gadget-boss-bar`): in the self-test's credit it comes at frame 7041 with 187, in all
+  its frames the health shown is the slot's word, every fall is in a frame that starts the hit flash, and it reaches 0 at
+  11880, the frame the score goes up by 100,010. The clock moves with the counter in every frame, over the one frame of
+  slowdown in the fight, and ends at 4838 (80.63 s).
+- **Save states** carry a `gadgets` line in their head: the counter at the stage's start and at the boss's, and what each
+  part's health was at its most. A state without the line loads as before; a boss already there has no time then.
+
+## Score pace (the `gadgets-boss` task, 2026-12-21)
+
+- **The same point of the game** is the stage (the byte at 0x0C392B08, "Achievements and leaderboards") and the game's
+  frames (0x0C286298) since that byte changed. The frames of the ship select and of slowdown so count for nothing. The
+  long word at 0x0C21F880 counts the credit's frames from Start and goes on over a stage's end; the word at 0x0C283CA4
+  starts again with each stage but is the stage script's own time.
+- **The best credit's curve** is `{data}/<game id>/saves/best-pace.txt`: each stage's length, then a line for each change
+  of the score. A credit past the best's end is held against its last score.
+- **A credit's run ends** at its first game over, at the ending, or as the player leaves it for the title menu or
+  closes the program; continues add nothing, and a credit player 2 joined, or with a state loaded, slow motion or frame
+  advance in it, is shown and never kept.
+- **Verified** (`gadget-score-pace`): three credits, each frame's difference against the first's scores as the self-test
+  noted them from the game's memory.
+
+## Gadgets for Black Label and Pink Sweets (the `games-gadgets` task, 2026-12-21)
+
+Each address was found in that game's own program (its code after boot, dumped from the headless runner and read with
+unidasm; Ibara's routines were matched against it by shape, then read again there), then checked by what the game does:
+in recordings of work RAM over credits of 3,000 to 12,500 frames (scripts under local/, thrown away), and in the program
+by the self-test, frame by frame (`blk-gadgets`, `pink-gadgets`, app/src/games_gadgets_selftest.cpp). The table is
+`kMemory` in `app/src/gadgets.cpp`. Values that take an hour's play to reach were set with a new research aid, the
+runner's `--poke FRAME ADDR:HEX` (`Machine::poke_work_ram`), and the game's own code watched from there.
+
+| | Ibara | Black Label | Pink Sweets |
+|---|---|---|---|
+| Speed, inputs, next drop, boss, score pace | yes | yes | yes |
+| Rank | yes | no: the game draws its own | yes: the game shows none |
+| Shot power | no | yes, in its place: the game does not show it | no |
+| Medal chain, bombs | yes | yes | no |
+| Ships in stock | no | no: its icons are right | yes |
+| Shield and ship's speed | no | no | yes, in the bombs' place |
+
+### Black Label's own rank gauge
+
+Drawn by 0x0C0703C0, called from 0x0C06CA14.
+
+- **The value**: the long word at 0x0C297A3C, LOWER is harder: 0xFFFFFF the easiest, 0 the hardest. Its ceiling
+  (0x0C237C0C) is 0xFFFFFF too; both are set by 0x0C06D6E0, and each ship that comes back puts the rank back to the
+  ceiling (0x0C06D2FA), so a life lost empties the gauge. 0x0C071C90(n) makes it harder, 0x0C071CC0(n) easier (only the
+  bonus item, 0x0C07E440, calls it).
+- **The range**: width = ((0xFFFFFF - rank) >> 8) x 0x46 >> 16, 0 to 70 pixels, 8 high; 70 only at exactly 0. So it is
+  empty at the easiest and fills to the right as the game gets harder.
+- **Steps and colours**: no steps. The whole bar has one colour that turns with the value: with d = 0xFFFFFF - rank and
+  v = 2 x (d >> 16), red = max(0, v - 255), green = v up to 255 and then 510 - v, blue = max(0, 255 - v): blue, green at
+  the middle, red at the hardest. At 0 it flashes, by bit 1 of the frame counter. It fades while a ship is near.
+- **Ibara's gadget after it** (and Pink Sweets'): empty at the easiest a credit begins with (the difficulty's entry in the
+  table at 0x0C161AE0), full at 0, one colour that turns with the value (the poster's teal, gold, crimson), flashing at
+  the hardest. Ibara's rank moves far less: 900 frames of held shot are 0.7 of the gauge's 348 pixels, a life lost 25, so
+  the last pixel is drawn in part and the creep can be seen. `rank-gauge-direction` measures the gauge on the picture:
+  25.00 px before the shot was held, 25.70 after 913 frames of it, 1.00 once a life was lost.
+
+### Black Label
+
+- **Player 1's block** 0x0C29D1D8, 0x2A0 bytes: +0 state (0xDC on, 0xE0 hit, 0xA0 coming back, 0 out), +0x25A lives, +0x25B
+  shot level (0 to 6), +0x25C power items toward the next, +0x25D whole bombs (to 4), +0x25E pieces (40 make a bomb),
+  +0x290 score.
+- **Shot power**: the items each level needs are the bytes at 0x0C189BEC (1 2 3 4 5 6). Verified: 12 changes, each in the
+  frame a power item left the air, by one item or one level as the table says; 8 lives lost each took a level and the
+  count.
+- **Medal**: the step, a byte at 0x0C3C53E0 (0 to 18), Ibara's rule; the scores by kind from 0x0C189B20. Verified: 4 taken,
+  2 chains ended as the last in the air was let fall.
+- **Items**: 0x140 slots of 0x60 bytes from 0x0C3BC7CC, flags, kinds and steps as Ibara's. The drop order, bytes at
+  0x0C189BD0 (Ibara's), its place 0x0C28F608 (+ the demonstration's byte 0x0C22E015), spawn 0x0C07CC00. Verified: 23 drops
+  of 23 as shown the frame before.
+- **Bombs**: verified against the game's display in 5,107 frames, none wrong. The row of pieces starts 8 pixels further on
+  for each whole bomb before it, and is drawn faded while the ship is near (those frames left out).
+- **Boss**: slots from 0x0C286578, 0xB4 bytes, laid out as Ibara's; damage routine 0x0C0A8E90. Stage counter 0x0C3C4170 (0,
+  1, 2 as Ibara's), frame counter 0x0C2B039C. Verified on stage 1's: in the fight at 7154, health 168, the slot's word in
+  all 3,727 frames, 0 at 10881. Its slot says 100,000 but the score rose by 3,020 in that frame, then in bursts: the
+  game does not pay the number as it stands (how it pays was not looked for). The gadget goes by the health. The game
+  draws a bar of its own for the boss; the gadget adds the share left, the parts and the time.
+
+### Pink Sweets
+
+- **What runs**: the byte at 0x0C4535F7 is 0 on the title, the ship select, the demonstration and the score tables and 1
+  in a stage. The state byte alone will not do: it is 0xCE (on) in the ship select and the demonstration too. The byte
+  before it, 0x0C4535F6, is the mode the credit plays (it picks the score table; 0 in these credits). The stage: the byte
+  at 0x0C5C00CA (0 the first, 0xFF for a frame as a credit is set up).
+- **Player 1's block** 0x0C49C5DC, 0x2B8 bytes: +0 state (0xCE on, 0xE0, 0xA0, 0), +0x18 and +0x1C the place up and across,
+  +0x27B ships in stock, +0x286 the shield's charge, +0x288 the speed's place, +0x298 score. Frame counter 0x0C4AE8B4: it
+  stands still in the frame of a repeated picture or in the one before.
+- **Ships in stock: past five the game's display is wrong, and at six the stock never goes down.**
+  - Drawn by 0x0C078300 from the table at 0x0C107C4C, which has pictures for 1 to 5; 6 and 7 read on into two icons.
+  - A 1UP (0x0C084700) adds one while there are five or fewer, so six is the most; at six it gives score instead.
+  - A ship lost is taken as it is back in play, 240 frames after the hit and 60 after it starts coming back (0xA0), by a
+    jump table at 0x0C07EB68 (offsets 1E, 3E x 5, 58): 0 is the game
+    over, 1 to 5 lose one, and **6 jumps past the subtraction**: the ship comes back and six stay. Past 6 the ship
+    never comes back (seen with 9 set). Mode 3 takes none at all (read in the code, not played).
+  - Verified in one credit, five ships and the hits for a 1UP set in memory: 5 to 4 by a loss, 4 to 5 and 5 to 6 by real
+    1UPs, 6 to 6 by two losses, then 2, 1, 0 by losses; with six held the game drew two icons in all 796 frames, and
+    otherwise never more icons than the gadget's number. The gadget says ENDLESS at six.
+- **1UPs come from hits**: when the word at 0x0C4A3AB6 (hits, counted at 0x0C075E4A) less the one at 0x0C3AE102 (another
+  weapon's) is over 2,500, a carrier shot down higher than 0xA0 (the upper half) drops one and both go to 0; one shot down
+  lower gives the drop order's item (0x0C082AB0). Verified: 5 drops of 5 on the right side of that line.
+- **Items**: 0x160 slots of 0x6C bytes from 0x0C5B68EC; in the air with the flags 0xC0800000 and a kind of 0 power, 1
+  option, 2 medal, 3 1UP, 4 bonus (handlers from 0x0C1087F4). The order is 8 pairs, kind and type, at 0x0C108E36: power,
+  medal, power, medal, power, medal, option, medal; its place 0x0C4240A4 (+ the demonstration's byte 0x0C3AE11C).
+  Verified: 10 drops of 10, one more taken by the ship in the very frame it came.
+- **No medal gadget.** A step byte (0x0C5C0162) exists, but Pink Sweets has no medal chain as Ibara has it.
+- **Shield**: the charge grows by one a frame from 20 frames after the shot (from the start of a short press) to 0x80, and
+  goes to 0 when the shot is pressed; a full one is let go as the rose (0x0C0984B0). Verified: 655 changes, and the bar on
+  the game's own display (0x0C078540) as long as half the charge in 286 frames.
+- **Speed**: shot and button 2 pressed together (0x0C07A850) move a place round 0 1 2 3 4 5, which the table at 0x0C108330
+  turns into speeds 0 1 2 3 2 1. A speed is a share of the chosen ship's own: 0xC0, 0x100, 0x180, 0x200 of 256
+  (0x0C108336). Verified by the ship's place: 2.06, 2.75, 4.12 and 5.50 pixels a frame.
+- **Rank**: the long word at 0x0C453AB0, lower is harder; ceiling 0x0C3B0B08; the difficulty's (byte 0x0C3B0AF8) from the table
+  at 0x0C106C10, 12 bytes apart. 0x0C0781A0 makes it harder, 0x0C078EA0 easier as a ship is lost. Verified: it rose in play
+  and fell at each of 10 losses.
+- **Boss**: 192 slots of 0xCC bytes from 0x0C416968: +0x2C and +0x30 the place, +0x44 health, +0x48 score, +0x96 the generation;
+  0x20000000 cannot be hit; damage routine 0x0C084F10. Its mid-boss's core has not the big flag 0x8000, so the gadget does
+  not ask for it. Verified on stage 1's: in the fight at 10224 with 169, the slot's word in all 913 frames, 0 at 11137,
+  where the score rose by 100,080 (in two other credits by 10,000 and 10,020 for the same boss; why was not looked for).
+  Its health was set to 2 after 900 frames; the falls before that are the game's own.
+
+A core scores 50,000 or more in these two games as in Ibara: a guess from their first stages, since seen in every stage
+("Achievements for Black Label and Pink Sweets").
+
+Not looked at: player 2's values in either game (the gadgets show player 1's).
+
+## Achievements and leaderboards (the `achievements` task, 2026-12-20)
+
+**The library.** Recomp Achievements built from source in the program's build (`app/CMakeLists.txt`, FetchContent of
+`codeload.github.com/elripalda/RecompAchievements/tar.gz/3b95f14d195a56e24cc12608d52b408398bd561a`, SHA-256
+e0dc19f2...181f4c, `SOURCE_SUBDIR sdk`; static `rl_achievements`, C99, with rcheevos and cJSON inside, both MIT). The
+release carries its three licences (`packaging/make_release.cmake`). Read in its own docs (docs/SPEC.md,
+docs/adding-it.md, sdk/include/rl_achievements.h, examples/), which differ from `docs/spec/launcher.md` here:
+
+- **Test Mode.** Outside the launcher the library is not only silent: with `RL_ACH_TEST` set (to a list file, or `1`
+  for no list) it runs a Test Mode that checks the list, writes every unlock (`Unlocked #id "Title" from event
+  "name"`), every score (`Leaderboard #id: value`) and every unknown event (`PROBLEM: event "x" isn't on your
+  list...`) to `RL_ACH_TEST_LOG` (default `rl_achievements_test.log` in the working folder), which each
+  `rl_ach_init` truncates. Its first lines are `Test Mode: no launcher...` and `List: N achievements, memory rules
+  running: 0, leaderboards: 0`: its "leaderboards" there are only those it runs from memory rules (`load_list` in
+  rl_achievements.c), none in an events list, whose boards the program sends. Test Mode does not check a board's id
+  against the list (`rl_ach_lboard` sends whatever it is given), so the self-test does. It runs on Test Mode
+  (`app/src/ach_selftest.cpp`), fast-forwarded, which is not casual; with neither `RL_SESSION` (`app/src/ach_selftest.cpp`); with neither `RL_SESSION`
+  nor `RL_ACH_TEST` every call is a no-op, as launcher.md says.
+- **Leaderboards are in the list** (adding-it.md, "Leaderboards step by step"), beside the achievements, with `id`,
+  `title`, `description`, `format` and `lower_is_better`; not in `recomplauncher.json`. The list for Ibara is kept in
+  `packaging/achievements/ibara.json` in the hosted format (format 1) to be sent to the hub; the program also reads
+  it (copied beside it into `assets/achievements/`) to show the Records page and to fire only the events the list
+  has. The hosted copy is the one that counts.
+- **`console`** is left out of the list: the format's values are home consoles, and an `events` list needs none.
+- **`rl_ach_save_loaded()` / `rl_ach_casual()`.** adding-it.md asks for them on a save load and on cheats. The task
+  forbids them (launcher.md: they make the whole session casual for good). The program instead fires nothing and
+  sends nothing in a casual credit, a replay or the attract demo, so the library never sees anything a save state
+  made (`ach-casual-silent`, `ach-replay-silent`).
+- **The game id** given to `rl_ach_set_info` is the list's `game`, `rose-garden--ibara` (the pack's
+  `<recomp id>--<game id>` form). Still to be confirmed with the maintainer, as launcher.md says; a hello whose id
+  does not match the launcher's is only noted in the library's dev log.
+
+**What the tracker reads (Ibara).** `app/src/ach_tracker.cpp`, `kMemory`, beside the gadgets' player block and
+medal step (findings above). Found with the headless runner and a new read-only aid, `--watch FILE
+ADDR:LENGTH[,...]` (a line `FRAME HEX...` whenever a watched byte changes), on 170,000 frames of random play with
+continues and a credit without, `--cpu-timing cache`:
+
+- **The stage counter, the byte at 0x0C392B08**: 0 before a credit and in the attract demo, 1 at the ship select,
+  then 2 to 7 for the six stages (from frame 42 of a power-on until the program first sets it, at the first Start in
+  the long run, frame 1560, it holds 0xEC: only 2 to 7 are a credit). The stages, by the name id at 0x0C22486E and
+  the HUD: PORTTOWN (01), CANYON (03), VALLEY (04), SKY HIGH (02), CASTLE (05), GARDEN (06). It moves on at the
+  frame the next stage starts (frames 13555, 28344, 45760, 73471 and 93871 in the long run), the stage's clear.
+  The routine that moves it on is 0x0C061550, command 2 of the stage script's table at 0x0C163354 (interpreter
+  0x0C060E50).
+- **A boss beaten: the score rises by 100,000 or more in one frame** (the boss bonus: 100,000 for stages 1-5,
+  300,000 for the last; every other rise seen in one frame was under 53,000, the medal at most 10,000). Seen at
+  frames 12967 (stage 1), 45293 (3), 72933 (4), 93382 (5) and 123287 (6); the stage moved on 467 to 588 frames
+  after each. A boss can leave untaken: stage 2's left in the long run, no bonus, and the stage still moved on
+  (28344), so the boss achievements are their own events.
+- **The game cleared**: after the last boss's 300,000 the roses and the ending ran (the HUD still at GARDEN, the
+  player still 0xDC, no game over), then the name id went to 0x0D at 124834, 0x0B, 0x0A, and the counter to 0 at
+  125177 (the title), the score 0 from that very frame (352599 the frame before). So the game is cleared at the
+  last boss's bonus, and a cleared credit's score is the one from the frame before the counter goes to 0.
+- **The score's last digit counts the continues (to 9), and a continue resets the score** to that count (a fresh
+  credit's score ends in 0; in the long run 1, 2, ... 9, then 9 again). The score never went down in a credit
+  otherwise, so the tracker counts a continue by either sign: the state back in play from 0, or the score going down.
+  A plain one-credit run is one where the counter went from below 2 to 2 while watched and no continue came; the
+  scores sent are only those. The self-test checks the count against the score's last digit at stage 1's end
+  (`ach-stage-clear-fires`).
+- **Game over and continue**: the player's state (+0 of the block) goes from play (0xDC/0xE0/0xA0) to 0 when hit
+  with no lives in stock; back to play is a continue, the lives back to 2 in the same frame. Without one (a second
+  run): state 0 at frame 4230, the name id to 0x0B at 4891 and 0x0A at 5431, the attract demo (counter 0) at 5732.
+  But a continue can also come straight from 0xA0, the state never 0: once in the long run (frame 109697, the last
+  life coming back: lives 0 to 2, score 62039 to 9, 0xA0 to 0xDC), and the self-test's credit had one at frame 6717
+  (the frame of its Start press) that the state alone missed. The score going down catches both kinds. Start in
+  play with a credit in did nothing (a run with the self-test's presses, scripts under local/).
+- **Lives**: the lives byte (+0x253) goes down in the frame the player comes back (0xA0 to 0xDC), and up only at a
+  continue (0 to 2, the score going down with it) in all 170,000 frames of the long run: 84 rises, 83 from state 0
+  and the one from 0xA0 above. No extend was seen, so the program has no extend achievement.
+- **Bombs**: a bomb used shows as whole bombs (+0x256) going down, or the pieces (+0x257) going down with no bomb
+  built (a bomb with no whole bomb takes the pieces: 20 to 0, 22 to 0). A bomb built is the bombs up and the pieces
+  down in the same frame. Coming back after a life adds 20 pieces, and their overflow builds one in the frame the
+  lives go down (80 times in the long run, each 0xA0 to 0xDC with a life less); built from pieces picked up, it is
+  in play both frames with the lives unchanged (once in the long run, frame 158706: pieces 38 to 0, bombs 2 to 3).
+  Only the second is the "Bomb Built" achievement.
+- **Player 2's block, 0x280 after player 1's (0x0C283A14)**, verified by a credit started with Start 2 and played
+  with player 2's controls (the self-test's presses): its state, lives and score moved as player 1's do in theirs
+  (play at 1630, hit at 2531, back at 2682 with a life less, game over at 4304, continued at 4377 with the score 1),
+  while player 1's state stayed 0 from the start to the end. In a credit started with Start 1, player 2's state went
+  to 0 as it started and stayed there. The tracker follows player 1 only, so it counts a credit only while player 1
+  has been seen in play and player 2 has not (`ach-player2-silent`: a player 2 credit to stage 1's end fires and
+  sends nothing). A second player joining mid-credit was not tried; the rule stops the counting from the frame
+  player 2 is seen in play.
+- **Correction to the gadgets' findings: the byte at 0x0C21CA15 is not the stage.** It stays 0 through every stage of
+  a credit and is 1 in the attract demo; the code at 0x0C06B868 uses it ×8 into 0x0C21CC8C, likely the ship chosen.
+  (The drop-order place it indexes is then per ship, not per stage; the gadget does not depend on it.) Not used as a
+  demo flag: the counter (0 in the demo) is.
+
+**Events, lists and scores.** 27 achievements (450 points), each an event the tracker fires at its frame, at most
+once a credit (`ach_tracker_events`): each stage's clear and boss, the game cleared, one-credit stage 1, stage 3 and
+clear, a stage without a miss / a bomb / either, a stage cleared on the last life, the game without a miss / a bomb
+(bonus), the medal at 1,000 and at its top (step 18, 10,000) and a stage cleared with the top medal, a bomb built
+from pieces, a full stock (4), and the score marks. Leaderboards: 1 the score of a plain credit, sent once as it ends
+(game over or cleared); 2-6 the score as stages 1-5 end, sent at the clear, in a plain credit only. The self-test
+checks the list against the tracker (`ach-list-valid`) and the events and scores by behaviour
+(`ach-stage-clear-fires`, `ach-score-sent`). What was earned and the best scores are also kept in the data folder
+(`records.json` beside the game's EEPROM), so the Records page shows them outside the launcher.
+
+- GUESS: the score marks (1,000,000 and 5,000,000) are picked without a known one-credit score; the long run's
+  random play made about 100,000 a stage with continues.
+- Not looked at: the 2-ALL loop (none was seen after the ending), player 2's own achievements (the tracker reads
+  player 1's block and counts nothing in a credit player 2 plays). Black Label and Pink Sweets are in the next section.
+
+## Achievements for Black Label and Pink Sweets (the `games-achievements` task, 2026-12-21)
+
+The tracker (`app/src/ach_tracker.cpp`) reads player 1's block, stage, bombs, medal, shield, speed, items and enemies
+where the gadgets do (above); `kMemory` there holds what only the achievements need, a row a game. Found as the gadgets'
+were, and read in each game's code. What comes late in a credit was reached with a new research aid of the runner's,
+`--state-out FRAME FILE` and `--state-in FILE` (`Machine::save_state`, `load_state`): random play in pieces of 1,000 frames,
+the ships topped up and the bosses worn down between them (`--poke`), 85,000 frames of Black Label and 116,000 of Pink
+Sweets, each through its ending. Then each game was played whole the same way through the program's own tracker, by a
+hook thrown away since.
+
+| | Black Label | Pink Sweets |
+|---|---|---|
+| Stage ends (frames in the long run) | 9178, 21702, 31264, 43930, 57680 | 8772, 20652, 33732, 47892, 58694, 94227 |
+| Last boss's end | 72169 | 108592 |
+| Out of the credit | 75745 | 109755 |
+
+- **The stages.** Black Label's counter is Ibara's: 2 to 7, and 8 as the ending's picture begins (Ibara's goes to 0), the
+  score still there. Pink Sweets has seven stages, its byte 0 to 6. That byte reads 0 already while the ship takes off
+  (258 frames, the scene's byte 1, the shield able to charge), then 0xFF for a frame as the stage is set up, then 0: the
+  credit is counted from there. After its last boss the scene's byte goes to 0 and the stage's stays 6.
+- **A boss is a core worth 100,000 in its slot**, health of its own, in every stage of both games; a mid-boss's is worth
+  50,000. Some parts of bosses are worth 100,000 too, but their health is linked (0x4000). This answers the gadgets' guess about the later stages. A beaten boss's bonus does not land in one
+  frame as Ibara's does (3,020 in the frame of Black Label's first), so a boss is beaten when its last core's health runs
+  out. Slots worth 100,000 whose health was never above 0 are not bosses.
+- **Bosses of two forms.** The second core's health is linked to the first (flag 0x4000) until the first one's runs out,
+  then its own. In Pink Sweets' last boss (slots 0 and 28) that is the same frame (107112). In Black Label's fifth (slots 52
+  and 78) it is two frames later (56061 and 56063); its waiting core is linked and big (0x8000) at once, as no other
+  100,000 core of either game is, so the tracker takes the boss as still there. Black Label's last boss leaves a longer gap:
+  its first core (100,000) runs out near 71500, a second worth **300,000** comes at 71643 and runs out at 72169. Only a
+  300,000 one ends that game.
+- **The rank gauge pays through the roses (Black Label).** The roses bombs leave are items of kind 7.
+  - Its worth (+0x54) as it comes is (0x1000000 - rank) >> 16, at least 1, and 300 when the gauge is full (0x0C07CE20): the
+    "x N" the game shows. 32 of 32 came with exactly the gauge's.
+  - It takes others in as they touch and grows, +8 from 0 to 3, its worth doubling each time (up to 2,400; seen frame by frame
+    from a full gauge).
+  - Collected (0x0C07E440), it adds (worth + chain) x 10 to the score, the chain at +0x58, and makes the rank easier. Others
+    fade. The tracker calls one collected when it goes out within 64 pixels of the ship as the score rises by that much: of
+    17 that went out there, 16 were paid and 1 was not.
+- **The graze chain (Black Label)**: a long word at +0x280 of the block, one more for each bullet grazed (0x0C06F0F2), at most
+  39,999. The game shows "+N", a quarter of it. Every fourth sets the timer at +0x284 to 0x80; the chain is lost when that
+  runs out or a bomb is used.
+- **Modes.** Black Label's 0x0C297490 picks the score table; it is 0 unless the program is told to start past the first stage
+  (0x0C239464), and only 0 counts. Pink Sweets' 0x0C4535F6: up held on the title gives 1 (HARDER), down 2 (EXTENDED), buttons
+  1 and 2 held 3 (S.ATTACK, whose ships are never taken). In 1 and 2 the first stage ends just as in 0 (played to there),
+  so they earn achievements but send no scores; 3 earns nothing.
+- **Player 2's blocks** follow player 1's in both games (+0x2A0 and +0x2B8), checked by a credit started with Start 2: state,
+  lives and score moved there while player 1's state stayed 0. A credit player 2 plays counts for nothing, as in Ibara.
+- **Six ships in stock are endless in Pink Sweets** (above), and the fault earns nothing. No achievement asks for a stock;
+  one asks for a 1UP picked up. "Without losing a ship" goes by the hit, not the stock. A ship lost and not taken shows in
+  the frame it is back in play (0xA0 to 0xCE), the stock 6 before and after where 5 goes to 4 (watched with each). From
+  there the credit counts as a continued one: the score it has then, made without the fault's help, is sent as its own,
+  and no one-credit achievement, stage score or score mark comes after (a continue starts the score again, this does not).
+  Clears still count, as they do with continues. Reaching six is not held against a credit, only a loss there.
+- **Score marks.** Black Label's are the last and first places of its own table as it comes (0x0C06C140: 10,000,000 down to
+  1,000,000). GUESS: Pink Sweets' (1,000,000 and 3,000,000) are what a good run on one credit reaches; its table starts at
+  10,000 and tells nothing, and random play with endless ships passed a million in the fourth stage.
+- **The whole games through the tracker**: on one credit each, ships topped up, Black Label's to frame 80,000 and
+  Pink Sweets' to 118,000. Every stage's clear fired once, then the game's and the one-credit clear in the frame the last
+  boss's health ran out (71243 and 103212), and the credit's score was sent once as it was left (6,140,290 at 74824 and
+  2,382,300 at 104355). Nothing fired after that, the attract demo with them. Black Label's fifth boss counted twice there,
+  its two cores two frames apart; with the rule above it counts once (played again from a state).
+- The runner notes reads that are not modelled from Pink Sweets in some later stages (0x0334AB32, 0x125B274F and others).
+  Not looked into.
+
+**The lists.** `packaging/achievements/ibarablk.json` (26, 500 points) and `pinkswts.json` (25, 345 points), games
+`rose-garden--ibarablk` and `rose-garden--pinkswts`, with Ibara's leaderboards (Pink Sweets one more, for its sixth
+stage). `blk-achievements` and `pink-achievements` (`app/src/games_ach_selftest.cpp`) play a plain and a scripted credit
+in Test Mode (Pink Sweets' also one that loses ships at six) and compare every event and score, by frame, with their own
+reading of the memory; the clear again from a
+state and the plain credit as a replay give nothing.
+
+- Not looked at: a second loop, and a second player joining in the middle of a credit.
+
+## The sound's level (the `sound-level` task, 2026-12-20)
+
+The board's chip plays far under full scale (the cabinet's amplifier made it up), and the three games differ. Measured
+on the headless runner's recordings of the scenarios (`--wav`, equal to MAME's sample for sample where a case compares
+the sound: the coin-start and long-play scenarios of all three games), scripts under `local/`. RMS and peaks are 16-bit
+sample values; LUFS is ITU-R BS.1770 integrated loudness of the mono signal, resampled to 48 kHz.
+
+| long-play | whole RMS | whole peak | in play RMS | in play LUFS | in play peak |
+|---|---|---|---|---|---|
+| Ibara | 1166 | 9,549 | 1575 (-26.36 dBFS) | -26.32 | 9,549 |
+| Black Label | 1359 | 23,082 | 1559 (-26.45 dBFS) | -26.75 | 10,434 |
+| Pink Sweets | 603 | 5,514 | 957 (-30.69 dBFS) | -31.08 | 5,514 |
+
+- **"In play" is frames 2200 to 3800**, where pictures every 200 frames show all three credits in their first stage.
+  The whole recording is not used: each game's holds a different amount of silence, score tables and demo.
+- **Black Label's loudest sounds are not in play.** Its peaks above 10,434 are the coin's sound (frame 1509, 22,003) and
+  one sound a second under CONTINUE? (frames 4664 to 5260, 11,720 to 23,082), checked against the pictures. The
+  task's note that its peaks stay under 10,000 does not hold for those. With them kept under full scale by the gain
+  alone, Black Label could be raised by 2.8 dB only, so the gain follows the loudest play and those sounds are limited.
+- **The gains** (`GameDesc::sound_gain`, app/src/games.cpp): Ibara 3.0 (+9.5 dB), Black Label 3.04 (+9.7 dB), Pink
+  Sweets 5.0 (+14.0 dB). In play that gives -16.82, -16.79 and -16.71 dBFS RMS (-16.8, -17.1 and -17.1 LUFS). Black
+  Label sets the level: its loudest play (10,434 at 48 kHz) times 3.04 is 0.968 of full scale at master volume 100%,
+  just under the limiter's ceiling. The scenario's stretch decides: over coin-start's play (fire held, frames
+  2200 to 3500) Black Label is 1.8 dB quieter than here and Ibara 0.6 dB, so passages of the games differ by more
+  than the gains' error.
+- **The volume settings** follow the square law as before (80% is a gain of 0.64, -3.9 dB), so at the default a game plays
+  3.9 dB under the numbers above: 5.7, 5.8 and 10.1 dB over the board's bare samples. The game volume (50% to 150%,
+  each game its own, `volume` under `[game.<id>]` in settings.toml) follows the same law: 70% is -6.2 dB.
+- **The limiter** (app/src/limiter.cpp) is the last stage, on the finished mix at the device's rate (SDL's postmix
+  callback), so what the resampler adds between samples and a menu sound over a loud passage are held too. It looks
+  2 ms ahead (the sound is that much later), lets nothing over 0.97 of full scale and lets go with a time constant of
+  100 ms. At 100% it is idle in play in all three games.
+- **SDL's mixer clips.** SDL 3.4.22 adds a device's streams up with `SDL_MixAudio`, which cuts floats off at +-1.0
+  (SDL_mixer.c) before the postmix callback runs. With the amplifier's gain on the stream alone, Black Label's coin
+  sound reached the limiter already cut flat (103 samples in a row at the top, the limiter only 0.3 dB down). So the
+  streams go into the mix 24 dB down and the last stage makes it up before it limits (`kMixRoom`, app/src/audio.cpp).
+- **The menus' sounds** are three times as loud as before (+9.5 dB, as Ibara): over their loudest tenth of a second
+  they are 6 dB (confirm) to 16 dB (a slider's tick) under the games' level in play.
+- **Checked at the device.** `loudness-equal`, `menu-sound-level` and `game-volume-trim` play the credit in the
+  program and measure what SDL is given after the limiter, not the numbers above. Measured there (2026-12-20): at the
+  default volume -20.72, -20.69 and -20.61 dBFS RMS (Ibara, Black Label, Pink Sweets), 9.5, 9.7 and 14.0 dB over the
+  same path without the amplifier at the same volume; at 100% the highest sample in play 0.877, 0.969 and 0.834, and
+  from the coin on the limiter turned Black Label down by 6.5 dB at most (its coin's sound), the others not at all.
+
+## The game select's cards, and Play on the release (the `select-polish` task, 2026-12-20)
+
+- **One frame for the three.** The framed cards the games keep themselves are 205 x 224 (Ibara), 205 x 223 (Black
+  Label) and none for Pink Sweets, which stood in with a 128 x 128 portrait; and Black Label's is Ibara's in another
+  tint. Each card's picture is now laid from pieces already cut for the menus (`CardLayer`, app/src/games.cpp), in one
+  frame of 230 x 224, shown at exactly 2x at 1080 rows: Ibara, its title's rose and logo; Black Label, its title's sky
+  with the white-haired figure over the sisters, and its logo 鋳薔薇黒 ブラックレーベル; Pink Sweets, its title's roses,
+  the twin and the logo. No piece was added or moved, so the art caches of earlier versions still serve. The framed
+  cards stay in the guide and on Settings' Game page.
+- **How far apart.** Over a 20 x 20 grid of blocks, the mean difference of colour (0 to 255 a channel) between Ibara's
+  picture and Black Label's is 58.3 on the screen at both sizes; between the two framed cards it was 15.7. `cards-even`
+  asks for at least 45.
+- **Scales that are not whole.** At 1280 x 720 the frame is 307 x 299, 1.33 times its size. It is drawn with SDL's
+  `SDL_SCALEMODE_PIXELART`, which keeps the pixels sharp and even; at whole scales with the nearest pixel, as before.
+- **Titles.** All three at one size, on one line or two, the second line's room kept on every card; the selected card
+  no longer rises out of the row. It has its game's colour round it and the menus' band behind its title.
+- **Play on the release itself** runs `start.args` alone (the owner's test of the 0.1.0 zip), so the three `--rom`
+  arguments are there, and each game's `args` are `--play=<id>`. On a game's tile the other games' inputs are left out,
+  so nothing changes for it. The launcher gives the sets again at every start: one already remembered at the same path
+  is not read again until its game starts, a new one is read and checked before the cards are shown.
+- **A set given that is not right** is not remembered, and its game's card says so for as long as it holds: "This ROM
+  set won't work" with the file's name across the head of its picture, and "ROM set error" where the game has no other
+  set (one with a set that works stays ready). Its Game data panel opens on the check's result, file by file. A good set
+  for that game, or Forget, ends it. When no game has a set that works, the first refused one has the full screen.
+- **The Game data panel** covers the row of cards whole (1660 wide at 1080 rows, the row 1650 with the selected card's
+  border) and is solid.
+- **The guide waits for a game.** It is about one game (its set, its screen), so a first start with no game named opens
+  the game select, and the guide comes when a card is chosen, before that game's title menu.
+- **Games on the title menu** is never the entry a start opens on, nor is Quit: the menu then starts on Play.
+
+## The screens before a ROM set, and Start held (the `before-rom` task, 2026-12-21)
+
+- **The face is this project's own.** The check screens' letters (app/src/board_type.cpp) were drawn by hand for the
+  program: 7 x 7 dots in a cell of 8 x 8, capitals only. No glyph comes from a ROM or from another font, so
+  THIRD_PARTY.md has nothing to list for it.
+- **The grid.** One scale for everything on a screen, the largest whole number of pixels a dot that leaves 53 columns
+  and 33 rows: 4 at 1920 x 1080 (60 x 33 cells), 8 at 3840 x 2160. Where that is under 4, 30 rows do: 3 at 1280 x 720
+  (53 x 30). A screen with more to say than fits takes a smaller scale. Lines stand on every second row where there is
+  room (a set with one bad file has it from 1080p up), a note always right under the line it is about.
+- **A game's mark** in the check's table is that of the set it has: a stray file or a wrong set offered changes none.
+- **Japanese** is the shipped Noto Sans JP Bold, one character a cell, each dot on or off (on from 55% covered): 16 dots
+  a side at even scales, which reads down to 鋳薔薇; 24 at scale 3.
+- **The colours** are full white, red and green at the board's 5 bits a channel (0xf8), on black.
+  GUESS: that the CV1000 boards' own check screens use exactly these; they were not measured.
+- **Sockets.** A MAME file's name ends in its socket (ibarablk_u4 is U4), so the check names the socket and the file.
+- **The gate's blank-picture test** (16 colours or more) cannot take a screen of three or four colours, so the steps that
+  picture these screens report no `shot` and name their pictures in their notes. They read the picture back instead: the
+  colours, every cell against the face's own dots, and the words and marks each screen must hold.
+- **The gradient is gone everywhere.** While a game's art is still being cut its menus stand on the flat night colour
+  they keep at their left edge.
+- **The guide's ROM set page** is for a set chosen in the program. One given with `--rom` or `--game` was chosen before
+  it opened, so the guide goes from Welcome to Screen to Controls.
+- **Forgetting the last set** goes back to the no-set screen: cards with no game behind them have no art to show.
+- **Start held.** Whether a press is Start or the menu is known only when it ends, so player 1's pad Start reaches the
+  game as it is let go, for 6 frames (what the scenarios press it for), and never when it was held for a second. The
+  keyboard's Start and player 2's go to the game as they are pressed. A Start still down from a menu counts for nothing
+  until it is let go. With the hold turned off (Controls, System) player 1's pad Start is as it was.

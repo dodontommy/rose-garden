@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "game": "rose-garden--ibara",
+  "source": "events",
+  "versions": ">=0.1.0",
+  "achievements": [
+    {"id": 1, "title": "Stage 1 Clear", "description": "Clear stage 1.", "points": 5, "type": "progression", "event": "stage_1_clear", "icon": "flag:green"},
+    {"id": 2, "title": "Stage 2 Clear", "description": "Clear stage 2.", "points": 5, "type": "progression", "event": "stage_2_clear", "icon": "flag:cyan"},
+    {"id": 3, "title": "Stage 3 Clear", "description": "Clear stage 3.", "points": 10, "type": "progression", "event": "stage_3_clear", "icon": "flag:blue"},
+    {"id": 4, "title": "Stage 4 Clear", "description": "Clear stage 4.", "points": 10, "type": "progression", "event": "stage_4_clear", "icon": "flag:purple"},
+    {"id": 5, "title": "Stage 5 Clear", "description": "Clear stage 5.", "points": 10, "type": "progression", "event": "stage_5_clear", "icon": "flag:pink"},
+    {"id": 6, "title": "All Clear", "description": "Beat the last boss.", "points": 25, "type": "win", "event": "game_clear", "icon": "trophy"},
+    {"id": 7, "title": "Stage 1 Boss", "description": "Beat the stage 1 boss before it leaves.", "points": 5, "event": "boss_1", "icon": "swords:green"},
+    {"id": 8, "title": "Stage 2 Boss", "description": "Beat the stage 2 boss before it leaves.", "points": 5, "event": "boss_2", "icon": "swords:cyan"},
+    {"id": 9, "title": "Stage 3 Boss", "description": "Beat the stage 3 boss before it leaves.", "points": 10, "event": "boss_3", "icon": "swords:blue"},
+    {"id": 10, "title": "Stage 4 Boss", "description": "Beat the stage 4 boss before it leaves.", "points": 10, "event": "boss_4", "icon": "swords:purple"},
+    {"id": 11, "title": "Stage 5 Boss", "description": "Beat the stage 5 boss before it leaves.", "points": 10, "event": "boss_5", "icon": "swords:pink"},
+    {"id": 12, "title": "Stage 1, One Credit", "description": "Clear stage 1 without continuing.", "points": 10, "event": "one_credit_stage_1", "icon": "steps"},
+    {"id": 13, "title": "Stage 3, One Credit", "description": "Clear stage 3 without continuing.", "points": 25, "event": "one_credit_stage_3", "icon": "mountain"},
+    {"id": 14, "title": "One Credit Clear", "description": "Clear the game without continuing.", "points": 50, "event": "one_credit_clear", "icon": "crown"},
+    {"id": 15, "title": "No Miss", "description": "Clear a stage without losing a life.", "points": 10, "event": "stage_no_miss", "icon": "shield"},
+    {"id": 16, "title": "No Bomb", "description": "Clear a stage without using a bomb.", "points": 10, "event": "stage_no_bomb", "icon": "bomb"},
+    {"id": 17, "title": "Clean Stage", "description": "Clear a stage with no miss and no bomb.", "points": 25, "event": "stage_clean", "icon": "sparkles"},
+    {"id": 18, "title": "Close Call", "description": "Clear a stage on your last life.", "points": 10, "event": "last_life_clear", "icon": "heart:red"},
+    {"id": 19, "title": "No Miss Clear", "description": "Clear the game on one credit without losing a life.", "points": 50, "event": "game_no_miss", "icon": "shield:gold", "bonus": true},
+    {"id": 20, "title": "No Bomb Clear", "description": "Clear the game on one credit without using a bomb.", "points": 50, "event": "game_no_bomb", "icon": "bomb:gold", "bonus": true},
+    {"id": 21, "title": "Medal 1,000", "description": "Raise the medal value to 1,000.", "points": 5, "event": "medal_1000", "icon": "medal:orange"},
+    {"id": 22, "title": "Top Medal", "description": "Raise the medal value to 10,000.", "points": 25, "event": "medal_top", "icon": "medal"},
+    {"id": 23, "title": "Kept the Chain", "description": "Clear a stage with the medal value at 10,000.", "points": 25, "event": "medal_top_clear", "icon": "gem"},
+    {"id": 24, "title": "Bomb Built", "description": "Collect enough pieces to make a bomb.", "points": 5, "event": "bomb_built", "icon": "build"},
+    {"id": 25, "title": "Full Stock", "description": "Hold four bombs.", "points": 10, "event": "bombs_full", "icon": "bomb:red"},
+    {"id": 26, "title": "1,000,000", "description": "Score 1,000,000 points.", "points": 10, "event": "score_1m", "icon": "coins:green"},
+    {"id": 27, "title": "5,000,000", "description": "Score 5,000,000 points.", "points": 25, "event": "score_5m", "icon": "coins"}
+  ],
+  "leaderboards": [
+    {"id": 1, "title": "One Credit", "description": "Score at the end of a credit, without continuing.", "format": "score"},
+    {"id": 2, "title": "Stage 1", "description": "Score as stage 1 ends, without continuing.", "format": "score"},
+    {"id": 3, "title": "Stage 2", "description": "Score as stage 2 ends, without continuing.", "format": "score"},
+    {"id": 4, "title": "Stage 3", "description": "Score as stage 3 ends, without continuing.", "format": "score"},
+    {"id": 5, "title": "Stage 4", "description": "Score as stage 4 ends, without continuing.", "format": "score"},
+    {"id": 6, "title": "Stage 5", "description": "Score as stage 5 ends, without continuing.", "format": "score"}
+  ]
+}

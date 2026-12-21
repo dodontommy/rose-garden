@@ -1,0 +1,425 @@
+// The menus (docs/spec/app.md, "Menus"): the first-start guide, the game-select level, each game's title menu, the
+// pause menu over the frozen game, the settings pages and About. One design for all of them: the game's own art
+// (art.h) composed with the program's restrained drawing and type, the poster's palette with the grey-teal band
+// carrying titles and the selected item, eased motion. Keyboard, pad and mouse all work everywhere.
+#pragma once
+#include <SDL3/SDL.h>
+
+#include <array>
+#include <deque>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "art.h"
+#include "audio.h"
+#include "draw.h"
+#include "games.h"
+#include "records_view.h"
+#include "settings.h"
+#include "strings.h"
+#include "text.h"
+
+namespace rg {
+
+// kStates: the save-state slots (saving or loading, as two tabs); kReplays: the recorded credits; kReplayEnd: over
+// the last frame of a replay played to its end. kGameData: a game's ROM set and saves, over the game select;
+// kUpdate: a newer release, offered over the menu it was found in. kRecords: the game's achievements and best scores
+// (records_page.cpp).
+enum class Page { kWelcome, kRomCheck, kOrientation, kControlsIntro, kGameSelect, kTitle, kPause, kSettings, kAbout,
+                  kRestarting, kControls, kStates, kReplays, kReplayEnd, kGameData, kUpdate, kRecords };
+
+// kAdd: on the Controls page, bind a further input to a cell, keeping the one it has.
+enum class Nav { kUp, kDown, kLeft, kRight, kConfirm, kBack, kPrevTab, kNextTab, kAlt, kAdd };
+
+// What the menus ask the program to do. The save-state and replay actions name their slot or replay in
+// Ui::action_index, the game data panel's its game (an index into games()).
+enum class Action { kPlay, kResume, kRestartCredit, kQuitToMenu, kQuit, kOperatorMenu, kOpenDataFolder,
+                    kFirstRunDone, kSwapPads, kSaveState, kLoadState, kDeleteState, kListReplays, kWatchReplay,
+                    kDeleteReplay, kRestartReplay, kStopReplay,
+                    // The game data panel: opened; the set checked again; a set picked as a zip or a folder; the
+                    // game's folder opened; the set forgotten; MAME's scores picked as a file or a folder, then
+                    // confirmed; the scores written out.
+                    kOpenGameData, kCheckRomSet, kChooseRomSet, kChooseRomFolder, kOpenGameFolder, kForgetRomSet,
+                    kImportScores, kImportScoresFolder, kImportConfirm, kExportScores,
+                    // A card chosen whose game has a set remembered but is not the one running: the panel opens on
+                    // a check of that set, and the game starts from it (its title menu) when it checks out.
+                    kSwitchGame,
+                    // Updates: asked for now; the newer release's page opened; its version skipped.
+                    kCheckUpdatesNow, kOpenRelease, kSkipVersion };
+
+// The game data panel's facts about one game, from the program.
+struct GameDataView {
+  int game = -1;                  // its index in games()
+  bool has_set = false;           // a ROM set is remembered for it
+  bool in_use = false;            // the game running now came from it
+  std::string set_path, size;     // where the set is and how big, as shown
+  std::string scores;             // its saved EEPROM, as shown ("Kept since 19 Dec 2026"), or empty
+  std::string busy;               // what is under way (a check, a picker open), or empty
+  bool checked = false, check_ok = false;  // a check (or a set picked) finished, and its outcome
+  std::string verdict;            // its headline, or empty for the check's own
+  std::vector<std::pair<std::string, std::string>> files;  // after it: each file and what is wrong ("" matches)
+  std::string message;            // the last outcome (scores imported, a file refused), or empty
+  bool message_bad = false;
+};
+
+// A newer release found (UiState::update): its version, and this program's.
+struct UpdateView {
+  std::string version, current;
+};
+
+// A save-state slot as the menus show it.
+struct SlotView {
+  bool used = false;
+  std::string saved;          // when, as shown
+  std::string saved_date, saved_clock;  // the same in two parts: "19 Dec 2026", "14:32"
+  std::string stage;
+  long long score = -1;
+  bool casual = false;
+  std::string problem;        // the file cannot be read
+  SDL_Texture *picture = nullptr;  // upright 240 x 320, or null
+};
+
+// A recorded credit as the menus show it.
+struct ReplayView {
+  std::string recorded;  // when, as shown
+  std::string recorded_date, recorded_clock;  // the same in two parts
+  std::string length;    // "4:07"
+  std::string stage;
+  long long score = -1;
+  uint64_t frames = 0;
+  bool casual = false;
+  std::string problem;   // the file cannot be read
+};
+
+enum class Device { kKeyboard, kPad, kMouse };
+
+// What the program tells the menus each frame.
+struct UiState {
+  const GameDesc *game = nullptr;
+  std::string set_path;          // as given
+  bool set_given = false;        // on the command line, as the launcher's Easy Setup does: the guide says nothing of it
+  bool machine_running = false;  // a machine exists (the set is good)
+  uint64_t machine_frame = 0;
+  SDL_Texture *game_tex = nullptr;  // the live picture, upright 240 x 320
+  bool game_drawn = false;          // the game has drawn something
+  SDL_FRect game_rect{};            // where the game is drawn when it is on screen (before it is turned)
+  SDL_FRect footprint{};            // and where it lands, turned
+  // The Display page's preview (wants_screen_preview()): the screen as the game would show it, halved, and at full
+  // size (screen_w x screen_h, the canvas's size), else null.
+  SDL_Texture *screen_preview = nullptr, *screen_full = nullptr;
+  int screen_w = 0, screen_h = 0;
+  float art_progress = -1;          // 0..1 while the art is being made, else -1
+  float restart_progress = 0;       // 0..1 while a credit restarts
+  std::string pad_name;             // the first pad, or empty
+  std::array<std::string, 2> pads;  // each player's pad by name, or empty
+  std::array<SDL_GamepadType, 2> pad_types{SDL_GAMEPAD_TYPE_UNKNOWN, SDL_GAMEPAD_TYPE_UNKNOWN};
+  int pads_waiting = 0;             // pads connected beyond the two players'
+  std::string stage;                // under the pause menu: the stage's name as the game shows it, or empty
+  long long score = -1, top = -1;   // and the 1P score and the top score, or -1
+  std::string data_dir;
+  // Save states and replays.
+  std::vector<SlotView> slots;      // kStateSlots of them, from the game's states folder
+  bool saving = false;              // a state is being written
+  std::vector<ReplayView> replays;  // newest first
+  SDL_Texture *replay_picture = nullptr;  // the selected replay's last picture, or null
+  bool casual = false;              // this credit is casual (a state loaded, slow motion, frame advance)
+  bool replay = false;              // a replay is playing (the pause menu is the replay's)
+  bool replay_exact = false;        // the replay played to its end matched the recording
+  std::string replay_when;          // the replay playing, recorded when (as shown)
+  float replay_progress = 0;        // 0..1 through it
+  // Play speed, for the marks over the game: slow motion, frame advance (stepping), fast-forward held; the keys
+  // that do them, as shown.
+  bool slow = false, stepping = false, fast = false;
+  std::string step_key, fast_key;
+  // The game data panel, for the card selected; the newer release offered; updates.
+  GameDataView data;
+  UpdateView update;
+  bool updates_by_launcher = false;  // started by the launcher, which updates the program: no checks of its own
+  bool update_checking = false;      // a check asked for now is under way
+  // Each game's picture on the game select when it is not the one running (games() order; null: none kept), from
+  // card_art.h.
+  std::vector<SDL_Texture *> card_art;
+  // Each game's set given at start that is not right (games() order), by its file's name, or empty.
+  std::vector<std::string> refused_sets;
+  RecordsView records;  // on the Records page
+};
+
+// The title menu's rows, in 1080ths of the screen's height (type-descenders, in the self-test, draws at them).
+constexpr float kTitleRow = 80;
+
+class Ui {
+ public:
+  Ui(SDL_Renderer *r, Text &text, ArtTextures &art, Audio &audio, Settings &settings);
+  Ui(const Ui &) = delete;
+  Ui &operator=(const Ui &) = delete;
+  ~Ui();
+
+  // Loads the licence texts shown on About from `legal_dir` (THIRD_PARTY.md and LICENSE).
+  void load_legal(const std::filesystem::path &legal_dir);
+  bool legal_ok() const { return !legal_.empty(); }
+  const std::string &legal_text() const { return legal_; }
+
+  // The page stack. open() replaces it; push() goes deeper; back() pops (or does the page's own back).
+  void open(Page p);
+  void push(Page p);
+  void back();
+  // The menu of the game running, from its card: its title menu, or on a first start its guide (which ends there).
+  void enter_game();
+  Page page() const { return stack_.empty() ? Page::kTitle : stack_.back(); }
+  size_t depth() const { return stack_.size(); }
+  bool covers_game() const;  // the pause stack (the machine is frozen)
+
+  void nav(Nav n, Device d);
+  void mouse_move(float x, float y);
+  void mouse_down(float x, float y, int button);
+  void wheel(float dy);
+  Device last_device() const { return device_; }
+  // The centre of the last drawn mouse target of `kind` (2 a decrease chevron, 3 an increase chevron) for row
+  // `index`: false when there is none. For the self-test's clicks.
+  bool target(int kind, int index, float &x, float &y) const;
+
+  // Draws the page over the whole canvas at menu time `now` (seconds).
+  void draw(const UiState &st, int width, int height, float now);
+  // In play, over the screen beside the game: a replay playing and its progress, slow motion, frame advance,
+  // fast-forward, and the casual mark, small.
+  void draw_play_marks(const UiState &st, int width, int height, float now);
+
+  // The program reads these after each frame.
+  std::deque<Action> actions;
+  int action_index = -1;  // the slot or the replay the last save-state or replay action is for
+  bool settings_changed = false;
+  // The save-state page's tab: saving (true) or loading.
+  bool states_saving() const { return states_save_; }
+  void set_states_saving(bool save);
+  // A short note shown at the foot for a moment (a locked entry chosen).
+  void toast(const std::string &s);
+
+  // The menu's clock before the input of a loop is handled (draw() sets it too), so what the input starts is timed
+  // from now even when nothing has been drawn for a while.
+  void set_time(float now) { now_ = now; }
+  // Something on screen still moves at `now` (a page easing in, a note fading, a wait for a key, the art arriving):
+  // the program draws again. When nothing does, it draws nothing and waits for input.
+  bool animating(float now) const;
+  // The page shows the live game (the Display page's preview, the first start's screen page).
+  bool shows_game() const { return wants_screen_preview() || page() == Page::kOrientation; }
+
+  // The game data panel asks before replacing the scores with MAME's: `body` says what is replaced and kept.
+  void ask_import(const std::string &body);
+  // Whether the panel is asking (0 no, 1 forget the set, 2 replace the scores).
+  int asking() const { return ask_; }
+  // A newer release found: the dialog over the menu now.
+  void offer_update() { push(Page::kUpdate); }
+
+  // The selection on a page (title, pause, settings rows, game cards, orientation), for the self-test and for
+  // remembering where the player was.
+  int selection(Page p) const;
+  int entries(Page p) const { return count(p); }  // how many it has
+  void set_selection(Page p, int i);
+  int tab() const { return tab_; }
+  void set_tab(int t);
+  // The value shown for a settings row with this label on the current tab (for the self-test).
+  std::string row_value(S label) const;
+  // How many of the settings rows on the Gadgets tab are not dimmed as doing nothing (for the self-test).
+  int rows_in_use() const;
+
+  // The Display page shows the screen as the game would: the program makes the picture for it before each draw.
+  // The Gadgets page shows it too, with the gadgets drawn over it.
+  bool wants_screen_preview() const { return page() == Page::kSettings && (tab_ == 0 || tab_ == 5); }
+
+  // Binding: after a binding's cell (or the Display page's screenshot row) is chosen the menu waits for a key or a
+  // pad input (the program sends it here, by SDL's name, rather than as navigation). The Display page's row refuses
+  // an input another action has; the Controls page takes it and shows the two as sharing it. Inputs kept for the
+  // menus are refused with a note.
+  bool capturing() const { return capture_; }
+  // Whether the wait is the Display page's (strict): a pad's B then cancels rather than binds.
+  bool capture_strict() const { return capture_strict_; }
+  // The prompt drawn last while waiting stood clear of the row's name.
+  bool capture_fits() const { return capture_fits_; }
+  void capture_input(const std::string &name, bool pad);
+  void cancel_capture();
+
+  // The Controls page: its tab (0 player 1, 1 player 2, 2 system), and the binding and column (0 rate, 1 keys,
+  // 2 pad) selected, for the self-test; -1 when the selected row is not a binding.
+  int controls_tab() const { return ctl_tab_; }
+  void set_controls_tab(int t);
+  int controls_binding() const;
+  int controls_column() const;
+
+ private:
+  struct Item;
+  struct Hit {
+    SDL_FRect r;
+    int kind;  // 0 item, 1 tab, 2 decrease, 3 increase, 4 key cap
+    int index;
+  };
+  std::vector<Item> items(Page p) const;
+  void activate(const Item &it);
+  void adjust(const Item &it, int dir);
+  int count(Page p) const;
+  // The title entry a start opens on when `i` was the last: `i`, or Play for the entries that leave the menu.
+  int remembered_title(int i) const;
+  void move(int delta);
+  void play(UiSound s, float pitch = 1.0f);
+
+  // Drawing (ui.cpp).
+  void draw_backdrop(float dim);
+  void draw_title(const UiState &st);
+  void draw_pause(const UiState &st);
+  void draw_settings(const UiState &st);
+  void draw_about(const UiState &st);
+  void draw_game_select(const UiState &st);
+  bool guide_shows_set() const;  // the guide has its ROM set page
+  void draw_first_run(const UiState &st);
+  void draw_restarting(const UiState &st);
+  // The page itself (draw() and the pages drawn under a dialog).
+  void draw_page(const UiState &st);
+  // The page under the one on top, still and dimmed, with no keys and no targets of its own.
+  void draw_under(const UiState &st, float dim);
+  // The game data panel and the dialogs (ui_data.cpp).
+  void draw_game_data(const UiState &st);
+  void draw_update(const UiState &st);
+  // A dialog in the middle of the screen: a title on the band, words, and the entries of page `p` below them.
+  // Returns its rectangle.
+  SDL_FRect draw_dialog(const std::string &title, const std::vector<std::string> &body, Page p, float width);
+  // The selected card's "Game data" button, and the key that opens it.
+  void draw_card_button(const SDL_FRect &card, int index, float alpha);
+  // The panel's entries (with no question asked).
+  std::vector<Item> gd_rows() const;
+  // Entries of page `p` in a box, `w` wide from x, the band under the selected one; `targets`: they take the mouse.
+  void draw_box_rows(const std::vector<Item> &list, Page p, float x, float y, float w, float row_h, float a,
+                     bool targets);
+  // Save states and replays (at the end of ui.cpp).
+  void states_nav(Nav n);
+  void replays_nav(Nav n);
+  void draw_states(const UiState &st);
+  void draw_replays(const UiState &st);
+  void draw_replay_end(const UiState &st);
+  // The Records page (records_page.cpp).
+  void records_nav(Nav n);
+  void draw_records(const UiState &st);
+  float records_scroll_ = 0;  // the first achievement row shown, eased
+  // A picture of the game (upright 240 x 320) in a deep mat with a thin rule, `w` wide, its top-left at x, y.
+  void draw_picture(SDL_Texture *tex, float x, float y, float w, float alpha, bool smooth);
+  void draw_frozen_game(const UiState &st, float dim);
+  // `label_w`: the room for an entry's words (the scale is fitted to it).
+  void draw_list(const std::vector<Item> &list, Page p, float x, float y, float row_h, float band_w, int k,
+                 float px, bool emblem, float label_w);
+  void draw_rows(const std::vector<Item> &list, float x, float y, float w, float row_h);
+  // The Display page's right side: the screen as it will look, a part of it up close, and the selected row's note.
+  void draw_display_preview(const UiState &st, float x, float y, float w);
+  // The Gadgets page's right side (gadgets_page.cpp): the screen with the gadgets as they will show, the selected
+  // row's note, and whether they show (or why not). `label` and `note`: the selected row's.
+  void draw_gadgets_preview(const UiState &st, float x, float y, float w);
+  void draw_gadgets_side(const UiState &st, float x, float y, float w, S label, S note);
+  // A Gadgets row that does nothing as things are (the gadgets are off, or the gadget it places is): dimmed.
+  bool gadget_row_idle(int id) const;
+  // Under the Game page's rows: the selected row's note.
+  void draw_row_note(float x, float y, float w);
+  struct Slider {
+    int value, lo, hi, step;
+  };
+  Slider slider(int id) const;
+  void set_slider(int id, int value);
+  bool toggle_on(int id) const;
+  // The key hints along the foot; `left` and `gap` in 1080p pixels.
+  // `max_w`: the room they have (0: the screen's); they are set smaller where they would not fit.
+  void draw_keys(const std::vector<std::pair<std::string, std::string>> &keys, float left = 140, float gap = 46,
+                 float max_w = 0);
+  void draw_header(const std::string &title, float y);
+  void draw_controls_table(float x, float y, float w, bool with_pad);
+  // The Controls page (ui_controls in ui.cpp).
+  struct CtlRow;
+  std::vector<CtlRow> ctl_rows() const;
+  void ctl_nav(Nav n);
+  void ctl_activate(const CtlRow &row, int col, bool alt);
+  void ctl_rate(int bind, int dir);
+  void draw_controls(const UiState &st);
+  // A key or pad input drawn as a cap (a key's name in a frame, a face button in its colour, a d-pad or stick
+  // drawn), its left edge at x and its middle at cy. Returns its width; draws nothing when `draw` is false.
+  float input_cap(const std::string &name, bool pad, SDL_GamepadType type, float x, float cy, float a, bool lit,
+                  bool clash, bool draw);
+  // The tabs along a rule at `ty`, the one at `current` on the band, with the keys that change them; `kind` is the
+  // tabs' hit kind.
+  void draw_tabs(const std::vector<std::string> &names, int current, float ty, int kind);
+  void draw_pad(float cx, float cy, float alpha);
+  void draw_piece(const char *name, float cx, float top, int scale, float alpha, bool shadow, bool frame = false);
+  float piece_scale(const char *name, float max_w, float max_h) const;
+  // Lettering: in the game's own face `f` at the whole-number scale `k` (1080p; scaled with the screen) when that
+  // face can set every character of `s`, else in the shipped face `w` at `px`. `type_mid` centres the line's whole
+  // depth (the capitals' top to the foot of the tails below the line) on `cy`, `type_base` sits the capitals on the
+  // baseline `base`. Both return the x after the text.
+  bool game_face(const std::string &s, Face f) const;
+  // The face that sets `f` in the game shown: its large face for the gold numerals where it has none.
+  Face face_for(Face f) const;
+  int scale_of(int k) const;
+  // That whole depth in pixels for face `f` at scale `k`, and the part of it below the baseline (0 where the face is
+  // not there).
+  float type_depth(Face f, int k) const;
+  float type_descent(Face f, int k) const;
+  // `row_h`, or deeper where a line of face `f` at scale `k` would come within 3 px of the row's edges (a small
+  // window, where the scale rounds up against the row).
+  float row_for(Face f, int k, float row_h) const;
+  // The largest scale up to `k` at which every one of `all` is at most `max_w` wide in `f`.
+  int fit_scale(const std::vector<std::string> &all, Face f, int k, float max_w) const;
+  // `s` broken at spaces into lines no wider than `max_w` in the game's face at scale k (a word wider than that
+  // stands alone); one line where the game's face cannot set it.
+  std::vector<std::string> wrap_type(const std::string &s, Face f, int k, float max_w) const;
+  float type_width(const std::string &s, Face f, int k, Weight w, float px) const;
+  float type_mid(const std::string &s, float x, float cy, Face f, int k, Weight w, float px, SDL_FColor c);
+  float type_base(const std::string &s, float x, float base, Face f, int k, Weight w, float px, SDL_FColor c);
+  // Arrow keys, drawn: two chevrons, up and down or left and right. Returns the x after them.
+  float draw_arrows(float x, float cy, bool vertical, SDL_FColor c);
+  std::string cap(Nav n) const;  // the key cap for an action on the device in use
+  float t() const { return now_ - page_t0_; }
+  float s() const { return s_; }
+
+  SDL_Renderer *r_;
+  Text &text_;
+  ArtTextures &art_;
+  Audio &audio_;
+  Settings &set_;
+  std::vector<Page> stack_;
+  std::map<Page, int> sel_;
+  std::map<Page, float> sel_anim_;
+  int tab_ = 1;
+  float now_ = 0, last_now_ = 0, page_t0_ = 0, s_ = 1;
+  int W_ = 1920, H_ = 1080;
+  Device device_ = Device::kKeyboard;
+  std::vector<Hit> hits_;
+  std::string toast_;
+  float toast_t0_ = -10;
+  float shake_t0_ = -10;
+  std::string legal_;
+  std::vector<std::pair<int, std::string>> legal_lines_;  // style (0 body, 1 heading, 2 bullet), text
+  float legal_wrap_w_ = 0;
+  std::string legal_lang_;
+  float scroll_ = 0, scroll_anim_ = 0, scroll_max_ = 0;
+  UiState last_state_{};                 // what the program said at the last draw, kept for the input that follows
+  const UiState *st_ = nullptr;          // null until the first draw, then &last_state_
+  SDL_Texture *blur_small_ = nullptr, *blur_mid_ = nullptr;  // the frozen game, softened
+  bool capture_ = false, capture_fits_ = false, capture_strict_ = false;
+  bool capture_add_ = false;  // the input waited for joins the cell's (Nav::kAdd) rather than replacing them
+  float capture_t0_ = 0;
+  int capture_bind_ = -1, capture_col_ = 0;  // the binding waited for, and its keys (0) or pad inputs (1)
+  int ctl_tab_ = 0, ctl_col_ = 1;
+  float ctl_scroll_ = 0;  // the first row shown, eased
+  // Save states and replays: the tab, and an entry asked about once (save over it, delete it) that a second press
+  // of the same key does.
+  bool states_save_ = true;
+  enum class Armed { kNone, kOverwrite, kDelete };
+  Armed armed_ = Armed::kNone;
+  int armed_index_ = -1;
+  float armed_t0_ = 0;
+  float replay_scroll_ = 0;  // the first replay row shown, eased
+  // The game data panel: the question it is asking (0 none, 1 forget the set, 2 replace the scores) and the words
+  // of the second; drawing a page under a dialog (no keys along the foot).
+  int ask_ = 0, ask_sel_ = 0;  // and the panel's entry selected before it asked
+  float ask_t0_ = 0;
+  std::string ask_body_;
+  bool under_ = false;
+  float states_ax_ = -1, states_ay_ = 0;  // the selected slot's frame, gliding: column and row
+};
+
+}  // namespace rg
