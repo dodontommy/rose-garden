@@ -131,10 +131,15 @@ void App::apply_settings(bool first) {
   set_language(settings_.language);
   audio_.set_master(static_cast<float>(settings_.master_volume) / 100.0f);
   audio_.set_ui_enabled(settings_.interface_sounds);
+  apply_game_sound();
   queue_target_ = settings_.latency_ms * 16.0;
   input_.set_controls(settings_.controls);
   if (!first) apply_window();
   if (mode_ == Mode::kMessage && message_make_) message_ = message_make_();
+}
+
+void App::apply_game_sound() {
+  audio_.set_game(game_ ? game_->sound_gain : 1.0f, static_cast<float>(settings_.volume_of(game_id())) / 100.0f);
 }
 
 void App::apply_window() {
@@ -244,6 +249,7 @@ void App::start_game(RomSetResult r, const std::string &shown, bool menu) {
   if (machine_ || game_) stop_game();
   game_ = r.game;
   set_shown_ = shown;
+  apply_game_sound();
   cards_.release();  // the game that ran before may have cut its art: its card reads it again
   // Where the set is, for the next start without --game and for the game data panel.
   // And that it is the game played last: the next start without a game named has it behind the game select.

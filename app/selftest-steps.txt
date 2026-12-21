@@ -93,3 +93,6 @@ ach-score-sent
 ach-outside-noop
 records-page
 ach-player2-silent
+loudness-equal
+menu-sound-level
+game-volume-trim

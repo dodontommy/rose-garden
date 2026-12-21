@@ -1000,3 +1000,47 @@ checks the list against the tracker (`ach-list-valid`) and the events and scores
   player 1's block and counts nothing in a credit player 2 plays), and Black
   Label and Pink Sweets, which have no row in the tracker's `kMemory` (`ach_memory` gives none: no events) and no
   list (the Records page says the game has none yet).
+
+## The sound's level (the `sound-level` task, 2026-12-20)
+
+The board's chip plays far under full scale (the cabinet's amplifier made it up), and the three games differ. Measured
+on the headless runner's recordings of the scenarios (`--wav`, equal to MAME's sample for sample where a case compares
+the sound: the coin-start and long-play scenarios of all three games), scripts under `local/`. RMS and peaks are 16-bit
+sample values; LUFS is ITU-R BS.1770 integrated loudness of the mono signal, resampled to 48 kHz.
+
+| long-play | whole RMS | whole peak | in play RMS | in play LUFS | in play peak |
+|---|---|---|---|---|---|
+| Ibara | 1166 | 9,549 | 1575 (-26.36 dBFS) | -26.32 | 9,549 |
+| Black Label | 1359 | 23,082 | 1559 (-26.45 dBFS) | -26.75 | 10,434 |
+| Pink Sweets | 603 | 5,514 | 957 (-30.69 dBFS) | -31.08 | 5,514 |
+
+- **"In play" is frames 2200 to 3800**, where pictures every 200 frames show all three credits in their first stage.
+  The whole recording is not used: each game's holds a different amount of silence, score tables and demo.
+- **Black Label's loudest sounds are not in play.** Its peaks above 10,434 are the coin's sound (frame 1509, 22,003) and
+  one sound a second under CONTINUE? (frames 4664 to 5260, 11,720 to 23,082), checked against the pictures. The
+  task's note that its peaks stay under 10,000 does not hold for those. With them kept under full scale by the gain
+  alone, Black Label could be raised by 2.8 dB only, so the gain follows the loudest play and those sounds are limited.
+- **The gains** (`GameDesc::sound_gain`, app/src/games.cpp): Ibara 3.0 (+9.5 dB), Black Label 3.04 (+9.7 dB), Pink
+  Sweets 5.0 (+14.0 dB). In play that gives -16.82, -16.79 and -16.71 dBFS RMS (-16.8, -17.1 and -17.1 LUFS). Black
+  Label sets the level: its loudest play (10,434 at 48 kHz) times 3.04 is 0.968 of full scale at master volume 100%,
+  just under the limiter's ceiling. The scenario's stretch decides: over coin-start's play (fire held, frames
+  2200 to 3500) Black Label is 1.8 dB quieter than here and Ibara 0.6 dB, so passages of the games differ by more
+  than the gains' error.
+- **The volume settings** follow the square law as before (80% is a gain of 0.64, -3.9 dB), so at the default a game plays
+  3.9 dB under the numbers above: 5.7, 5.8 and 10.1 dB over the board's bare samples. The game volume (50% to 150%,
+  each game its own, `volume` under `[game.<id>]` in settings.toml) follows the same law: 70% is -6.2 dB.
+- **The limiter** (app/src/limiter.cpp) is the last stage, on the finished mix at the device's rate (SDL's postmix
+  callback), so what the resampler adds between samples and a menu sound over a loud passage are held too. It looks
+  2 ms ahead (the sound is that much later), lets nothing over 0.97 of full scale and lets go with a time constant of
+  100 ms. At 100% it is idle in play in all three games.
+- **SDL's mixer clips.** SDL 3.4.22 adds a device's streams up with `SDL_MixAudio`, which cuts floats off at +-1.0
+  (SDL_mixer.c) before the postmix callback runs. With the amplifier's gain on the stream alone, Black Label's coin
+  sound reached the limiter already cut flat (103 samples in a row at the top, the limiter only 0.3 dB down). So the
+  streams go into the mix 24 dB down and the last stage makes it up before it limits (`kMixRoom`, app/src/audio.cpp).
+- **The menus' sounds** are three times as loud as before (+9.5 dB, as Ibara): over their loudest tenth of a second
+  they are 6 dB (confirm) to 16 dB (a slider's tick) under the games' level in play.
+- **Checked at the device.** `loudness-equal`, `menu-sound-level` and `game-volume-trim` play the credit in the
+  program and measure what SDL is given after the limiter, not the numbers above. Measured there (2026-12-20): at the
+  default volume -20.72, -20.69 and -20.61 dBFS RMS (Ibara, Black Label, Pink Sweets), 9.5, 9.7 and 14.0 dB over the
+  same path without the amplifier at the same volume; at 100% the highest sample in play 0.877, 0.969 and 0.834, and
+  from the coin on the limiter turned Black Label down by 6.5 dB at most (its coin's sound), the others not at all.

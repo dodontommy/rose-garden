@@ -67,6 +67,8 @@ add_executable(RoseGarden WIN32
   src/input.cpp
   src/json.cpp
   src/json_schema.cpp
+  src/limiter.cpp
+  src/loudness_selftest.cpp
   src/release_check.cpp
   src/replay.cpp
   src/romset.cpp

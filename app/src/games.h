@@ -91,6 +91,9 @@ struct GameDesc {
   uint32_t speedup_ram, speedup_pc;
   // The frame the board accepts a coin by, from power-on with a fresh EEPROM (the scenarios coin at 1500).
   uint32_t coin_ready_frame;
+  // The amplifier's gain for its sound (audio.h), measured so that every game plays at the same loudness, as loud as
+  // the loudest play in the scenarios allows (docs/notes/findings.md, "The sound's level").
+  float sound_gain;
   ArtRecipe art;
   // The card's colours: accent (the selected item, rules) and the deep ground under its art.
   uint32_t accent, ground;

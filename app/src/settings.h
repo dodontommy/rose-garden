@@ -57,6 +57,12 @@ struct Settings {
   std::string skipped_version;
   // [game.<id>]: where each game's ROM set is, as last chosen or given by --game (UTF-8). No entry: none.
   std::map<std::string, std::string> rom_set;
+  // [game.<id>]: each game's own volume, percent (50 to 150 in fives), over the master volume. No entry: 100.
+  std::map<std::string, int> game_volume;
+  int volume_of(const std::string &id) const {
+    const auto it = game_volume.find(id);
+    return it == game_volume.end() ? 100 : it->second;
+  }
   // [menu]: where the player was
   int title_index = 0;
   int settings_tab = 1;

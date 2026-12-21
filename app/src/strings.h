@@ -24,7 +24,7 @@ namespace rg {
   X(FilterCrt) X(FilterStrength) X(FilterStrengthNote) X(WindowMode) X(WindowModeNote) X(Windowed) X(Borderless) \
   X(Exclusive) X(PanelsOff) X(PanelsPlain) X(PanelsArt) X(ScreenshotKey) X(ScreenshotKeyNote) X(PressKey) \
   X(KeyTaken) X(KeyNone) X(PreviewScreen) X(PreviewDetail) X(ShotSaved) X(ShotFailed) X(ActScreenshot) \
-  X(MasterVolume) X(MasterVolumeNote) X(Latency) X(LatencyNote) X(UiSounds) X(UiSoundsNote) X(Ms) X(Rebind) \
+  X(MasterVolume) X(MasterVolumeNote) X(GameVolume) X(GameVolumeNote) X(Latency) X(LatencyNote) X(UiSounds) X(UiSoundsNote) X(Ms) X(Rebind) \
   X(RebindNote) X(RapidFire) X(RapidFireNote) X(FreePlay) X(FreePlayNote) X(BindingsTitle) X(CtlPlayer1) \
   X(CtlPlayer2) X(CtlSystem) X(ActUp) X(ActDown) X(ActLeft) X(ActRight) X(ActRapidShot) X(ActRapidBomb) \
   X(ActRapidC) X(ActRapidD) X(ActPause) X(ActFastForward) X(NoteMove) X(NoteShot) X(NoteBomb) X(NoteC) X(NoteD) \

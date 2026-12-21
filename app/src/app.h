@@ -92,6 +92,9 @@ void pink_selftests(SelftestLog &log, const Options &options, const std::filesys
 // The achievements' starts (ach_selftest.cpp), after the play gadgets': outside the launcher, then in the library's
 // Test Mode. `first`: the first start's data folder (its art is copied).
 void ach_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// The sound's level (loudness_selftest.cpp), after those: a start for each game whose set is at hand.
+constexpr int kLoudnessSelftestPhase = 26;
+void loudness_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // This process was started by the release-zip-contents step, from the unpacked release, for one start of its own.
 bool selftest_release_child();
 
@@ -159,6 +162,7 @@ class App {
   float message_seconds() const;
   bool handle_actions();  // true when there was one (or a setting changed)
   void apply_settings(bool first);
+  void apply_game_sound();  // the amplifier for the game running, and the player's volume for it
   void save_settings_now();
   void pause();
   bool collect_art();  // true when the art arrived
@@ -197,6 +201,12 @@ class App {
   // The gadgets (gadgets_selftest.cpp): the Gadgets page, the gadgets in play full and compact and off on a turned
   // screen, the speed meter against the machine's own count, the pace by the clock, and CPU timing in replays.
   void add_gadget_steps();
+  // The sound's level (loudness_selftest.cpp): a credit's sound measured where it leaves for the device, the menus'
+  // sounds against it, and the game's own volume.
+  void add_loudness_steps();
+  // What leaves the program for the device while what `put` queues plays, start to end. `least_gain`: the most the
+  // limiter turned it down, as a gain.
+  std::vector<float> sound_out(const std::function<void()> &put, double *least_gain = nullptr);
   void gadget_tick();                        // once a loop, in the gadgets' start
   void gadget_after_frame(uint64_t frame);  // after each board frame there
   // The play gadgets (gadgets_play_selftest.cpp): rank, medal, items and bombs against the game itself over a credit.

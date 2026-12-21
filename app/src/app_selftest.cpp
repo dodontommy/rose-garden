@@ -1450,6 +1450,7 @@ void App::selftest_begin() {
   if (opt_.selftest_phase >= 5 && opt_.selftest_phase <= 7) add_packaging_steps();  // selftest_packaging.cpp
   if (opt_.selftest_phase == 8 || opt_.selftest_phase == 9) add_blk_steps();     // selftest_blk.cpp
   if (opt_.selftest_phase == 10 || opt_.selftest_phase == 11) add_pink_steps();  // selftest_pink.cpp
+  if (opt_.selftest_phase == kLoudnessSelftestPhase) add_loudness_steps();       // loudness_selftest.cpp
   if (opt_.selftest_phase >= kAchOffSelftestPhase && opt_.selftest_phase <= kAchPlayer2SelftestPhase)
     add_ach_steps();  // ach_selftest.cpp
 }
@@ -3715,6 +3716,7 @@ int run_selftest(const Options &options) {
   packaging_selftests(log, options, first);
   blk_selftests(log, options, first);
   pink_selftests(log, options, first);
+  loudness_selftests(log, options, first);
   return write_json() ? 0 : 1;
 }
 

@@ -152,19 +152,19 @@ const std::array<GameDesc, 3> kGames = {{
      // MAME 0.289, src/mame/cave/cv1k.cpp, ROM_START( ibara ).
      {{"ibara_u4", kProgram, 0xd5fb6657}, {"u2", kNand, 0x55840976}, {"u23", kSound, 0xee5e585d},
       {"u24", kSound, 0xf0aa3cb6}},
-     true, 0x022f0, 0x0c04a0aa, 1500, ArtRecipe{kIbaraInputs, 1770, kIbaraPieces, 3, kIbaraFaces}, 0x9e1b32, 0x141c40},
+     true, 0x022f0, 0x0c04a0aa, 1500, 3.0f, ArtRecipe{kIbaraInputs, 1770, kIbaraPieces, 3, kIbaraFaces}, 0x9e1b32, 0x141c40},
     {"ibarablk", "ibarablk", "Ibara Kuro Black Label", "鋳薔薇 黒 ブラックレーベル", "Cave · 2006", "ケイブ · 2006",
      // ROM_START( ibarablk ).
      {{"ibarablk_u4", kProgram, 0xee1f1f77}, {"ibarablk_u2", kNand, 0x5e46be44}, {"u23", kSound, 0xa436bb22},
       {"u24", kSound, 0xd11ab6b6}},
-     true, 0x02310, 0x0c05176a, 1500, ArtRecipe{kBlackLabelInputs, 1980, kBlackLabelPieces, 1, kIbaraFaces},
-     0x9b59c9, 0x120e18},
+     true, 0x02310, 0x0c05176a, 1500, 3.04f,
+     ArtRecipe{kBlackLabelInputs, 1980, kBlackLabelPieces, 1, kIbaraFaces}, 0x9b59c9, 0x120e18},
     {"pinkswts", "pinkswts", "Pink Sweets: Ibara Sorekara", "ピンクスゥイーツ 〜鋳薔薇それから〜", "Cave · 2006",
      "ケイブ · 2006",
      // ROM_START( pinkswts ).
      {{"pinkswts_u4", kProgram, 0x5d812c9e}, {"pinkswts_u2", kNand, 0xa2fa5363}, {"u23", kSound, 0x4b82d250},
       {"u24", kSound, 0xe93f0627}},
-     true, 0x02310, 0x0c05176a, 1500, ArtRecipe{{}, 2300, kPinkPieces, 1, kPinkFaces}, 0xe0559a, 0x2a1024,
+     true, 0x02310, 0x0c05176a, 1500, 5.0f, ArtRecipe{{}, 2300, kPinkPieces, 1, kPinkFaces}, 0xe0559a, 0x2a1024,
      &kPinkPalette},
 }};
 

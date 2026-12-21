@@ -4,6 +4,7 @@
 #include <charconv>
 #include <fstream>
 #include <initializer_list>
+#include <set>
 #include <sstream>
 #include <vector>
 
@@ -255,6 +256,8 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
       s.skipped_version = v.s;
     } else if (section.rfind("game.", 0) == 0 && key == section + ".rom_set" && v.type == T::kString) {
       if (!v.s.empty()) s.rom_set[section.substr(5)] = v.s;
+    } else if (section.rfind("game.", 0) == 0 && key == section + ".volume" && v.type == T::kInt) {
+      s.game_volume[section.substr(5)] = static_cast<int>(std::clamp<long long>((v.i + 2) / 5 * 5, 50, 150));
     } else if (key == "menu.title_index" && v.type == T::kInt) {
       s.title_index = static_cast<int>(std::clamp<long long>(v.i, 0, 31));
     } else if (key == "menu.settings_tab" && v.type == T::kInt) {
@@ -332,10 +335,16 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   o << "[updates]\n";
   o << "check_at_start = " << (s.check_updates ? "true" : "false") << "  # ask GitHub once for a newer release\n";
   o << "skipped_version = " << quoted(s.skipped_version) << "\n\n";
-  for (const auto &[id, path] : s.rom_set) {
-    if (path.empty()) continue;
+  std::set<std::string> own;  // the games with something of their own to keep
+  for (const auto &[id, path] : s.rom_set)
+    if (!path.empty()) own.insert(id);
+  for (const auto &[id, volume] : s.game_volume) own.insert(id);
+  for (const std::string &id : own) {
     o << "[game." << id << "]\n";
-    o << "rom_set = " << quoted(path) << "  # the ROM set: a zip or a folder\n\n";
+    if (const auto it = s.rom_set.find(id); it != s.rom_set.end() && !it->second.empty())
+      o << "rom_set = " << quoted(it->second) << "  # the ROM set: a zip or a folder\n";
+    if (s.game_volume.count(id)) o << "volume = " << s.volume_of(id) << "  # percent, 50 to 150, over master_volume\n";
+    o << "\n";
   }
   o << "[menu]\n";
   o << "title_index = " << s.title_index << "\n";

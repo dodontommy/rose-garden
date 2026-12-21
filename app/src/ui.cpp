@@ -28,7 +28,7 @@ enum Id {
   kIdBackToReplays,
   kIdRotation, kIdWindow, kIdScaling, kIdSmoothing, kIdFilter, kIdStrength, kIdBrightness, kIdVsync, kIdSide,
   kIdShotKey,
-  kIdVolume, kIdLatency, kIdUiSounds,
+  kIdVolume, kIdGameVolume, kIdLatency, kIdUiSounds,
   kIdRebind, kIdFreePlay, kIdSwapPads, kIdResetAll, kIdResetPage,
   kIdOperator, kIdResetScores,
   kIdLanguage, kIdDataFolder, kIdGuide, kIdAbout, kIdCheckUpdates, kIdCheckNow,
@@ -205,6 +205,7 @@ std::vector<Ui::Item> Ui::items(Page p) const {
                   {kIdShotKey, S::kScreenshotKey, S::kScreenshotKeyNote, K::kKey}};
         case 1:
           return {{kIdVolume, S::kMasterVolume, S::kMasterVolumeNote, K::kSlider},
+                  {kIdGameVolume, S::kGameVolume, S::kGameVolumeNote, K::kSlider},
                   {kIdLatency, S::kLatency, S::kLatencyNote, K::kChoice},
                   {kIdUiSounds, S::kUiSounds, S::kUiSoundsNote, K::kToggle}};
         case 2:
@@ -468,6 +469,7 @@ Ui::Slider Ui::slider(int id) const {
   switch (id) {
     case kIdStrength: return {set_.filter_strength, 10, 100, 10};
     case kIdBrightness: return {set_.brightness, 50, 150, 5};
+    case kIdGameVolume: return {set_.volume_of(st_ && st_->game ? st_->game->id : set_.last_game), 50, 150, 5};
     default: return {set_.master_volume, 0, 100, 5};
   }
 }
@@ -479,6 +481,7 @@ void Ui::set_slider(int id, int value) {
   switch (id) {
     case kIdStrength: set_.filter_strength = v; break;
     case kIdBrightness: set_.brightness = v; break;
+    case kIdGameVolume: set_.game_volume[st_ && st_->game ? st_->game->id : set_.last_game] = v; break;
     default:
       set_.master_volume = v;
       audio_.set_master(static_cast<float>(v) / 100.0f);
@@ -1664,8 +1667,8 @@ void Ui::draw_rows(const std::vector<Item> &list, float x, float y, float w, flo
         const float sa = idle ? 0.5f : 1.0f;
         fill_rect(r_, {tx, cy - th / 2, tw, th}, rgb(kCream, 0.18f * e));
         fill_rect(r_, {tx, cy - th / 2, std::round(tw * f), th}, rgb(kPaleRose, sa * e));
-        if (it.id == kIdBrightness) {
-          // Where the picture is as the board made it.
+        if (it.id == kIdBrightness || it.id == kIdGameVolume) {
+          // Where the picture is as the board made it, or the game as loud as the others.
           const float mx = std::round(tx + tw * (100.0f - static_cast<float>(sl.lo)) / static_cast<float>(sl.hi - sl.lo));
           fill_rect(r_, {mx - std::round(u), cy - std::round(9 * u), std::max(1.0f, std::round(2 * u)), std::round(18 * u)},
                     rgb(kCream, 0.45f * e));
@@ -1717,7 +1720,10 @@ void Ui::draw_row_note(float x, float y, float w) {
   const float u = s_, e = ease((t() - 0.1f) / 0.5f);
   fill_rect(r_, {x, y, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * e));
   float ty = y + 44 * u;
-  for (const std::string &l : text_.wrap(tr(list[static_cast<size_t>(sel)].note), Weight::kRegular, 22 * u, w)) {
+  std::string note = tr(list[static_cast<size_t>(sel)].note);
+  if (list[static_cast<size_t>(sel)].id == kIdGameVolume && st_ && st_->game)
+    note = format(note.c_str(), {japanese() ? st_->game->title_ja : st_->game->title_en});
+  for (const std::string &l : text_.wrap(note, Weight::kRegular, 22 * u, w)) {
     text_.draw(l, x, ty, Weight::kRegular, 22 * u, rgb(kCream, 0.8f * e));
     ty += 33 * u;
   }
@@ -2015,8 +2021,9 @@ void Ui::draw_settings(const UiState &st) {
   const float pw = std::min(940 * u, W * 0.52f), py = 330 * u,
               row_h = row_for(Face::kLarge, 2, (tab_ == 0 || tab_ == 5 ? 60 : 70) * u);
   draw_rows(list, left, py, pw, row_h);
-  // The Game page's rows say what they do under them (its picture stands where the other pages' notes are).
-  if (tab_ == 3) draw_row_note(left + 40 * u, py + row_h * static_cast<float>(list.size()) + 40 * u + 46 * u, pw - 80 * u);
+  // The Sound and Game pages' rows say what they do under them (their pictures stand where the other pages' notes are).
+  if (tab_ == 1 || tab_ == 3)
+    draw_row_note(left + 40 * u, py + row_h * static_cast<float>(list.size()) + 40 * u + 46 * u, pw - 80 * u);
   // Right of the rows: the tab's picture, or the controls, or the screen as it will look.
   const float rx = left + pw + 80 * u, rw = W - rx - 120 * u, ry = 330 * u, rh = H - ry - 130 * u;
   const float e = ease((t() - 0.1f) / 0.6f);
