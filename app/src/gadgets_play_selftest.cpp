@@ -158,7 +158,7 @@ void App::play_gadget_after_frame(uint64_t frame) {
       }
     }
     // --- Items: the drop order moved on; what came into the air is what the gadget showed next.
-    if (now.drop_place != p.drop_place && now.stage == p.stage && !p.next_codes.empty()) {
+    if (now.drop_place != p.drop_place && !p.next_codes.empty()) {
       ++g.drops;
       const GadgetDrop want = gadget_drop(p.next_codes[0], p.medal_step);
       std::string got;

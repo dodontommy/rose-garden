@@ -73,6 +73,11 @@ class Machine {
 
   // Work RAM in address order (big-endian memory as the SH-3 sees it).
   const std::vector<uint8_t> &work_ram() const { return work_ram_; }
+  // Writes one byte of work RAM (`address` 0x0C000000 to 0x0C7FFFFF) between two frames, as nothing on the board does.
+  // For research and the self-test only: a value the game would reach after an hour's play is set, and what its own
+  // code then does is watched (docs/notes/findings.md, "Gadgets for Black Label and Pink Sweets"). Nothing calls it
+  // while a player plays, nor in a run that is compared with MAME.
+  void poke_work_ram(uint32_t address, uint8_t value) { work_ram_.at(address - kWorkRamBase) = value; }
   // The visible area of the screen bitmap MAME's screen:pixels() reads at the end of the frame, row by row, one
   // bitmap_rgb32 pixel each (0x--RRGGBB; the top byte holds the blitter's transparency bit). The screen keeps two
   // bitmaps and switches them after each update, so this is the drawing of the frame before (see run_frame); the

@@ -1,5 +1,6 @@
-// The play gadgets (gadgets.h): rank, medal, items and bombs, read from the game's own memory at the addresses in
-// gadgets.cpp's table (docs/notes/findings.md, "Rank, medals, items and bombs"), and drawn in the gadgets' style.
+// The play gadgets (gadgets.h): rank, shot power, medal, ships, items, bombs and shield, read from the game's own memory
+// at the addresses in gadgets.cpp's table (docs/notes/findings.md, "Rank, medals, items and bombs" and "Gadgets for
+// Black Label and Pink Sweets"), and drawn in the gadgets' style.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -17,10 +18,15 @@ using namespace palette;
 namespace {
 
 // Player 1's states in a credit (the top byte of its block's first long): on, hit, coming back.
-constexpr uint8_t kStateOn = 0xDC, kStateHit = 0xE0, kStateBack = 0xA0;
+// `on` is the game's (GadgetMemory::state_on).
+constexpr uint8_t kStateHit = 0xE0, kStateBack = 0xA0;
 constexpr int kMedalSteps = 19;  // steps 0 to 18
 constexpr int kMaxBombs = 4, kPiecesForBomb = 40;
-constexpr int kItemMedal = 3;
+constexpr int kItemMedal = 3, kItemExtend = 6;
+// Pink Sweets' item kinds (its handlers' table at 0x0C1087F4) in the numbers the gadgets use, and the places its drop
+// order goes round.
+constexpr int kPinkKinds[5] = {0, 1, kItemMedal, kItemExtend, 7};
+constexpr int kPinkDrops = 8;
 
 class Ram {
  public:
@@ -29,6 +35,7 @@ class Ram {
     return a >= ibara::Machine::kWorkRamBase && a - ibara::Machine::kWorkRamBase + n <= ram_.size();
   }
   uint32_t u8(uint32_t a) const { return has(a, 1) ? ram_[a - ibara::Machine::kWorkRamBase] : 0; }
+  uint32_t u16(uint32_t a) const { return u8(a) << 8 | u8(a + 1); }
   uint32_t u32(uint32_t a) const {
     if (!has(a, 4)) return 0;
     const size_t i = a - ibara::Machine::kWorkRamBase;
@@ -49,6 +56,7 @@ uint32_t item_colour(int kind) {
     case 5: return kTealLight;
     case 3: return kGold;
     case 4: return kPaleRose;
+    case kItemExtend: return kGold;
     default: return kCream;
   }
 }
@@ -101,51 +109,85 @@ PlayReading read_play(const ibara::Machine &m, const GadgetMemory *mem) {
   if (!mem || !mem->plays()) return p;
   const Ram ram(m);
   p.known = true;
-  auto in_play = [](uint32_t state) { return state == kStateOn || state == kStateHit || state == kStateBack; };
-  const uint32_t state = ram.u8(mem->player);
+  // Where a scene byte says which screen runs, the title's demonstration and the ship select are not play.
+  const bool scene = !mem->scene || ram.u8(mem->scene) != 0;
+  auto in_play = [&](uint32_t state) {
+    return scene && (state == mem->state_on || state == kStateHit || state == kStateBack);
+  };
+  const uint32_t me = mem->player, state = ram.u8(me);
   p.in_play = in_play(state);
   p.out = state == 0;
-  p.p2_in_play = in_play(ram.u8(mem->player + GadgetMemory::kPlayerSize));
-  p.stage_counter = static_cast<int>(ram.u8(mem->stage_counter));
-  p.rank_raw = ram.u32(mem->rank);
-  p.rank = rank_shown(p.rank_raw);
-  p.lives = static_cast<int>(ram.u8(mem->player + 0x253));
-  p.bombs = static_cast<int>(ram.u8(mem->player + 0x256));
-  p.pieces = static_cast<int>(ram.u8(mem->player + 0x257));
-  p.score = ram.u32(mem->player + 0x270);
-  p.medal_step = std::min(static_cast<int>(ram.u8(mem->medal_step)), kMedalSteps - 1);
-  // The medal's steps: the table of item kind 3, 16 bytes a step, the score at +4.
-  const uint32_t steps = ram.u32(mem->item_scores + 8 * kItemMedal);
-  const uint32_t at = steps + 16 * static_cast<uint32_t>(p.medal_step) + 4;
-  p.medal_value = ram.has(at, 4) ? ram.u32(at) : 0;
-  p.items_out.assign(GadgetMemory::kItemSlots, -1);
-  p.items_sub.assign(GadgetMemory::kItemSlots, 0);
-  for (uint32_t i = 0; i < GadgetMemory::kItemSlots; ++i) {
-    const uint32_t a = mem->item_pool + i * GadgetMemory::kItemSize;
+  p.p2_in_play = in_play(ram.u8(me + mem->player_size));
+  p.stage_counter = mem->stage_counter ? static_cast<int>(ram.u8(mem->stage_counter))
+                    : scene            ? static_cast<int>((ram.u8(mem->stage) + 2) & 0xFF)
+                                       : 0;
+  p.lives = static_cast<int>(ram.u8(me + mem->lives));
+  p.score = ram.u32(me + mem->score);
+  if (mem->rank) {
+    p.rank_raw = ram.u32(mem->rank);
+    p.rank = rank_shown(p.rank_raw);
+    p.rank_ceiling = ram.u32(mem->rank_ceiling);
+    // The difficulty is one of eight.
+    p.rank_top = ram.u32(mem->rank_tops + mem->rank_top_step * (ram.u8(mem->difficulty) & 7));
+  }
+  if (mem->bombs) {
+    p.bombs = static_cast<int>(ram.u8(me + mem->bombs));
+    p.pieces = static_cast<int>(ram.u8(me + mem->pieces));
+  }
+  if (mem->power) {
+    p.power = std::min(static_cast<int>(ram.u8(me + mem->power)), kMaxPower);
+    p.power_count = static_cast<int>(ram.u8(me + mem->power_count));
+    p.power_need = p.power < kMaxPower ? static_cast<int>(ram.u8(mem->power_needs + static_cast<uint32_t>(p.power))) : 0;
+  }
+  if (mem->charge) {
+    p.charge = std::min(static_cast<int>(ram.u8(me + mem->charge)), kFullCharge);
+    // The speed goes round 0 1 2 3 2 1: up through four speeds and down again (the table at 0x0C108330).
+    const int round = static_cast<int>(ram.u8(me + mem->ship_speed)) % 6;
+    p.ship_speed = round <= 3 ? round : 6 - round;
+    p.speeds_up = round < 3;
+  }
+  if (mem->hits) {
+    p.hits = static_cast<int>(ram.u16(mem->hits)) - static_cast<int>(ram.u16(mem->hits_less));
+    p.extend_next = p.hits >= kExtendHits;
+  }
+  if (mem->medal_step) {
+    p.medal_step = std::min(static_cast<int>(ram.u8(mem->medal_step)), kMedalSteps - 1);
+    // The medal's steps: the table of item kind 3, 16 bytes a step, the score at +4.
+    const uint32_t steps = ram.u32(mem->item_scores + 8 * kItemMedal);
+    const uint32_t at = steps + 16 * static_cast<uint32_t>(p.medal_step) + 4;
+    p.medal_value = ram.has(at, 4) ? ram.u32(at) : 0;
+  }
+  p.items_out.assign(mem->item_slots, -1);
+  p.items_sub.assign(mem->item_slots, 0);
+  for (uint32_t i = 0; i < mem->item_slots; ++i) {
+    const uint32_t a = mem->item_pool + i * mem->item_size;
     const uint32_t flags = ram.u32(a), kind = ram.u32(a + 4);
-    // In the air: flags 0xD....... (0xC....... is one being taken, 0 a free slot); kinds 11 and up are taken ones.
-    if ((flags >> 28) == 0xD && kind < 8) {
-      p.items_out[i] = static_cast<int>(kind);
-      p.items_sub[i] = static_cast<int>(ram.u32(a + 8));
-      p.medals_out += kind == kItemMedal;
+    // The kinds past these are taken items' words and other things that share the pool.
+    if ((flags & mem->item_mask) != mem->item_live || kind >= (mem->drop_pairs ? 5u : 8u)) continue;
+    p.items_out[i] = mem->drop_pairs ? kPinkKinds[kind] : static_cast<int>(kind);
+    p.items_sub[i] = static_cast<int>(ram.u32(a + 8));
+    p.medals_out += p.items_out[i] == kItemMedal;
+  }
+  p.drop_place = static_cast<int>(ram.u8(mem->drop_place + (ram.u8(mem->demo) ? 1 : 0)));
+  std::vector<uint8_t> order;
+  if (mem->drop_pairs) {
+    for (uint32_t i = 0; i < kPinkDrops; ++i)
+      order.push_back(static_cast<uint8_t>(kPinkKinds[std::min<uint32_t>(ram.u8(mem->drop_order + 2 * i), 4)]));
+    // Enough hits: the 1UP comes first (from a carrier high enough), and the order goes on from where it was.
+    if (p.extend_next) p.next_codes.push_back(kItemExtend);
+  } else {
+    // The order, to its 0xFF; at the end the game starts it again from the first.
+    for (uint32_t i = 0; i < 64; ++i) {
+      const uint32_t c = ram.u8(mem->drop_order + i);
+      if (c == 0xFF) break;
+      order.push_back(static_cast<uint8_t>(c));
     }
   }
-  p.stage = static_cast<int>(ram.u8(mem->stage));
-  p.drop_place = static_cast<int>(ram.u8(mem->drop_place + static_cast<uint32_t>(p.stage)));
-  // The order, to its 0xFF; at the end the game starts it again from the first.
-  std::vector<uint8_t> order;
-  for (uint32_t i = 0; i < 64; ++i) {
-    const uint32_t c = ram.u8(mem->drop_order + i);
-    if (c == 0xFF) break;
-    order.push_back(static_cast<uint8_t>(c));
-  }
-  if (!order.empty()) {
-    size_t i = static_cast<size_t>(p.drop_place);
-    for (int k = 0; k < 6; ++k, ++i) {
+  if (!order.empty())
+    for (size_t i = static_cast<size_t>(p.drop_place); p.next_codes.size() < 6; ++i) {
       if (i >= order.size()) i = 0;
       p.next_codes.push_back(order[i]);
     }
-  }
   return p;
 }
 
@@ -161,84 +203,137 @@ void Gadgets::waiting(const SDL_FRect &box, float top, int k) {
   type("--", box.x + std::round(24 * u_), top, 2, k, rgb(kCream, 0.45f));
 }
 
+// The rank as Black Label's own gauge shows it (findings.md, "Black Label's own rank gauge"): empty at the easiest,
+// filling to the right as the game gets harder, one colour over the whole of it that turns with the value, without
+// steps, and flashing at the hardest. Here in the poster's teal, gold and crimson.
 void Gadgets::draw_rank(const SDL_FRect &box, bool full) {
   const float u = u_;
   header(box, "RANK", full ? 46.0f : 42.0f);
   const PlayReading &p = play_;
   const float left = box.x + std::round(24 * u), right = box.x + box.w - std::round(24 * u);
   const SDL_FColor dim = rgb(kCream, 0.62f);
-  const int nk = full ? 4 : 3;
-  const float y0 = box.y + std::round((full ? 64 : 56) * u), nh = type_h(2, nk);
-  const bool live = p.in_play || !history_.points().empty();
-  if (live) {
-    // Five figures at most (65536): smaller when they would not fit the line, on the same foot.
-    const std::string num = std::to_string(p.rank);
-    const int k = fit_k(num, 2, nk, right - left);
-    type(num, left, y0 + nh - type_h(2, k), 2, k, rgb(0xffffff));
-  } else {
-    waiting(box, y0, nk);
-  }
-  // The value as the game holds it (lower is harder), small, at the right of the title band.
-  {
-    const float hh = std::round((full ? 46 : 42) * u);
-    const std::string raw = live ? hex6(p.rank_raw) : "------";
-    const float ty = box.y + std::round((hh - type_h(0, 3)) / 2) + type_h(0, 3) - type_h(0, 2);
-    type(raw, right - type_w(raw, 0, 2), ty, 0, 2, rgb(kCream, 0.75f));
-  }
-  // The credit so far: a bar for each point from its lowest to its highest, the lives lost marked in crimson.
-  const SDL_FRect g{left, y0 + nh + std::round((full ? 18 : 12) * u), right - left, std::round((full ? 100 : 46) * u)};
-  fill_rect(r_, g, rgb(0x000000, 0.38f));
   const float line = std::max(1.0f, std::round(u));
-  fill_rect(r_, {g.x, g.y + g.h - line, g.w, line}, rgb(kCream, 0.22f));
   const auto &pts = history_.points();
-  int lo = 0, hi = 0;
-  if (!pts.empty()) {
-    lo = pts[0].lo;
-    hi = pts[0].hi;
-    for (const RankHistory::Point &q : pts) {
-      lo = std::min(lo, q.lo);
-      hi = std::max(hi, q.hi);
-    }
-    // Some room above and below, and never a span so small that the game's own steps look like cliffs.
-    const int span = std::max(hi - lo, 24);
-    const int mid = (hi + lo) / 2;
-    const int top = mid + span / 2 + span / 8, bottom = mid - span / 2 - span / 8;
-    const float bw = g.w / static_cast<float>(RankHistory::kPoints);
-    auto y_of = [&](int v) {
-      return g.y + g.h - (g.h - 2 * line) * static_cast<float>(v - bottom) / static_cast<float>(top - bottom) - line;
+  const bool live = p.rank_top > 0 && (p.in_play || !pts.empty());
+  const float v = live ? rank_fill(p.rank_raw, p.rank_top) : 0.0f;
+  auto mix = [](uint32_t a, uint32_t b, float t) {
+    const SDL_FColor x = rgb(a), y = rgb(b);
+    return SDL_FColor{x.r + (y.r - x.r) * t, x.g + (y.g - x.g) * t, x.b + (y.b - x.b) * t, 1.0f};
+  };
+  auto colour = [&](float t) { return t < 0.5f ? mix(kTealLight, kGold, t * 2) : mix(kGold, kCrimson, t * 2 - 1); };
+
+  // The gauge.
+  const SDL_FRect g{left, box.y + std::round((full ? 64 : 54) * u), right - left, std::round((full ? 46 : 32) * u)};
+  fill_rect(r_, g, rgb(0x000000, 0.45f));
+  const float rim = std::max(1.0f, std::round(2 * u));
+  const SDL_FRect in{g.x + rim, g.y + rim, g.w - 2 * rim, g.h - 2 * rim};
+  rank_gauge_ = in;
+  if (v > 0) {
+    SDL_FColor c = colour(v);
+    if (v >= 1 && (counter_ & 8)) c = mix(kCrimson, 0xffffff, 0.45f);
+    // To a fraction of a pixel, so that it is seen to creep up.
+    const float w = in.w * v, whole = std::floor(w);
+    auto column = [&](float x, float cw, float a) {
+      fill_gradient_v(r_, {x, in.y, cw, in.h}, {c.r, c.g, c.b, a}, {c.r * 0.72f, c.g * 0.72f, c.b * 0.72f, a});
+      fill_rect(r_, {x, in.y, cw, std::max(1.0f, std::round(in.h * 0.28f))}, rgb(0xffffff, 0.26f * a));
     };
-    for (size_t i = 0; i < pts.size(); ++i) {
-      const float bx = std::round(g.x + bw * static_cast<float>(i));
-      const float bwi = std::max(1.0f, std::round(g.x + bw * static_cast<float>(i + 1)) - bx);
-      if (pts[i].life_lost) {
-        const float mw = std::max(3 * line, bwi);
-        fill_rect(r_, {std::round(bx + (bwi - mw) / 2), g.y, mw, g.h}, rgb(kCrimson, 0.6f));
-        fill_rect(r_, {std::round(bx + (bwi - mw) / 2) - 2 * line, g.y, mw + 4 * line, 4 * line}, rgb(kCrimson));
-      }
-      const float y_hi = std::round(y_of(pts[i].hi)), y_lo = std::round(y_of(pts[i].lo));
-      // Filled under the line, lighter, so the shape reads at a glance.
-      fill_rect(r_, {bx, y_hi, bwi, g.y + g.h - y_hi}, rgb(kPaleRose, 0.16f));
-      fill_rect(r_, {bx, y_hi, bwi, std::max(2 * line, y_lo - y_hi + line)}, rgb(kPaleRose, 0.9f));
-    }
-    // Now: a gold mark at the newest point.
-    const size_t n = pts.size() - 1;
-    const float nx = std::round(g.x + bw * static_cast<float>(n));
-    fill_rect(r_, {nx - line, std::round(y_of(pts[n].hi)) - 2 * line, std::max(3.0f, std::round(bw)) + 2 * line,
-                   5 * line},
-              rgb(kGold));
+    if (whole > 0) column(in.x, whole, 1);
+    if (w > whole) column(in.x + whole, 1, w - whole);
   }
-  // Under it: how long the credit has run, and the highest rank in it.
-  const float ly = g.y + g.h + std::round((full ? 12 : 10) * u);
+  // Quarters, and the easiest it can still be when the game has moved that up from where the credit began.
+  for (int i = 1; i < 4; ++i)
+    fill_rect(r_, {std::round(in.x + in.w * static_cast<float>(i) / 4), in.y + in.h - std::round(in.h * 0.25f), line,
+                   std::round(in.h * 0.25f)},
+              rgb(kCream, 0.4f));
+  if (live && p.rank_ceiling < p.rank_top)
+    fill_rect(r_, {std::round(in.x + in.w * rank_fill(p.rank_ceiling, p.rank_top)), in.y, 2 * line, in.h}, rgb(kCream, 0.85f));
+  fill_rect(r_, {g.x, g.y, g.w, rim}, rgb(kCream, 0.34f));
+  fill_rect(r_, {g.x, g.y + g.h - rim, g.w, rim}, rgb(kCream, 0.34f));
+  fill_rect(r_, {g.x, in.y, rim, in.h}, rgb(kCream, 0.34f));
+  fill_rect(r_, {g.x + g.w - rim, in.y, rim, in.h}, rgb(kCream, 0.34f));
+  // Its share in the title band.
+  if (live) {
+    const bool most = v >= 1;
+    band_right(box, most ? "MAX" : std::to_string(static_cast<int>(v * 100)) + "%", full, most ? rgb(kGold) : rgb(0xffffff, 0.9f));
+  }
+
+  // Under it, small: the value as the game holds it (lower is harder) and the credit's time, and beside them the credit
+  // so far on the gauge's own scale, the lives lost marked in crimson.
+  const float ly = g.y + g.h + std::round((full ? 18 : 12) * u);
+  const float gh = std::round((full ? 66 : 40) * u);
+  const float th = type_h(0, 2);
+  type(live ? hex6(p.rank_raw) : "------", left, ly, 0, 2, rgb(0xffffff, 0.85f));
   const int secs = history_.frames() / 60;
   char t[32];
   std::snprintf(t, sizeof t, "%d:%02d", secs / 60, secs % 60);
-  const float e = type("TIME", left, ly, 0, 2, dim);
-  type(pts.empty() ? "-:--" : t, e + std::round(10 * u), ly, 0, 2, rgb(0xffffff, 0.9f));
-  if (full && !pts.empty()) {
-    const std::string peak = std::to_string(hi);
-    const float rx = right - type_w(peak, 0, 2);
-    type(peak, rx, ly, 0, 2, rgb(0xffffff, 0.9f));
-    type("PEAK", rx - std::round(10 * u) - type_w("PEAK", 0, 2), ly, 0, 2, dim);
+  type(pts.empty() ? "-:--" : t, left, ly + gh - th, 0, 2, dim);
+  const float hx = left + type_w("DDDDDD", 0, 2) + std::round((full ? 20 : 14) * u);
+  const SDL_FRect h{hx, ly, right - hx, gh};
+  fill_rect(r_, h, rgb(0x000000, 0.38f));
+  fill_rect(r_, {h.x, h.y + h.h - line, h.w, line}, rgb(kCream, 0.22f));
+  if (pts.empty() || p.rank_top == 0) return;
+  // The points hold the shown number (rank_shown), low to high.
+  auto share = [&](int shown) {
+    return rank_fill(static_cast<uint32_t>(std::max(0, 0x1000000 - (shown << kRankShift))), p.rank_top);
+  };
+  float most = 0;
+  for (const RankHistory::Point &q : pts) most = std::max(most, share(q.hi));
+  const float top = std::clamp(most * 1.15f, 0.25f, 1.0f);  // a fourth of the gauge at the least
+  const float bw = h.w / static_cast<float>(RankHistory::kPoints);
+  auto y_of = [&](float s) { return std::round(h.y + h.h - line - (h.h - 3 * line) * std::min(1.0f, s / top)); };
+  for (size_t i = 0; i < pts.size(); ++i) {
+    const float bx = std::round(h.x + bw * static_cast<float>(i));
+    const float bwi = std::max(1.0f, std::round(h.x + bw * static_cast<float>(i + 1)) - bx);
+    if (pts[i].life_lost) {
+      fill_rect(r_, {bx, h.y, 2 * line, h.h}, rgb(kCrimson, 0.6f));
+      fill_rect(r_, {bx - line, h.y, 4 * line, 3 * line}, rgb(kCrimson));
+    }
+    const float hi = share(pts[i].hi), y_hi = y_of(hi), y_lo = y_of(share(pts[i].lo));
+    const SDL_FColor c = colour(hi);
+    fill_rect(r_, {bx, y_hi, bwi, h.y + h.h - y_hi}, {c.r, c.g, c.b, 0.22f});
+    fill_rect(r_, {bx, y_hi, bwi, std::max(2 * line, y_lo - y_hi + line)}, {c.r, c.g, c.b, 0.95f});
+  }
+}
+
+// Black Label's shot: its level of six, and the power items toward the next, which the game shows nowhere.
+void Gadgets::draw_power(const SDL_FRect &box, bool full) {
+  const float u = u_;
+  header(box, "SHOT POWER", full ? 46.0f : 42.0f);
+  const PlayReading &p = play_;
+  const float left = box.x + std::round(24 * u), right = box.x + box.w - std::round(24 * u);
+  const float line = std::max(1.0f, std::round(u));
+  const bool live = p.in_play, most = live && p.power >= kMaxPower;
+  // The level: six bars that stand taller as they go up, those reached in crimson.
+  const float y0 = box.y + std::round((full ? 60 : 52) * u), h = std::round((full ? 44 : 30) * u);
+  const float gap = std::round((full ? 8 : 6) * u);
+  const std::string level = live ? "LV " + std::to_string(p.power) : "LV -";
+  const float lw = type_w("LV 6", 0, full ? 3 : 2) + std::round(18 * u);
+  type(level, left, y0 + h - type_h(0, full ? 3 : 2), 0, full ? 3 : 2, rgb(0xffffff, live ? 0.95f : 0.45f));
+  const float cw = (right - left - lw + gap) / static_cast<float>(kMaxPower);
+  for (int i = 0; i < kMaxPower; ++i) {
+    const float x0 = std::round(left + lw + cw * static_cast<float>(i)), x1 = std::round(left + lw + cw * static_cast<float>(i + 1) - gap);
+    const float bh = std::round(h * (0.45f + 0.11f * static_cast<float>(i)));
+    const SDL_FRect b{x0, y0 + h - bh, x1 - x0, bh};
+    if (live && i < p.power) {
+      fill_gradient_v(r_, b, rgb(kPaleRose), rgb(kCrimson));
+    } else {
+      fill_rect(r_, b, rgb(kCream, 0.12f));
+      if (live && i == p.power) outline(r_, b, std::max(1.0f, std::round(2 * u)), rgb(kPaleRose, 0.9f));
+    }
+  }
+  // The items toward the next level: a cell for each it needs.
+  const float ty = y0 + h + std::round((full ? 18 : 12) * u), ch = std::round((full ? 18 : 14) * u);
+  const std::string count = !live ? "-/-" : most ? "MAX" : std::to_string(p.power_count) + "/" + std::to_string(p.power_need);
+  const float ny = ty + std::round((ch - type_h(0, 2)) / 2);
+  const float nx = type("NEXT", left, ny, 0, 2, rgb(kCream, 0.62f)) + std::round(14 * u);
+  type(count, right - type_w(count, 0, 2), ny, 0, 2, most ? rgb(kGold) : rgb(0xffffff, 0.9f));
+  const float ex = right - type_w("MAX", 0, 2) - std::round(14 * u);
+  const int cells = std::max(1, live && !most ? p.power_need : 1);
+  const float sw = (ex - nx) / static_cast<float>(cells);
+  for (int i = 0; i < cells; ++i) {
+    const float x0 = std::round(nx + sw * static_cast<float>(i)), x1 = std::round(nx + sw * static_cast<float>(i + 1));
+    const bool have = most || (live && i < p.power_count);
+    fill_rect(r_, {x0, ty, std::max(line, x1 - x0 - std::round(4 * u)), ch}, have ? rgb(kGold) : rgb(kCream, 0.12f));
   }
 }
 
@@ -301,6 +396,53 @@ void Gadgets::draw_medal(const SDL_FRect &box, bool full) {
   }
 }
 
+// Pink Sweets' ships in stock: the number the game holds. Its own display has a picture for five at the most and shows
+// two for six, so the number is written out, whatever it is. With six a ship lost is not taken from the stock (the table
+// at 0x0C07EB68), which the title band says. Under it the hits toward the next 1UP (findings.md).
+void Gadgets::draw_lives(const SDL_FRect &box, bool full) {
+  const float u = u_;
+  header(box, "SHIPS", full ? 46.0f : 42.0f);
+  const PlayReading &p = play_;
+  const float left = box.x + std::round(24 * u), right = box.x + box.w - std::round(24 * u);
+  const int nk = full ? 3 : 2;
+  const float y0 = box.y + std::round((full ? 60 : 52) * u), nh = type_h(2, nk);
+  const bool live = p.in_play;
+  constexpr int kDrawn = kEndlessShips;  // as many as 1UPs give
+  const bool endless = live && p.lives == kEndlessShips;
+  if (endless && full) band_right(box, "ENDLESS", full, rgb(kGold));
+  float x = left;
+  if (live)
+    x = type(std::to_string(p.lives), left, y0, 2, nk, rgb(0xffffff));
+  else
+    waiting(box, y0, nk);
+  // The ships themselves to the right: six places, those held in rose; more than six as a plus.
+  const float sw = std::round((full ? 30 : 20) * u), step = std::round((full ? 38 : 25) * u), cy = y0 + nh / 2;
+  float sx = right - step * static_cast<float>(kDrawn) + (step - sw);
+  if (live && x + std::round(16 * u) <= sx)
+    for (int i = 0; i < kDrawn; ++i, sx += step) {
+      const SDL_FColor c = i < p.lives ? rgb(kPaleRose) : rgb(kCream, 0.16f);
+      const float mx = sx + sw / 2, h = sw * 0.95f;
+      // A body and swept wings.
+      const SDL_Vertex v[7] = {{{mx, cy - h / 2}, c, {}},          {{mx - sw * 0.16f, cy + h / 2}, c, {}},
+                               {{mx + sw * 0.16f, cy + h / 2}, c, {}}, {{mx, cy - h * 0.18f}, c, {}},
+                               {{mx - sw / 2, cy + h * 0.34f}, c, {}}, {{mx + sw / 2, cy + h * 0.34f}, c, {}},
+                               {{mx, cy + h * 0.2f}, c, {}}};
+      const int at[9] = {0, 1, 2, 3, 4, 6, 3, 6, 5};
+      SDL_RenderGeometry(r_, nullptr, v, 7, at, 9);
+    }
+  // The next 1UP.
+  const float ty = y0 + nh + std::round((full ? 16 : 10) * u), bh = std::round((full ? 14 : 10) * u);
+  const int need = kExtendHits, have = std::clamp(p.hits, 0, need);
+  // Compact, the band has no room for the word: it stands here, where a 1UP would add no ship.
+  type(endless && !full ? "ENDLESS" : "NEXT 1UP", left, ty, 0, 2, endless && !full ? rgb(kGold) : rgb(kCream, 0.62f));
+  const std::string count = !live ? "--" : p.extend_next ? "READY" : full ? std::to_string(need - have) + " HITS" : std::to_string(need - have);
+  type(count, right - type_w(count, 0, 2), ty, 0, 2, live && p.extend_next ? rgb(kGold) : rgb(0xffffff, 0.9f));
+  const SDL_FRect b{left, ty + type_h(0, 2) + std::round(8 * u), right - left, bh};
+  fill_rect(r_, b, rgb(kCream, 0.12f));
+  if (live && have > 0)
+    fill_rect(r_, {b.x, b.y, std::max(1.0f, std::round(b.w * static_cast<float>(have) / static_cast<float>(need))), b.h}, rgb(kGold));
+}
+
 void Gadgets::draw_items(const SDL_FRect &box, bool full) {
   const float u = u_;
   header(box, "NEXT DROP", full ? 46.0f : 42.0f);
@@ -318,9 +460,11 @@ void Gadgets::draw_items(const SDL_FRect &box, bool full) {
   float x = type(gadget_item_name(next.kind), left, y0, 0, nk, rgb(item_colour(next.kind)));
   const float base = y0 + type_h(0, nk) - type_h(0, 2);
   if (next.kind == kItemMedal && p.medal_value) type(std::to_string(p.medal_value), x + std::round(14 * u), base, 0, 2, rgb(0xffffff, 0.9f));
-  if (full) {
-    const std::string place = "#" + std::to_string(p.drop_place + 1);
-    type(place, right - type_w(place, 0, 2), base, 0, 2, dim);
+  // Pink Sweets' 1UP comes only from a carrier shot down in the upper half (higher than 0xA0); one lower drops what the
+  // order has next, which stands first below.
+  if (full || p.extend_next) {
+    const std::string place = p.extend_next ? "TOP HALF" : "#" + std::to_string(p.drop_place + 1);
+    type(place, right - type_w(place, 0, 2), base, 0, 2, p.extend_next ? rgb(0xffffff, 0.9f) : dim);
   }
   // After it, in order, as chips.
   const float cy = y0 + type_h(0, nk) + std::round((full ? 22 : 12) * u), ch = std::round((full ? 34 : 26) * u);
@@ -383,6 +527,47 @@ void Gadgets::draw_bombs(const SDL_FRect &box, bool full) {
     // A little gap every ten, so the count reads without counting.
     const float gap = std::max(1.0f, std::round((i % 10 == 9 ? 4.0f : 2.0f) * u));
     fill_rect(r_, {x0, by, std::max(1.0f, x1 - x0 - gap), bh}, have ? rgb(kTealLight) : rgb(kCream, 0.12f));
+  }
+}
+
+// Pink Sweets' ship: the shield's charge, which grows while the shot is let go and goes with a full one's release, and
+// which of the four speeds it flies at.
+void Gadgets::draw_shield(const SDL_FRect &box, bool full) {
+  const float u = u_;
+  header(box, "SHIELD", full ? 46.0f : 42.0f);
+  const PlayReading &p = play_;
+  const float left = box.x + std::round(24 * u), right = box.x + box.w - std::round(24 * u);
+  const SDL_FColor dim = rgb(kCream, 0.62f);
+  const float rim = std::max(1.0f, std::round(2 * u));
+  const bool live = p.in_play, ready = live && p.charge >= kFullCharge;
+  if (live)
+    band_right(box, ready ? "READY" : std::to_string(p.charge * 100 / kFullCharge) + "%", full,
+               ready ? rgb(kGold) : rgb(0xffffff, 0.9f));
+  const SDL_FRect g{left, box.y + std::round((full ? 62 : 54) * u), right - left, std::round((full ? 34 : 24) * u)};
+  fill_rect(r_, g, rgb(0x000000, 0.45f));
+  if (live && p.charge > 0) {
+    const float w = std::max(1.0f, std::round((g.w - 2 * rim) * static_cast<float>(p.charge) / kFullCharge));
+    fill_gradient_v(r_, {g.x + rim, g.y + rim, w, g.h - 2 * rim}, rgb(ready ? kGold : kTealLight), rgb(ready ? 0xb8862e : kTealDark));
+    fill_rect(r_, {g.x + rim, g.y + rim, w, std::max(1.0f, std::round((g.h - 2 * rim) * 0.28f))}, rgb(0xffffff, 0.25f));
+  }
+  outline(r_, g, rim, rgb(kCream, 0.34f));
+  // The speed: a chevron for each of the four, those it has filled, pointing where the next change takes it.
+  const float y1 = g.y + g.h + std::round((full ? 22 : 14) * u), h = std::round((full ? 34 : 22) * u);
+  const float cy = y1 + h / 2;
+  const float x = type("SPEED", left, cy - type_h(0, 2) / 2, 0, 2, dim) + std::round((full ? 22 : 14) * u);
+  // The share of the chosen ship's own speed: the game's table at 0x0C108336 (0xC0, 0x100, 0x180, 0x200 of 256).
+  static const char *const kShare[4] = {"75%", "100%", "150%", "200%"};
+  const std::string share = live ? kShare[p.ship_speed] : "--";
+  type(share, right - type_w(share, 0, full ? 3 : 2), cy - type_h(0, full ? 3 : 2) / 2, 0, full ? 3 : 2, rgb(0xffffff, live ? 0.95f : 0.45f));
+  const float cw = std::round((full ? 22 : 12) * u), step = std::round((full ? 32 : 17) * u);
+  for (int i = 0; i < 4; ++i) {
+    const float x0 = x + step * static_cast<float>(i);
+    const bool on = live && i <= p.ship_speed;
+    const SDL_FColor c = on ? rgb(i < 2 ? kTealLight : i == 2 ? kGold : kCrimson) : rgb(kCream, 0.18f);
+    const float a = !live || p.speeds_up ? x0 : x0 + cw, b = !live || p.speeds_up ? x0 + cw : x0;
+    const float w = std::max(2.0f, std::round((full ? 7 : 5) * u));
+    thick_line(r_, a, y1 + w / 2, b, cy, w, c);
+    thick_line(r_, b, cy, a, y1 + h - w / 2, w, c);
   }
 }
 

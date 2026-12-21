@@ -31,7 +31,7 @@ void Ui::draw_gadgets_side(const UiState &st, float x, float y, float w, S label
     SDL_SetTextureAlphaModFloat(st.screen_preview, 1);
   }
   const GadgetPlan plan =
-      plan_gadgets(set_, st.screen_w, st.screen_h, 1, st.game && gadget_play_known(st.game->id));
+      plan_gadgets(set_, st.screen_w, st.screen_h, 1, st.game ? gadget_set(st.game->id) : 0);
   // Where each gadget sits, framed in gold on the small screen.
   const float kx = mw / sw, ky = mh / sh;
   for (const SDL_FRect &b : plan.boxes()) {

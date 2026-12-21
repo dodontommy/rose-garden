@@ -18,14 +18,91 @@ using namespace palette;
 namespace {
 
 // Each game's main loop adds one to a long word each time it finishes a frame; the board's frames in which it does not
-// (slowdown) repeat the picture before (Ibara's in the same board frame, Black Label's in the next). Found and
-// verified in docs/notes/findings.md, "The game's frame counter". Ibara's rank, player, medal and item addresses:
-// the same, "Rank, medals, items and bombs", and its enemy slots, "Bosses: health and time on screen" (Black Label's
-// are not found yet: it has no play gadgets).
+// (slowdown) repeat the picture before (Ibara's in the same board frame, the other two's in the next). Found and
+// verified in docs/notes/findings.md, "The game's frame counter"; the rest under the headings gadgets.h names.
 constexpr GadgetMemory kMemory[] = {
-    {"ibara", 0x0C286298, 0x0C27DFF8, 0x0C283794, 0x0C392D78, 0x0C177790, 0x0C38C064, 0x0C177840, 0x0C275DC8,
-     0x0C21CA15, 0x0C26CD40, 0x0C392B08},
-    {"ibarablk", 0x0C2B039C},
+    {.game = "ibara",
+     .shows = kIbaraGadgets,
+     .frame_counter = 0x0C286298,
+     .rank = 0x0C27DFF8,
+     .rank_ceiling = 0x0C21F5E4,
+     .rank_tops = 0x0C161AE0,
+     .difficulty = 0x0C21F5E0,
+     .player = 0x0C283794,
+     .player_size = 0x280,
+     .lives = 0x253,
+     .score = 0x270,
+     .bombs = 0x256,
+     .pieces = 0x257,
+     .medal_step = 0x0C392D78,
+     .item_scores = 0x0C177790,
+     .item_pool = 0x0C38C064,
+     .drop_order = 0x0C177840,
+     .drop_place = 0x0C275DC8,
+     .demo = 0x0C21CA15,
+     .enemies = 0x0C26CD40,
+     .stage_counter = 0x0C392B08},
+    // No rank gadget: the game draws a gauge of its own.
+    {.game = "ibarablk",
+     .shows = kPowerGadget | kMedalGadget | kItemsGadget | kBombsGadget | kBossGadget | kPaceGadget,
+     .frame_counter = 0x0C2B039C,
+     .player = 0x0C29D1D8,
+     .player_size = 0x2A0,
+     .lives = 0x25A,
+     .score = 0x290,
+     .bombs = 0x25D,
+     .pieces = 0x25E,
+     .power = 0x25B,
+     .power_count = 0x25C,
+     .power_needs = 0x0C189BEC,
+     .medal_step = 0x0C3C53E0,
+     .item_scores = 0x0C189B20,
+     .item_pool = 0x0C3BC7CC,
+     .item_size = 0x60,
+     .drop_order = 0x0C189BD0,
+     .drop_place = 0x0C28F608,
+     .demo = 0x0C22E015,
+     .enemies = 0x0C286578,
+     .stage_counter = 0x0C3C4170},
+    // No medal gadget: medals here keep no chain as Ibara's (findings.md).
+    {.game = "pinkswts",
+     .shows = kRankGadget | kLivesGadget | kItemsGadget | kShieldGadget | kBossGadget | kPaceGadget,
+     .frame_counter = 0x0C4AE8B4,
+     .rank = 0x0C453AB0,
+     .rank_ceiling = 0x0C3B0B08,
+     .rank_tops = 0x0C106C10,
+     .rank_top_step = 12,
+     .difficulty = 0x0C3B0AF8,
+     .player = 0x0C49C5DC,
+     .player_size = 0x2B8,
+     .state_on = 0xCE,
+     .lives = 0x27B,
+     .score = 0x298,
+     .charge = 0x286,
+     .ship_speed = 0x288,
+     .hits = 0x0C4A3AB6,
+     .hits_less = 0x0C3AE102,
+     .item_pool = 0x0C5B68EC,
+     .item_slots = 0x160,
+     .item_size = 0x6C,
+     .item_mask = 0xC0800000,
+     .item_live = 0xC0800000,
+     .drop_order = 0x0C108E36,
+     .drop_pairs = true,
+     .drop_place = 0x0C4240A4,
+     .demo = 0x0C3AE11C,
+     .enemies = 0x0C416968,
+     .enemy = {.size = 0xCC,
+               .up = 0x2C,
+               .across = 0x30,
+               .health = 0x44,
+               .score = 0x48,
+               .generation = 0x96,
+               .open = 0x00A00000,
+               .shut = 0x20000000,
+               .big = 0},
+     .scene = 0x0C4535F7,
+     .stage = 0x0C5C00CA},
 };
 
 // Sizes in 1080p pixels, scaled with the screen. On the left they start below the play marks' plates, two at most
@@ -37,8 +114,25 @@ constexpr float kFullW = 400, kCompactW = 280;
 constexpr float kFullHeader = 46, kCompactHeader = 42;
 constexpr float kFullSpeedH = 306, kCompactSpeedH = 186;
 constexpr float kFullRow = 84, kCompactRow = 70;
-// The play gadgets: rank, medal, items, bombs, boss, score pace.
-constexpr float kFullPlayH[6] = {284, 168, 180, 150, 172, 190}, kCompactPlayH[6] = {200, 126, 134, 120, 126, 130};
+// The play gadgets, in the order they stack on their side. As they are by default, each game's right column (Pink
+// Sweets', with the input display of two players, is the tallest) ends inside the screen.
+struct PlayPanel {
+  PlayGadget gadget;
+  GadgetPlace Settings::*place;
+  SDL_FRect GadgetPlan::*box;
+  float full_h, compact_h;
+};
+constexpr PlayPanel kPlayPanels[] = {
+    {kRankGadget, &Settings::gadget_rank, &GadgetPlan::rank, 218, 152},
+    {kPowerGadget, &Settings::gadget_power, &GadgetPlan::power, 158, 122},
+    {kMedalGadget, &Settings::gadget_medal, &GadgetPlan::medal, 168, 126},
+    {kLivesGadget, &Settings::gadget_lives, &GadgetPlan::lives, 172, 130},
+    {kItemsGadget, &Settings::gadget_items, &GadgetPlan::items, 180, 134},
+    {kBombsGadget, &Settings::gadget_bombs, &GadgetPlan::bombs, 150, 120},
+    {kShieldGadget, &Settings::gadget_shield, &GadgetPlan::shield, 172, 134},
+    {kBossGadget, &Settings::gadget_boss, &GadgetPlan::boss, 172, 126},
+    {kPaceGadget, &Settings::gadget_pace, &GadgetPlan::pace, 190, 130},
+};
 
 float inputs_h(bool full, int rows) {
   return full ? kFullHeader + 16 + kFullRow * static_cast<float>(rows) : kCompactHeader + 12 + kCompactRow * static_cast<float>(rows);
@@ -63,6 +157,11 @@ const GadgetMemory *gadget_memory(std::string_view game_id) {
 bool gadget_play_known(std::string_view game_id) {
   const GadgetMemory *m = gadget_memory(game_id);
   return m && m->plays();
+}
+
+uint32_t gadget_set(std::string_view game_id) {
+  const GadgetMemory *m = gadget_memory(game_id);
+  return m ? m->shows : 0;
 }
 
 uint32_t read_frame_counter(const ibara::Machine &m, const GadgetMemory *mem) {
@@ -124,7 +223,7 @@ double SpeedMeter::pace(uint64_t now_ns) const {
 // ---------------------------------------------------------------------------------------------------------------
 // Where they go
 
-GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows, bool play_known) {
+GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows, uint32_t has) {
   GadgetPlan p;
   const ScreenLayout l = layout_screen(s, w, h);
   const float u = static_cast<float>(h) / 1080.0f, rule = std::max(1.0f, std::round(3 * u));
@@ -145,15 +244,9 @@ GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows, bool p
   std::vector<Want> want;
   if (s.gadget_speed) want.push_back({&GadgetPlan::speed, s.gadget_speed_side ? 1 : 0, kFullSpeedH, kCompactSpeedH, false});
   if (s.gadget_inputs) want.push_back({&GadgetPlan::inputs, s.gadget_inputs_side ? 1 : 0, 0, 0, true});
-  if (play_known) {
-    const GadgetPlace places[6] = {s.gadget_rank, s.gadget_medal, s.gadget_items,
-                                   s.gadget_bombs, s.gadget_boss, s.gadget_pace};
-    SDL_FRect GadgetPlan::*const boxes[6] = {&GadgetPlan::rank, &GadgetPlan::medal, &GadgetPlan::items,
-                                             &GadgetPlan::bombs, &GadgetPlan::boss, &GadgetPlan::pace};
-    for (int i = 0; i < 6; ++i)
-      if (places[i] != GadgetPlace::kOff)
-        want.push_back({boxes[i], places[i] == GadgetPlace::kRight ? 1 : 0, kFullPlayH[i], kCompactPlayH[i], false});
-  }
+  for (const PlayPanel &g : kPlayPanels)
+    if ((has & g.gadget) && s.*(g.place) != GadgetPlace::kOff)
+      want.push_back({g.box, s.*(g.place) == GadgetPlace::kRight ? 1 : 0, g.full_h, g.compact_h, false});
   if (want.empty()) {
     p.off = GadgetPlan::Off::kAllOff;
     return p;
@@ -284,22 +377,29 @@ void Gadgets::after_frame(const ibara::Machine &m, uint64_t now_ns, bool plain) 
 // ---------------------------------------------------------------------------------------------------------------
 // Drawing
 
+int Gadgets::face_for(int face) const {
+  constexpr int kLarge = static_cast<int>(Face::kLarge), kNumerals = static_cast<int>(Face::kNumerals);
+  return face == kNumerals && art_ && !art_->type().ok(Face::kNumerals) && art_->type().ok(Face::kLarge) ? kLarge : face;
+}
+
 float Gadgets::type_h(int face, int k) const {
-  const Face f = static_cast<Face>(face);
+  const Face f = static_cast<Face>(face_for(face));
   const int kk = std::max(1, static_cast<int>(std::lround(static_cast<float>(k) * u_)));
   if (art_ && art_->type().ok(f)) return static_cast<float>(art_->type().cell_height(f) * kk);
   return std::round((face == 0 ? 8.0f : 16.0f) * static_cast<float>(k) * u_);
 }
 
 float Gadgets::type_w(std::string_view s, int face, int k) const {
-  const Face f = static_cast<Face>(face);
+  const Face f = static_cast<Face>(face_for(face));
   const int kk = std::max(1, static_cast<int>(std::lround(static_cast<float>(k) * u_)));
   if (art_ && art_->type().covers(f, s)) return art_->type().width(s, f, kk);
   return text_->width(s, Weight::kBold, type_h(face, k) * 0.9f);
 }
 
 float Gadgets::type(std::string_view s, float x, float top, int face, int k, SDL_FColor c) {
-  const Face f = static_cast<Face>(face);
+  const Face f = static_cast<Face>(face_for(face));
+  // The numerals bring their own gold; letters in their place take it.
+  if (f != static_cast<Face>(face) && c.r >= 1 && c.g >= 1 && c.b >= 1) c = rgb(kGold, c.a);
   const int kk = std::max(1, static_cast<int>(std::lround(static_cast<float>(k) * u_)));
   if (art_ && art_->type().covers(f, s)) return art_->type().draw(s, std::round(x), std::round(top), f, kk, c);
   // Before the game's lettering is there: the shipped face, its capitals where the game's would stand.
@@ -457,7 +557,7 @@ void Gadgets::draw_inputs(const SDL_FRect &box, bool full) {
 
 GadgetPlan Gadgets::draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Settings &s, int w, int h,
                          uint64_t now_ns) {
-  const GadgetPlan p = plan_gadgets(s, w, h, two_ ? 2 : 1, reads_play());
+  const GadgetPlan p = plan_gadgets(s, w, h, two_ ? 2 : 1, mem_ ? mem_->shows : 0);
   last_ = p;
   if (!p.shown()) return p;
   r_ = r;
@@ -489,9 +589,17 @@ GadgetPlan Gadgets::draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Se
     const InkLog::Region region(ink_log(), "the rank gadget", p.rank);
     draw_rank(p.rank, full);
   }
+  if (p.power.w > 0) {
+    const InkLog::Region region(ink_log(), "the shot power gadget", p.power);
+    draw_power(p.power, full);
+  }
   if (p.medal.w > 0) {
     const InkLog::Region region(ink_log(), "the medal gadget", p.medal);
     draw_medal(p.medal, full);
+  }
+  if (p.lives.w > 0) {
+    const InkLog::Region region(ink_log(), "the ships gadget", p.lives);
+    draw_lives(p.lives, full);
   }
   if (p.items.w > 0) {
     const InkLog::Region region(ink_log(), "the item gadget", p.items);
@@ -500,6 +608,10 @@ GadgetPlan Gadgets::draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Se
   if (p.bombs.w > 0) {
     const InkLog::Region region(ink_log(), "the bomb gadget", p.bombs);
     draw_bombs(p.bombs, full);
+  }
+  if (p.shield.w > 0) {
+    const InkLog::Region region(ink_log(), "the shield gadget", p.shield);
+    draw_shield(p.shield, full);
   }
   if (p.boss.w > 0) {
     const InkLog::Region region(ink_log(), "the boss gadget", p.boss);

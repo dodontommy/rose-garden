@@ -18,7 +18,8 @@
 //   6. a fresh folder again: the play gadgets (gadgets_play_selftest.cpp): a credit, its rank, medal chain, drop
 //      order and bombs as the gadgets read them held against what the game does, frame by frame.
 // After the achievements' (ach_selftest.cpp), the boss and score pace gadgets (gadgets_versus_selftest.cpp): stage 1's
-// boss fought to its end, and three credits against each other.
+// boss fought to its end, and three credits against each other. After the other games' own starts, each game's own
+// gadgets (games_gadgets_selftest.cpp): Ibara's rank gauge, and a start each for Black Label's and Pink Sweets'.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -1528,6 +1529,8 @@ void App::selftest_begin() {
     add_ach_steps();  // ach_selftest.cpp
   if (opt_.selftest_phase == kBossSelftestPhase || opt_.selftest_phase == kPaceSelftestPhase)
     add_versus_steps();  // gadgets_versus_selftest.cpp
+  if (opt_.selftest_phase >= kRankGaugeSelftestPhase && opt_.selftest_phase <= kPinkGadgetsSelftestPhase)
+    add_games_gadget_steps();  // games_gadgets_selftest.cpp
 }
 
 void App::add_display_steps() {
@@ -3765,14 +3768,20 @@ int run_selftest(const Options &options) {
     start(4, fresh("selftest-noset"), false);
     return write_json() ? 0 : 1;
   }
-  // While working on the game select, or the boss and score pace gadgets: their starts alone, on the art an earlier run
-  // left in --data. The gate asks for every step, so a run like this can never pass it.
+  // While working on the game select, or on the boss, score pace and each game's own gadgets: their starts alone, on
+  // the art an earlier run left in --data. The gate asks for every step, so a run like this can never pass it.
   if (const char *only = SDL_getenv("ROSEGARDEN_SELFTEST_ONLY"); only && std::string(only) == "select") {
     select_selftests(log, options, options.data / "selftest-run");
     return write_json() ? 0 : 1;
   } else if (only && (std::string(only) == "boss" || std::string(only) == "pace")) {
     versus_selftests(log, options, options.data / "selftest-run",
                      std::string(only) == "boss" ? kBossSelftestPhase : kPaceSelftestPhase);
+    return write_json() ? 0 : 1;
+  } else if (only && (std::string(only) == "rank-gauge" || std::string(only) == "blk" || std::string(only) == "pink")) {
+    games_gadget_selftests(log, options, options.data / "selftest-run",
+                           std::string(only) == "blk"    ? kBlkGadgetsSelftestPhase
+                           : std::string(only) == "pink" ? kPinkGadgetsSelftestPhase
+                                                         : kRankGaugeSelftestPhase);
     return write_json() ? 0 : 1;
   }
   const std::filesystem::path first = fresh("selftest-run");
@@ -3827,6 +3836,7 @@ int run_selftest(const Options &options) {
   packaging_selftests(log, options, first);
   blk_selftests(log, options, first);
   pink_selftests(log, options, first);
+  games_gadget_selftests(log, options, first);  // each game's own gadgets (games_gadgets_selftest.cpp)
   loudness_selftests(log, options, first);
   select_selftests(log, options, first);
   return write_json() ? 0 : 1;

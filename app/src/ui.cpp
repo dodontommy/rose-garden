@@ -35,7 +35,8 @@ enum Id {
   kIdGdCheck, kIdGdChange, kIdGdChoose, kIdGdFolder, kIdGdImport, kIdGdExport, kIdGdForget, kIdAskYes, kIdAskNo,
   kIdUpdOpen, kIdUpdLater, kIdUpdSkip,
   kIdGadgetLayout, kIdGadgetSpeed, kIdGadgetSpeedSide, kIdGadgetInputs, kIdGadgetInputsSide, kIdGadgetRank,
-  kIdGadgetMedal, kIdGadgetItems, kIdGadgetBombs, kIdGadgetBoss, kIdGadgetPace, kIdCpuTiming,
+  kIdGadgetPower, kIdGadgetMedal, kIdGadgetLives, kIdGadgetItems, kIdGadgetBombs, kIdGadgetShield, kIdGadgetBoss,
+  kIdGadgetPace, kIdCpuTiming,
 };
 
 enum class K { kAction, kLink, kChoice, kSlider, kToggle, kLocked, kKey };
@@ -219,20 +220,29 @@ std::vector<Ui::Item> Ui::items(Page p) const {
                   {kIdCpuTiming, S::kCpuTiming, S::kCpuTimingNote, K::kToggle},
                   {kIdResetScores, S::kResetScores, S::kResetScoresNote, K::kLocked}};
         case 5: {
-          // The play gadgets read the game's memory: for a game whose addresses are not known yet, the rows say so.
-          const bool plays = st_ && st_->game && gadget_play_known(st_->game->id);
-          auto note = [plays](S s) { return plays ? s : S::kGadgetNotThisGame; };
-          return {{kIdGadgetLayout, S::kGadgetLayout, S::kGadgetLayoutNote, K::kChoice},
+          // Then a row for each play gadget this game has, in the order they stack; one it has not is not here.
+          std::vector<Item> rows = {{kIdGadgetLayout, S::kGadgetLayout, S::kGadgetLayoutNote, K::kChoice},
                   {kIdGadgetSpeed, S::kGadgetSpeed, S::kGadgetSpeedNote, K::kToggle},
                   {kIdGadgetSpeedSide, S::kGadgetSpeedSide, S::kGadgetSideNote, K::kChoice},
                   {kIdGadgetInputs, S::kGadgetInputs, S::kGadgetInputsNote, K::kToggle},
-                  {kIdGadgetInputsSide, S::kGadgetInputsSide, S::kGadgetSideNote, K::kChoice},
-                  {kIdGadgetRank, S::kGadgetRank, note(S::kGadgetRankNote), K::kChoice},
-                  {kIdGadgetMedal, S::kGadgetMedal, note(S::kGadgetMedalNote), K::kChoice},
-                  {kIdGadgetItems, S::kGadgetItems, note(S::kGadgetItemsNote), K::kChoice},
-                  {kIdGadgetBombs, S::kGadgetBombs, note(S::kGadgetBombsNote), K::kChoice},
-                  {kIdGadgetBoss, S::kGadgetBoss, note(S::kGadgetBossNote), K::kChoice},
-                  {kIdGadgetPace, S::kGadgetPace, note(S::kGadgetPaceNote), K::kChoice}};
+                  {kIdGadgetInputsSide, S::kGadgetInputsSide, S::kGadgetSideNote, K::kChoice}};
+          const uint32_t has = st_ && st_->game ? gadget_set(st_->game->id) : 0;
+          struct Row {
+            uint32_t gadget;
+            Item item;
+          };
+          const Row plays[] = {{kRankGadget, {kIdGadgetRank, S::kGadgetRank, S::kGadgetRankNote, K::kChoice}},
+                               {kPowerGadget, {kIdGadgetPower, S::kGadgetPower, S::kGadgetPowerNote, K::kChoice}},
+                               {kMedalGadget, {kIdGadgetMedal, S::kGadgetMedal, S::kGadgetMedalNote, K::kChoice}},
+                               {kLivesGadget, {kIdGadgetLives, S::kGadgetLives, S::kGadgetLivesNote, K::kChoice}},
+                               {kItemsGadget, {kIdGadgetItems, S::kGadgetItems, S::kGadgetItemsNote, K::kChoice}},
+                               {kBombsGadget, {kIdGadgetBombs, S::kGadgetBombs, S::kGadgetBombsNote, K::kChoice}},
+                               {kShieldGadget, {kIdGadgetShield, S::kGadgetShield, S::kGadgetShieldNote, K::kChoice}},
+                               {kBossGadget, {kIdGadgetBoss, S::kGadgetBoss, S::kGadgetBossNote, K::kChoice}},
+                               {kPaceGadget, {kIdGadgetPace, S::kGadgetPace, S::kGadgetPaceNote, K::kChoice}}};
+          for (const Row &r : plays)
+            if (has & r.gadget) rows.push_back(r.item);
+          return rows;
         }
         default: {
           // Updates are the launcher's when it started the program: the rows say so and do nothing.
@@ -474,6 +484,9 @@ std::string Ui::row_value(S label) const {
       case kIdGadgetSpeedSide: return tr(set_.gadget_speed_side ? S::kSideRight : S::kSideLeft);
       case kIdGadgetInputsSide: return tr(set_.gadget_inputs_side ? S::kSideRight : S::kSideLeft);
       case kIdGadgetRank: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_rank)]);
+      case kIdGadgetPower: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_power)]);
+      case kIdGadgetShield: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_shield)]);
+      case kIdGadgetLives: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_lives)]);
       case kIdGadgetMedal: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_medal)]);
       case kIdGadgetItems: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_items)]);
       case kIdGadgetBombs: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_bombs)]);
@@ -600,6 +613,9 @@ void Ui::adjust(const Item &it, int dir) {
     case kIdGadgetSpeedSide: set_.gadget_speed_side = set_.gadget_speed_side ? 0 : 1; break;
     case kIdGadgetInputsSide: set_.gadget_inputs_side = set_.gadget_inputs_side ? 0 : 1; break;
     case kIdGadgetRank: set_.gadget_rank = step3(set_.gadget_rank, dir); break;
+    case kIdGadgetPower: set_.gadget_power = step3(set_.gadget_power, dir); break;
+    case kIdGadgetShield: set_.gadget_shield = step3(set_.gadget_shield, dir); break;
+    case kIdGadgetLives: set_.gadget_lives = step3(set_.gadget_lives, dir); break;
     case kIdGadgetMedal: set_.gadget_medal = step3(set_.gadget_medal, dir); break;
     case kIdGadgetItems: set_.gadget_items = step3(set_.gadget_items, dir); break;
     case kIdGadgetBombs: set_.gadget_bombs = step3(set_.gadget_bombs, dir); break;
@@ -1748,9 +1764,7 @@ void Ui::draw_rows(const std::vector<Item> &list, float x, float y, float w, flo
 
 bool Ui::gadget_row_idle(int id) const {
   if (id < kIdGadgetSpeed || id > kIdGadgetPace) return false;
-  const bool plays = st_ && st_->game && gadget_play_known(st_->game->id);
-  if (id >= kIdGadgetRank && !plays) return true;
-  const GadgetPlan plan = plan_gadgets(set_, W_, H_, 1, plays);
+  const GadgetPlan plan = plan_gadgets(set_, W_, H_, 1, st_ && st_->game ? gadget_set(st_->game->id) : 0);
   using Off = GadgetPlan::Off;
   if (plan.off == Off::kLayout || plan.off == Off::kRotated || plan.off == Off::kNoRoom) return true;
   if (id == kIdGadgetSpeedSide) return !set_.gadget_speed;

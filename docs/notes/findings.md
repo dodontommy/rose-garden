@@ -555,7 +555,7 @@ The menus are drawn with the game's own pictures, taken from the player's ROM se
   `packaging` task), and Easy Setup for a game needs a required input of role game (findings above, "Easy Setup for
   each game"): marked optional, Black Label's tile would have no Easy Setup. Ibara's tile still asks only for
   `rom-ibara`.
-- **Gadgets** do not exist yet in the program; the `games-gadgets` task adds them for Black Label.
+- **Gadgets** for it: "Gadgets for Black Label and Pink Sweets" below.
 
 ## Pink Sweets: Ibara Sorekara (the `pink-port` task, 2026-12-20)
 
@@ -635,7 +635,7 @@ The menus are drawn with the game's own pictures, taken from the player's ROM se
   centred (207 px either side at 1920, 138 at 1280, gaps 48 and 32-33 px), all between the heading and the key line,
   every word inside its card; and the pictures found on screen: their tops in line, the shortest at least 3/4 of the
   tallest, and no picture's foot more than 100 px (at 1080 rows) above its card's title.
-- **Gadgets** for it are the `games-gadgets` task's: `gadget_memory` has no entry for `pinkswts`.
+- **Gadgets** for it: "Gadgets for Black Label and Pink Sweets" below.
 
 ## The CPU's cache timing (the `cpu-timing` task, 2026-12-19)
 
@@ -865,9 +865,9 @@ game in every run (`gadget-rank-moves`, `gadget-medal-chain`, `gadget-item-order
   then takes the life (0x0C0663C0), so the rank falls in the very frame the lives go down. The program's own debug
   display (0x0C05DDA0) prints it after "R". Verified in the self-test's credit: it rose 18.02 a frame over 1199
   frames with the shot held and 16.50 over 759 without (items' steps left out), and fell at frames 2578 (lives 2 to
-  1, by 0x100000: 0xCEE000 to 0xDEE000) and 3032 (1 to 0, to the ceiling 0xE00000). The gadget shows
-  (0x1000000 - value) / 256, so the number rises as the game gets harder: 12288 at the credit's start here, 12576
-  before the first life lost, 8192 (the ceiling) after the second; that scale is the program's, not the game's.
+  1, by 0x100000: 0xCEE000 to 0xDEE000) and 3032 (1 to 0, to the ceiling 0xE00000). The gadget shows it as a gauge
+  that fills from the difficulty's entry of that table (empty) to 0 (full), after Black Label's own ("Gadgets for Black
+  Label and Pink Sweets"), with a mark where the ceiling is once the game has lowered it, and the raw word beside it.
   Another routine (0x0C0615D0) scales the rank, its ceiling and the long word at 0x0C395088 by 3/5; when it runs
   was not looked for (not before frame 3032 of the self-test's credit, where the second life lost brought the rank
   back to 0xE00000).
@@ -883,16 +883,15 @@ game in every run (`gadget-rank-moves`, `gadget-medal-chain`, `gadget-item-order
   level (0x0C06D1A0, a whole level, to 4), 5 bomb (0x0C06D3C0), 6 extend (0x0C06D290), 7 bonus (0x0C06D370, +8 0-3:
   100 to 800). A taken item's kind becomes 11 + the player.
 - **The drop order: bytes at 0x0C177840**, `0 3 0 3 13` four times then `0 3 0 3 4`, 0xFF after. An item carrier
-  that dies calls the spawn (0x0C06B730) with code 0, which takes the code at the stage's place (the byte at
-  0x0C275DC8 + the stage, the stage being the byte at 0x0C21CA15, 0 for the first), moves the place on, and at 0xFF
+  that dies calls the spawn (0x0C06B730) with code 0, which takes the code at its place (the byte at 0x0C275DC8, or the
+  one after it while the title's demonstration runs: + the byte at 0x0C21CA15), moves the place on, and at 0xFF
   starts again from the first. Codes (the switch at 0x0C06B76E): 0, 2, 4-7 the kind of that number; 1 an option of a
   type picked by chance; 3 a medal at the chain's step; 8-14 an option of type code - 8. Verified: the place moved on
   at frames 2379, 2653, 2689, 2998 and 3587, and each time the item that came into the air was the one the gadget
   showed the frame before (power, medal of step 0, power, medal of step 1, option of type 5).
-- **Left out.** Black Label and Pink Sweets: none of these addresses were looked for in their programs, so they
-  have no rank, medal, item or bomb gadget (their rows in `kMemory` hold the frame counter alone, and the Gadgets
-  page says the four are not available for the game). The option types' names are not known: the gadget says
-  OPTION. Player 2's values are at the same offsets in their block but were not checked; the gadgets show player 1's.
+- **Left out.** The other two games' are in "Gadgets for Black Label and Pink Sweets". The option types' names are not
+  known: the gadget says OPTION. Player 2's values are at the same offsets in their block but were not checked; the
+  gadgets show player 1's.
 
 ## Bosses: health and time on screen (the `gadgets-boss` task, 2026-12-21)
 
@@ -965,7 +964,109 @@ continues through all six stages to the ending, 130,000 frames (every twentieth)
   advance in it, is shown and never kept.
 - **Verified** (`gadget-score-pace`): three credits, each frame's difference against the first's scores as the self-test
   noted them from the game's memory.
-- Black Label and Pink Sweets have neither gadget: their addresses were not looked for.
+
+## Gadgets for Black Label and Pink Sweets (the `games-gadgets` task, 2026-12-21)
+
+Each address was found in that game's own program (its code after boot, dumped from the headless runner and read with
+unidasm; Ibara's routines were matched against it by shape, then read again there), then checked by what the game does:
+in recordings of work RAM over credits of 3,000 to 12,500 frames (scripts under local/, thrown away), and in the program
+by the self-test, frame by frame (`blk-gadgets`, `pink-gadgets`, app/src/games_gadgets_selftest.cpp). The table is
+`kMemory` in `app/src/gadgets.cpp`. Values that take an hour's play to reach were set with a new research aid, the
+runner's `--poke FRAME ADDR:HEX` (`Machine::poke_work_ram`), and the game's own code watched from there.
+
+| | Ibara | Black Label | Pink Sweets |
+|---|---|---|---|
+| Speed, inputs, next drop, boss, score pace | yes | yes | yes |
+| Rank | yes | no: the game draws its own | yes: the game shows none |
+| Shot power | no | yes, in its place: the game does not show it | no |
+| Medal chain, bombs | yes | yes | no |
+| Ships in stock | no | no: its icons are right | yes |
+| Shield and ship's speed | no | no | yes, in the bombs' place |
+
+### Black Label's own rank gauge
+
+Drawn by 0x0C0703C0, called from 0x0C06CA14.
+
+- **The value**: the long word at 0x0C297A3C, LOWER is harder: 0xFFFFFF the easiest, 0 the hardest. Its ceiling
+  (0x0C237C0C) is 0xFFFFFF too; both are set by 0x0C06D6E0, and each ship that comes back puts the rank back to the
+  ceiling (0x0C06D2FA), so a life lost empties the gauge. 0x0C071C90(n) makes it harder, 0x0C071CC0(n) easier (only the
+  bonus item, 0x0C07E440, calls it).
+- **The range**: width = ((0xFFFFFF - rank) >> 8) x 0x46 >> 16, 0 to 70 pixels, 8 high; 70 only at exactly 0. So it is
+  empty at the easiest and fills to the right as the game gets harder.
+- **Steps and colours**: no steps. The whole bar has one colour that turns with the value: with d = 0xFFFFFF - rank and
+  v = 2 x (d >> 16), red = max(0, v - 255), green = v up to 255 and then 510 - v, blue = max(0, 255 - v): blue, green at
+  the middle, red at the hardest. At 0 it flashes, by bit 1 of the frame counter. It fades while a ship is near.
+- **Ibara's gadget after it** (and Pink Sweets'): empty at the easiest a credit begins with (the difficulty's entry in the
+  table at 0x0C161AE0), full at 0, one colour that turns with the value (the poster's teal, gold, crimson), flashing at
+  the hardest. Ibara's rank moves far less: 900 frames of held shot are 0.7 of the gauge's 348 pixels, a life lost 25, so
+  the last pixel is drawn in part and the creep can be seen. `rank-gauge-direction` measures the gauge on the picture:
+  25.00 px before the shot was held, 25.70 after 913 frames of it, 1.00 once a life was lost.
+
+### Black Label
+
+- **Player 1's block** 0x0C29D1D8, 0x2A0 bytes: +0 state (0xDC on, 0xE0 hit, 0xA0 coming back, 0 out), +0x25A lives, +0x25B
+  shot level (0 to 6), +0x25C power items toward the next, +0x25D whole bombs (to 4), +0x25E pieces (40 make a bomb),
+  +0x290 score.
+- **Shot power**: the items each level needs are the bytes at 0x0C189BEC (1 2 3 4 5 6). Verified: 12 changes, each in the
+  frame a power item left the air, by one item or one level as the table says; 8 lives lost each took a level and the
+  count.
+- **Medal**: the step, a byte at 0x0C3C53E0 (0 to 18), Ibara's rule; the scores by kind from 0x0C189B20. Verified: 4 taken,
+  2 chains ended as the last in the air was let fall.
+- **Items**: 0x140 slots of 0x60 bytes from 0x0C3BC7CC, flags, kinds and steps as Ibara's. The drop order, bytes at
+  0x0C189BD0 (Ibara's), its place 0x0C28F608 (+ the demonstration's byte 0x0C22E015), spawn 0x0C07CC00. Verified: 23 drops
+  of 23 as shown the frame before.
+- **Bombs**: verified against the game's display in 5,107 frames, none wrong. The row of pieces starts 8 pixels further on
+  for each whole bomb before it, and is drawn faded while the ship is near (those frames left out).
+- **Boss**: slots from 0x0C286578, 0xB4 bytes, laid out as Ibara's; damage routine 0x0C0A8E90. Stage counter 0x0C3C4170 (0,
+  1, 2 as Ibara's), frame counter 0x0C2B039C. Verified on stage 1's: in the fight at 7154, health 168, the slot's word in
+  all 3,727 frames, 0 at 10881. Its slot says 100,000 but the score rose by 3,020 in that frame, then in bursts: the
+  game does not pay the number as it stands (how it pays was not looked for). The gadget goes by the health. The game
+  draws a bar of its own for the boss; the gadget adds the share left, the parts and the time.
+
+### Pink Sweets
+
+- **What runs**: the byte at 0x0C4535F7 is 0 on the title, the ship select, the demonstration and the score tables and 1
+  in a stage. The state byte alone will not do: it is 0xCE (on) in the ship select and the demonstration too. The byte
+  before it, 0x0C4535F6, is the mode the credit plays (it picks the score table; 0 in these credits). The stage: the byte
+  at 0x0C5C00CA (0 the first, 0xFF for a frame as a credit is set up).
+- **Player 1's block** 0x0C49C5DC, 0x2B8 bytes: +0 state (0xCE on, 0xE0, 0xA0, 0), +0x18 and +0x1C the place up and across,
+  +0x27B ships in stock, +0x286 the shield's charge, +0x288 the speed's place, +0x298 score. Frame counter 0x0C4AE8B4: it
+  stands still in the frame of a repeated picture or in the one before.
+- **Ships in stock: past five the game's display is wrong, and at six the stock never goes down.**
+  - Drawn by 0x0C078300 from the table at 0x0C107C4C, which has pictures for 1 to 5; 6 and 7 read on into two icons.
+  - A 1UP (0x0C084700) adds one while there are five or fewer, so six is the most; at six it gives score instead.
+  - A ship lost is taken 60 frames after the hit by a jump table at 0x0C07EB68 (offsets 1E, 3E x 5, 58): 0 is the game
+    over, 1 to 5 lose one, and **6 jumps past the subtraction**: the ship comes back and six stay. Past 6 the ship
+    never comes back (seen with 9 set). Mode 3 takes none at all (read in the code, not played).
+  - Verified in one credit, five ships and the hits for a 1UP set in memory: 5 to 4 by a loss, 4 to 5 and 5 to 6 by real
+    1UPs, 6 to 6 by two losses, then 2, 1, 0 by losses; with six held the game drew two icons in all 796 frames, and
+    otherwise never more icons than the gadget's number. The gadget says ENDLESS at six.
+- **1UPs come from hits**: when the word at 0x0C4A3AB6 (hits, counted at 0x0C075E4A) less the one at 0x0C3AE102 (another
+  weapon's) is over 2,500, a carrier shot down higher than 0xA0 (the upper half) drops one and both go to 0; one shot down
+  lower gives the drop order's item (0x0C082AB0). Verified: 5 drops of 5 on the right side of that line.
+- **Items**: 0x160 slots of 0x6C bytes from 0x0C5B68EC; in the air with the flags 0xC0800000 and a kind of 0 power, 1
+  option, 2 medal, 3 1UP, 4 bonus (handlers from 0x0C1087F4). The order is 8 pairs, kind and type, at 0x0C108E36: power,
+  medal, power, medal, power, medal, option, medal; its place 0x0C4240A4 (+ the demonstration's byte 0x0C3AE11C).
+  Verified: 10 drops of 10, one more taken by the ship in the very frame it came.
+- **No medal gadget.** A step byte (0x0C5C0162) exists, but Pink Sweets has no medal chain as Ibara has it.
+- **Shield**: the charge grows by one a frame from 20 frames after the shot (from the start of a short press) to 0x80, and
+  goes to 0 when the shot is pressed; a full one is let go as the rose (0x0C0984B0). Verified: 655 changes, and the bar on
+  the game's own display (0x0C078540) as long as half the charge in 286 frames.
+- **Speed**: shot and button 2 pressed together (0x0C07A850) move a place round 0 1 2 3 4 5, which the table at 0x0C108330
+  turns into speeds 0 1 2 3 2 1. A speed is a share of the chosen ship's own: 0xC0, 0x100, 0x180, 0x200 of 256
+  (0x0C108336). Verified by the ship's place: 2.06, 2.75, 4.12 and 5.50 pixels a frame.
+- **Rank**: the long word at 0x0C453AB0, lower is harder; ceiling 0x0C3B0B08; the difficulty's (byte 0x0C3B0AF8) from the table
+  at 0x0C106C10, 12 bytes apart. 0x0C0781A0 makes it harder, 0x0C078EA0 easier as a ship is lost. Verified: it rose in play
+  and fell at each of 10 losses.
+- **Boss**: 192 slots of 0xCC bytes from 0x0C416968: +0x2C and +0x30 the place, +0x44 health, +0x48 score, +0x96 the generation;
+  0x20000000 cannot be hit; damage routine 0x0C084F10. Its mid-boss's core has not the big flag 0x8000, so the gadget does
+  not ask for it. Verified on stage 1's: in the fight at 10224 with 169, the slot's word in all 913 frames, 0 at 11137,
+  where the score rose by 100,080 (in two other credits by 10,000 and 10,020 for the same boss; why was not looked for).
+  Its health was set to 2 after 900 frames; the falls before that are the game's own.
+
+GUESS: a core scores 50,000 or more in these two games as in Ibara. Seen in their first stages only.
+
+Not looked at: player 2's values in either game (the gadgets show player 1's), and the later stages' bosses.
 
 ## Achievements and leaderboards (the `achievements` task, 2026-12-20)
 

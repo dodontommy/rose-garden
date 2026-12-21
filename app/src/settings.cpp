@@ -217,7 +217,8 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
     } else if (key == "gadgets.inputs_side" && v.type == T::kString && pick(v.s, {"left", "right"}) >= 0) {
       s.gadget_inputs_side = pick(v.s, {"left", "right"});
     } else if ((key == "gadgets.rank" || key == "gadgets.medal" || key == "gadgets.items" || key == "gadgets.bombs" ||
-                key == "gadgets.boss" || key == "gadgets.score_pace") &&
+                key == "gadgets.boss" || key == "gadgets.score_pace" || key == "gadgets.power" ||
+                key == "gadgets.shield" || key == "gadgets.lives") &&
                v.type == T::kString && pick(v.s, {"off", "left", "right"}) >= 0) {
       const auto place = static_cast<GadgetPlace>(pick(v.s, {"off", "left", "right"}));
       (key == "gadgets.rank"    ? s.gadget_rank
@@ -225,7 +226,10 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
        : key == "gadgets.items" ? s.gadget_items
        : key == "gadgets.bombs" ? s.gadget_bombs
        : key == "gadgets.boss"  ? s.gadget_boss
-                                : s.gadget_pace) = place;
+       : key == "gadgets.power" ? s.gadget_power
+       : key == "gadgets.lives" ? s.gadget_lives
+       : key == "gadgets.shield" ? s.gadget_shield
+                                 : s.gadget_pace) = place;
     } else if (key == "game.cpu_timing" && v.type == T::kString && pick(v.s, {"interpreter", "cache"}) >= 0) {
       s.cpu_cache_timing = v.s == "cache";
     } else if (key == "controls.screenshot_key" && v.type == T::kString) {
@@ -312,9 +316,12 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   o << "inputs_side = " << quoted(sides[s.gadget_inputs_side ? 1 : 0]) << "  # left or right\n";
   const char *places[] = {"off", "left", "right"};
   o << "rank = " << quoted(places[static_cast<int>(s.gadget_rank)]) << "  # off, left or right\n";
+  o << "power = " << quoted(places[static_cast<int>(s.gadget_power)]) << "  # off, left or right\n";
   o << "medal = " << quoted(places[static_cast<int>(s.gadget_medal)]) << "  # off, left or right\n";
+  o << "lives = " << quoted(places[static_cast<int>(s.gadget_lives)]) << "  # off, left or right\n";
   o << "items = " << quoted(places[static_cast<int>(s.gadget_items)]) << "  # off, left or right\n";
   o << "bombs = " << quoted(places[static_cast<int>(s.gadget_bombs)]) << "  # off, left or right\n";
+  o << "shield = " << quoted(places[static_cast<int>(s.gadget_shield)]) << "  # off, left or right\n";
   o << "boss = " << quoted(places[static_cast<int>(s.gadget_boss)]) << "  # off, left or right\n";
   o << "score_pace = " << quoted(places[static_cast<int>(s.gadget_pace)]) << "  # off, left or right\n\n";
   o << "[game]\n";

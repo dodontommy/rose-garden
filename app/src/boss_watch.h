@@ -21,23 +21,25 @@ struct GadgetMemory;
 
 // One of the game's enemy slots as it stands after a frame.
 struct EnemySlot {
-  static constexpr uint32_t kSlots = 192, kSize = 0xB4;
+  static constexpr uint32_t kSlots = 192;  // in all three games; how a slot is laid out: gadgets.h, EnemyLayout
   uint32_t flags = 0;  // 0: the slot is free
   uint32_t kind = 0;   // which death handler: the enemies of one boss share it
   uint32_t score = 0;  // what it is worth
   int health = 0;
   int generation = 0;  // which enemy the slot has held; changes when it is used again
   int up = 0, across = 0;  // its place, from the playfield's foot and with 512 at the middle
+  bool opened = false, body = false;  // as the game's own flags for them say (open, big)
 
   bool live() const { return (flags & 0x80000000u) != 0; }
   // Its damage goes to the enemy it is fixed to: its health is not its own.
   bool linked() const { return (flags & 0x4000u) != 0; }
-  // A big one's body: what the ship's options hold on to. Every boss's core has it.
-  bool big() const { return (flags & 0x8000u) != 0; }
+  // A big one's body: what the ship's options hold on to. Ibara's and Black Label's bosses' cores all have it; Pink
+  // Sweets' mid-boss's has not, so there any will do.
+  bool big() const { return body; }
   // In the fight: drawn before the ground and met by shots (before it, a boss may pass under the scenery).
   bool fights() const { return (flags & 0x100u) != 0; }
   // A shot can hit it now.
-  bool open() const { return (flags & 0x03000000u) != 0; }
+  bool open() const { return opened; }
   bool in_field() const { return up >= 0 && up < 320 && across >= 392 && across < 632; }
   bool own() const { return live() && !linked() && health > 0; }
 };
@@ -48,7 +50,8 @@ EnemySlots read_enemies(const ibara::Machine &m, const GadgetMemory *mem);
 class BossWatch {
  public:
   // GUESS: what a boss's core and a part worth a bar score at least. In the credit played through all six stages
-  // (findings.md) every boss's and mid-boss's core scores 50,000 or more and no other big enemy more than 40,000.
+  // (findings.md) every boss's and mid-boss's core scores 50,000 or more and no other big enemy more than 40,000; the same
+  // line parts those seen in Black Label's and Pink Sweets' first stages.
   static constexpr uint32_t kCoreScore = 50000, kPartScore = 10000;
   static constexpr int kFramesPerSecond = 60;
 

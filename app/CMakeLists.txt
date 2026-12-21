@@ -65,6 +65,7 @@ add_executable(RoseGarden WIN32
   src/gadgets_selftest.cpp
   src/gadgets_versus.cpp
   src/gadgets_versus_selftest.cpp
+  src/games_gadgets_selftest.cpp
   src/score_pace.cpp
   src/game_type.cpp
   src/games.cpp

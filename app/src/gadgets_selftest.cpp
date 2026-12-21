@@ -487,10 +487,10 @@ void App::add_gadget_steps() {
     const bool rank_ok = g.rank_after_left == GadgetPlace::kOff && g.rank_after_right == GadgetPlace::kLeft &&
                          ui_->row_value(S::kGadgetRank) == tr(S::kSideLeft) && plan.rank.w > 0 &&
                          plan.rank.x + plan.rank.w <= layout_screen(settings_, canvas_w_, canvas_h_).footprint.x;
-    // All four play gadgets on the left with the speed meter: too tall even compact. Those that fit show, in order;
+    // All six play gadgets on the left with the speed meter: too tall even compact. Those that fit show, in order;
     // the right side keeps its own; nothing runs off the screen.
     Settings crowd = settings_;
-    crowd.gadget_medal = crowd.gadget_items = GadgetPlace::kLeft;
+    crowd.gadget_medal = crowd.gadget_items = crowd.gadget_boss = crowd.gadget_pace = GadgetPlace::kLeft;
     const GadgetPlan cp = plan_gadgets(crowd, canvas_w_, canvas_h_);
     bool inside = true;
     int placed_left = 0;
@@ -499,7 +499,7 @@ void App::add_gadget_steps() {
       placed_left += b.w > 0 && b.x < static_cast<float>(canvas_w_) / 2;
     }
     const bool crowd_ok = cp.off == GadgetPlan::Off::kNone && cp.crowded && cp.layout == GadgetLayout::kCompact &&
-                          cp.speed.w > 0 && cp.inputs.w > 0 && cp.rank.w > 0 && placed_left < 5 && inside;
+                          cp.speed.w > 0 && cp.inputs.w > 0 && cp.rank.w > 0 && placed_left < 7 && inside;
     const bool ok = ui_->page() == Page::kSettings && ui_->tab() == 5 && after_left == "compact" &&
                     after_right == "full" && shown == tr(S::kGadgetFull) && plan.shown() &&
                     plan.layout == GadgetLayout::kFull && rank_ok && crowd_ok;
@@ -509,8 +509,8 @@ void App::add_gadget_steps() {
                        "; Left on Rank wrote " + (g.rank_after_left == GadgetPlace::kOff ? "off" : "NOT off") +
                        ", Right " + (g.rank_after_right == GadgetPlace::kLeft ? "left" : "NOT left") +
                        (plan.rank.w > 0 ? ", the rank gadget planned left of the game" : ", the rank gadget NOT planned") +
-                       "; with all five on the left: " +
-                       (crowd_ok ? std::to_string(placed_left) + " of 5 placed there compact, the input display kept on the right, "
+                       "; with all seven on the left: " +
+                       (crowd_ok ? std::to_string(placed_left) + " of 7 placed there compact, the input display kept on the right, "
                                    "the plan marked crowded (the page then says so)"
                                  : "NOT placed as they fit");
     const bool wrote = shoot("gadgets-page.png", note);

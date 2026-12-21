@@ -671,7 +671,8 @@ void App::run_frame(bool live) {
   if (player_) {
     player_->apply(*machine_);  // a replay: the inputs it recorded, not the player's
   } else {
-    if (st_) ach_inputs(), versus_inputs();  // two self-tests' presses, by the frame; nothing outside them
+    // Three self-tests' presses, by the frame; nothing outside them.
+    if (st_) ach_inputs(), versus_inputs(), games_gadget_inputs();
     input_.apply(*machine_, live);
     rec_.note(*machine_);  // what the board is given, frame by frame, for the credit's replay
   }
@@ -679,7 +680,7 @@ void App::run_frame(bool live) {
   const bool plain = !player_ && !rec_.casual;
   gadgets_.after_frame(*machine_, SDL_GetTicksNS(), plain);  // they read; they change nothing
   if (const std::string e = gadgets_.take_problem(); !e.empty()) warn(e);
-  if (st_) versus_after_frame();
+  if (st_) versus_after_frame(), games_gadget_after_frame();
   ach_.after_frame(*machine_, plain);  // reads too; reports a plain credit's
   sound_.clear();
   machine_->take_sound(sound_);

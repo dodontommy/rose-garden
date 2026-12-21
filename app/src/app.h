@@ -108,6 +108,10 @@ void select_selftests(SelftestLog &log, const Options &options, const std::files
 // the first start's data folder (its art is copied). `only`: one of the two.
 constexpr int kBossSelftestPhase = 30, kPaceSelftestPhase = 31;
 void versus_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int only = 0);
+// Each game's own gadgets (games_gadgets_selftest.cpp), after the games' own starts: Ibara's rank gauge, then a start of
+// Black Label and one of Pink Sweets where ROSEGARDEN_SELFTEST_ROMS holds the set, else that step reported skipped.
+constexpr int kRankGaugeSelftestPhase = 32, kBlkGadgetsSelftestPhase = 33, kPinkGadgetsSelftestPhase = 34;
+void games_gadget_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int only = 0);
 // This process was started by the release-zip-contents step, from the unpacked release, for one start of its own.
 bool selftest_release_child();
 
@@ -257,6 +261,10 @@ class App {
   void add_versus_steps();
   void versus_inputs();       // before each board frame: the presses, by the frame
   void versus_after_frame();  // after each board frame
+  // Each game's own gadgets (games_gadgets_selftest.cpp), the same way.
+  void add_games_gadget_steps();
+  void games_gadget_inputs();
+  void games_gadget_after_frame();
   // Under --selftest the board runs one frame a loop; for pace-by-clock it keeps the board's rate as for a player.
   bool real_timing_ = false;
   void selftest_tick();  // once a loop, before the frame

@@ -13,19 +13,22 @@ EnemySlots read_enemies(const ibara::Machine &m, const GadgetMemory *mem) {
   if (!mem || !mem->enemies) return out;
   const std::vector<uint8_t> &ram = m.work_ram();
   const size_t base = mem->enemies - ibara::Machine::kWorkRamBase;
-  if (base + static_cast<size_t>(EnemySlot::kSlots) * EnemySlot::kSize > ram.size()) return out;
+  if (base + static_cast<size_t>(EnemySlot::kSlots) * mem->enemy.size > ram.size()) return out;
+  const EnemyLayout &lay = mem->enemy;
   for (size_t i = 0; i < out.size(); ++i) {
-    const uint8_t *p = &ram[base + i * EnemySlot::kSize];
+    const uint8_t *p = &ram[base + i * lay.size];
     auto u16 = [p](size_t at) { return static_cast<uint32_t>(p[at] << 8 | p[at + 1]); };
     auto u32 = [&](size_t at) { return u16(at) << 16 | u16(at + 2); };
     EnemySlot &e = out[i];
     e.flags = u32(0x00);
     e.kind = u32(0x04);
-    e.up = static_cast<int16_t>(u16(0x24));  // 16.16: its whole part
-    e.across = static_cast<int16_t>(u16(0x28));
-    e.health = static_cast<int16_t>(u16(0x3C));  // a word: the one after it is something else
-    e.score = u32(0x40);
-    e.generation = static_cast<int>(u16(0x82));
+    e.up = static_cast<int16_t>(u16(lay.up));  // 16.16: its whole part
+    e.across = static_cast<int16_t>(u16(lay.across));
+    e.health = static_cast<int16_t>(u16(lay.health));  // a word: the one after it is something else
+    e.score = u32(lay.score);
+    e.generation = static_cast<int>(u16(lay.generation));
+    e.opened = (e.flags & lay.open) && !(e.flags & lay.shut);
+    e.body = !lay.big || (e.flags & lay.big);
   }
   return out;
 }

@@ -566,8 +566,10 @@ void App::add_versus_steps() {
             }
           }
         }
-        const bool ok = plan.layout == lay && !plan.crowded && placed == static_cast<int>(plan.boxes().size()) &&
-                        words >= 6 && !outside && !overlaps;
+        // Ibara's: speed, inputs, rank, medal, items, bombs, boss and score pace (the plan has boxes for the other
+        // games' own gadgets too).
+        constexpr int kIbaraPanels = 8;
+        const bool ok = plan.layout == lay && !plan.crowded && placed == kIbaraPanels && words >= 6 && !outside && !overlaps;
         g.wide_ok = g.wide_ok && ok;
         g.wide_note += std::string(full ? "Full" : "Compact") + ": " + std::to_string(placed) + " panels placed, " +
                        std::to_string(words) + " words in the two, " + std::to_string(outside) + " outside, " +

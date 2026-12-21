@@ -1,7 +1,7 @@
 // ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--game SET] [--cputrace FIRST LAST FILE]
 //                [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--ram FIRST LAST FILE] [--wav OUT.wav]
 //                [--ram-window BASE LENGTH] [--ram-every N] [--watch FILE ADDR:LENGTH[,...]]
-//                [--cpu-timing interpreter|cache]
+//                [--poke FRAME ADDR:HEX]... [--cpu-timing interpreter|cache]
 // Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
 // --game names the game by MAME's set name (game.h: ibara, the default, ibarablk or pinkswts); DIR holds that set's
 // files as MAME names them.
@@ -29,6 +29,10 @@
 // --watch FILE ADDR:LENGTH[,ADDR:LENGTH...] (hexadecimal work RAM pieces) writes to FILE a line `FRAME HEX HEX...`, a
 // group of hex digits for each piece, at the end of every frame where any of those bytes differs from the line
 // before: a cheap log of a few values over a whole credit (docs/notes/findings.md, "Achievements"). It changes nothing.
+// --poke FRAME ADDR:HEX, which may be given more than once, writes the bytes HEX to work RAM at ADDR (both hexadecimal)
+// before FRAME is run, as nothing on the board does. A research aid for what takes the game an hour to reach
+// (Machine::poke_work_ram; docs/notes/findings.md, "Gadgets for Black Label and Pink Sweets"): such a run follows no
+// reference trace from there on, and no check uses it.
 // Exit 0 when frame N is written, 2 for a bad command line or ROM set, 1 if a trace, picture or sound file cannot be
 // written.
 #include <charconv>
@@ -61,6 +65,7 @@ constexpr const char *kUsage =
     "usage: ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--game SET] "
     "[--cputrace FIRST LAST FILE] [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--ram FIRST LAST FILE] "
     "[--wav OUT.wav] [--ram-window BASE LENGTH] [--ram-every N] [--watch FILE ADDR:LENGTH[,...]] "
+    "[--poke FRAME ADDR:HEX]... "
     "[--cpu-timing interpreter|cache]";
 
 struct Options {
@@ -76,6 +81,7 @@ struct Options {
   uint64_t ram_every = 1;                                // --ram-every
   std::filesystem::path watch_file;                      // --watch: empty for none
   std::vector<std::pair<uint32_t, uint32_t>> watch;      // its pieces of work RAM: address, length
+  std::multimap<uint64_t, std::pair<uint32_t, std::vector<uint8_t>>> pokes;  // --poke: frame -> address, bytes
   std::filesystem::path wav;                             // empty: no sound file
   ibara::Machine::CpuTiming cpu_timing = ibara::Machine::CpuTiming::interpreter;
   const ibara::Game *game = &ibara::game_ibara();
@@ -204,6 +210,31 @@ std::string parse_options(int argc, char **argv, Options &out) {
       i += 2;
       continue;
     }
+    if (name == "--poke") {
+      if (i + 2 >= argc) return "option --poke needs FRAME ADDR:HEX";
+      const auto frame = parse_count(argv[i + 1]);
+      const std::string_view one = argv[i + 2];
+      const size_t colon = one.find(':');
+      const std::string_view digits = colon == std::string_view::npos ? std::string_view() : one.substr(colon + 1);
+      auto hex = [](std::string_view v, uint32_t &x) {
+        auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), x, 16);
+        return ec == std::errc() && end == v.data() + v.size();
+      };
+      uint32_t base = 0;
+      std::vector<uint8_t> bytes;
+      const uint32_t ram_end = ibara::Machine::kWorkRamBase + static_cast<uint32_t>(ibara::Machine::kWorkRamSize);
+      bool ok = frame && !digits.empty() && digits.size() % 2 == 0 && hex(one.substr(0, colon), base) &&
+                base >= ibara::Machine::kWorkRamBase && base < ram_end && digits.size() / 2 <= ram_end - base;
+      for (size_t k = 0; ok && k < digits.size(); k += 2) {
+        uint32_t b = 0;
+        ok = hex(digits.substr(k, 2), b);
+        bytes.push_back(static_cast<uint8_t>(b));
+      }
+      if (!ok) return "--poke takes a frame number and ADDR:HEX, a work RAM address and its new bytes in hexadecimal";
+      out.pokes.emplace(*frame, std::make_pair(base, std::move(bytes)));
+      i += 2;
+      continue;
+    }
     if (name == "--vram") {
       if (i + 2 >= argc) return "option --vram needs FRAME FILE";
       const auto frame = parse_count(argv[i + 1]);
@@ -313,6 +344,10 @@ int run(int argc, char **argv) {
   for (uint64_t frame = 1; frame <= opt.frames; ++frame) {
     for (; next < events.size() && events[next].frame == frame; ++next)
       machine.set_button(events[next].button, events[next].down);
+    const auto [pfirst, plast] = opt.pokes.equal_range(frame);
+    for (auto it = pfirst; it != plast; ++it)
+      for (size_t k = 0; k < it->second.second.size(); ++k)
+        machine.poke_work_ram(it->second.first + static_cast<uint32_t>(k), it->second.second[k]);
     if (frame == opt.cpu_first) machine.set_cpu_trace(cpu_trace.file);
     machine.run_frame();
     if (frame == opt.cpu_last) machine.set_cpu_trace(nullptr);

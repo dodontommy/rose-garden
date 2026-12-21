@@ -95,6 +95,9 @@ records-page
 ach-player2-silent
 gadget-boss-bar
 gadget-score-pace
+rank-gauge-direction
+blk-gadgets
+pink-gadgets
 loudness-equal
 menu-sound-level
 game-volume-trim
