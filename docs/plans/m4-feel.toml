@@ -306,10 +306,14 @@ depends_on = ["pink-app", "gadgets-boss"]
 goal = """Gadgets for Black Label and Pink Sweets.
 
 The gadgets Ibara has, for the other two games, each address found and verified again for that game (never
-assumed from Ibara's), with the same verifications as gadgets-rank and gadgets-boss. Black Label draws its own
-rank gauge: the rank gadget's reading is checked against it. Pink Sweets has a shield and a speed meter where
-Ibara has bombs and no medal chain as Ibara has it: the gadgets show what each game has, and a gadget with no
-meaning in a game is absent there, not empty. Record every address and its evidence in findings.md.
+assumed from Ibara's), with the same verifications as gadgets-rank and gadgets-boss. The set of gadgets is
+chosen per game, not copied from Ibara's. Black Label draws its own rank gauge, so it has no rank gadget (not
+on its Gadgets page either); its place goes to something that game does not show. Pink Sweets has a shield
+and a speed meter where Ibara has bombs, and no medal chain as Ibara has it. Pink Sweets also gets a lives
+gadget that shows the true number of ships in stock as the machine holds it, including when that number is
+past what the game's own display can draw (the stock can overflow, which is how its long modes are survived);
+verify it by behaviour across an extend and a death. A gadget with no meaning in a game is absent there, not
+empty. Record every address and its evidence in findings.md.
 
 Self-test steps (run when the game's set is in `ROSEGARDEN_SELFTEST_ROMS`, reported skipped otherwise):
 `blk-gadgets` and `pink-gadgets` (pictures in play, and each gadget's verification)."""
@@ -395,7 +399,7 @@ Self-test steps: `title-games-entry` (the entry opens the select screen from eac
 returns to that game's menu; Quit still ends the program) `start-args-open-select` (started as the manifest's `start.args` alone would start it, with two of the three sets: the game select opens, those two cards ready, no ROM set asked for), and `cards-even` (the three cards' outer boxes, art
 boxes and title baselines measured equal at 1920x1080 and 1280x720; Black Label's art differs from Ibara's by a
 stated margin)."""
-allowed_paths = ["app/**", "docs/notes/findings.md"]
+allowed_paths = ["app/**", "packaging/**", "recomplauncher.json", "docs/notes/findings.md"]
 
 [[task]]
 id = "sound-level"
