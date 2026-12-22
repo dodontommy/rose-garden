@@ -521,7 +521,7 @@ allowed_paths = ["app/**", "docs/notes/findings.md"]
 [[task]]
 id = "release-0-1-1"
 kind = "app"
-depends_on = ["next-drop-true"]
+depends_on = ["ach-right-game"]
 goal = """Version 0.1.1: the checksum file reads on every system.
 
 The release's `RoseGarden-<version>-windows-x64.zip.sha256` (written by packaging/make_release.cmake) ends its
@@ -602,7 +602,7 @@ allowed_paths = ["app/**", "docs/notes/findings.md"]
 [[task]]
 id = "next-drop-true"
 kind = "app"
-depends_on = ["ach-right-game"]
+depends_on = ["release-0-1-1"]
 goal = """The Next Drop gadget is right for every item a player sees.
 
 The owner, after playing Ibara and Pink Sweets: "I don't think the next item is working right ... Its either
