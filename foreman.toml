@@ -14,7 +14,7 @@ allowed_commands = [
   "uv run ibara *", "uv run ruff *", "uv run python *",
   "build/release/ibara-headless.exe", "build/release/ibara-headless.exe *",
   "./build/release/ibara-headless.exe", "./build/release/ibara-headless.exe *",
-  "build/release/RoseGarden.exe --selftest *", "./build/release/RoseGarden.exe --selftest *",
+  "build/release/RoseGardenCheck.exe --selftest *", "./build/release/RoseGardenCheck.exe --selftest *",
   "git status", "git status *", "git diff", "git diff *", "git log *", "git show *",
   "ls", "ls *", "cat *", "head *", "tail *", "grep *", "find *", "wc *", "cmp *", "diff *", "xxd *",
   "echo *", "mkdir *", "sort *", "uniq *", "cut *", "sed -n *",

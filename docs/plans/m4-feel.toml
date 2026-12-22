@@ -521,7 +521,7 @@ allowed_paths = ["app/**", "docs/notes/findings.md"]
 [[task]]
 id = "release-0-1-1"
 kind = "app"
-depends_on = ["next-drop-true"]
+depends_on = ["ach-right-game"]
 goal = """Version 0.1.1: the checksum file reads on every system.
 
 The release's `RoseGarden-<version>-windows-x64.zip.sha256` (written by packaging/make_release.cmake) ends its
@@ -562,9 +562,47 @@ zip and the problem; pictures of both)."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
 
 [[task]]
-id = "next-drop-true"
+id = "ach-right-game"
 kind = "app"
 depends_on = ["zip-in-zip"]
+goal = """Achievements go only to the game the launcher started.
+
+The owner, on the live store release 0.1.0: "i was playing black label and it unlocked achievements for ibara".
+RecompLauncher's log of that session: `Achievements rose-garden--ibara: session started`, then `7 unlocked
+(event)`, `1 unlocked (event)`, 18, 12, 26, 22, while the only game played was Black Label (the data folder's
+ibarablk replays are from those minutes; none for Ibara). The launcher opens one achievements session for the
+tile it started, for the whole run of the program. The program lets the player change game in its own game
+select, tells the library the new game with `rl_ach_set_info`, and goes on firing; the launcher only notes a
+game id that is not its session's, and the three lists share event names (`stage_1_clear`...) and board
+numbers, so another game's events unlock the session game's achievements and post to its boards.
+
+- The session's game is the one the launcher asked for: the `--play=<id>` it started the program with (a game's
+  `args` in recomplauncher.json). Read the library's source in the build tree for anything firmer the launcher
+  gives (the list it sends after hello); use it if it is there, and say which in findings.md.
+- Started by the launcher (`RL_SESSION` set): events, earlier events, leaderboard values and the Now Playing
+  line go to the library only while the game being played is the session's game. With another game on the
+  board, nothing is sent at all, and `rl_ach_set_info` is never called with another game's id. With no
+  `--play` and `RL_SESSION` set, nothing is sent.
+- The player is told, once, in the program's own style and both languages: on entering a game that is not the
+  session's, a short line that achievements and leaderboards count only for <the session's game> in this
+  session, and to start the other game from its own tile. The Records page says the same while it applies. No
+  line when not started by the launcher.
+- Outside the launcher nothing changes: Test Mode (`RL_ACH_TEST`) and the program's own records.json follow
+  the game being played, as now.
+- The casual rules stay as they are.
+
+Self-test steps: `ach-session-game` (through the library's fake launcher or Test Mode as the achievements
+self-test does it, started as the launcher starts Ibara: a credit of Black Label and one of Pink Sweets send
+no event, no board value and no set_info; a credit of Ibara after them sends its own; the same started for
+Black Label and for Pink Sweets; with `RL_SESSION` and no `--play`, nothing is sent) and
+`ach-other-game-said` (pictures of the line on entering another game and of the Records page, in English and
+Japanese, every glyph drawn)."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "next-drop-true"
+kind = "app"
+depends_on = ["release-0-1-1"]
 goal = """The Next Drop gadget is right for every item a player sees.
 
 The owner, after playing Ibara and Pink Sweets: "I don't think the next item is working right ... Its either
