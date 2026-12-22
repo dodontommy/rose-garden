@@ -38,6 +38,9 @@ def msvc_environment() -> dict[str, str]:
     return env
 
 
+CHECK_EXE = "RoseGardenCheck.exe"  # the copy of RoseGarden.exe the checks and the workers run
+
+
 def build(tree: Path) -> bool:
     """Configure and build. True when the build succeeded. Raises InfraError when the toolchain is missing."""
     env = msvc_environment()
@@ -57,4 +60,8 @@ def build(tree: Path) -> bool:
         if r.returncode != 0:
             print((r.stdout + r.stderr)[-4000:])
             return False
+    # The checks run the program from a copy under another name: RecompLauncher refuses to start the owner's own
+    # RoseGarden.exe while a process of that name is running.
+    if (out / "RoseGarden.exe").is_file():
+        shutil.copy2(out / "RoseGarden.exe", out / CHECK_EXE)
     return True
