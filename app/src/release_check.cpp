@@ -22,6 +22,7 @@
 #endif
 #include <windows.h>
 #include <aclapi.h>
+#include <bcrypt.h>
 #endif
 
 namespace rg {
@@ -88,6 +89,26 @@ std::string last_error() {
 
 std::filesystem::path release_zip(const std::filesystem::path &exe_dir) {
   return exe_dir / "package" / ("RoseGarden-" + std::string(program_version()) + "-windows-x64.zip");
+}
+
+std::string file_sha256(const std::filesystem::path &p, std::string &hex) {
+  hex.clear();
+  std::vector<uint8_t> d;
+  if (!read_file(p, d)) return "cannot read " + path_to_utf8(p);
+#ifdef _WIN32
+  uint8_t sum[32] = {};
+  const NTSTATUS st = BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, d.data(), static_cast<ULONG>(d.size()), sum,
+                                 sizeof sum);
+  if (st < 0) return "Windows could not hash " + path_to_utf8(p) + " (status " + std::to_string(st) + ")";
+  static const char *digits = "0123456789abcdef";
+  for (const uint8_t b : sum) {
+    hex += digits[b >> 4];
+    hex += digits[b & 15];
+  }
+  return {};
+#else
+  return "a file's SHA-256 is taken on Windows only";
+#endif
 }
 
 std::string unpack_zip(const std::filesystem::path &zip, const std::filesystem::path &to, std::vector<std::string> &names) {

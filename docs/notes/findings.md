@@ -750,6 +750,11 @@ Read: github.com/elripalda/RecompLauncher at commit 39e0b4fd68296cee0b7ff27b8169
 - **The release's name.** The docs' example is `MyRecomp-v1.2.0-Windows-x64.zip`; the launcher picks the system and
   the processor from the words in the name, so launcher.md's `RoseGarden-<version>-windows-x64.zip` is kept. A
   `.sha256` file beside it is never taken for the game.
+- **The `.sha256` ends with a line feed alone** (since 0.1.1, the `release-0-1-1` task). CMake's `file(WRITE)` opens
+  its file in text mode, so on Windows its `\n` became CR LF, and `sha256sum -c` on Linux and macOS read the carriage
+  return as part of the zip's name and reported it missing. make_release.cmake now writes the line with
+  `file(CONFIGURE ... NEWLINE_STYLE UNIX)`; `release-zip-contents` reads the file back byte for byte against the zip's
+  SHA-256 (taken by Windows' CNG, not CMake). The release workflow's `Get-Content -TotalCount 1` reads either ending.
 - **The schema is GPL-3.0** (RecompLauncher's licence; the file has none of its own). The task asked for a copy in
   `packaging/`; this repository holds nothing under the GPL, so `packaging/schema.pin` pins its URL, commit and
   SHA-256 instead, the build fetches it into `build/release/package/` (as it fetches SDL) and the self-test's

@@ -107,6 +107,7 @@ target_compile_definitions(RoseGarden PRIVATE ROSEGARDEN_VERSION="${ROSEGARDEN_V
 if(WIN32)
   target_link_libraries(RoseGarden PRIVATE winhttp)  # the update check's one request (a Windows system library)
   target_link_libraries(RoseGarden PRIVATE advapi32)  # the self-test's read-only folder (release_check.cpp)
+  target_link_libraries(RoseGarden PRIVATE bcrypt)  # the self-test's SHA-256 of the release zip (release_check.cpp)
 endif()
 if(MSVC)
   target_compile_options(RoseGarden PRIVATE /W4 /utf-8)

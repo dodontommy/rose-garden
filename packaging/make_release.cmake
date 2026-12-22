@@ -175,6 +175,9 @@ if(NOT _rc EQUAL 0)
   message(FATAL_ERROR "the zip could not be made (${_rc})")
 endif()
 file(SHA256 "${OUT_DIR}/${NAME}" _sha)
-file(WRITE "${OUT_DIR}/${NAME}.sha256" "${_sha}  ${NAME}\n")
+# One line, `<sum>  <name>`, ended by a line feed alone: `sha256sum -c` on Linux and macOS reads a carriage return as
+# part of the file's name (file(WRITE) writes in text mode, which on Windows turns "\n" into CR LF).
+string(TOLOWER "${_sha}" _sha)
+file(CONFIGURE OUTPUT "${OUT_DIR}/${NAME}.sha256" CONTENT "${_sha}  ${NAME}\n" @ONLY NEWLINE_STYLE UNIX)
 message(STATUS "${OUT_DIR}/${NAME}")
 message(STATUS "sha256 ${_sha}")

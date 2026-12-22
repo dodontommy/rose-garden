@@ -18,6 +18,9 @@ struct Options;  // app.h
 // The zip the build makes beside the program: <exe dir>/package/RoseGarden-<version>-windows-x64.zip.
 std::filesystem::path release_zip(const std::filesystem::path &exe_dir);
 
+// The SHA-256 of the file `p`, in lower-case hex, by Windows' own (CNG) hashing. Returns what went wrong, or "".
+std::string file_sha256(const std::filesystem::path &p, std::string &hex);
+
 // Unpacks `zip` into `to` (emptied first). `names`: every file in it, folders joined with '/'. Returns what went
 // wrong, or "".
 std::string unpack_zip(const std::filesystem::path &zip, const std::filesystem::path &to, std::vector<std::string> &names);

@@ -7,7 +7,8 @@
 //      the set that works, which stays the one remembered (no-game-named-select);
 // then, with no start of its own, the release the build packed (packaging/make_release.cmake):
 //   - its recomplauncher.json against RecompLauncher's schema and against this program (manifest-valid);
-//   - its files, and the program unpacked from it started the way the launcher starts Ibara's tile, from a folder it
+//   - its files, the .sha256 beside it (one line, its sum the zip's, a line feed and no carriage return), and the
+//     program unpacked from it started the way the launcher starts Ibara's tile, from a folder it
 //     cannot write to and with a fresh data folder (release-zip-contents). That start is start 7, a process of its
 //     own, which reports release-start in a selftest.json of its own.
 #include <algorithm>
@@ -196,6 +197,36 @@ void release_steps(SelftestLog &log, const Options &options) {
   if (!unmet.empty()) bad.push_back("the program needs DLLs a fresh Windows lacks: " + listed(unmet));
   if (runtime.empty()) bad.push_back("no Visual C++ runtime beside the program");
 
+  // The .sha256 beside the zip: exactly `<sum>  <zip name>` and a line feed, the sum the zip's own, no carriage
+  // return (sha256sum -c on Linux and macOS reads one as part of the name).
+  std::string sum_note;
+  {
+    const std::filesystem::path sum_file = zip.parent_path() / (zip.filename().string() + ".sha256");
+    std::string sum, why = file_sha256(zip, sum);
+    const std::string expect = sum + "  " + zip.filename().string() + "\n";
+    const std::string line = std::filesystem::is_regular_file(sum_file, ec) ? read_text(sum_file) : "";
+    if (!std::filesystem::is_regular_file(sum_file, ec)) {
+      bad.push_back(sum_file.filename().string() + " is NOT beside the zip");
+    } else if (!why.empty()) {
+      bad.push_back("the zip's SHA-256 could not be taken: " + why);
+    } else if (line.find('\r') != std::string::npos) {
+      bad.push_back(sum_file.filename().string() + " holds a CARRIAGE RETURN");
+    } else if (line != expect) {
+      const size_t nl = line.find('\n');
+      const bool one_line = nl != std::string::npos && nl + 1 == line.size();
+      const std::string first = line.substr(0, std::min(nl, line.size()));
+      bad.push_back(sum_file.filename().string() +
+                    (!one_line                           ? " is NOT exactly one line ended by a line feed (" +
+                                                               std::to_string(line.size()) + " bytes)"
+                     : first.substr(0, 64) != sum        ? " does NOT hold the zip's sum (" + sum + "): \"" + first + "\""
+                                                         : " is NOT `<sum>  <zip name>`: \"" + first + "\""));
+    } else {
+      sum_note = "; " + sum_file.filename().string() + " beside it is the one line \"" + sum.substr(0, 12) +
+                 "...  " + zip.filename().string() + "\" and a line feed (" + std::to_string(line.size()) +
+                 " bytes, no carriage return), its sum the zip's own";
+    }
+  }
+
   // The program from the unpacked zip, as the launcher starts Ibara's tile: its manifest's arguments for the game,
   // RECOMPLAUNCHER=1, a fresh data folder; its own folder one this user cannot write to.
   std::string start_note;
@@ -277,7 +308,7 @@ void release_steps(SelftestLog &log, const Options &options) {
   contents.note = zip.filename().string() + ": " + std::to_string(names.size()) + " files; RoseGarden.exe (the " +
                   "build's own), recomplauncher.json and README.txt at its top, assets/ (with the achievement lists of all "
                   "three games) and lang/ as the build has them, licences/ (7 texts), the Visual C++ runtime (" + listed(runtime) + "); the program imports " +
-                  std::to_string(imports.size()) + " DLLs, each Windows' own or beside it" +
+                  std::to_string(imports.size()) + " DLLs, each Windows' own or beside it" + sum_note +
                   (bad.empty() ? "; nothing else is in it" : "; PROBLEMS: " + listed(bad)) + "; " + start_note;
   log.steps.push_back(contents);
 }
