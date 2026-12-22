@@ -109,6 +109,7 @@ cards-even
 game-data-covers-cards
 start-args-bad-set-said
 before-rom-look
+rom-check-rows
 guide-skips-rom-page
 hold-start-pauses
 forget-last-set

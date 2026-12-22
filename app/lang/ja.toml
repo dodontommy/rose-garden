@@ -524,6 +524,7 @@ check_open_failed = "開けません"
 check_read_failed = "読み込めません"
 check_later_game = "{1} です。今後のリリースで対応予定です"
 check_set_other_game = "{1} のセットです"
+check_more = "ほかに {1} 行（画面に収まりません）"
 
 # ガイドボタンのないパッドからポーズメニューを開く
 hold_start = "スタート長押し"

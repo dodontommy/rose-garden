@@ -87,7 +87,7 @@ namespace rg {
   X(CheckHead) X(CheckGame) X(CheckMameSet) X(CheckSocket) X(CheckFile) X(CheckBytes) X(MarkOk) X(MarkMissing) \
   X(MarkBad) X(MarkReading) X(MarkNoSet) X(MarkUnread) X(CheckNotFound) X(CheckNotZip) X(CheckMissingOther) \
   X(CheckWrongSize) X(CheckOtherGame) X(CheckBadCrc) X(CheckZipDamaged) X(CheckUnpackFailed) X(CheckOpenFailed) \
-  X(CheckReadFailed) X(CheckLaterGame) X(CheckSetOtherGame) \
+  X(CheckReadFailed) X(CheckLaterGame) X(CheckSetOtherGame) X(CheckMore) \
   X(HoldStart) X(HoldStartNote)
 
 enum class S {

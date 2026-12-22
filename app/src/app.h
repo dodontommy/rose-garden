@@ -65,6 +65,12 @@ struct SelftestLog {
   std::string one_set_note;
   std::string start_line;  // start-args-open-select: the command line its start was given
   std::filesystem::path pick_set;  // the set chosen on the no-set screen (the start with no set given)
+  // rom-check-rows: the pictures of the screens before a ROM set measured for lines closer than a whole row, the first
+  // start's damaged-set and many-problems screens among them (the start with no set given reports the step).
+  int rows_pictures = 0, rows_good = 0;
+  int rows_closest = -1;  // the least dark between two lines seen, in eighths of a row
+  std::string rows_wrong;
+  bool rows_damaged = false, rows_many = false;
 };
 
 struct Options {
@@ -252,6 +258,17 @@ class App {
   bool before_rom_look(std::string &note);
   // What is wrong with a picture of the message screen `m`, read back dot by dot; empty: nothing.
   std::string board_problems(const std::vector<uint8_t> &rgb, int w, int h, const Message &m, bool waiting);
+  // rom-check-rows: measures a picture of the message screen `m` for two lines of text closer than a whole row of its
+  // grid (from one's lowest lit pixel to the next one's highest) and adds it to the log's count. Returns what is wrong;
+  // `lines`: how many lines of text it found.
+  std::string count_rows(const std::string &what, const std::vector<uint8_t> &rgb, int w, int h, const Message &m,
+                         bool waiting, int *lines = nullptr);
+  // rom-check-rows: the screen with the most to say where it has too little room, in both languages: fewer lines,
+  // never closer, and a line saying how many are not shown, as many as it has fewer than with room.
+  bool rows_left_out(std::string &note);
+  // rom-check-rows: a pad's note (a long name) over the damaged-set screen, in both languages: whole, in the head's row,
+  // no line closer than a row to it.
+  bool rows_with_note(std::string &note);
   std::vector<uint8_t> target_pixels();       // the render target, as RGB
   std::vector<std::string> guide_header();    // the words along the top of the guide's page, left to right
   // What leaves the program for the device while what `put` queues plays, start to end. `least_gain`: the most the

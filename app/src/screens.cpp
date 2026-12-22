@@ -24,18 +24,18 @@ struct Seg {
 using Row = std::vector<Seg>;
 struct Line {
   Row row;
-  bool note = false;  // about the line above, and right under it
+  int item = -1;  // what it is part of that can be left out for room (a note, a paragraph, the hint); -1: always shown
 };
 using Group = std::vector<Line>;  // lines that stand together; a blank row or more between groups
 
-// How the lines stand on the grid: blank rows above the first group, the last and the ones between, and rows a line
-// takes in the first group (what the screen says of the set) and in the others.
+// Every line stands on a row of its own with a blank row under it, never closer: a note under its file, the lines of
+// a paragraph, the keys and the hint under them. What changes with the room is how many blank rows stand above the
+// first group, between the groups and above the last; the loosest that has room is used.
 struct Spacing {
-  int first = 1, between = 1, last = 1, head_pitch = 1, pitch = 1;
+  int first = 1, between = 1, last = 1;
 };
-// The loosest that has room is used; the last always has it where the screen fits at all.
-constexpr Spacing kSpacings[] = {{2, 2, 2, 2, 2}, {1, 2, 1, 2, 2}, {2, 2, 2, 2, 1},
-                                 {1, 2, 1, 2, 1}, {2, 2, 2, 1, 1}, {1, 1, 1, 1, 1}};
+constexpr Spacing kSpacings[] = {{2, 2, 2}, {1, 2, 1}, {1, 1, 1}};
+constexpr int kPitch = 2;  // rows from one line to the next
 
 struct Mark {
   std::string s;
@@ -61,8 +61,8 @@ std::string socket_of(const std::string &file) {
 struct Layout {
   BoardGrid grid;
   int left = 0;
-  std::vector<Group> body;
-  std::vector<Row> foot;
+  std::vector<std::pair<int, Row>> lines;  // every line shown, with its row
+  int left_out = 0;                        // lines not shown for want of room
   bool fits = false;
 };
 
@@ -70,14 +70,12 @@ int gap_above(const Spacing &s, size_t group, size_t groups) {
   return group == 0 ? s.first : group + 1 == groups ? s.last : s.between;
 }
 
-int pitch_of(const Spacing &s, size_t group) { return group == 0 ? s.head_pitch : s.pitch; }
-
-// The row after the body's last, from the head on row 1.
+// The row after the body's last line, from the head on row 1.
 int body_end(const std::vector<Group> &body, const Spacing &s) {
   int row = 2;
   for (size_t i = 0; i < body.size(); ++i) {
     row += gap_above(s, i, body.size());
-    for (size_t k = 0; k < body[i].size(); ++k) row += k == 0 || body[i][k].note ? 1 : pitch_of(s, i);
+    row += 1 + kPitch * (static_cast<int>(body[i].size()) - 1);
   }
   return row;
 }
@@ -88,17 +86,23 @@ Layout lay_out(int width, int height, int scale, const Message &m, bool waiting)
   const int block = std::clamp(l.grid.cols - 4, 1, kMaxBlock);
   l.left = (l.grid.cols - block) / 2;
   const int mark_col = block - kMarkCells;
+  int items = 0;
+  std::vector<int> notes, paragraphs, hint;  // the items, by kind, in the order they stand
   auto add = [](Group &g, Row row) { g.push_back({std::move(row)}); };
-  auto wrapped = [](Group &g, const std::string &s, int col, int cells, BoardInk ink, bool note = false) {
-    for (const std::string &line : board_wrap(s, cells)) g.push_back({Row{{col, line, ink}}, note});
+  auto wrapped = [](Group &g, const std::string &s, int col, int cells, BoardInk ink, int item = -1) {
+    for (const std::string &line : board_wrap(s, cells)) g.push_back({Row{{col, line, ink}}, item});
   };
 
+  std::vector<Group> body;
   {
     Group g;
     wrapped(g, m.title, 0, block, m.fault ? BoardInk::kRed : BoardInk::kWhite);
     if (!m.context.empty()) add(g, {{0, board_elide(m.context, block)}});
-    for (const std::string &n : m.set_notes) wrapped(g, n, 0, block, BoardInk::kRed, true);
-    l.body.push_back(std::move(g));
+    for (const std::string &n : m.set_notes) {
+      notes.push_back(items);
+      wrapped(g, n, 0, block, BoardInk::kRed, items++);
+    }
+    body.push_back(std::move(g));
   }
   if (!m.games.empty()) {
     Group g;
@@ -107,7 +111,7 @@ Layout lay_out(int width, int height, int scale, const Message &m, bool waiting)
       const Mark mark = mark_words(game.mark, true);
       add(g, {{0, title_of(*game.game)}, {kMameSetCol, game.game->mame_set}, {mark_col, mark.s, mark.ink}});
     }
-    l.body.push_back(std::move(g));
+    body.push_back(std::move(g));
   }
   if (!m.files.empty()) {
     Group g;
@@ -119,21 +123,28 @@ Layout lay_out(int width, int height, int scale, const Message &m, bool waiting)
       const std::string size = grouped(f.spec->size);
       add(g, {{0, socket_of(f.spec->name)}, {kFileCol, f.spec->name}, {kBytesEnd - board_cells(size), size},
               {kCrcCol, hex8(f.spec->crc)}, {mark_col, mark.s, mark.ink}});
-      for (const std::string &n : f.notes) wrapped(g, n, kFileCol, block - kFileCol, BoardInk::kWhite, true);
+      for (const std::string &n : f.notes) {
+        notes.push_back(items);
+        wrapped(g, n, kFileCol, block - kFileCol, BoardInk::kWhite, items++);
+      }
     }
-    l.body.push_back(std::move(g));
+    body.push_back(std::move(g));
   }
   {
     Group g;
     if (waiting)
       wrapped(g, tr(S::kGdPicking), 0, block, BoardInk::kWhite);
     else
-      for (const std::string &p : m.paragraphs) wrapped(g, p, 0, block, BoardInk::kWhite);
-    if (!g.empty()) l.body.push_back(std::move(g));
+      for (const std::string &p : m.paragraphs) {
+        paragraphs.push_back(items);
+        wrapped(g, p, 0, block, BoardInk::kWhite, items++);
+      }
+    if (!g.empty()) body.push_back(std::move(g));
   }
 
   // The keys, as a board gives its own ("ENTER=ZIP FILE"), as many a row as go; with the picker open its keys are the
-  // picker's, and the screen says so.
+  // picker's, and the screen says so. What else can be done stands under them.
+  std::vector<Line> foot;
   {
     Row row;
     int col = 0;
@@ -142,22 +153,73 @@ Layout lay_out(int width, int height, int scale, const Message &m, bool waiting)
       const std::string s = key + "=" + what;
       const int n = board_cells(s);
       if (col && col + n > block) {
-        l.foot.push_back(std::move(row));
+        foot.push_back({std::move(row)});
         row = {};
         col = 0;
       }
       row.push_back({col, s});
       col += n + 3;
     }
-    if (!row.empty()) l.foot.push_back(std::move(row));
-    if (!waiting && !m.hint.empty())
-      for (const std::string &line : board_wrap(m.hint, block)) l.foot.push_back({{0, line}});
+    if (!row.empty()) foot.push_back({std::move(row)});
+    if (!waiting && !m.hint.empty()) {
+      hint.push_back(items);
+      for (const std::string &line : board_wrap(m.hint, block)) foot.push_back({{{0, line}}, items});
+      ++items;
+    }
   }
 
-  // The head, the groups and the foot with a blank row between each, and a margin of one row above and below.
-  const int least = body_end(l.body, kSpacings[std::size(kSpacings) - 1]) + 1 + static_cast<int>(l.foot.size()) + 1;
-  l.fits = least <= l.grid.rows && block >= kMinBlock;
-  return l;
+  // With too little room, what can be left out goes in this order (the hint, the paragraphs from the last, the notes
+  // from the last), and a line at the body's end says how many lines are not shown.
+  std::vector<int> order = hint;
+  order.insert(order.end(), paragraphs.rbegin(), paragraphs.rend());
+  order.insert(order.end(), notes.rbegin(), notes.rend());
+  for (size_t dropped = 0; dropped <= order.size(); ++dropped) {
+    std::vector<bool> out(static_cast<size_t>(items), false);
+    for (size_t i = 0; i < dropped; ++i) out[static_cast<size_t>(order[i])] = true;
+    auto shown = [&](const Line &x) { return x.item < 0 || !out[static_cast<size_t>(x.item)]; };
+    int left_out = 0;
+    std::vector<Group> b;
+    for (const Group &g : body) {
+      Group kept;
+      for (const Line &x : g)
+        if (shown(x))
+          kept.push_back(x);
+        else
+          ++left_out;
+      if (!kept.empty()) b.push_back(std::move(kept));
+    }
+    std::vector<Line> f;
+    for (const Line &x : foot)
+      if (shown(x))
+        f.push_back(x);
+      else
+        ++left_out;
+    if (left_out) {
+      const Seg more{0, format(tr(S::kCheckMore), {std::to_string(left_out)})};
+      b.push_back(Group{Line{Row{more}}});
+    }
+
+    // The head on row 1, the body under it, the foot's last line on the second row from the bottom: a margin of one
+    // row above and below.
+    const int foot_top = l.grid.rows - kPitch * static_cast<int>(f.size());
+    const Spacing *s = nullptr;
+    for (const Spacing &k : kSpacings)
+      if (body_end(b, k) + 1 <= foot_top) {
+        s = &k;
+        break;
+      }
+    if (!s) continue;
+    l.fits = block >= kMinBlock;
+    l.left_out = left_out;
+    int row = 1;
+    for (size_t i = 0; i < b.size(); ++i) {
+      row += gap_above(*s, i, b.size()) - kPitch + 1;
+      for (const Line &x : b[i]) l.lines.emplace_back(row += kPitch, x.row);
+    }
+    for (size_t i = 0; i < f.size(); ++i) l.lines.emplace_back(foot_top + kPitch * static_cast<int>(i), f[i].row);
+    return l;
+  }
+  return l;  // not even what is always shown has room at this size
 }
 
 // The dots' size every one of these screens starts from: 53 columns or more, and 33 rows, enough to stand a set with a
@@ -168,10 +230,21 @@ int board_scale(int width, int height) {
   return roomy >= 4 ? roomy : std::max(1, std::min(height / (30 * kBoardCell), by_width));
 }
 
+// A screen that says more than its first size holds is set smaller, to no more than 48 rows (letters still large),
+// before anything is left out of it; only when even that holds too little are lines left out, at that size. Smaller
+// still only if what is always shown does not fit.
 Layout best_layout(int width, int height, const Message &m, bool waiting) {
-  int scale = board_scale(width, height);  // a smaller one for a screen that says more than that holds
-  Layout l = lay_out(width, height, scale, m, waiting);
-  while (!l.fits && scale > 1) l = lay_out(width, height, --scale, m, waiting);
+  const int first = board_scale(width, height);
+  const int least = std::min(first, std::max(1, (height + 48 * kBoardCell - 1) / (48 * kBoardCell)));
+  Layout l;
+  for (int scale = first; scale >= least; --scale) {
+    l = lay_out(width, height, scale, m, waiting);
+    if (l.fits && l.left_out == 0) return l;
+  }
+  for (int scale = least; scale >= 1; --scale) {
+    l = lay_out(width, height, scale, m, waiting);
+    if (l.fits) return l;
+  }
   return l;
 }
 
@@ -204,34 +277,24 @@ bool draw_message(SDL_Renderer *r, Text &text, int width, int height, const Mess
   const int block = l.grid.cols - 2 * l.left;
   const std::string check = tr(S::kCheckHead);
   put(1, {{0, "Rose Garden"}, {block - board_cells(check), check}});
-  const int foot = static_cast<int>(l.foot.size());
-  int foot_top = l.grid.rows - 1 - foot;
-  Spacing s = kSpacings[std::size(kSpacings) - 1];
-  for (const Spacing &k : kSpacings)
-    if (body_end(l.body, k) + 1 <= foot_top) {
-      s = k;
-      break;
-    }
-  const int foot_pitch = s.pitch == 2 && body_end(l.body, s) + 2 <= foot_top - (foot - 1) ? 2 : 1;
-  foot_top -= (foot - 1) * (foot_pitch - 1);
-  int row = 1;
-  for (size_t i = 0; i < l.body.size(); ++i) {
-    row += gap_above(s, i, l.body.size());
-    for (size_t k = 0; k < l.body[i].size(); ++k) {
-      row += k == 0 || l.body[i][k].note ? 1 : pitch_of(s, i);
-      put(row, l.body[i][k].row);
-    }
-  }
-  for (size_t i = 0; i < l.foot.size(); ++i) put(foot_top + static_cast<int>(i) * foot_pitch, l.foot[i]);
+  for (const auto &[row, segs] : l.lines) put(row, segs);
   pen.draw();
   return l.fits && inside;
 }
 
-void draw_board_note(SDL_Renderer *r, Text &text, int width, int height, const std::string &note) {
-  const BoardGrid grid = board_grid(width, height, board_scale(width, height));
-  const std::string s = board_elide(note, grid.cols);
-  BoardPen pen(r, text, grid);
-  pen.put((grid.cols - board_cells(s)) / 2, grid.rows - 1, s, BoardInk::kWhite);
+void draw_board_note(SDL_Renderer *r, Text &text, int width, int height, const Message &m, bool waiting,
+                     const std::string &note) {
+  // In the head's row, over the head for a moment, the grid's whole width as on its last row before: every other row
+  // is a line's or the blank under one, and the rows above and below the head are always blank.
+  const Layout l = best_layout(width, height, m, waiting);
+  const std::string s = board_elide(note, l.grid.cols);
+  const int cell = kBoardCell * l.grid.scale;
+  const SDL_FRect clear{static_cast<float>(l.grid.x), static_cast<float>(l.grid.y + cell),
+                        static_cast<float>(l.grid.cols * cell), static_cast<float>(cell)};
+  SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+  SDL_RenderFillRect(r, &clear);
+  BoardPen pen(r, text, l.grid);
+  pen.put((l.grid.cols - board_cells(s)) / 2, 1, s, BoardInk::kWhite);
   pen.draw();
 }
 

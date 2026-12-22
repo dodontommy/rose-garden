@@ -44,10 +44,13 @@ struct Message {
 // Draws the screen filling `width` x `height`. `waiting`: the system's file picker is open over it. Returns true if
 // everything was drawn whole in its place.
 bool draw_message(SDL_Renderer *r, Text &text, int width, int height, const Message &m, bool waiting);
-// The grid that screen is set on (the largest scale at which it fits).
+// The grid that screen is set on: the largest scale at which everything it says stands a line to every second row;
+// where even a smaller one (down to 48 rows) holds too little, that one, with lines left out and their count said.
 BoardGrid message_grid(Text &text, int width, int height, const Message &m, bool waiting);
-// A note for a moment (a pad come or gone) on such a screen's last row.
-void draw_board_note(SDL_Renderer *r, Text &text, int width, int height, const std::string &note);
+// A note for a moment (a pad come or gone) over the screen `m` is drawn as: in place of its head, across the grid's
+// whole width (the head's row is the only one with no line above or below it).
+void draw_board_note(SDL_Renderer *r, Text &text, int width, int height, const Message &m, bool waiting,
+                     const std::string &note);
 
 // The screens' words. `sets`: how each game's set stands (games()' order; none given: no set for any).
 Message no_rom_set_message(const std::vector<RomMark> &sets = {});

@@ -3651,6 +3651,8 @@ void App::selftest_finish() {
     const bool read = read_canvas(rgb, w, h);
     present();
     const std::string trouble = read ? board_problems(rgb, w, h, message_, false) : "no picture";
+    count_rows("the damaged set (bad-romset-message.png)", rgb, w, h, message_, false);
+    t.log->rows_damaged = true;
     const bool wrote = read && write_png(t.out / "bad-romset-message.png", rgb, w, h);
     step.ok = made && !started && names_it && text_.ok() && trouble.empty() && message_fit_ && wrote;
     step.note = std::string(made ? "" : "could not make the corrupted set; ") +
@@ -3696,6 +3698,8 @@ void App::selftest_finish() {
     present();
     const bool wrote = read && write_png(t.out / "bad-romset-many-problems.png", rgb, w, h);
     const std::string trouble = read ? board_problems(rgb, w, h, message_, false) : "no picture";
+    count_rows("many problems (bad-romset-many-problems.png)", rgb, w, h, message_, false);
+    t.log->rows_many = true;
     step.ok = made && !started && rows_ok && message_.context.size() > 160 && fit && trouble.empty() && wrote;
     step.note = std::string(made ? "" : "could not make the set; ") +
                 (started ? "the set STARTED the game" : "the set was refused") + " with " +

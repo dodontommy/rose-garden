@@ -529,6 +529,7 @@ check_open_failed = "Could not be opened"
 check_read_failed = "Could not be read"
 check_later_game = "{1}. Coming in a later release"
 check_set_other_game = "This is the set for {1}"
+check_more = "Lines not shown for lack of room: {1}"
 
 # The pause menu from a pad with no Guide button.
 hold_start = "Hold Start"

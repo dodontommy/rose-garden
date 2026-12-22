@@ -910,7 +910,7 @@ void App::present() {
   int w = 0, h = 0;
   SDL_GetCurrentRenderOutputSize(renderer_, &w, &h);
   if (!note_.empty() && age < 2.8f && mode_ == Mode::kMessage) {
-    draw_board_note(renderer_, text_, w, h, note_);  // before a ROM set: in that screen's own type, on its last row
+    draw_board_note(renderer_, text_, w, h, message_, pick_ != nullptr, note_);  // before a ROM set: in that screen's own type
   } else if (!note_.empty() && age < 2.8f && text_.ok()) {
     using namespace palette;
     const float u = static_cast<float>(h) / 1080.0f, a = std::clamp(age / 0.12f, 0.0f, 1.0f) * std::clamp((2.8f - age) / 0.5f, 0.0f, 1.0f);

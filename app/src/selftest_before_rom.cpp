@@ -2,6 +2,8 @@
 //   before-rom-look: the board's self-check screens (screens.h) drawn at three sizes in both languages and read back
 //       dot by dot: one background colour, no colour but the board's, every character standing on the grid as the face
 //       has it, and the words the ROM check must say read off the picture;
+//   rom-check-rows: those pictures, the first start's damaged-set and many-problems ones, and the screen with the most
+//       to say where it has too little room, measured for two lines of text closer than a whole row of the grid;
 //   first-run-romset, forget-last-set: a set chosen on the no-set screen, the guide's ROM set page for it, and that
 //       screen again once it is forgotten;
 //   hold-start-pauses: player 1's pad Start in play, held and short, and with the hold turned off.
@@ -168,7 +170,8 @@ BoardRead read_board(const std::vector<uint8_t> &rgb, int w, int h, const BoardG
 std::string all_words(const Message &m) {
   std::string s = std::string(tr(S::kCheckHead)) + m.title + m.context + m.hint + tr(S::kGdPicking) + tr(S::kCheckGame) +
                   tr(S::kCheckMameSet) + tr(S::kCheckSocket) + tr(S::kCheckFile) + tr(S::kCheckBytes) + tr(S::kMarkOk) +
-                  tr(S::kMarkMissing) + tr(S::kMarkBad) + tr(S::kMarkReading) + tr(S::kMarkNoSet) + tr(S::kMarkUnread);
+                  tr(S::kMarkMissing) + tr(S::kMarkBad) + tr(S::kMarkReading) + tr(S::kMarkNoSet) + tr(S::kMarkUnread) +
+                  tr(S::kCheckMore);
   for (const GameDesc &g : games()) s += std::string(g.title_en) + g.title_ja;
   for (const std::string &p : m.set_notes) s += p;
   for (const std::string &p : m.paragraphs) s += p;
@@ -218,25 +221,8 @@ void check_words(BoardRead &b, const Message &m, bool waiting) {
     if (!waiting || k == "Esc") need(k + "=" + what, kWhite);
 }
 
-}  // namespace
-
-std::string App::board_problems(const std::vector<uint8_t> &rgb, int w, int h, const Message &m, bool waiting) {
-  BoardRead b = read_board(rgb, w, h, message_grid(text_, w, h, m, waiting), text_, all_words(m));
-  check_words(b, m, waiting);
-  std::string out;
-  for (const std::string &p : b.problems) out += (out.empty() ? "" : "; ") + p;
-  return out;
-}
-
-bool App::before_rom_look(std::string &note) {
-  struct Shot {
-    const char *name;
-    std::function<Message()> make;
-    bool waiting = false;
-  };
-  const std::string path = "C:\\Games\\Arcade\\roms\\ibara.zip";
-  const RomProblem crc{"u24", RomProblem::Kind::kBadCrc, 0x1fdb1005, 0xf0aa3cb6};
-  // The most a set can have wrong with it: another game's set, each file with a note, under a path longer than a row.
+// The most a set can have wrong with it: another game's set, each file with a note, under a path longer than a row.
+Message many_problems_message() {
   RomProblem other{"ibara_u4", RomProblem::Kind::kMissingOther}, other2{"u2", RomProblem::Kind::kMissingOther};
   other.other = "ibarablk_u4";
   other2.other = "ibarablk_u2";
@@ -247,7 +233,188 @@ bool App::before_rom_look(std::string &note) {
     p->game_ja = "鋳薔薇 黒 ブラックレーベル（MAME ibarablk）";
   }
   const RomProblem size{"u23", RomProblem::Kind::kWrongSize, 1000, 4194304};
+  const RomProblem crc{"u24", RomProblem::Kind::kBadCrc, 0x1fdb1005, 0xf0aa3cb6};
   const std::string deep = "D:\\Backup\\2019\\Arcade\\Collections\\A folder with a very long name indeed\\MAME\\roms\\ibarablk.zip";
+  return bad_rom_set_message(deep, {set, other, other2, size, crc}, &default_game(),
+                             std::vector<RomMark>(games().size(), RomMark::kMissing));
+}
+
+}  // namespace
+
+std::string App::board_problems(const std::vector<uint8_t> &rgb, int w, int h, const Message &m, bool waiting) {
+  BoardRead b = read_board(rgb, w, h, message_grid(text_, w, h, m, waiting), text_, all_words(m));
+  check_words(b, m, waiting);
+  std::string out;
+  for (const std::string &p : b.problems) out += (out.empty() ? "" : "; ") + p;
+  return out;
+}
+
+std::string App::count_rows(const std::string &what, const std::vector<uint8_t> &rgb, int w, int h, const Message &m,
+                            bool waiting, int *line_count) {
+  SelftestLog &log = *st_->log;
+  ++log.rows_pictures;
+  std::vector<std::string> problems;
+  if (w <= 0 || h <= 0 || rgb.size() != static_cast<size_t>(w) * h * 3) {
+    problems.push_back("no picture");
+  } else {
+    const BoardGrid g = message_grid(text_, w, h, m, waiting);
+    const int cell = kBoardCell * g.scale;
+    // The picture's rows of pixels with anything lit in them, in runs; the runs in one row of the grid are one line.
+    std::vector<uint8_t> lit(static_cast<size_t>(h), 0);
+    for (int y = 0; y < h; ++y) {
+      const uint8_t *p = &rgb[static_cast<size_t>(y) * w * 3];
+      lit[static_cast<size_t>(y)] = std::any_of(p, p + static_cast<size_t>(w) * 3, [](uint8_t v) { return v != 0; });
+    }
+    struct Band {
+      int top, bottom, row;
+    };
+    std::vector<Band> lines;
+    auto row_of = [&](int y) { return y < g.y ? -1 : (y - g.y) / cell; };
+    for (int y = 0; y < h;) {
+      if (!lit[static_cast<size_t>(y)]) {
+        ++y;
+        continue;
+      }
+      const int top = y;
+      while (y < h && lit[static_cast<size_t>(y)]) ++y;
+      const int bottom = y - 1, row = row_of(top);
+      if (row < 0 || row_of(bottom) != row)
+        problems.push_back("lit without a break from y " + std::to_string(top) + " to " + std::to_string(bottom) +
+                           ", across rows " + std::to_string(row) + " and " + std::to_string(row_of(bottom)) +
+                           " of the grid");
+      if (!lines.empty() && lines.back().row == row)
+        lines.back().bottom = bottom;
+      else
+        lines.push_back({top, bottom, row});
+    }
+    if (line_count) *line_count = static_cast<int>(lines.size());
+    if (lines.size() < 8) problems.push_back("only " + std::to_string(lines.size()) + " lines of text on it");
+    for (size_t i = 1; i < lines.size(); ++i) {
+      const int dark = lines[i].top - lines[i - 1].bottom - 1;
+      const int eighths = dark * 8 / cell;
+      if (log.rows_closest < 0 || eighths < log.rows_closest) log.rows_closest = eighths;
+      if (dark < cell)
+        problems.push_back("the lines at y " + std::to_string(lines[i - 1].top) + " and y " + std::to_string(lines[i].top) +
+                           " have " + std::to_string(dark) + " dark pixels between them, less than a row (" +
+                           std::to_string(cell) + ")");
+    }
+  }
+  std::string out;
+  for (size_t i = 0; i < problems.size() && i < 3; ++i) out += (out.empty() ? "" : "; ") + problems[i];
+  if (problems.size() > 3) out += "; and " + std::to_string(problems.size() - 3) + " more";
+  if (out.empty())
+    ++log.rows_good;
+  else
+    log.rows_wrong += "; " + what + ": " + out;
+  return out;
+}
+
+bool App::rows_left_out(std::string &note) {
+  const std::string keep = language();
+  int good = 0, tried = 0;
+  for (const char *lang : {"en", "ja"}) {
+    set_language(lang);
+    const Message m = many_problems_message();
+    // At 1920 x 1080 (with room) and 1024 x 600 (without) its block is as wide, so its lines break alike.
+    int full = -1, few = -1, said = -1, said_full = -1;
+    std::string trouble;
+    for (const auto &[w, h] : {std::pair{1920, 1080}, std::pair{1024, 600}}) {
+      ++tried;
+      SDL_Texture *t = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_TARGET, w, h);
+      std::vector<uint8_t> rgb;
+      bool fit = false;
+      if (t) {
+        SDL_SetRenderTarget(renderer_, t);
+        fit = draw_message(renderer_, text_, w, h, m, false);
+        rgb = target_pixels();
+        SDL_SetRenderTarget(renderer_, nullptr);
+        SDL_DestroyTexture(t);
+      }
+      const std::string name = std::string("many problems (") + lang + ", " + std::to_string(w) + "x" + std::to_string(h) + ")";
+      int lines = -1;
+      std::string wrong = count_rows(name, rgb, w, h, m, false, &lines);
+      const std::string read = board_problems(rgb, w, h, m, false);
+      if (!read.empty()) wrong += (wrong.empty() ? "" : "; ") + read;
+      if (!fit) wrong += (wrong.empty() ? "" : "; ") + std::string("it does NOT fit");
+      // How many lines the screen says it leaves out, read off the picture (the largest count first: "1" begins "12").
+      int count = -1;
+      if (!rgb.empty()) {
+        const BoardRead b = read_board(rgb, w, h, message_grid(text_, w, h, m, false), text_, all_words(m));
+        for (int n = 60; n >= 1 && count < 0; --n)
+          if (b.find(format(tr(S::kCheckMore), {std::to_string(n)})) >= 0) count = n;
+      }
+      (h == 1080 ? full : few) = lines;
+      (h == 1080 ? said_full : said) = count;
+      if (h == 600) {
+        const std::string file = std::string("before-rom-many-problems") + (lang == std::string("ja") ? "-japanese" : "") +
+                                 "-1024x600.png";
+        if (rgb.empty() || !write_png(st_->out / file, rgb, w, h)) wrong += "; the picture could not be written";
+      }
+      if (!wrong.empty()) trouble += "; " + name + ": " + wrong;
+    }
+    const bool counted = said_full < 0 && said > 0 && full > 0 && few > 0 && few - 1 + said == full;
+    if (trouble.empty() && counted) good += 2;
+    note += std::string("; ") + lang + ": " + std::to_string(full) + " lines with room, " + std::to_string(few) +
+            " in 1024x600 saying " + (said > 0 ? std::to_string(said) : "NOTHING") + " are not shown" +
+            (said_full > 0 ? ", and the roomy one ALSO says " + std::to_string(said_full) : "") +
+            (counted ? "" : " (the count is NOT what is missing)") + trouble;
+  }
+  set_language(keep);
+  return good == tried;
+}
+
+bool App::rows_with_note(std::string &note) {
+  const std::string keep = language();
+  int good = 0, tried = 0;
+  const RomProblem crc{"u24", RomProblem::Kind::kBadCrc, 0x1fdb1005, 0xf0aa3cb6};
+  for (const char *lang : {"en", "ja"}) {
+    set_language(lang);
+    const Message m = bad_rom_set_message("C:\\Games\\Arcade\\roms\\ibara.zip", {crc}, &default_game());
+    // A pad come while the screen shows, with a long name, as the program words it.
+    std::string said = tr(S::kPadJoined);
+    for (const std::string &part : {std::string("1"), std::string("Xbox Series X Controller")})
+      if (const size_t at = said.find("%s"); at != std::string::npos) said.replace(at, 2, part);
+    for (const auto &[w, h] : {std::pair{1920, 1080}, std::pair{1280, 720}, std::pair{1366, 768}}) {
+      ++tried;
+      SDL_Texture *t = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_TARGET, w, h);
+      std::vector<uint8_t> rgb;
+      if (t) {
+        SDL_SetRenderTarget(renderer_, t);
+        draw_message(renderer_, text_, w, h, m, false);
+        draw_board_note(renderer_, text_, w, h, m, false, said);
+        rgb = target_pixels();
+        SDL_SetRenderTarget(renderer_, nullptr);
+        SDL_DestroyTexture(t);
+      }
+      const std::string name = std::string("a pad's note (") + lang + ", " + std::to_string(w) + "x" + std::to_string(h) + ")";
+      std::string wrong = count_rows(name, rgb, w, h, m, false);
+      if (!rgb.empty()) {
+        BoardRead b = read_board(rgb, w, h, message_grid(text_, w, h, m, false), text_, all_words(m) + said);
+        if (b.find(said, 0, 1) < 0) b.problems.push_back("the note is NOT whole in the head's row");
+        for (const std::string &p : b.problems) wrong += (wrong.empty() ? "" : "; ") + p;
+      }
+      if (h == 1080) {
+        const std::string file = std::string("before-rom-pad-note") + (lang == std::string("ja") ? "-japanese" : "") + ".png";
+        if (rgb.empty() || !write_png(st_->out / file, rgb, w, h)) wrong += "; the picture could not be written";
+      }
+      if (wrong.empty())
+        ++good;
+      else
+        note += "; " + name + ": " + wrong;
+    }
+  }
+  set_language(keep);
+  return good == tried;
+}
+
+bool App::before_rom_look(std::string &note) {
+  struct Shot {
+    const char *name;
+    std::function<Message()> make;
+    bool waiting = false;
+  };
+  const std::string path = "C:\\Games\\Arcade\\roms\\ibara.zip";
+  const RomProblem crc{"u24", RomProblem::Kind::kBadCrc, 0x1fdb1005, 0xf0aa3cb6};
   const std::vector<RomMark> none(games().size(), RomMark::kMissing);
   std::vector<RomMark> some = none;
   some[1] = RomMark::kOk;
@@ -255,7 +422,7 @@ bool App::before_rom_look(std::string &note) {
   const Shot shots[] = {
       {"no-set", [] { return no_rom_set_message(); }},
       {"wrong-set", [=] { return bad_rom_set_message(path, {crc}, &default_game(), some); }},
-      {"many-problems", [=] { return bad_rom_set_message(deep, {set, other, other2, size, crc}, &default_game(), none); }},
+      {"many-problems", [] { return many_problems_message(); }},
       {"not-found", [=] { return bad_rom_set_message(path, {{"ibara.zip", RomProblem::Kind::kNotFound}}, &default_game(), none); }},
       {"reading", [=] {
          return reading_message(path, &default_game(), {RomMark::kOk, RomMark::kReading, RomMark::kUnread, RomMark::kUnread}, some);
@@ -282,6 +449,8 @@ bool App::before_rom_look(std::string &note) {
           SDL_DestroyTexture(t);
         }
         std::string trouble = board_problems(rgb, w, h, m, s.waiting);
+        count_rows(std::string(s.name) + " (" + lang + ", " + std::to_string(w) + "x" + std::to_string(h) + ")", rgb, w, h,
+                   m, s.waiting);
         if (!fit) trouble += std::string(trouble.empty() ? "" : "; ") + "it does NOT fit";
         if (s.name == std::string("wrong-set") && h >= 1080) {
           const BoardRead b = read_board(rgb, w, h, message_grid(text_, w, h, m, false), text_, all_words(m));
@@ -378,6 +547,7 @@ void App::add_before_rom_steps() {
     const bool read = read_canvas(rgb, w, h);
     present();
     *waited = !pick_ ? "the picker is NOT open" : !read ? "no picture" : board_problems(rgb, w, h, message_, true);
+    count_rows("the program's own screen with the picker open", rgb, w, h, message_, true);
     st_->hold_pick = false;
     pick_.reset();
     return true;
@@ -389,6 +559,31 @@ void App::add_before_rom_steps() {
     step("before-rom-look", look && waited->empty(), "",
          note + "; Enter pressed, the program's own screen " +
              (waited->empty() ? "says it waits for the file picker" : "while the picker is open: " + *waited));
+    // rom-check-rows: those pictures, the screen with the most to say short of room, and the first start's of a damaged
+    // set and of one with many problems.
+    std::string short_note;
+    const bool short_ok = rows_left_out(short_note);
+    std::string pad_note;
+    const bool pad_ok = rows_with_note(pad_note);
+    const SelftestLog &log = *st_->log;
+    const bool first_start = !log.pick_set.empty();  // a set was given, so the first start made its two
+    const int closest = std::max(0, log.rows_closest);
+    step("rom-check-rows",
+         log.rows_good == log.rows_pictures && log.rows_pictures >= 59 && short_ok && pad_ok &&
+             (!first_start || (log.rows_damaged && log.rows_many)),
+         "",
+         std::to_string(log.rows_good) + " of " + std::to_string(log.rows_pictures) +
+             " pictures of the screens before a ROM set (before-rom-look's, the picker open, many problems with and "
+             "without room (before-rom-many-problems*-1024x600.png), a pad's note with a long name over a damaged set "
+             "(before-rom-pad-note*.png), " + (pad_ok ? "whole in the head's row" : "NOT whole in the head's row") +
+             pad_note +
+             (first_start ? std::string(", the first start's damaged set ") + (log.rows_damaged ? "" : "(NOT measured) ") +
+                                "and many problems" + (log.rows_many ? "" : " (NOT measured)")
+                          : std::string()) +
+             ") have every line of text in a row of the grid of its own, at least a whole row of dark between any two; "
+             "the closest two have " + std::to_string(closest) +
+             "/8 of a row of dark between them; short of room, fewer lines and how many are not shown" + short_note +
+             log.rows_wrong);
     return true;
   });
   // A file that is no ROM set, chosen there: refused, and no game's mark changed by it.
