@@ -634,3 +634,126 @@ source the panel claims to predict, the panel showed it the frame before, 100 pe
 the panel did not change because of it; pictures of the panel before a carrier's drop and before another
 source's drop)."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "linux-build"
+kind = "app"
+depends_on = ["next-drop-true"]
+goal = """Rose Garden builds and passes its self-test on Linux.
+
+The owner: "Mac and Linux support would be huge". Today the program builds with MSVC only. It is already on
+SDL3 for its window, drawing, input and sound, and the machine (runner/) is plain C++. This task makes the same
+source build with GCC and Clang for Linux x86_64 and run there as it runs on Windows. The Mac comes in a later
+task: write nothing that only a Linux has where POSIX or SDL has it, so the Mac is a small step from here.
+
+- One source, no fork. Windows-only code (app/src/update.cpp, cpu_time.cpp, release_check.cpp,
+  ach_session_selftest.cpp, the `WIN32` executable, `/W4 /utf-8`, winhttp, advapi32, bcrypt, anything the
+  compiler shows) gets its other-system part beside it, behind the smallest `#if` that does it. The Windows
+  build is not changed in what it does: every existing gate and self-test step stays as it is on Windows.
+- Nothing is lost on Linux: every feature and every self-test step that is not about the Windows zip runs. The
+  update check works there too, with no library a stock Steam Deck (SteamOS 3, desktop or Game Mode) or a
+  stock Ubuntu 22.04 lacks; say in findings.md how it makes its one request. The achievements library connects
+  to the launcher its Linux way (read its source in the build tree).
+- Where files go: with `--data` or `RECOMPLAUNCHER_DATA`, there, as on Windows. Without, the system's usual
+  place (`$XDG_DATA_HOME/RoseGarden`, else `~/.local/share/RoseGarden`), never beside the program. The
+  program's own files (assets, lang) are found from the program's path, never the working folder.
+- Runs on an old system: built in a container whose glibc is no newer than Ubuntu 22.04's, linking SDL3
+  statically as now, with the SDL back ends a desktop and a Steam Deck need (Wayland and X11, PipeWire and
+  PulseAudio and ALSA, as SDL loads them at run time). List in findings.md every shared library the program
+  needs at start (`ldd`), each one part of a stock system.
+- A build this PC can make: `packaging/linux/build.py`, run as `uv run python packaging/linux/build.py`. It
+  uses Docker Desktop (Linux containers; if `docker info` fails, stop and say so in blocked.json, do not work
+  blind), mounts the tree read-only and a build folder under `build/linux/` (git-ignored), builds with at most
+  8 jobs at low priority, and with `--selftest OUT --roms DIR` runs the program's own hidden self-test in the
+  container with no display (SDL's offscreen or dummy video and its software renderer; the pictures must be
+  the real frames) and the ROM set folder mounted read-only (on this PC `C:/Tools/mame/roms`). No ROM, dump or
+  generated game data is ever written into the tree or an image layer. The script exits non-zero when the
+  build or any step fails.
+- Proof, recorded in findings.md with the numbers: the Linux self-test's step list is the Windows one less the
+  steps that are about the Windows zip, each named with its reason; 0 failed; and for the steps that play a
+  game (stage clears, game overs, scores, replays), the frame numbers and scores are the same as the Windows
+  run of the same tree, exactly. Any step whose picture differs from Windows by more than text anti-aliasing
+  is looked at and explained.
+
+Self-test step (runs on every system): `portable-paths` (the data folder and the program's own files are found
+as said above, with and without `--data`, started from another working folder). The review reads the Linux
+self-test's result file and pictures under build/linux/ as well as the Windows ones."""
+allowed_paths = ["app/**", "runner/**", "packaging/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "linux-release"
+kind = "app"
+depends_on = ["linux-build"]
+goal = """The Linux release: a tarball and an AppImage the launcher installs.
+
+RecompLauncher's rules for releases are in C:/fw/ibara/_docs/rl-DEVELOPERS.md (read "Releases that install
+cleanly", "Where your game writes", "AppImages", "Your AppImage has to run unpacked", "Mac apps" and the
+checklist at its end; never copy that file into the repository). Hold to them.
+
+- `packaging/linux/build.py --package` makes, from the same folder, `RoseGarden-<version>-linux-x86_64.tar.gz`
+  and `RoseGarden-<version>-linux-x86_64.AppImage` (type 2), each with its `.sha256` as the Windows zip has
+  it (one line, a line feed). Inside: the program, assets, lang, licences, README.txt (its Linux words: how to
+  start it, where files go), and `recomplauncher.json` at the top of the tarball and at the AppImage's root.
+  The AppImage tool is fetched at a pinned version with its SHA-256 checked, and its licence is in
+  THIRD_PARTY.md if any of it ships.
+- recomplauncher.json names a program for each system in `start.program`, as the launcher's guide says, so
+  one file serves the Windows zip, the tarball and the AppImage; the Windows entry stays first and Windows
+  behaves as now. Everything else in it is unchanged, and it still holds to the pinned schema.
+- The AppImage runs unpacked, as the launcher runs it: `--appimage-extract`, then
+  `env -u APPIMAGE squashfs-root/AppRun` from another working folder. The tarball runs from where it is
+  unpacked. Neither writes inside its own folder when given `--data`.
+- The self-test's release step on Linux (`release-zip-contents` or one beside it) checks both files as the
+  Windows one checks the zip: the file list, nothing else in it, the sum, every shared library a stock
+  system's or beside the program, and that the unpacked AppImage starts and passes the start-argument steps.
+- The update check on Linux offers the Linux file, not the Windows zip.
+- .github/workflows/release.yml gets a Linux job on GitHub's ubuntu-22.04 runner that builds the same way
+  (the same container image, by digest), makes both files, checks the manifest against the pinned schema,
+  and attaches them and their sums to the same draft release the Windows job makes (whichever job comes
+  first makes the draft; the other adds to it; the release notes list every file and sum). The Windows
+  job's own steps keep working.
+- A second workflow, .github/workflows/ci.yml, on `workflow_dispatch` and on pushes to branches named
+  `ci/**`: the Windows build, the Linux build, and on each the self-test steps that need no ROM set (no game
+  data is on GitHub). It makes no release.
+
+Proof in findings.md: `build.py --package --selftest` on this PC, 0 failed, with the two files' names, sizes
+and sums; the `ldd` of the packed program."""
+allowed_paths = ["app/**", "packaging/**", ".github/workflows/**", "recomplauncher.json", "README.md",
+                 "THIRD_PARTY.md", "docs/notes/findings.md"]
+
+[[task]]
+id = "mac-build"
+kind = "app"
+depends_on = ["linux-release"]
+goal = """Rose Garden for the Mac: RoseGarden.app, Apple Silicon and Intel.
+
+Nothing on this PC can build or run a Mac program. The proof here is GitHub's macOS runner (the ci.yml
+workflow) and then the owner's own Mac. Write to Apple's and SDL's documentation, keep every Mac-only part
+small and beside its Windows and Linux parts, and say plainly in findings.md what was not run anywhere.
+
+- The source builds with Apple Clang for arm64 and x86_64, macOS 13 or newer, SDL3 static as now (Metal
+  through SDL's renderer, CoreAudio). Everything the Linux build got applies: the update check with what
+  macOS itself has, files in `~/Library/Application Support/RoseGarden` unless `--data` or
+  `RECOMPLAUNCHER_DATA` is given, the program's own files found inside the bundle (`Contents/Resources`),
+  the achievements library's Mac way of reaching the launcher.
+- `RoseGarden.app`: Info.plist (bundle id `io.github.dodontommy.rosegarden`, the version from app/VERSION,
+  high-resolution capable, a game), an icon made from the program's own art already in the tree, signed ad
+  hoc (`codesign -s -`) so Apple Silicon runs it. It is not notarized: README.txt and README.md say, in the
+  program's plain manner, how a player opens it the first time (right-click, Open; or the launcher starts
+  it).
+- The release, by the launcher's guide ("Mac apps" in C:/fw/ibara/_docs/rl-DEVELOPERS.md): the app at the top
+  of a zip with recomplauncher.json beside it, named `RoseGarden-<version>-macos-arm64.zip` and
+  `RoseGarden-<version>-macos-x64.zip` (or one universal app in both if the guide's file picking needs it;
+  say which and why), each with its `.sha256`. `start.program` names `RoseGarden.app` in the order the guide
+  gives. Symbolic links and the signature survive the zip (`ditto -c -k --keepParent`).
+- release.yml gets a macOS job that builds, signs, zips, checks the manifest, and adds the files to the same
+  draft release; ci.yml gets the macOS build and the self-test steps that need no ROM set, run on the
+  runner with no display if SDL allows it there, else with the runner's own.
+- The self-test's release step on macOS checks the zip as the others do: the app's layout, the plist's
+  values, `codesign --verify`, both architectures present where promised, every linked library the system's
+  own (`otool -L`).
+- Windows and Linux are unchanged: their gates, self-tests and release files stay as they are.
+
+The conductor pushes the merged work to a `ci/` branch to run ci.yml on the macOS runner; a failure there
+comes back as a reopen note."""
+allowed_paths = ["app/**", "runner/**", "packaging/**", ".github/workflows/**", "recomplauncher.json",
+                 "README.md", "THIRD_PARTY.md", "docs/notes/findings.md"]
