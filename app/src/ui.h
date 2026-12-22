@@ -59,6 +59,8 @@ struct GameDataView {
   std::string busy;               // what is under way (a check, a picker open), or empty
   bool checked = false, check_ok = false;  // a check (or a set picked) finished, and its outcome
   std::string verdict;            // its headline, or empty for the check's own
+  std::string check_inner;        // the zip inside the set checked that was read as the set, or ""
+  std::string set_inner;          // the same for the set remembered (as the game in use read it), or ""
   std::vector<std::pair<std::string, std::string>> files;  // after it: each file and what is wrong ("" matches)
   std::string message;            // the last outcome (scores imported, a file refused), or empty
   bool message_bad = false;
@@ -99,6 +101,7 @@ enum class Device { kKeyboard, kPad, kMouse };
 struct UiState {
   const GameDesc *game = nullptr;
   std::string set_path;          // as given
+  std::string set_inner;         // the zip inside it that was read as the set, or ""
   bool set_given = false;        // on the command line, as the launcher's Easy Setup does: the guide says nothing of it
   bool machine_running = false;  // a machine exists (the set is good)
   uint64_t machine_frame = 0;

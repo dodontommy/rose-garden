@@ -2568,6 +2568,10 @@ void Ui::draw_first_run(const UiState &st) {
     text_.draw(set, left, y, Weight::kBold, 24 * u, rgb(kCream, 0.85f * e));
     text_.draw(elide_mid(text_, st.set_path, Weight::kRegular, 22 * u, cw), left, y + 38 * u, Weight::kRegular, 22 * u,
                rgb(kCream, 0.55f * e));
+    // The zip inside it that was read as the set, when it was wrapped in another.
+    if (!st.set_inner.empty())
+      text_.draw(elide_mid(text_, format(tr(S::kCheckInner), {st.set_inner}), Weight::kRegular, 22 * u, cw), left,
+                 y + 72 * u, Weight::kRegular, 22 * u, rgb(kCream, 0.55f * e));
     const float k = piece_scale("card", W - left - cw - 260 * u, H * 0.66f);
     int cw_px = 0;
     if (k > 0 && art_.get("card", &cw_px, nullptr))
@@ -4064,6 +4068,12 @@ void Ui::draw_game_data(const UiState &st) {
     text_.draw(elide_mid(text_, d.set_path, Weight::kRegular, 24 * u, rw), rx, y, Weight::kRegular, 24 * u,
                rgb(kCream, 0.92f * e));
     y += 40 * u;
+    if (!d.set_inner.empty()) {
+      // The zip inside it that is read as the set.
+      text_.draw(elide_mid(text_, format(tr(S::kCheckInner), {d.set_inner}), Weight::kRegular, 22 * u, rw), rx, y,
+                 Weight::kRegular, 22 * u, rgb(kCream, 0.62f * e));
+      y += 38 * u;
+    }
     float x = text_.draw(d.size, rx, y, Weight::kRegular, 22 * u, rgb(kCream, 0.62f * e));
     if (d.in_use) {
       check_mark(r_, x + 24 * u, y - 8 * u, 0.7f * u, rgb(kGold, e));
@@ -4101,6 +4111,12 @@ void Ui::draw_game_data(const UiState &st) {
     const std::string verdict = !d.verdict.empty() ? d.verdict : tr(d.check_ok ? S::kGdCheckOk : S::kGdCheckBad);
     for (const std::string &l : text_.wrap(verdict, Weight::kBold, 23 * u, rw - 40 * u)) {
       text_.draw(l, rx + 36 * u, hy, Weight::kBold, 23 * u, rgb(d.check_ok ? kGold : kPaleRose, e));
+      hy += 34 * u;
+    }
+    if (!d.check_inner.empty()) {
+      // What was read: the zip inside the one checked.
+      text_.draw(elide_mid(text_, format(tr(S::kCheckInner), {d.check_inner}), Weight::kRegular, 21 * u, rw - 36 * u),
+                 rx + 36 * u, hy, Weight::kRegular, 21 * u, rgb(kCream, 0.62f * e));
       hy += 34 * u;
     }
     y = hy + 18 * u;

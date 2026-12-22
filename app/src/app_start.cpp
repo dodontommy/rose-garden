@@ -47,7 +47,7 @@ bool App::open_first_screen(RefusedSets &refused) {
         warn("the ROM set " + shown + " given for " + g->title_en + " is not right, so it is not kept:\n" +
              (r.problems.empty() ? std::string("  it is ") + (r.game ? r.game->title_en : "another game") + "'s set\n"
                                  : describe(r.problems)));
-        refused[id] = {path, std::move(r.problems)};
+        refused[id] = {path, std::move(r.problems), r.inner};
         // The launcher's set for this game, and the only one it has: bad, as the ROM check's table then says.
         if (const auto kept = settings_.rom_set.find(id); kept == settings_.rom_set.end() || kept->second.empty())
           set_marks_[id] = RomMark::kBad;

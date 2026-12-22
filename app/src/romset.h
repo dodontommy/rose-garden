@@ -31,11 +31,14 @@ struct RomProblem {
     kReadFailed,
     kLaterGame,      // the whole set is `game`, which a later release plays
     kSetOfOtherGame, // the whole set is `game`'s, offered for the game whose id is `other` (its card)
+    kSeveralZips,    // no set's files, but `size` zips inside (named in `detail`): none is guessed
+    kInnerUnreadable,  // no set's files, and the one zip inside (`other`) cannot be opened as a zip
   };
   std::string file;
   Kind kind = Kind::kMissing;
   uint64_t size = 0, expected = 0;
   std::string other, game_en, game_ja, detail;
+  bool folder = false;  // kSeveralZips: the set given is a folder (it is not unzipped: a zip in it is chosen)
 };
 
 // The files as they are stored (not yet byte-swapped), in the descriptor's order.
@@ -47,19 +50,21 @@ struct RomFiles {
 enum class RomMark { kUnread, kReading, kOk, kMissing, kBad };
 using RomMarks = std::array<RomMark, 4>;  // in the descriptor's order
 
-// Told how the set's files stand before each one is read, and once after the last.
-using RomProgress = std::function<void(const GameDesc &, const RomMarks &)>;
+// Told how the set's files stand before each one is read, and once after the last; `inner` as RomSetResult has it.
+using RomProgress = std::function<void(const GameDesc &, const RomMarks &, const std::string &inner)>;
 
 struct RomSetResult {
   const GameDesc *game = nullptr;    // what the set was taken for (the closest match; Ibara when nothing matches)
   std::vector<RomProblem> problems;  // empty when the set is good
   RomFiles files;                    // filled only when the set is good
+  std::string inner;                 // the zip inside the one given that was read as the set ("roms/x.zip"), or ""
 };
 
 // Reads and checks the set at `path` (a .zip file or a folder). Never throws. With `want` (the set was offered to
 // that game's card, or named for it), the set is checked as that game's, file by file; when its files are another
 // game's, a first problem (kSetOfOtherGame, for the set itself) says whose. `progress` hears of each file as it is
-// read.
+// read. A zip or folder holding none of a set's files but exactly one zip, at any depth, is read as that zip (held in
+// memory, nothing written); one holding several is refused (kSeveralZips), naming them.
 RomSetResult read_rom_set(const std::filesystem::path &path, const GameDesc *want = nullptr,
                           const RomProgress &progress = {});
 

@@ -217,13 +217,15 @@ std::string App::shown_path(const std::filesystem::path &path) {
 
 RomSetResult App::read_shown(const std::filesystem::path &path, const GameDesc *want) {
   const std::string shown = shown_path(path);
-  auto show = [&](const GameDesc *game, const RomMarks &files) {
-    show_message([this, shown, game, files] { return reading_message(shown, game, files, game_marks()); });
+  auto show = [&](const GameDesc *game, const RomMarks &files, const std::string &inner) {
+    show_message([this, shown, game, files, inner] { return reading_message(shown, game, files, game_marks(), inner); });
     render();
     present();
   };
-  show(want, {});
-  RomSetResult r = read_rom_set(path, want, [&](const GameDesc &g, const RomMarks &files) { show(&g, files); });
+  show(want, {}, {});
+  RomSetResult r = read_rom_set(path, want, [&](const GameDesc &g, const RomMarks &files, const std::string &inner) {
+    show(&g, files, inner);
+  });
   // How the game's set stands is changed by a good set and by its own: a stray file or a wrong set offered leaves the
   // game with the set it has, or with none.
   if (r.game) {
@@ -240,10 +242,15 @@ bool App::open_rom_set(const std::filesystem::path &path, const GameDesc *want) 
   const std::string shown = shown_path(path);
   RomSetResult r = read_shown(path, want);
   if (!r.problems.empty()) {
-    std::fprintf(stderr, "RoseGarden: the ROM set %s cannot be played:\n%s", shown.c_str(), describe(r.problems).c_str());
+    std::fprintf(stderr, "RoseGarden: the ROM set %s%s cannot be played:\n%s", shown.c_str(),
+                 r.inner.empty() ? "" : (" (read as the zip inside it, " + r.inner + ")").c_str(),
+                 describe(r.problems).c_str());
     const std::vector<RomProblem> problems = r.problems;
     const GameDesc *game = r.game;
-    show_message([this, shown, problems, game] { return bad_rom_set_message(shown, problems, game, game_marks()); });
+    const std::string inner = r.inner;
+    show_message([this, shown, problems, game, inner] {
+      return bad_rom_set_message(shown, problems, game, game_marks(), inner);
+    });
     return false;
   }
   start_game(std::move(r), shown, true);
@@ -270,6 +277,7 @@ void App::start_game(RomSetResult r, const std::string &shown, bool menu) {
   if (machine_ || game_) stop_game();
   game_ = r.game;
   set_shown_ = shown;
+  set_inner_[game_->id] = r.inner;
   refused_sets_.erase(game_->id);
   set_marks_[game_->id] = RomMark::kOk;
   apply_game_sound();
@@ -738,6 +746,8 @@ UiState App::ui_state() const {
   UiState s;
   s.game = game_;
   s.set_path = set_shown_;
+  if (game_)
+    if (const auto it = set_inner_.find(game_->id); it != set_inner_.end()) s.set_inner = it->second;
   if (game_) {
     const auto given = opt_.roms.find(game_->id);
     s.set_given = (given != opt_.roms.end() && shown_path(given->second) == set_shown_) ||

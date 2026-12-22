@@ -168,7 +168,7 @@ BoardRead read_board(const std::vector<uint8_t> &rgb, int w, int h, const BoardG
 
 // Everything `m` can say.
 std::string all_words(const Message &m) {
-  std::string s = std::string(tr(S::kCheckHead)) + m.title + m.context + m.hint + tr(S::kGdPicking) + tr(S::kCheckGame) +
+  std::string s = std::string(tr(S::kCheckHead)) + m.title + m.context + m.inner + m.hint + tr(S::kGdPicking) + tr(S::kCheckGame) +
                   tr(S::kCheckMameSet) + tr(S::kCheckSocket) + tr(S::kCheckFile) + tr(S::kCheckBytes) + tr(S::kMarkOk) +
                   tr(S::kMarkMissing) + tr(S::kMarkBad) + tr(S::kMarkReading) + tr(S::kMarkNoSet) + tr(S::kMarkUnread) +
                   tr(S::kCheckMore);
@@ -192,7 +192,8 @@ void check_words(BoardRead &b, const Message &m, bool waiting) {
   constexpr int kWhite = 0, kRed = 1, kGreen = 2;
   need("ROSE GARDEN", kWhite);
   need(m.title, m.fault ? kRed : kWhite);
-  auto mark = [](RomMark k, bool game) -> std::pair<std::string, int> {
+  if (!m.inner.empty()) need(m.inner, kWhite);  // the zip inside the one given, read as the set
+  auto mark =[](RomMark k, bool game) -> std::pair<std::string, int> {
     switch (k) {
       case RomMark::kOk: return {tr(S::kMarkOk), kGreen};
       case RomMark::kMissing: return {tr(game ? S::kMarkNoSet : S::kMarkMissing), kRed};

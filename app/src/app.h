@@ -124,6 +124,11 @@ void games_gadget_selftests(SelftestLog &log, const Options &options, const std:
 constexpr int kBlkAchPlainSelftestPhase = 35, kBlkAchSelftestPhase = 36, kPinkAchPlainSelftestPhase = 37,
               kPinkAchSelftestPhase = 38, kPinkAchSixSelftestPhase = 39;
 void games_ach_selftests(SelftestLog &log, const Options &options, int only = 0);
+// zip-in-zip (selftest_zip.cpp), after the game select's: the self-test's own set wrapped in a zip or a folder, dropped
+// on the no-set screen, then each loaded again on a start of its own from settings.toml. `first`: the first start's
+// data folder (its art is copied).
+constexpr int kZipSelftestPhase = 40, kZipAgainSelftestPhase = 41;
+void zip_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // This process was started by the release-zip-contents step, from the unpacked release, for one start of its own.
 bool selftest_release_child();
 
@@ -155,6 +160,7 @@ class App {
   struct RefusedSet {
     std::filesystem::path path;
     std::vector<RomProblem> problems;
+    std::string inner;  // the zip inside it that was read as the set, or ""
   };
   using RefusedSets = std::map<std::string, RefusedSet>;  // by game id
   RefusedSets refused_sets_;
@@ -168,6 +174,7 @@ class App {
   // How each game's set stands as far as this run knows, in games()' order, for the screens before a ROM set.
   std::vector<RomMark> game_marks() const;
   std::map<std::string, RomMark> set_marks_;  // by game id: the sets read in this run
+  std::map<std::string, std::string> set_inner_;  // by game id: the zip inside its set that was read, for the set in use
   // Every ROM set forgotten: the screen that says how to supply one.
   void show_no_set();
   // Reads and checks the set; on success starts the game (and remembers where its set is), otherwise shows what is
@@ -255,6 +262,7 @@ class App {
   // guide's page for it, that screen again once it is forgotten; and player 1's pad Start held in play.
   void add_before_rom_steps();
   void add_hold_start_steps();
+  void add_zip_steps();  // zip-in-zip (selftest_zip.cpp)
   bool before_rom_look(std::string &note);
   // What is wrong with a picture of the message screen `m`, read back dot by dot; empty: nothing.
   std::string board_problems(const std::vector<uint8_t> &rgb, int w, int h, const Message &m, bool waiting);
@@ -475,6 +483,7 @@ class App {
     std::string size, scores;
     bool checked = false, check_ok = false;
     std::string verdict, message;
+    std::string inner;  // the zip inside the set checked that was read as the set, or ""
     bool message_bad = false;
     std::vector<std::pair<std::string, std::string>> files;
   } gd_;

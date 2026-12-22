@@ -141,8 +141,12 @@ void App::refresh_game_data(int game) {
     if (std::filesystem::is_regular_file(p, ec)) {
       bytes = std::filesystem::file_size(p, ec);
     } else if (std::filesystem::is_directory(p, ec)) {
-      for (const auto &f : std::filesystem::directory_iterator(p, ec))
-        if (f.is_regular_file(ec)) bytes += f.file_size(ec);
+      // Its files at any depth (a clone's in a folder of their own, or a zip a level down), a few thousand at most.
+      int seen = 0;
+      for (auto it = std::filesystem::recursive_directory_iterator(
+               p, std::filesystem::directory_options::skip_permission_denied, ec);
+           !ec && it != std::filesystem::end(it) && ++seen < 5000; it.increment(ec))
+        if (it->is_regular_file(ec)) bytes += it->file_size(ec);
     } else {
       gd_.message = format(tr(S::kGdNoSetFile), {it->second});
       gd_.message_bad = true;
@@ -167,6 +171,7 @@ GameDataView App::game_data_view() const {
   if (const auto it = settings_.rom_set.find(g.id); it != settings_.rom_set.end()) {
     v.has_set = true;
     v.set_path = it->second;
+    if (const auto in = set_inner_.find(g.id); in != set_inner_.end()) v.set_inner = in->second;
   }
   v.in_use = game_ == &g && machine_ != nullptr;
   if (gd_.game == game) {
@@ -175,6 +180,7 @@ GameDataView App::game_data_view() const {
     v.checked = gd_.checked;
     v.check_ok = gd_.check_ok;
     v.verdict = gd_.verdict;
+    v.check_inner = gd_.checked ? gd_.inner : std::string();
     v.files = gd_.files;
     v.message = gd_.message;
     v.message_bad = gd_.message_bad;
@@ -191,6 +197,7 @@ void App::check_rom_set(int game, const std::filesystem::path &path, bool new_se
   gd_.files.clear();
   gd_.verdict.clear();
   gd_.message.clear();
+  gd_.inner.clear();
   check_new_ = new_set;
   check_path_ = path;
   // Read on a worker (a zip of the whole set takes a second or two); the panel says it is under way.
@@ -206,7 +213,8 @@ void App::show_check(const GameDesc &g, const std::vector<RomProblem> &problems)
   // A set that could not be read at all says nothing of its files.
   const bool read = std::none_of(problems.begin(), problems.end(), [](const RomProblem &p) {
     return p.kind == RomProblem::Kind::kNotFound || p.kind == RomProblem::Kind::kNotZip ||
-           p.kind == RomProblem::Kind::kLaterGame;
+           p.kind == RomProblem::Kind::kLaterGame || p.kind == RomProblem::Kind::kSeveralZips ||
+           p.kind == RomProblem::Kind::kInnerUnreadable;
   });
   std::vector<bool> used(problems.size(), false);
   if (read) {
@@ -231,6 +239,7 @@ void App::show_refused_set(int game) {
   const auto it = refused_sets_.find(g.id);
   if (it == refused_sets_.end()) return;
   show_check(g, it->second.problems);
+  gd_.inner = it->second.inner;
   // Named by its place: the panel may show another set above, the one that works.
   const std::string shown = shown_path(it->second.path);
   const RomProblem *other = other_game_problem(it->second.problems);
@@ -245,6 +254,7 @@ bool App::collect_check() {
   if (gd_.game < 0 || gd_.game >= static_cast<int>(all.size())) return true;
   const GameDesc &g = all[static_cast<size_t>(gd_.game)];
   const std::vector<RomProblem> problems = r.problems;
+  const std::string inner = r.inner;
   const bool ok = problems.empty() && r.game == &g;
   if (!r.problems.empty())
     warn("the ROM set " + shown_path(check_path_) + " is not right:\n" + describe(r.problems));
@@ -268,6 +278,10 @@ bool App::collect_check() {
     gd_.message_bad = false;
   }
   show_check(g, problems);
+  // The zip inside, named once: by the location for the set remembered (or a new one now in use), under the verdict
+  // for a new one refused.
+  if (!check_new_) set_inner_[g.id] = inner;
+  gd_.inner = check_new_ && !ok ? inner : std::string();
   const RomProblem *other = other_game_problem(problems);
   gd_.verdict = other ? describe_other_game(*other) : check_new_ && !ok ? tr(S::kGdSetRejected) : "";
   if (st_) {
@@ -283,6 +297,7 @@ void App::forget_rom_set(int game) {
   settings_.rom_set.erase(g.id);
   refused_sets_.erase(g.id);
   set_marks_.erase(g.id);
+  set_inner_.erase(g.id);
   save_settings_now();
   if (game_ == &g) stop_game();  // its credit kept, its scores saved; the rest stays in the data folder
   gd_ = GameData{};

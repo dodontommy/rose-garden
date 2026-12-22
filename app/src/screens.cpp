@@ -98,6 +98,7 @@ Layout lay_out(int width, int height, int scale, const Message &m, bool waiting)
     Group g;
     wrapped(g, m.title, 0, block, m.fault ? BoardInk::kRed : BoardInk::kWhite);
     if (!m.context.empty()) add(g, {{0, board_elide(m.context, block)}});
+    if (!m.inner.empty()) add(g, {{0, board_elide(m.inner, block)}});
     for (const std::string &n : m.set_notes) {
       notes.push_back(items);
       wrapped(g, n, 0, block, BoardInk::kRed, items++);
@@ -327,13 +328,18 @@ Message no_rom_set_message(const std::vector<RomMark> &sets) {
   return m;
 }
 
+static std::string inner_line(const std::string &inner) {
+  return inner.empty() ? std::string() : format(tr(S::kCheckInner), {inner});
+}
+
 Message bad_rom_set_message(const std::string &set_path, const std::vector<RomProblem> &problems,
-                            const GameDesc *game, const std::vector<RomMark> &sets) {
+                            const GameDesc *game, const std::vector<RomMark> &sets, const std::string &inner) {
   Message m;
   const GameDesc &g = game ? *game : default_game();
   m.title = tr(S::kBadSetTitle);
   m.fault = true;
   m.context = set_path;
+  m.inner = inner_line(inner);
   m.games = game_rows(sets, &g, RomMark::kBad);
   const RomMarks marks = rom_marks(g, problems);
   for (size_t i = 0; i < marks.size(); ++i) m.files.push_back({&g.files[i], marks[i], {}});
@@ -348,17 +354,25 @@ Message bad_rom_set_message(const std::string &set_path, const std::vector<RomPr
     else
       f->notes.push_back(note);
   }
-  m.paragraphs = {format(tr(S::kBadSetLead), {title_of(g), g.mame_set})};
+  // Several zips inside: which to take out of it, not a guess between them.
+  // A zip is unzipped; from a folder, the set's own zip is chosen.
+  const auto several = std::find_if(problems.begin(), problems.end(),
+                                    [](const RomProblem &p) { return p.kind == RomProblem::Kind::kSeveralZips; });
+  const S lead = several == problems.end() ? S::kBadSetLead
+                 : several->folder         ? S::kBadSetSeveralFolderLead
+                                           : S::kBadSetSeveralLead;
+  m.paragraphs = {format(tr(lead), {title_of(g), g.mame_set})};
   m.keys = set_keys();
   m.hint = tr(S::kDropToRetry);
   return m;
 }
 
 Message reading_message(const std::string &set_path, const GameDesc *game, const RomMarks &files,
-                        const std::vector<RomMark> &sets) {
+                        const std::vector<RomMark> &sets, const std::string &inner) {
   Message m;
   m.title = tr(S::kReadingTitle);
   m.context = set_path;
+  m.inner = inner_line(inner);
   m.games = game_rows(sets, game, RomMark::kReading);
   if (game)
     for (size_t i = 0; i < files.size(); ++i) m.files.push_back({&game->files[i], files[i], {}});

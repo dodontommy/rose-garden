@@ -1347,3 +1347,22 @@ sample values; LUFS is ITU-R BS.1770 integrated loudness of the mono signal, res
   game as it is let go, for 6 frames (what the scenarios press it for), and never when it was held for a second. The
   keyboard's Start and player 2's go to the game as they are pressed. A Start still down from a menu counts for nothing
   until it is let go. With the hold turned off (Controls, System) player 1's pad Start is as it was.
+
+## A ROM set zip inside another zip (the `zip-in-zip` task, 2026-12-21)
+
+- **Sets are passed around wrapped.** The owner's Pink Sweets download (Pink-Sweets-Ibara-Sorekara_Arcade_EN.zip) holds
+  one file, pinkswts.zip, stored, and that is the correct MAME set. `read_rom_set` now reads a zip, or a folder, that
+  holds no file of any game's set (by name, or by CRC-32 where the zip gives it) but exactly one zip, at any folder
+  depth, as that zip. A zip inside a zip is unpacked into memory (the whole inner zip: about 30 MB for Ibara), one
+  in a folder is read where it is; nothing is written anywhere. Only one level is unwrapped.
+- **What is remembered** is the path the player gave (the outer zip or folder), so each start unwraps it again.
+  `RomSetResult::inner` names the zip read ("Ibara Arcade/ibara.zip"), and the ROM check, the guide's ROM set page and
+  the game data panel say "Set found inside it: ..." once.
+- **Several zips are not guessed between.** The check names the first four (one named for the game's MAME set first,
+  so a MAME roms folder chosen whole names `ibara.zip`) and says what to give instead: for a zip, to unzip it and choose
+  the game's MAME set; for a folder, to choose the set's zip itself (`kSeveralZips`); the files are left unread. An inner zip that does not open is `kInnerUnreadable`. A damaged
+  file in the inner set is said as for any set, under the inner zip's name.
+- **A Mac's leftovers do not count.** Zips a Mac makes carry `__MACOSX/._name.zip` beside each file; those are not
+  zips and are not counted.
+- **The game data panel's size** of a folder set counts its files at any depth (it counted only the folder's own,
+  so a folder holding a zip a level down showed no size).

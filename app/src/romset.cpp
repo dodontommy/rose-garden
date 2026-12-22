@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <map>
 #include <memory>
+#include <new>
 #include <optional>
 
 #include "crc32.h"
@@ -101,6 +102,16 @@ class ZipSource final : public Source {
   bool open(const std::filesystem::path &path) {
     mz_zip_zero_struct(&zip_);
     if (!mz_zip_reader_init_file(&zip_, path_to_utf8(path).c_str(), 0)) return false;
+    return list();
+  }
+  // A zip held in memory (one unpacked from the zip the player gave), kept for as long as this source is.
+  bool open(std::vector<uint8_t> blob) {
+    blob_ = std::move(blob);
+    mz_zip_zero_struct(&zip_);
+    if (blob_.empty() || !mz_zip_reader_init_mem(&zip_, blob_.data(), blob_.size(), 0)) return false;
+    return list();
+  }
+  bool list() {
     open_ = true;
     const mz_uint n = mz_zip_reader_get_num_files(&zip_);
     for (mz_uint i = 0; i < n; ++i) {
@@ -138,6 +149,7 @@ class ZipSource final : public Source {
   mz_zip_archive zip_;
   bool open_ = false;
   std::vector<Entry> entries_;
+  std::vector<uint8_t> blob_;
 };
 
 class FolderSource final : public Source {
@@ -206,16 +218,65 @@ int score(const GameDesc &g, const std::vector<Entry> &entries) {
   return n;
 }
 
+// Whether the set holds a file of any game this program knows (by its name, or by its CRC-32 where the zip gives it).
+bool holds_set_file(const std::vector<Entry> &entries) {
+  for (const GameDesc &g : games())
+    for (const RomFileSpec &f : g.files)
+      for (const Entry &e : entries)
+        if (e.base == f.name || (e.crc && *e.crc == f.crc && e.size == f.size)) return true;
+  for (const Other &o : kClones)
+    for (const Entry &e : entries)
+      if (e.base == o.name) return true;
+  return false;
+}
+
+// A zip file by its name, but not the copy of one's details a Mac adds to a zip it makes ("__MACOSX/._x.zip").
+bool is_zip_name(const std::string &stored) {
+  const std::string base = base_name(stored);
+  std::string path = lower(stored);
+  std::replace(path.begin(), path.end(), '\\', '/');
+  return base.size() > 4 && base.compare(base.size() - 4, 4, ".zip") == 0 && base.rfind("._", 0) != 0 &&
+         path.rfind("__macosx/", 0) != 0 && path.find("/__macosx/") == std::string::npos;
+}
+
+// The zips in a folder, in it and in its folders at any depth (a few thousand files looked at, at most).
+std::vector<Entry> folder_zips(const std::filesystem::path &dir) {
+  std::vector<Entry> out;
+  std::error_code ec;
+  int seen = 0;
+  for (auto it = std::filesystem::recursive_directory_iterator(
+           dir, std::filesystem::directory_options::skip_permission_denied, ec);
+       !ec && it != std::filesystem::end(it) && ++seen < 5000; it.increment(ec)) {
+    if (!it->is_regular_file(ec)) continue;
+    const std::string shown = path_to_utf8(std::filesystem::relative(it->path(), dir, ec));
+    if (!is_zip_name(shown)) continue;
+    Entry e;
+    e.file = it->path();
+    e.shown = shown;
+    e.base = base_name(shown);
+    e.size = it->file_size(ec);
+    out.push_back(std::move(e));
+  }
+  return out;
+}
+
+// The name of a zip as the screens give it: as it is stored, with "/" between folders.
+std::string zip_shown(std::string s) {
+  std::replace(s.begin(), s.end(), '\\', '/');
+  return s;
+}
+
 }  // namespace
 
 RomSetResult read_rom_set(const std::filesystem::path &path, const GameDesc *want, const RomProgress &progress) {
   RomSetResult result;
   // A set that cannot be read is said of the game it was given for (else the default one).
   result.game = want ? want : &default_game();
-  const std::string shown = path_to_utf8(path.filename().empty() ? path : path.filename());
+  std::string shown = path_to_utf8(path.filename().empty() ? path : path.filename());
   std::error_code ec;
   std::unique_ptr<Source> source;
-  if (std::filesystem::is_directory(path, ec)) {
+  const bool folder = std::filesystem::is_directory(path, ec);
+  if (folder) {
     source = std::make_unique<FolderSource>(path);
   } else if (std::filesystem::is_regular_file(path, ec)) {
     auto zip = std::make_unique<ZipSource>();
@@ -227,6 +288,65 @@ RomSetResult read_rom_set(const std::filesystem::path &path, const GameDesc *wan
   } else {
     result.problems.push_back({shown, RomProblem::Kind::kNotFound});
     return result;
+  }
+
+  // A set passed around wrapped: a zip (or a folder) that holds none of a set's files itself but one zip, at any
+  // depth, is read as that zip. It is unpacked into memory, never beside the player's file. Several are not guessed
+  // between.
+  if (!holds_set_file(source->entries())) {
+    std::vector<Entry> zips;
+    if (folder)
+      zips = folder_zips(path);
+    else
+      for (const Entry &e : source->entries())
+        if (is_zip_name(e.shown)) zips.push_back(e);
+    if (zips.size() > 1) {
+      RomProblem p{shown, RomProblem::Kind::kSeveralZips};
+      p.size = zips.size();
+      p.folder = folder;
+      // Named, the first few of them (a folder of downloads, or MAME's roms folder, can hold many): first the zip
+      // named for the game it was given for, then any named for a game's MAME set, then the rest by name.
+      auto rank = [&](const Entry &e) {
+        if (want && e.base == std::string(want->mame_set) + ".zip") return 0;
+        for (const GameDesc &g : games())
+          if (e.base == std::string(g.mame_set) + ".zip") return 1;
+        return 2;
+      };
+      std::sort(zips.begin(), zips.end(), [&](const Entry &a, const Entry &b) {
+        const int ra = rank(a), rb = rank(b);
+        return ra != rb ? ra < rb : a.shown < b.shown;
+      });
+      for (size_t i = 0; i < zips.size() && i < 4; ++i) p.detail += (i ? ", " : "") + zip_shown(zips[i].shown);
+      if (zips.size() > 4) p.detail += ", ...";
+      result.problems.push_back(p);
+      return result;
+    }
+    if (zips.size() == 1) {
+      const Entry &z = zips[0];
+      result.inner = zip_shown(z.shown);
+      auto inner = std::make_unique<ZipSource>();
+      bool opened = false;
+      if (folder) {
+        opened = inner->open(z.file);
+      } else {
+        std::vector<uint8_t> blob;
+        RomProblem why;
+        try {
+          opened = source->read(z, blob, why) && inner->open(std::move(blob));
+        } catch (const std::bad_alloc &) {
+          opened = false;  // too large to hold
+        }
+      }
+      if (!opened) {
+        RomProblem p{shown, RomProblem::Kind::kInnerUnreadable};
+        p.other = result.inner;
+        result.problems.push_back(p);
+        result.inner.clear();  // nothing was read from it: the problem names it
+        return result;
+      }
+      source = std::move(inner);
+      shown = z.base;
+    }
   }
 
   // Which game: the best fit; on a tie, the one listed first (the playable game).
@@ -272,7 +392,7 @@ RomSetResult read_rom_set(const std::filesystem::path &path, const GameDesc *wan
     if (!progress) return;
     for (int i = 0; i < reading; ++i) marks[static_cast<size_t>(i)] = rom_marks(game, result.problems)[static_cast<size_t>(i)];
     if (reading < 4) marks[static_cast<size_t>(reading)] = RomMark::kReading;
-    progress(game, marks);
+    progress(game, marks, result.inner);
   };
   for (int i = 0; i < 4; ++i) {
     tell(i);
@@ -369,6 +489,9 @@ std::string describe_with(const RomProblem &p, const char *(*t)(S), const std::s
       const std::string name = !wanted ? p.other : t == tr && japanese() ? wanted->title_ja : wanted->title_en;
       return format(t(S::kRomSetOtherGame), {game, name});
     }
+    case K::kSeveralZips:
+      return format(t(p.folder ? S::kRomSeveralZipsFolder : S::kRomSeveralZips), {std::to_string(p.size), p.detail});
+    case K::kInnerUnreadable: return format(t(S::kRomInnerUnreadable), {p.other});
   }
   return {};
 }
@@ -376,7 +499,8 @@ std::string describe_with(const RomProblem &p, const char *(*t)(S), const std::s
 // The set itself could not be read, or is not one this release plays: nothing is known of its files.
 bool set_unread(const RomProblem &p) {
   using K = RomProblem::Kind;
-  return p.kind == K::kNotFound || p.kind == K::kNotZip || p.kind == K::kLaterGame;
+  return p.kind == K::kNotFound || p.kind == K::kNotZip || p.kind == K::kLaterGame || p.kind == K::kSeveralZips ||
+         p.kind == K::kInnerUnreadable;
 }
 
 }  // namespace
@@ -411,6 +535,8 @@ std::string check_note(const RomProblem &p) {
     case K::kReadFailed: return tr(S::kCheckReadFailed);
     case K::kLaterGame: return format(tr(S::kCheckLaterGame), {game});
     case K::kSetOfOtherGame: return format(tr(S::kCheckSetOtherGame), {title});
+    case K::kSeveralZips: return format(tr(S::kCheckSeveralZips), {std::to_string(p.size), p.detail});
+    case K::kInnerUnreadable: return format(tr(S::kCheckInnerUnreadable), {p.other});
   }
   return {};
 }

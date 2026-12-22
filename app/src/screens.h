@@ -30,6 +30,7 @@ struct Message {
   std::string title;
   bool fault = false;                                     // the title says what is wrong: in red
   std::string context;                                    // the set's path
+  std::string inner;  // the zip inside it that was read as the set, in words ("Set found inside it: x.zip"), or ""
   std::vector<std::string> set_notes;                     // what is wrong with the set as a whole
   std::vector<Game> games;                                // in games()' order
   std::vector<File> files;                                // the set's, by socket; empty with no set
@@ -55,10 +56,12 @@ void draw_board_note(SDL_Renderer *r, Text &text, int width, int height, const M
 // The screens' words. `sets`: how each game's set stands (games()' order; none given: no set for any).
 Message no_rom_set_message(const std::vector<RomMark> &sets = {});
 // `game`: the game the set was taken for (null: Ibara), whose MAME set the lead names.
+// `inner`: the zip inside the one given that was read as the set (RomSetResult::inner), or "".
 Message bad_rom_set_message(const std::string &set_path, const std::vector<RomProblem> &problems,
-                            const GameDesc *game = nullptr, const std::vector<RomMark> &sets = {});
+                            const GameDesc *game = nullptr, const std::vector<RomMark> &sets = {},
+                            const std::string &inner = {});
 // `game` null: which game's set it is is not known yet.
 Message reading_message(const std::string &set_path, const GameDesc *game = nullptr, const RomMarks &files = {},
-                        const std::vector<RomMark> &sets = {});
+                        const std::vector<RomMark> &sets = {}, const std::string &inner = {});
 
 }  // namespace rg
