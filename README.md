@@ -6,7 +6,8 @@
 </p>
 
 <p align="center">
-  <i>In development. There is no release to download yet.</i>
+  <a href="https://github.com/dodontommy/rose-garden/releases/latest"><b>Download the latest release</b></a>
+  · Windows x64 · also on RecompLauncher
 </p>
 
 <p align="center">
@@ -23,56 +24,60 @@ frame, inside a front end built from the games' own art and lettering.
 
 ## The games
 
-| Game | Arcade release | ROM set (MAME name) | Status |
+| Game | Arcade release | ROM set (MAME 0.289 name) | Version |
 |---|---|---|---|
-| Ibara | 2005 | `ibara` | Playable; matches the reference |
-| Ibara Kuro Black Label | 2006 | `ibarablk` | In progress |
-| Pink Sweets: Ibara Sorekara | 2006 | `pinkswts` | In progress |
+| Ibara | 2005 | `ibara` | Japan, 2005/03/22 MASTER VER.., '06. 3. 7 ver. |
+| Ibara Kuro Black Label | 2006 | `ibarablk` | Japan, 2006/02/06. MASTER VER. |
+| Pink Sweets: Ibara Sorekara | 2006 | `pinkswts` | Japan, 2006/04/06 MASTER VER.... |
 
 All three run on the same arcade board (Cave CV1000), so they share one program and one install. You only need
 the sets for the games you own.
+
+## How to play
+
+1. Have your own ROM set for the game, as MAME names it (for Ibara, `ibara.zip`). A zip or an unzipped folder
+   both work.
+2. Either install Rose Garden through [RecompLauncher](https://recomplauncher.com), or download the zip from
+   [Releases](https://github.com/dodontommy/rose-garden/releases/latest), unzip it anywhere and start
+   `RoseGarden.exe`.
+3. Choose your ROM set once. Every file is checked, and a wrong or incomplete set is named file by file.
 
 ## A look around
 
 | | |
 |:---:|:---:|
-| <img src="docs/images/games.jpg" alt="Game select" width="420"><br><sub>One card per game</sub> | <img src="docs/images/play.jpg" alt="In play" width="420"><br><sub>In play, with side panels cut from the game's art</sub> |
-| <img src="docs/images/settings.jpg" alt="Display settings" width="420"><br><sub>Display settings with a live preview</sub> | <img src="docs/images/controls.jpg" alt="Controls" width="420"><br><sub>Rebinding for keyboard and pads, with rapid fire</sub> |
-| <img src="docs/images/states.jpg" alt="Save states" width="420"><br><sub>Ten save-state slots</sub> | <img src="docs/images/replays.jpg" alt="Replays" width="420"><br><sub>Every credit recorded and replayable</sub> |
-| <img src="docs/images/pause.jpg" alt="Pause menu" width="420"><br><sub>The pause menu</sub> | <img src="docs/images/game-data.jpg" alt="Game data panel" width="420"><br><sub>ROM set check, file by file</sub> |
+| <img src="docs/images/games.jpg" alt="Game select" width="420"><br><sub>One card per game</sub> | <img src="docs/images/play-gadgets.jpg" alt="Ibara in play with gadgets" width="420"><br><sub>Ibara, with gadgets beside the playfield</sub> |
+| <img src="docs/images/play.jpg" alt="Ibara in play" width="420"><br><sub>Or with nothing but the game's side art</sub> | <img src="docs/images/black-label.jpg" alt="Ibara Kuro Black Label in play" width="420"><br><sub>Ibara Kuro Black Label</sub> |
+| <img src="docs/images/pink-title.jpg" alt="Pink Sweets title menu" width="420"><br><sub>Each game has its own menus</sub> | <img src="docs/images/pink-sweets.jpg" alt="Pink Sweets in play" width="420"><br><sub>Pink Sweets: Ibara Sorekara</sub> |
+| <img src="docs/images/records.jpg" alt="Records" width="420"><br><sub>Achievements and leaderboards</sub> | |
 
 The menus are set in the games' own lettering and built from art taken from your ROM set when the program runs.
-None of it is stored in this repository beyond these screenshots.
+None of it is stored in this repository beyond these screenshots. The play pictures were taken by the program's
+fast-forwarded self-test, so their speed readout is above 60.
 
 ## What it does
 
 **The arcade game, as the board runs it**
-- Picture, sound and slowdown follow the arcade hardware as MAME 0.289's interpreter models it.
+- Picture and sound match MAME 0.289's, frame for frame and sample for sample.
+- Slowdown follows MAME's standard timing, including the CPU's cache, so busy scenes drag as they do there.
 - Upright or rotated screens, whole-number scaling, scanline and arcade-monitor filters.
 - The operator menu, with scores and settings kept between sessions.
 
 **Around the game**
+- Gadgets beside the playfield, read from the game's own memory: speed, inputs, rank, medal chain, bombs, next
+  item drop, boss health and time, score pace. Each game shows the ones that make sense for it; Black Label has
+  shot power in place of rank, and Pink Sweets has ships in stock, shield and ship speed.
 - Save states with ten slots, each with a thumbnail.
 - A replay of every credit, played back exactly.
 - Fast-forward, slow motion and frame advance. Credits that use them, or a loaded state, are marked *Casual*.
 - Full rebinding for keyboard and two pads, with rapid fire at a chosen rate.
 - Import and export of MAME's score file.
 - English and Japanese, with translations as plain files anyone can add.
+- In RecompLauncher: one-step setup, and achievements and leaderboards for each game. Casual credits and replays
+  never count.
 
-**Being built now**
-- The CPU's cache timing, so busy scenes slow down as they do in standard MAME.
-- Gadgets beside the playfield: rank, medal value, item order, slowdown, inputs, boss health.
-- Black Label and Pink Sweets.
-- Achievements and leaderboards.
-- A RecompLauncher package with one-step setup.
-
-## How to play
-
-Not yet. When there is a release:
-
-1. Have your own ROM set for the game, as MAME names it (for Ibara, `ibara.zip`).
-2. Unzip the release anywhere and start `RoseGarden.exe`, or install it through RecompLauncher.
-3. Choose your ROM set once. Every file is checked, and a wrong or incomplete set is named file by file.
+**Next**
+- A static recompiler in place of the interpreter (see below).
 
 ## How it works
 
@@ -80,22 +85,23 @@ The board has one SH-3 processor, a 2D blitter and a sound chip. Rose Garden is 
 one board, written for these games only, with the hardware layer adapted from MAME's BSD-3-Clause CV1000 code.
 
 Today the game's SH-3 program runs on an interpreter inside that layer. The project was designed around
-translating the program to C++ ahead of time; that translator is not built yet, and the interpreter already runs
-the game at close to three times real speed on one core.
+translating the program to C++ ahead of time; that translator is the next milestone and is not built yet. The
+interpreter already runs the game at close to three times real speed on one core.
 
 ### How it is checked
 
 Nothing is accepted because it looks right. For the same inputs, each video frame of the machine is compared with
-MAME's:
+MAME's, for all three games:
 
 | What | Compared with | How closely |
 |---|---|---|
 | Work memory (8 MB) | MAME's interpreter | Identical, every frame |
 | Picture | MAME's interpreter | Identical, every frame |
 | Sound | MAME's recorded output | Identical, every sample |
+| Slowdown (pace) | MAME's recompiler | Every picture within 4 frames |
 
-The longest case is a five-minute played session of 18,000 frames. The program around the machine has its own
-hidden self-test, which drives every screen and saves a picture of each.
+The longest case for each game is a five-minute played session of 18,000 frames. The program around the machine
+has its own hidden self-test, which drives every screen and saves a picture of each.
 
 ### How it is made
 
