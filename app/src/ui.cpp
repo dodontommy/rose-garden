@@ -437,6 +437,7 @@ bool Ui::animating(float now) const {
   // keeps drawing for that long after each (App::poke), so it is not listed here.
   if (capture_) return true;  // the wait for a key counts down
   if (now - toast_t0_ < 3.3f || now - shake_t0_ < 0.35f) return true;
+  if (note_session_ && note_seen_ < kSessionNoteFor && page() == Page::kTitle) return true;  // the session note's time
   if (now - page_t0_ < 1.4f || (ask_ && now - ask_t0_ < 0.8f)) return true;
   if (art_.ok() && now - art_.appeared_at < 2.6f) return true;  // the art fading in, the sky settling
   if (page() == Page::kRestarting) return true;
@@ -1494,7 +1495,73 @@ void Ui::draw_title(const UiState &st) {
   // above the keys.
   const float row_h = kTitleRow * u, list_y = std::max(y + 54 * u, 342 * u);
   draw_list(list, Page::kTitle, left + 44 * u, list_y, row_h, left + 560 * u, 3, 42 * u, true, 460 * u);
+  draw_session_note(st);
   draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kGamesKey)}});
+}
+
+void Ui::session_note(const GameDesc *session, const GameDesc *other) {
+  note_session_ = session;
+  note_other_ = other;
+  note_seen_ = 0;
+}
+
+void Ui::draw_session_note(const UiState &st) {
+  // A panel low on the right, over the sisters' feet and clear of the entries: a crimson edge, the small gold heading
+  // the Records page uses, what counts in bold and where the other game is started under it, and a gold rule that
+  // runs down as the note's time on the menu does. It slides in, stays its time on the title menu and fades.
+  note_alpha_ = 0;
+  if (!note_session_ || !note_other_ || under_) return;
+  // It is about the game it was shown for: another game's menu ends it.
+  if (st.game != note_other_) note_seen_ = kSessionNoteFor;
+  const float dt = std::clamp(now_ - last_now_, 0.0f, 0.1f);
+  if (note_seen_ >= kSessionNoteFor) return;
+  note_seen_ += dt;
+  const float a = ease(clamp01(note_seen_ / 0.45f)) * clamp01((kSessionNoteFor - note_seen_) / 0.6f);
+  if (a <= 0) return;
+  note_alpha_ = a;
+  const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
+  const bool ja = japanese();
+  const std::string session = ja ? note_session_->title_ja : note_session_->title_en;
+  const std::string other = ja ? note_other_->title_ja : note_other_->title_en;
+  const float pw = std::round(std::min(760 * u, W * 0.42f)), pad = std::round(40 * u), tw = pw - pad - 34 * u;
+  const float head_px = 26 * u, body_px = 21 * u, head_lh = std::round(36 * u), body_lh = std::round(31 * u);
+  const std::vector<std::string> head =
+      text_.wrap(format(tr(S::kSessionOnlyFor), {session}), Weight::kBold, head_px, tw);
+  const std::vector<std::string> body =
+      text_.wrap(format(tr(S::kSessionOtherTile), {other}), Weight::kRegular, body_px, tw);
+  const float label_h = std::round(34 * u);
+  const float ph = std::round(30 * u + label_h + static_cast<float>(head.size()) * head_lh + 10 * u +
+                              static_cast<float>(body.size()) * body_lh + 26 * u);
+  const float slide = (1 - ease(clamp01(note_seen_ / 0.45f))) * 60 * u;
+  const SDL_FRect panel{std::round(W - 140 * u - pw + slide), std::round(H - 118 * u - ph), pw, ph};
+  note_rect_ = panel;
+  // A soft dark around it, so the art behind recedes, then the panel itself.
+  fill_glow(r_, panel.x + pw / 2, panel.y + ph / 2, pw * 0.75f, rgb(kShade, 0.55f * a));
+  fill_rect(r_, panel, rgb(kDeepNavy, 0.92f * a));
+  fill_rect(r_, {panel.x, panel.y, std::round(6 * u), ph}, rgb(kCrimson, a));
+  const InkLog::Region in_panel(ink_log(), "the session note", panel);
+  const float x = panel.x + pad;
+  float y = panel.y + 30 * u;
+  {
+    const float cy = y + label_h / 2 - 4 * u;
+    fill_rect(r_, {x, std::round(cy) - 1 * u, 26 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, a));
+    type_mid(tr(S::kRecordsAchievements), x + 40 * u, cy, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kGold, a));
+    y += label_h;
+  }
+  for (const std::string &l : head) {
+    text_mid(text_, l, x, y + head_lh / 2, Weight::kBold, head_px, rgb(kCream, a));
+    y += head_lh;
+  }
+  y += 10 * u;
+  for (const std::string &l : body) {
+    text_mid(text_, l, x, y + body_lh / 2, Weight::kRegular, body_px, rgb(kCream, 0.78f * a));
+    y += body_lh;
+  }
+  // The time left, as a rule along the foot.
+  const float left_of = clamp01(1 - note_seen_ / kSessionNoteFor);
+  fill_rect(r_, {panel.x + 6 * u, panel.y + ph - std::max(1.0f, std::round(2 * u)), (pw - 6 * u) * left_of,
+                 std::max(1.0f, std::round(2 * u))},
+            rgb(kGold, 0.7f * a));
 }
 
 void Ui::draw_frozen_game(const UiState &st, float dim) {

@@ -1536,6 +1536,8 @@ void App::selftest_begin() {
     add_games_ach_steps();  // games_ach_selftest.cpp
   if (opt_.selftest_phase == kZipSelftestPhase || opt_.selftest_phase == kZipAgainSelftestPhase)
     add_zip_steps();  // selftest_zip.cpp
+  if (opt_.selftest_phase >= kSessionSelftestFirst && opt_.selftest_phase <= kSessionSelftestLast)
+    add_session_steps();  // ach_session_selftest.cpp
 }
 
 void App::add_display_steps() {
@@ -3792,6 +3794,9 @@ int run_selftest(const Options &options) {
                            : std::string(only) == "pink" ? kPinkGadgetsSelftestPhase
                                                          : kRankGaugeSelftestPhase);
     return write_json() ? 0 : 1;
+  } else if (only && std::string(only) == "session") {
+    session_selftests(log, options, options.data / "selftest-run");
+    return write_json() ? 0 : 1;
   } else if (only && std::string(only) == "zip") {
     zip_selftests(log, options, options.data / "selftest-run");
     return write_json() ? 0 : 1;
@@ -3854,6 +3859,7 @@ int run_selftest(const Options &options) {
   pink_selftests(log, options, first);
   games_gadget_selftests(log, options, first);  // each game's own gadgets (games_gadgets_selftest.cpp)
   games_ach_selftests(log, options);            // and their achievements (games_ach_selftest.cpp)
+  session_selftests(log, options, first);       // the launcher's session game (ach_session_selftest.cpp)
   loudness_selftests(log, options, first);
   select_selftests(log, options, first);
   zip_selftests(log, options, first);

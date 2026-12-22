@@ -115,3 +115,5 @@ hold-start-pauses
 forget-last-set
 stray-file-marks-nothing
 zip-in-zip
+ach-session-game
+ach-other-game-said

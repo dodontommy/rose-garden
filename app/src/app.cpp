@@ -680,7 +680,7 @@ void App::run_frame(bool live) {
     player_->apply(*machine_);  // a replay: the inputs it recorded, not the player's
   } else {
     // Four self-tests' presses, by the frame; nothing outside them.
-    if (st_) ach_inputs(), versus_inputs(), games_gadget_inputs(), games_ach_inputs();
+    if (st_) ach_inputs(), versus_inputs(), games_gadget_inputs(), games_ach_inputs(), session_inputs();
     input_.apply(*machine_, live);
     rec_.note(*machine_);  // what the board is given, frame by frame, for the credit's replay
   }
@@ -1173,7 +1173,8 @@ int App::run() {
     if (!error.empty()) warn(error);
     if (!moved.empty()) warn(moved);
   }
-  ach_.open(opt_.data);  // how this run reports achievements: to the launcher, to the library's test log, or not
+  // How this run reports achievements: to the launcher (for the game it started), to the library's test log, or not.
+  ach_.open(opt_.data, opt_.play.value_or(""));
   {
     // The program's words: lang/ beside it, and a lang/ in the data folder for a language a person adds there.
     const char *base = SDL_GetBasePath();
@@ -1248,6 +1249,7 @@ int App::run() {
       }
       if (ran) update_picture();
     }
+    if (tell_session()) poke();
     const bool draw = wants_draw(ran);
     if (draw) {
       render();

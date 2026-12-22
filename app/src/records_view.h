@@ -10,6 +10,9 @@ namespace rg {
 struct RecordsView {
   bool has_list = false;   // the game has an achievement list beside the program
   bool reporting = false;  // this run reports (started from the launcher, or the library's test mode)
+  // Started by the launcher for another game: that game's id (only its achievements count in this session).
+  std::string only_for;
+  bool no_session = false;  // started by the launcher with no game named: none count in this session
   struct Entry {
     std::string title, description;
     std::string colour;  // the icon's tile colour as the list names it ("gold" when it names none)

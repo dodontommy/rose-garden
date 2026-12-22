@@ -124,6 +124,11 @@ void games_gadget_selftests(SelftestLog &log, const Options &options, const std:
 constexpr int kBlkAchPlainSelftestPhase = 35, kBlkAchSelftestPhase = 36, kPinkAchPlainSelftestPhase = 37,
               kPinkAchSelftestPhase = 38, kPinkAchSixSelftestPhase = 39;
 void games_ach_selftests(SelftestLog &log, const Options &options, int only = 0);
+// The launcher's session (ach_session_selftest.cpp), after those: started for each game with RL_SESSION naming a pipe
+// the self-test serves as the launcher, then with no game named; where ROSEGARDEN_SELFTEST_ROMS holds the other games'
+// sets, else its steps reported skipped. `first`: the first start's data folder (its art is copied).
+constexpr int kSessionSelftestFirst = 42, kSessionSelftestLast = 45;
+void session_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // zip-in-zip (selftest_zip.cpp), after the game select's: the self-test's own set wrapped in a zip or a folder, dropped
 // on the no-set screen, then each loaded again on a start of its own from settings.toml. `first`: the first start's
 // data folder (its art is copied).
@@ -425,6 +430,13 @@ class App {
   Gadgets gadgets_;
   // Achievements and leaderboards (achievements.h): fed after every board frame; a plain credit's count.
   Achievements ach_;
+  // Started by the launcher for one game and another game's title menu reached: the player is told, once a run, that
+  // achievements count only for the session's game (Ui::session_note). True when it was said now.
+  bool session_told_ = false;
+  bool tell_session();
+  // The launcher's session and its notes (ach_session_selftest.cpp).
+  void add_session_steps();
+  void session_inputs();  // before each board frame
   // The achievements' self-test (ach_selftest.cpp).
   void add_ach_steps();
   void ach_tick();    // each loop

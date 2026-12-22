@@ -7,7 +7,12 @@
 // session casual with no way back, where the program's casual flag is per credit.
 //
 // The program reports in one of three ways, chosen by the environment at start, as the library chooses:
-// - Started by RecompLauncher (RL_SESSION set): to the launcher over its pipe.
+// - Started by RecompLauncher (RL_SESSION set): to the launcher over its pipe, and only while the game on the board is
+//   the session's: the one the launcher started the program for (--play, a game's `args` in recomplauncher.json). The
+//   launcher opens one achievements session for the tile it started, for the whole run, and its lists share event
+//   names and board numbers, so another game's events would count as the session game's. With another game on the
+//   board nothing is sent (no event, no leaderboard value, no rl_ach_set_info with its id), and with no --play nothing
+//   at all. The library is started once, for the session game's list.
 // - RL_ACH_TEST set and no RL_SESSION: the library's Test Mode, which writes every message to its log
 //   (RL_ACH_TEST_LOG) and checks the events against the list RL_ACH_TEST names.
 // - Neither: nothing is sent and nothing is written; the program plays exactly as without the library.
@@ -52,8 +57,9 @@ class Achievements {
  public:
   enum class Mode { kOff, kLauncher, kTest };
   ~Achievements();
-  // Reads the environment (once, at start): how this run reports. `data`: the data folder.
-  void open(const std::filesystem::path &data);
+  // Reads the environment (once, at start): how this run reports. `data`: the data folder; `session_game`: the game
+  // the command line names (--play), or empty.
+  void open(const std::filesystem::path &data, const std::string &session_game);
   // A board for `game_id` powered on (a player's or a replay's): the tracker starts again, and the library is told
   // the game when it has a list.
   void board(const std::string &game_id);
@@ -66,6 +72,14 @@ class Achievements {
 
   Mode mode() const { return mode_; }
   bool reporting() const { return mode_ != Mode::kOff; }
+  // Started by the launcher: the game whose achievements this session counts (--play), or empty for none.
+  const std::string &session_game() const { return session_; }
+  // What `game_id` earns is sent: outside the launcher whenever it reports; in it, only for the session's game.
+  bool counts_for(const std::string &game_id) const {
+    return mode_ == Mode::kTest || (mode_ == Mode::kLauncher && !session_.empty() && game_id == session_);
+  }
+  // Started by the launcher, and `game_id` is not the session's game: what it earns is not sent (the player is told).
+  bool other_game(const std::string &game_id) const { return mode_ == Mode::kLauncher && !counts_for(game_id); }
   const AchTracker &tracker() const { return tracker_; }
   // The Records page's facts for `game_id`: its list beside the program, and what records.json keeps.
   RecordsView view(const std::string &game_id) const;
@@ -74,6 +88,8 @@ class Achievements {
   // leaderboard values sent): the self-test's view.
   const std::vector<AchHappening> &happened() const { return happened_; }
   const std::vector<AchHappening> &reported() const { return reported_; }
+  // Every game id rl_ach_set_info was given in this run, in order.
+  const std::vector<std::string> &info_sent() const { return info_sent_; }
   void clear_history() {
     happened_.clear();
     reported_.clear();
@@ -89,6 +105,8 @@ class Achievements {
   AchTracker tracker_;
   bool lib_on_ = false;
   std::string lib_game_;  // the list's game the library was started for
+  std::string session_;   // the launcher's session game (--play), in launcher mode
+  std::vector<std::string> info_sent_;
   std::vector<AchHappening> frame_, happened_, reported_;
 };
 

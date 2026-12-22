@@ -503,6 +503,10 @@ records_offline = "実績は RecompLauncher から起動したときに記録さ
 records_bonus = "ボーナス"
 records_achievements = "実績"
 records_no_score = "記録なし"
+# RecompLauncher のあるゲームのタイルから起動し、別のゲームを遊んだとき。
+session_only_for = "今回の実績・ランキングの記録対象は{1}のみです。"
+session_other_tile = "{1}の実績とランキングは、RecompLauncher でそのゲームのタイルから起動すると記録されます。"
+session_none = "実績は RecompLauncher でゲームのタイルから起動したときに記録されます。"
 
 # ROM チェック（ROM セットを読み込む前の画面。基板のセルフチェック画面の体裁）
 check_head = "ROM チェック"

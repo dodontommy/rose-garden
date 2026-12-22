@@ -37,4 +37,16 @@ bool App::finish_switch(int game, bool ok) {
   return true;
 }
 
+bool App::tell_session() {
+  // Entering a game that is not the launcher's session game: its title menu reached (by a card chosen, or by Back from
+  // the game select a start opened on). Said once a run; the Records page says it whenever it applies.
+  if (session_told_ || !machine_ || !game_ || mode_ != Mode::kMenu || ui_->page() != Page::kTitle) return false;
+  if (!ach_.other_game(game_->id) || ach_.session_game().empty()) return false;
+  const GameDesc *session = game_by_id(ach_.session_game());
+  if (!session) return false;
+  session_told_ = true;
+  ui_->session_note(session, game_);
+  return true;
+}
+
 }  // namespace rg

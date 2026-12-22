@@ -508,6 +508,10 @@ records_offline = "Achievements count when started from RecompLauncher."
 records_bonus = "Bonus"
 records_achievements = "Achievements"
 records_no_score = "No score yet"
+# Started from RecompLauncher's tile for one game, and another game played: only the first counts.
+session_only_for = "Achievements and leaderboards count only for {1} in this session."
+session_other_tile = "To earn them in {1}, start it from its own tile in RecompLauncher."
+session_none = "Achievements count when a game is started from its own tile in RecompLauncher."
 
 # The ROM check: the screens before a ROM set, set in the arcade board's own small capitals.
 check_head = "ROM check"

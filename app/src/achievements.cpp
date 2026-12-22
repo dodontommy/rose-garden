@@ -27,6 +27,12 @@ RecordsView Achievements::view(const std::string &game_id) const {
   const AchList list = game_id == game_ ? list_ : load_ach_list(ach_list_file(game_id));
   v.has_list = !list.achievements.empty();
   v.reporting = reporting();
+  if (other_game(game_id)) {
+    if (session_.empty())
+      v.no_session = true;
+    else
+      v.only_for = session_;
+  }
   const AchRecords rec = load_ach_records(ach_records_file(data_, game_id));
   for (const AchDef &a : list.achievements) {
     RecordsView::Entry e;
@@ -56,7 +62,7 @@ RecordsView Achievements::view(const std::string &game_id) const {
 
 Achievements::~Achievements() { close(); }
 
-void Achievements::open(const std::filesystem::path &data) {
+void Achievements::open(const std::filesystem::path &data, const std::string &session_game) {
   data_ = data;
   // As the library decides in rl_ach_init: the launcher's pipe when RL_SESSION is set, else Test Mode when RL_ACH_TEST
   // is set (and not "0"), else nothing.
@@ -66,6 +72,9 @@ void Achievements::open(const std::filesystem::path &data) {
     mode_ = Mode::kTest;
   else
     mode_ = Mode::kOff;
+  // The launcher's session is the tile it started: the game --play names. The library gives nothing firmer: the list
+  // the launcher sends after hello carries no game id, and RL_SESSION is only the pipe's name (findings.md).
+  session_ = mode_ == Mode::kLauncher ? session_game : std::string();
 }
 
 void Achievements::board(const std::string &game_id) {
@@ -76,11 +85,14 @@ void Achievements::board(const std::string &game_id) {
   tracker_.reset(game_id);
   happened_.clear();
   reported_.clear();
-  // The library is started for the game whose list it is (the list's own `game`, the id the launcher knows), once;
-  // another game with a list started later takes it over.
-  if (mode_ == Mode::kOff || !tracker_.known() || list_.game.empty() || lib_game_ == list_.game) return;
+  // The library is started for the game whose list it is (the list's own `game`, the id the launcher knows), once.
+  // In Test Mode another game with a list started later takes it over. Under the launcher it is started only for the
+  // session's game, once that game is on the board, and never handed to another.
+  if (!counts_for(game_id) || !tracker_.known() || list_.game.empty() || lib_game_ == list_.game) return;
+  if (mode_ == Mode::kLauncher && lib_on_) return;
   if (lib_on_) rl_ach_shutdown();
   rl_ach_set_info(list_.game.c_str(), ROSEGARDEN_VERSION);
+  info_sent_.push_back(list_.game);
   rl_ach_init("", nullptr, nullptr);
   lib_on_ = true;
   lib_game_ = list_.game;
@@ -89,7 +101,9 @@ void Achievements::board(const std::string &game_id) {
 void Achievements::forget() { tracker_.reset(game_); }
 
 void Achievements::after_frame(const ibara::Machine &m, bool counts) {
-  if (lib_on_) rl_ach_frame();
+  // The library's own frame (reading the launcher, sending what waits) only while this game's things go to it: under
+  // the launcher with another game on the board it is left alone, so nothing at all is sent meanwhile.
+  if (lib_on_ && counts_for(game_)) rl_ach_frame();
   if (!tracker_.known()) return;
   frame_.clear();
   tracker_.after_frame(m, frame_);
@@ -101,8 +115,8 @@ void Achievements::after_frame(const ibara::Machine &m, bool counts) {
 
 void Achievements::report(const AchHappening &h) {
   // Only to the library started for this game's list, and only what the list has: an event it maps to an
-  // achievement, a leaderboard it names.
-  if (!lib_on_ || lib_game_ != list_.game) return;
+  // achievement, a leaderboard it names. Under the launcher, only while the session's game is on the board.
+  if (!lib_on_ || lib_game_ != list_.game || !counts_for(game_)) return;
   const AchDef *a = h.event.empty() ? nullptr : list_.by_event(h.event);
   const BoardDef *b = h.event.empty() ? list_.board(h.board) : nullptr;
   if (!a && !b) return;

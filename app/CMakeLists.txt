@@ -39,6 +39,7 @@ add_executable(RoseGarden WIN32
   src/ach_list.cpp
   src/ach_records.cpp
   src/ach_selftest.cpp
+  src/ach_session_selftest.cpp
   src/ach_tracker.cpp
   src/achievements.cpp
   src/records_page.cpp

@@ -1366,3 +1366,37 @@ sample values; LUFS is ITU-R BS.1770 integrated loudness of the mono signal, res
   zips and are not counted.
 - **The game data panel's size** of a folder set counts its files at any depth (it counted only the folder's own,
   so a folder holding a zip a level down showed no size).
+
+## Achievements only for the game the launcher started (the `ach-right-game` task, 2026-12-22)
+
+- **What went wrong in 0.1.0.** The launcher opens one achievements session for the tile it started and keeps it for
+  the whole run. The program, on a change of game in its own game select, shut the library down and started it again
+  with the new game's list id (`rl_ach_set_info`), and went on firing. The library's SPEC.md, "The channel": "A `game`
+  in `hello` that doesn't match the launcher's id is only noted in its dev log". The three lists share event names
+  (`stage_1_clear`...) and board numbers, so Black Label's events unlocked Ibara's achievements and posted to Ibara's
+  boards.
+- **Nothing firmer than `--play` comes from the launcher.** Read in the library's source at the pinned commit
+  (`sdk/src/rl_achievements.c`, `handle_line`, `load_list`; `docs/SPEC.md`): the launcher's messages are `list`
+  (`achievements`, `unlocked`, `leaderboards`, `rich_presence`), `quiet` and `peek`. None carries a game id, and the
+  library keeps none of the list but the memory rules it runs, which an events list does not have. `RL_SESSION` is
+  only where to connect (`\\.\pipe\RecompLauncher-<session>` on Windows), with nothing in the library that reads a
+  game from it. So the session's game is the one `--play` names: each tile's `args` in recomplauncher.json.
+- **The rule now** (`app/src/achievements.h`). With `RL_SESSION` set, events, leaderboard values and the library's own
+  frame (which reads the launcher and sends what waits) go to the library only while the game on the board is the
+  `--play` game. The library is started once, with that game's list id, when that game is first on the board, and
+  never handed to another. With another game on the board nothing at all is sent; with no `--play`, the library is
+  never started. records.json under the launcher takes only the session game's earnings too. The program sends no
+  earlier events (`rl_ach_event_earlier`) and no Now Playing line (`rl_ach_presence`) at all; anything it ever sends
+  goes through the same gate (`Achievements::counts_for`). Test Mode (`RL_ACH_TEST`) follows the game being played,
+  as before.
+- **The player is told.** On first reaching another game's title menu in such a run, a panel over the title menu says,
+  in the language in use, that achievements and leaderboards count only for the session's game in this session and
+  that the other game earns them from its own tile; it stays ten seconds of the title menu's time and is not shown
+  again in the run. The Records page of any other game says the same over its keys, and with no `--play` it says
+  that achievements count when a game is started from its own tile.
+- **How it is checked** (`app/src/ach_session_selftest.cpp`, `ach-session-game`). The self-test serves the named
+  pipe itself, as the library's `tests/fake_launcher.py` does (hello answered with `quiet` and a `list`), and keeps
+  every line. Each credit is played to its first game over with the ships in stock set to none and the score to
+  999,000 once the ship is in play (`Machine::poke_work_ram`, the gadgets' lives and score), so the first life lost
+  ends it quickly and the next points fire `score_1m`, an event all three lists have. Started for Ibara, Black Label's
+  and Pink Sweets' credits then put no line at all on the pipe; Ibara's sends `boss_1`, `score_1m` and its score.

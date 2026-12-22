@@ -198,6 +198,13 @@ class Ui {
   void set_states_saving(bool save);
   // A short note shown at the foot for a moment (a locked entry chosen).
   void toast(const std::string &s);
+  // Started by the launcher for `session` and `other`'s title menu reached: a note on the title menu, for its first
+  // kSessionNoteFor seconds there, that only `session` counts in this session and `other` has a tile of its own.
+  static constexpr float kSessionNoteFor = 10.0f;
+  void session_note(const GameDesc *session, const GameDesc *other);
+  // How much of the note the last draw showed (0 none, 1 whole), and where (for the self-test).
+  float session_note_shown() const { return note_alpha_; }
+  SDL_FRect session_note_rect() const { return note_rect_; }
 
   // The menu's clock before the input of a loop is handled (draw() sets it too), so what the input starts is timed
   // from now even when nothing has been drawn for a while.
@@ -269,6 +276,7 @@ class Ui {
   // Drawing (ui.cpp).
   void draw_backdrop(float dim);
   void draw_title(const UiState &st);
+  void draw_session_note(const UiState &st);  // over the title menu (session_note)
   void draw_pause(const UiState &st);
   void draw_settings(const UiState &st);
   void draw_about(const UiState &st);
@@ -393,6 +401,10 @@ class Ui {
   std::vector<Hit> hits_;
   std::string toast_;
   float toast_t0_ = -10;
+  const GameDesc *note_session_ = nullptr, *note_other_ = nullptr;
+  float note_seen_ = 0;  // seconds the session note has been on the title menu
+  float note_alpha_ = 0;
+  SDL_FRect note_rect_{};
   float shake_t0_ = -10;
   std::string legal_;
   std::vector<std::pair<int, std::string>> legal_lines_;  // style (0 body, 1 heading, 2 bullet), text

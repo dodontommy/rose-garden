@@ -72,6 +72,35 @@ void Ui::draw_records(const UiState &st) {
   const float ty = std::round(250 * u);
   fill_rect(r_, {left - 18 * u, ty + 30 * u, W - 2 * left + 18 * u, 1}, rgb(kCream, 0.18f));
   const std::vector<std::pair<std::string, std::string>> keys = {{cap(Nav::kBack), tr(S::kBack)}};
+  // Over the keys, when what is earned here is not sent: started by the launcher for another game (only that one
+  // counts this session), by the launcher with no game named, or not by the launcher.
+  std::vector<std::string> note;
+  {
+    const float note_px = 21 * u, note_w = W - 2 * left - 26 * u;
+    std::vector<std::string> words;  // each from a line of its own
+    const GameDesc *session = v.only_for.empty() ? nullptr : game_by_id(v.only_for);
+    if (session && st.game) {
+      const bool ja = japanese();
+      words = {format(tr(S::kSessionOnlyFor), {ja ? session->title_ja : session->title_en}),
+               format(tr(S::kSessionOtherTile), {ja ? st.game->title_ja : st.game->title_en})};
+    } else if (v.no_session) {
+      words = {tr(S::kSessionNone)};
+    } else if (!v.reporting) {
+      words = {tr(S::kRecordsOffline)};
+    }
+    for (const std::string &w : words)
+      for (std::string &l : text_.wrap(w, Weight::kRegular, note_px, note_w)) note.push_back(std::move(l));
+  }
+  const float note_lh = std::round(30 * u);
+  auto draw_note = [&] {
+    if (note.empty()) return;
+    float ny = H - 160 * u - static_cast<float>(note.size() - 1) * note_lh;
+    fill_circle(r_, left + 7 * u, ny, 6 * u, rgb(kCrimson, e));
+    for (const std::string &l : note) {
+      text_mid(text_, l, left + 26 * u, ny, Weight::kRegular, 21 * u, rgb(kCream, 0.75f * e));
+      ny += note_lh;
+    }
+  };
   if (n == 0) {
     // No list for this game: say so, in the empty replays' manner.
     const float pw = std::min(1400 * u, W - 2 * left), py = std::round(330 * u), ph = std::round(260 * u);
@@ -84,6 +113,7 @@ void Ui::draw_records(const UiState &st) {
       text_.draw(l, left + 60 * u, y, Weight::kBold, 34 * u, rgb(kCream, e));
       y += 50 * u;
     }
+    draw_note();
     draw_keys(keys);
     return;
   }
@@ -99,7 +129,8 @@ void Ui::draw_records(const UiState &st) {
   // The list: each achievement's tile (its points), its title and what it asks, and the day it was earned.
   const float lx = left, ly = std::round(312 * u), lw = std::round(std::min(880 * u, W * 0.46f));
   const float list_pad = std::round(14 * u);
-  const float foot = v.reporting ? 150 * u : 196 * u;  // room for the keys, and the note over them
+  // Room for the keys, and the note over them.
+  const float foot = note.empty() ? 150 * u : 196 * u + static_cast<float>(note.size() - 1) * note_lh;
   // As many rows as fit at 72 or more, sharing the room exactly, so the list ends where the panel beside it does.
   const float room = H - foot - ly - 2 * list_pad;
   const int visible = std::max(1, static_cast<int>(room / (72 * u)));
@@ -264,12 +295,8 @@ void Ui::draw_records(const UiState &st) {
     }
   }
   in_detail.reset();
-  // Out of the launcher nothing new is earned: said once, over the keys.
-  if (!v.reporting) {
-    const float ny = H - 150 * u - 10 * u;
-    fill_circle(r_, left + 7 * u, ny, 6 * u, rgb(kCrimson, e));
-    text_mid(text_, tr(S::kRecordsOffline), left + 26 * u, ny, Weight::kRegular, 21 * u, rgb(kCream, 0.75f * e));
-  }
+  // Where nothing new is sent: said once, over the keys.
+  draw_note();
   draw_keys(keys);
 }
 

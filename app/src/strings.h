@@ -86,6 +86,7 @@ namespace rg {
   X(GadgetBoss) X(GadgetBossNote) X(GadgetPace) X(GadgetPaceNote) \
   X(RecordsEarnedCount) X(RecordsPoints) X(RecordsBest) X(RecordsNoList) X(RecordsNotEarned) X(RecordsEarnedOn) \
   X(RecordsOffline) X(RecordsBonus) X(RecordsAchievements) X(RecordsNoScore) \
+  X(SessionOnlyFor) X(SessionOtherTile) X(SessionNone) \
   X(CheckHead) X(CheckGame) X(CheckMameSet) X(CheckSocket) X(CheckFile) X(CheckBytes) X(MarkOk) X(MarkMissing) \
   X(MarkBad) X(MarkReading) X(MarkNoSet) X(MarkUnread) X(CheckNotFound) X(CheckNotZip) X(CheckMissingOther) \
   X(CheckWrongSize) X(CheckOtherGame) X(CheckBadCrc) X(CheckZipDamaged) X(CheckUnpackFailed) X(CheckOpenFailed) \
