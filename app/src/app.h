@@ -49,6 +49,9 @@ struct SelftestLog {
   };
   std::filesystem::path out;
   std::vector<Step> steps;
+  // Why a start could not begin: no window, no renderer, no SDL (App::init_sdl). The first one is kept; the self-test
+  // then ends non-zero and prints it, so a run that tested nothing never looks well.
+  std::string start_error;
   std::optional<Eeprom> saved_at_exit;  // the EEPROM the first start saved as it ended
   int volume_written = -1;              // the master volume the first start set and wrote
   bool first_start_per_game = false;    // its EEPROM in <data>/ibara/saves and not in <data>/saves
@@ -83,6 +86,11 @@ struct Options {
   // The self-test runs the program several times in one process (app_selftest.cpp): which start this is.
   int selftest_phase = 0;
   SelftestLog *log = nullptr;
+  // --selftest-child WHAT, a hidden option taken only with --selftest: this process is a start the log's self-test
+  // (log_selftest.cpp) made, to do WHAT (log-start, crash-fault, crash-terminate, crash-exception).
+  std::string selftest_child;
+  // The arguments as given, for the log.
+  std::vector<std::string> args;
 };
 
 // Returns an error text, or an empty string with `out` filled.
@@ -90,52 +98,83 @@ std::string parse_options(int argc, char **argv, Options &out);
 
 // The self-test: every start it makes, then OUT/selftest.json. Returns the exit code.
 int run_selftest(const Options &options);
+// The group `base`'s one start: Ibara's art cut and kept, for every other group to copy (app_selftest.cpp).
+constexpr int kArtSelftestPhase = 50;
 // The packaging self-test (selftest_packaging.cpp), after the other starts: --play and --rom as the launcher gives
-// them, no game named, then the release zip and its manifest. `first`: the first start's data folder (its art is
-// copied rather than cut again).
+// them, no game named, the data folder chosen each way. `first`: the folder Ibara's art is copied from rather than
+// cut again (the group `base`'s).
 void packaging_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// The group `release` (selftest_packaging.cpp): the release the build packed, its manifest and files, and its
+// program started as the launcher starts it: the zip on Windows, the tarball and the AppImage on Linux. Runs with no
+// ROM set too (then each unpacked program is started with none).
+void release_selftests(SelftestLog &log, const Options &options);
 // Ibara Kuro Black Label's self-test (selftest_blk.cpp), after those: its starts when ROSEGARDEN_SELFTEST_ROMS holds
 // ibarablk.zip, else its steps reported skipped.
 void blk_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // Pink Sweets' self-test (selftest_pink.cpp), after those: its starts when ROSEGARDEN_SELFTEST_ROMS holds
 // pinkswts.zip, else its steps reported skipped.
 void pink_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
-// The achievements' starts (ach_selftest.cpp), after the play gadgets': outside the launcher, then in the library's
-// Test Mode. `first`: the first start's data folder (its art is copied).
-void ach_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// The achievements' starts (ach_selftest.cpp), one a group (`phase`): outside the launcher, then three in the library's
+// Test Mode. `first`: the folder Ibara's art is copied from.
+void ach_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int phase);
 // The sound's level (loudness_selftest.cpp), after those: a start for each game whose set is at hand.
 constexpr int kLoudnessSelftestPhase = 26;
 void loudness_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // The game select (selftest_select.cpp), last: the launcher's Play on the release itself, the Games entry of each
-// game's title menu, and the three cards measured. `first`: the first start's data folder (its art is copied).
+// game's title menu, and the three cards measured. `first`: the folder Ibara's art is copied from.
 constexpr int kStartArgsSelftestPhase = 27, kGamesEntrySelftestPhase = 28, kBadSetSelftestPhase = 29;
 void select_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // The boss and score pace gadgets (gadgets_versus_selftest.cpp), after the achievements': two starts of Ibara. `first`:
-// the first start's data folder (its art is copied). `only`: one of the two.
+// the folder Ibara's art is copied from. `only`: one of the two.
 constexpr int kBossSelftestPhase = 30, kPaceSelftestPhase = 31;
 void versus_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int only = 0);
 // Each game's own gadgets (games_gadgets_selftest.cpp), after the games' own starts: Ibara's rank gauge, then a start of
 // Black Label and one of Pink Sweets where ROSEGARDEN_SELFTEST_ROMS holds the set, else that step reported skipped.
 constexpr int kRankGaugeSelftestPhase = 32, kBlkGadgetsSelftestPhase = 33, kPinkGadgetsSelftestPhase = 34;
 void games_gadget_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int only = 0);
-// Black Label's and Pink Sweets' achievements (games_ach_selftest.cpp), after their gadgets': two starts each where
-// ROSEGARDEN_SELFTEST_ROMS holds the set (and one more of Pink Sweets, for its endless ships), else that step reported
-// skipped. `only`: the second start's phase of one.
+// Black Label's and Pink Sweets' achievements (games_ach_selftest.cpp): two starts each where ROSEGARDEN_SELFTEST_ROMS
+// holds the set (and one more of Pink Sweets, for its endless ships), else its step reported skipped. `only`: the start,
+// a group each.
 constexpr int kBlkAchPlainSelftestPhase = 35, kBlkAchSelftestPhase = 36, kPinkAchPlainSelftestPhase = 37,
               kPinkAchSelftestPhase = 38, kPinkAchSixSelftestPhase = 39;
-void games_ach_selftests(SelftestLog &log, const Options &options, int only = 0);
-// The launcher's session (ach_session_selftest.cpp), after those: started for each game with RL_SESSION naming a pipe
-// the self-test serves as the launcher, then with no game named; where ROSEGARDEN_SELFTEST_ROMS holds the other games'
-// sets, else its steps reported skipped. `first`: the first start's data folder (its art is copied).
+void games_ach_selftests(SelftestLog &log, const Options &options, int only);
+// The launcher's session (ach_session_selftest.cpp), after those: started for one game with RL_SESSION naming a pipe the
+// self-test serves as the launcher, or with no game named (`phase`: which start, a group each); where
+// ROSEGARDEN_SELFTEST_ROMS holds the other games' sets, else its steps reported skipped. `first`: the folder Ibara's art
+// is copied from.
 constexpr int kSessionSelftestFirst = 42, kSessionSelftestLast = 45;
-void session_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+void session_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int phase);
 // zip-in-zip (selftest_zip.cpp), after the game select's: the self-test's own set wrapped in a zip or a folder, dropped
-// on the no-set screen, then each loaded again on a start of its own from settings.toml. `first`: the first start's
-// data folder (its art is copied).
+// on the no-set screen, then each loaded again on a start of its own from settings.toml. `first`: the folder Ibara's
+// art is copied from.
 constexpr int kZipSelftestPhase = 40, kZipAgainSelftestPhase = 41;
 void zip_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// The drop order's panel (drop_selftest.cpp), a group for each of these: a credit to stage 1's boss of Ibara, of Black
+// Label and of Pink Sweets (each other game's where ROSEGARDEN_SELFTEST_ROMS holds its set, else its step reported
+// skipped), and a start for each game's owner's replay where one is found (else that game reported skipped). `phase`:
+// which. `first`: the folder Ibara's art is copied from (the group `base`'s; the other games' from their groups' folders).
+constexpr int kDropIbaraSelftestPhase = 46, kDropReplaySelftestPhase = 47, kDropBlkSelftestPhase = 48,
+              kDropPinkSelftestPhase = 49;
+void drop_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int phase);
+// The CPU engines (engine_selftest.cpp): the group `engine-same` (each game's credit on the interpreter and on the
+// recompiler, the machine alone, no start) and the group `engine-fallback` (three starts: executable memory refused,
+// not refused, and cpu_engine = "interpreter"; phases 51 to 53). `first`: the folder Ibara's art is copied from.
+void engine_same_selftests(SelftestLog &log, const Options &options);
+void engine_fallback_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // This process was started by the release-zip-contents step, from the unpacked release, for one start of its own.
 bool selftest_release_child();
+// This process was started by the portable-paths step (selftest_packaging.cpp), from another working folder and with
+// no ROM set, for one start of its own (this phase) that reports where its files are. Far from the other phases'
+// numbers (the next-drop steps' are 46 to 49, the art's 50), which other tasks add to one after another.
+constexpr int kPathsSelftestPhase = 90;
+bool selftest_paths_child();
+// The log file's self-test (log_selftest.cpp): the group `log` (`crash` false: log-start, log-rom-refused, log-kept,
+// log-no-folder) or `log-crash`. Its starts: to the first picture and out (kLogSelftestPhase), the same with a data
+// folder that cannot be written (kLogNoFolderSelftestPhase).
+constexpr int kLogSelftestPhase = 91, kLogNoFolderSelftestPhase = 92;
+void log_selftests(SelftestLog &log, const Options &options, bool crash);
+// This process is a start the log's self-test made (--selftest-child): its one start. Returns its exit code.
+int log_selftest_child(SelftestLog &log, const Options &options);
 
 class App {
  public:
@@ -155,7 +194,9 @@ class App {
  private:
   enum class Mode { kMessage, kMenu, kGame };
 
-  bool init_sdl();
+  int run_loop();  // run()'s start and loop, inside the log run() keeps (run_log.h)
+  // The window, its renderer, the game's texture, the type and sound. Returns why it could not, or an empty string.
+  std::string init_sdl();
   // The first screen (app_start.cpp): every --rom remembered for its game; the game --play names (or --game's set)
   // at its title menu; with no game named, the game select. Returns false when the set of the game named cannot be
   // played (its message is on screen).
@@ -268,6 +309,7 @@ class App {
   void add_before_rom_steps();
   void add_hold_start_steps();
   void add_zip_steps();  // zip-in-zip (selftest_zip.cpp)
+  void add_log_steps();  // a start of the log's self-test: its first picture, then out (log_selftest.cpp)
   bool before_rom_look(std::string &note);
   // What is wrong with a picture of the message screen `m`, read back dot by dot; empty: nothing.
   std::string board_problems(const std::vector<uint8_t> &rgb, int w, int h, const Message &m, bool waiting);
@@ -301,6 +343,11 @@ class App {
   void add_games_gadget_steps();
   void games_gadget_inputs();
   void games_gadget_after_frame();
+  // The drop order's panel against every item that comes into the air (drop_selftest.cpp), the same way.
+  void add_drop_steps();
+  void drop_inputs();
+  void drop_tick();
+  void drop_after_frame();
   // Their achievements (games_ach_selftest.cpp), the same way.
   void add_games_ach_steps();
   void games_ach_inputs();
@@ -445,12 +492,21 @@ class App {
   ibara::Machine::CpuTiming wanted_timing() const {
     return settings_.cpu_cache_timing ? ibara::Machine::CpuTiming::cache : ibara::Machine::CpuTiming::interpreter;
   }
+  // The CPU engine a board made now takes (settings.toml, cpu_engine): the recompiler where the system gives it
+  // executable memory, else the interpreter, silently. About says which (engine_use_).
+  void apply_cpu_engine();
+  CpuEngineUse engine_use_ = CpuEngineUse::kNone;
+  // The engine-fallback step's starts (engine_selftest.cpp).
+  void add_engine_steps();
 
   Mode mode_ = Mode::kMessage;
   Message message_;
   std::function<Message()> message_make_;  // rebuilds the message (in another language)
   bool message_fit_ = false;               // the last message drawn fitted whole (draw_message)
   bool quit_ = false;
+  // The log (run_log.h): the start's first picture said; how run() ended (-1: on an error, which it said).
+  bool picture_logged_ = false;
+  int exit_code_ = -1;
   bool fullscreen_ = false;             // the window is full screen now
   WindowMode last_full_ = WindowMode::kBorderless;  // the full-screen kind F11 returns to from a window
   int vsync_ = -1;                      // as last set on the renderer

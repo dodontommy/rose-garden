@@ -5,14 +5,37 @@
 #include <cstdio>
 
 #include "ink_log.h"
+#include "log_info.h"
+#include "machine_engine.h"
 #include "power_on_clock.h"
+#include "run_log.h"
 #include "selftest_state.h"
 #include "utf8.h"
 
 namespace rg {
 namespace {
 
-void warn(const std::string &s) { std::fprintf(stderr, "RoseGarden: %s\n", s.c_str()); }
+void warn(const std::string &s) { runlog::warn(s); }
+
+// The arguments as one line, each with spaces in it quoted.
+std::string args_line(const std::vector<std::string> &args) {
+  if (args.empty()) return "(none)";
+  std::string out;
+  for (const std::string &a : args) {
+    if (!out.empty()) out += ' ';
+    out += a.find(' ') == std::string::npos && !a.empty() ? a : "\"" + a + "\"";
+  }
+  return out;
+}
+
+// SDL's own warnings and errors, in the log too (as SDL would put them out anyway).
+SDL_LogOutputFunction g_sdl_log = nullptr;
+void *g_sdl_log_data = nullptr;
+void SDLCALL sdl_log(void *, int category, SDL_LogPriority priority, const char *message) {
+  if (priority >= SDL_LOG_PRIORITY_WARN && message)
+    runlog::line(std::string("SDL ") + (priority >= SDL_LOG_PRIORITY_ERROR ? "error: " : "warning: ") + message);
+  if (g_sdl_log) g_sdl_log(g_sdl_log_data, category, priority, message);
+}
 
 // `pattern` with its %s replaced by `arg`.
 std::string fmt_one(const char *pattern, const std::string &arg) {
@@ -67,19 +90,37 @@ App::~App() {
   if (renderer_) SDL_DestroyRenderer(renderer_);
   if (window_) SDL_DestroyWindow(window_);
   SDL_Quit();
+  if (g_sdl_log) SDL_SetLogOutputFunction(g_sdl_log, g_sdl_log_data);
+  g_sdl_log = nullptr;
+  // The log's last line: a clean exit as such; a start that ended on an error has said it.
+  if (exit_code_ == 0)
+    runlog::close("exit: clean, the program ends normally");
+  else if (exit_code_ > 0)
+    runlog::close("exit: the program ends with exit code " + std::to_string(exit_code_));
+  else
+    runlog::close();
 }
 
-bool App::init_sdl() {
+std::string App::init_sdl() {
+  auto fail = [](std::string why) {
+    warn(why);
+    return why;
+  };
   SDL_SetHint(SDL_HINT_APP_NAME, "Rose Garden");
   if (selftest_mode()) {
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");  // no sound device is opened
     // The self-test's window is hidden, so it never has the focus: SDL would drop the virtual pad's presses.
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
   }
-  if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
-    warn(std::string("SDL could not start: ") + SDL_GetError());
-    return false;
+  if (!g_sdl_log) {
+    SDL_GetLogOutputFunction(&g_sdl_log, &g_sdl_log_data);
+    SDL_SetLogOutputFunction(sdl_log, nullptr);
   }
+  if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
+    return fail(std::string("SDL could not start: ") + SDL_GetError());
+  }
+  runlog::log_sdl();
+  runlog::log_displays();
   int w = 1280, h = 720;
   if (const SDL_DisplayID display = SDL_GetPrimaryDisplay()) {
     SDL_Rect usable;
@@ -91,14 +132,16 @@ bool App::init_sdl() {
   SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
   window_ = SDL_CreateWindow("Rose Garden", w, h, flags);
   if (!window_) {
-    warn(std::string("cannot open a window: ") + SDL_GetError());
-    return false;
+    return fail(std::string("cannot open a window: ") + SDL_GetError());
   }
+  runlog::stage("window", "window made, " + std::to_string(w) + " x " + std::to_string(h) +
+                              (selftest_mode() ? " (hidden: a self-test)" : ""));
   renderer_ = SDL_CreateRenderer(window_, nullptr);
   if (!renderer_) {
-    warn(std::string("cannot draw in the window: ") + SDL_GetError());
-    return false;
+    return fail(std::string("cannot draw in the window: ") + SDL_GetError());
   }
+  runlog::log_renderer(renderer_);
+  runlog::stage("renderer", std::string("renderer ready (") + SDL_GetRendererName(renderer_) + ")");
   if (selftest_mode()) {
     SDL_SetRenderVSync(renderer_, 0);  // as fast as it goes: nobody is watching
   } else {
@@ -109,21 +152,23 @@ bool App::init_sdl() {
   game_tex_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, kGameWidth,
                                 kGameHeight);
   if (!game_tex_) {
-    warn(std::string("cannot make the game's texture: ") + SDL_GetError());
-    return false;
+    return fail(std::string("cannot make the game's texture: ") + SDL_GetError());
   }
   SDL_SetTextureScaleMode(game_tex_, SDL_SCALEMODE_NEAREST);
   upright_.assign(static_cast<size_t>(kGameWidth) * kGameHeight, 0);
   SDL_UpdateTexture(game_tex_, nullptr, upright_.data(), kGameWidth * 4);
 
-  const char *base = SDL_GetBasePath();
-  const std::filesystem::path assets = path_from_utf8(base ? base : "") / "assets";
+  const std::filesystem::path assets = program_dir() / "assets";
   if (std::string e = text_.init(renderer_, assets / "fonts"); !e.empty()) warn(e + "; using plain type");
-  if (!audio_.open()) warn(std::string("no sound: ") + SDL_GetError());
+  const bool sound = audio_.open();
+  if (!sound) warn(std::string("no sound: ") + SDL_GetError());
+  runlog::log_audio(audio_.device());
+  runlog::stage("sound", sound ? "sound open" : "no sound: the program goes on without it");
   ui_ = std::make_unique<Ui>(renderer_, text_, art_, audio_, settings_);
   ui_->load_legal(assets / "legal");
   if (!ui_->legal_ok()) warn("the licence texts are missing from " + path_to_utf8(assets / "legal"));
-  return true;
+  runlog::stage("menus", std::string("menus ready") + (text_.ok() ? "" : " (in plain type: the fonts are missing)"));
+  return {};
 }
 
 void App::apply_settings(bool first) {
@@ -145,7 +190,10 @@ void App::apply_window() {
   if (selftest_mode() || !window_ || !renderer_) return;
   const int vsync = settings_.vsync ? 1 : 0;
   if (vsync != vsync_) {
-    if (!SDL_SetRenderVSync(renderer_, vsync)) warn(std::string("cannot change vertical sync: ") + SDL_GetError());
+    if (!SDL_SetRenderVSync(renderer_, vsync))
+      warn(std::string("cannot change vertical sync: ") + SDL_GetError());
+    else
+      runlog::line(std::string("vertical sync ") + (vsync ? "on" : "off"));
     vsync_ = vsync;
   }
   const bool full = settings_.fullscreen();
@@ -242,9 +290,10 @@ bool App::open_rom_set(const std::filesystem::path &path, const GameDesc *want) 
   const std::string shown = shown_path(path);
   RomSetResult r = read_shown(path, want);
   if (!r.problems.empty()) {
-    std::fprintf(stderr, "RoseGarden: the ROM set %s%s cannot be played:\n%s", shown.c_str(),
-                 r.inner.empty() ? "" : (" (read as the zip inside it, " + r.inner + ")").c_str(),
-                 describe(r.problems).c_str());
+    std::string said = describe(r.problems);
+    if (!said.empty() && said.back() == '\n') said.pop_back();
+    warn("the ROM set " + shown + (r.inner.empty() ? "" : " (read as the zip inside it, " + r.inner + ")") +
+         " cannot be played:\n" + said);
     const std::vector<RomProblem> problems = r.problems;
     const GameDesc *game = r.game;
     const std::string inner = r.inner;
@@ -303,6 +352,8 @@ void App::start_game(RomSetResult r, const std::string &shown, bool menu) {
   screen_.set_art(nullptr);
   art_job_.start(*game_, roms, game_dir(opt_.data, game_->id) / "cache");
   start_machine(std::move(roms));
+  runlog::stage("game", "game started: " + std::string(game_->title_en) + " (MAME " + game_->mame_set + ") from " +
+                            runlog::scrub(shown));
   mode_ = Mode::kMenu;
   if (menu) ui_->open(settings_.first_run_done ? Page::kTitle : Page::kWelcome);
   if (!selftest_mode()) SDL_ShowCursor();
@@ -324,6 +375,7 @@ void App::start_machine(ibara::Roms roms) {
   machine_->set_sound_recording(true);
   // The CPU's timing as Settings say at power-on: a credit keeps the timing its board started with.
   machine_->set_cpu_timing(wanted_timing());
+  apply_cpu_engine();
   gadgets_.reset(game_id(), opt_.data);
   ach_.board(game_id());
   saved_eeprom_ = startup_eeprom();
@@ -345,6 +397,20 @@ void App::start_machine(ibara::Roms roms) {
   last_tick_ns_ = SDL_GetTicksNS();
   frame_credit_ = 0;
   queued_avg_ = queue_target_;
+}
+
+void App::apply_cpu_engine() {
+  const CpuEngineUse before = engine_use_;
+  if (!settings_.cpu_engine_auto)
+    engine_use_ = CpuEngineUse::kInterpreterChosen;
+  else
+    engine_use_ = ibara::recomp::use_recompiler(*machine_) ? CpuEngineUse::kRecompiler
+                                                            : CpuEngineUse::kInterpreterNoMemory;
+  if (engine_use_ == before) return;
+  runlog::line(engine_use_ == CpuEngineUse::kRecompiler        ? "cpu: the recompiler"
+               : engine_use_ == CpuEngineUse::kInterpreterChosen ? "cpu: the interpreter (settings.toml asks for it)"
+                                                                 : "cpu: the interpreter (this system gives no "
+                                                                   "executable memory for the recompiler)");
 }
 
 void App::restart_machine() {
@@ -405,6 +471,7 @@ void App::pad_event(const SDL_Event &e) {
   // in play pauses the game, so the player is not left without one.
   if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
     const int player = input_.player_of_pad(e.gdevice.which);
+    runlog::line("pad unplugged" + (player >= 0 ? ": player " + std::to_string(player + 1) + "'s" : std::string()));
     input_.handle(e);
     if (player < 0) return;
     const std::string who = std::to_string(player + 1);
@@ -421,6 +488,8 @@ void App::pad_event(const SDL_Event &e) {
   const int player = input_.player_of_pad(e.gdevice.which);
   const char *name = SDL_GetGamepadNameForID(e.gdevice.which);
   const std::string shown = name && *name ? name : tr(S::kGamepad);
+  runlog::line("pad plugged in: " + std::string(name && *name ? name : "a pad with no name") +
+               (player >= 0 ? ", player " + std::to_string(player + 1) + "'s" : std::string(", no player's")));
   if (player >= 0)
     show_note(fmt_one(fmt_one(tr(S::kPadJoined), std::to_string(player + 1)).c_str(), shown));
   else if (input_.waiting_pads() > 0)
@@ -628,8 +697,10 @@ bool App::pump_events() {
 int App::frames_due() {
   const bool slow = slow_ && !fast_ && mode_ == Mode::kGame;
   if (selftest_mode() && !real_timing_) {
-    // As fast as it goes, nobody watching: one frame a loop, three fast-forwarded, one every other in slow motion.
+    // As fast as it goes, nobody watching: one frame a loop, three fast-forwarded (or as many as a start that looks at
+    // no picture asks), one every other in slow motion.
     if (slow) return (slow_phase_ = !slow_phase_) ? 1 : 0;
+    if (fast_ && st_ && st_->fast_frames > 0) return st_->fast_frames;
     return fast_ ? kFastForward : 1;
   }
   const uint64_t now = SDL_GetTicksNS();
@@ -679,8 +750,8 @@ void App::run_frame(bool live) {
   if (player_) {
     player_->apply(*machine_);  // a replay: the inputs it recorded, not the player's
   } else {
-    // Four self-tests' presses, by the frame; nothing outside them.
-    if (st_) ach_inputs(), versus_inputs(), games_gadget_inputs(), games_ach_inputs(), session_inputs();
+    // The self-tests' presses, by the frame; nothing outside them.
+    if (st_) ach_inputs(), versus_inputs(), games_gadget_inputs(), games_ach_inputs(), session_inputs(), drop_inputs();
     input_.apply(*machine_, live);
     rec_.note(*machine_);  // what the board is given, frame by frame, for the credit's replay
   }
@@ -688,7 +759,7 @@ void App::run_frame(bool live) {
   const bool plain = !player_ && !rec_.casual;
   gadgets_.after_frame(*machine_, SDL_GetTicksNS(), plain);  // they read; they change nothing
   if (const std::string e = gadgets_.take_problem(); !e.empty()) warn(e);
-  if (st_) versus_after_frame(), games_gadget_after_frame(), games_ach_after_frame();
+  if (st_) versus_after_frame(), games_gadget_after_frame(), games_ach_after_frame(), drop_after_frame();
   ach_.after_frame(*machine_, plain);  // reads too; reports a plain credit's
   sound_.clear();
   machine_->take_sound(sound_);
@@ -754,6 +825,7 @@ UiState App::ui_state() const {
                   (opt_.game && shown_path(*opt_.game) == set_shown_);
   }
   s.machine_running = machine_ != nullptr;
+  s.cpu_engine = machine_ ? engine_use_ : CpuEngineUse::kNone;
   s.machine_frame = machine_ ? machine_->frame() : 0;
   s.game_tex = game_tex_;
   s.game_drawn = game_drawn_;
@@ -838,7 +910,7 @@ UiState App::ui_state() const {
   for (size_t i = 0; i < games().size(); ++i)
     if (const auto it = refused_sets_.find(games()[i].id); it != refused_sets_.end())
       s.refused_sets[i] = path_to_utf8(path_from_utf8(shown_path(it->second.path)).filename());
-  if (offered_) s.update = {offered_->version, program_version()};
+  if (offered_) s.update = {offered_->version, program_version(), offered_->file};
   s.updates_by_launcher = launcher_;
   s.update_checking = update_manual_ && update_.running();
   return s;
@@ -1159,14 +1231,36 @@ bool App::handle_actions() {
 }
 
 int App::run() {
+  // The log is the first thing once the data folder is known (run_log.h): without it the program goes on.
+  runlog::open(opt_.data);
+  runlog::line("arguments: " + args_line(opt_.args));
+  try {
+    exit_code_ = run_loop();
+  } catch (const std::exception &e) {
+    // A line that ends the log: written even past the 1 MB at which ordinary lines stop.
+    runlog::end_line(std::string("error: the program stops on an error: ") + e.what());
+    exit_code_ = -1;
+    throw;
+  } catch (...) {
+    runlog::end_line("error: the program stops on an error of an unknown kind");
+    exit_code_ = -1;
+    throw;
+  }
+  return exit_code_;
+}
+
+int App::run_loop() {
   start_ns_ = SDL_GetTicksNS();
   {
     std::error_code ec;
     std::filesystem::create_directories(opt_.data, ec);
-    if (ec) warn("cannot make the data folder " + path_to_utf8(opt_.data) + ": " + ec.message());
+    if (ec) warn("cannot make the data folder " + runlog::shown(opt_.data) + ": " + ec.message());
     std::string warning;
     settings_ = load_settings(opt_.data, warning);
     if (!warning.empty()) warn(warning);
+    runlog::stage("settings", std::filesystem::exists(settings_path(opt_.data), ec)
+                                  ? "settings read from " + runlog::shown(settings_path(opt_.data))
+                                  : "settings: none kept yet, so the defaults");
     // Saves of the first versions, from before each game had a folder, belong to Ibara.
     std::string error;
     const std::string moved = carry_over_legacy_saves(opt_.data, default_game().id, error);
@@ -1177,8 +1271,7 @@ int App::run() {
   ach_.open(opt_.data, opt_.play.value_or(""));
   {
     // The program's words: lang/ beside it, and a lang/ in the data folder for a language a person adds there.
-    const char *base = SDL_GetBasePath();
-    const std::filesystem::path exe_dir = path_from_utf8(base ? base : "");
+    const std::filesystem::path exe_dir = program_dir();
     if (selftest_mode()) fix_system_language("en");  // Auto means English in the self-test, on any computer
     if (std::string e = load_languages({exe_dir / "lang", opt_.data / "lang"}); !e.empty()) warn(e);
   }
@@ -1186,14 +1279,24 @@ int App::run() {
   // RECOMPLAUNCHER_DATA for one with a manifest (its DEVELOPERS.md: never update yourself when RECOMPLAUNCHER=1).
   if (const char *env = SDL_getenv("RECOMPLAUNCHER"); env && std::string(env) == "1") launcher_ = true;
   if (const char *env = SDL_getenv("RECOMPLAUNCHER_DATA"); env && *env) launcher_ = true;
-  if (!init_sdl()) return 1;
+  runlog::line(launcher_ ? "started by RecompLauncher" + (opt_.play ? " for " + *opt_.play : std::string())
+                         : std::string("not started by RecompLauncher"));
+  if (selftest_mode())
+    runlog::line("a self-test start (phase " + std::to_string(opt_.selftest_phase) + ")" +
+                 (opt_.selftest_child.empty() ? "" : ", " + opt_.selftest_child));
+  if (const std::string why = init_sdl(); !why.empty()) {
+    // The self-test's starts share a log: a start that could not begin is said there, and fails the whole run.
+    if (opt_.log && opt_.log->start_error.empty()) opt_.log->start_error = why;
+    return 1;
+  }
   apply_settings(true);
   // Is a newer release out? Asked once, on a thread of its own: starting does not wait, and offline nothing is said.
   if (settings_.check_updates && !launcher_ && !selftest_mode()) update_.start();
 
   if (selftest_mode()) selftest_begin();
   // The game the command line names, at its title menu; with none named, the game select (app_start.cpp).
-  if (!open_named_game() && selftest_mode() && opt_.selftest_phase <= 1) return selftest_bad_set_exit();
+  if (!open_named_game() && selftest_mode() && (opt_.selftest_phase <= 1 || opt_.selftest_phase == kArtSelftestPhase))
+    return selftest_bad_set_exit();
 
   while (!quit_) {
     ++ui_frames_;
@@ -1244,7 +1347,8 @@ int App::run() {
           steps_ = 0;
           last_tick_ns_ = SDL_GetTicksNS();
         } else {
-          for (int n = frames_due(); n > 0 && !replay_done_; --n, ++ran) run_frame(live);
+          // A self-test that wants a picture of the frame just run ends the loop's frames there.
+          for (int n = frames_due(); n > 0 && !replay_done_ && !(st_ && st_->stop_loop); --n, ++ran) run_frame(live);
         }
       }
       if (ran) update_picture();
@@ -1262,6 +1366,15 @@ int App::run() {
     collect_screenshots();
     if (st_ && ran) selftest_after_frame(machine_->frame());
     if (draw) present();
+    if (draw && !picture_logged_) {
+      // The start's last stage: its first screen is up.
+      picture_logged_ = true;
+      runlog::stage("picture", "first picture shown: " +
+                                   (mode_ == Mode::kMessage ? "the message \"" + message_.title + "\""
+                                    : mode_ == Mode::kGame  ? std::string("the game")
+                                    : machine_              ? std::string("the menus, the game behind them")
+                                                            : std::string("the menus")));
+    }
     if (handle_actions()) poke();
     if (quit_) break;
     if (!draw && idle_waits()) {

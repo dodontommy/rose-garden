@@ -21,6 +21,20 @@
 
 namespace rg::selftest {
 
+// The seconds a start has before it is stopped as hung, on its own clock (SelfTest::spent_ns, selftest_tick): 240, or
+// four times that on SDL's software renderer (the self-test with no display at all, as packaging/linux/build.py runs
+// it), which draws every 1920 x 1080 frame on the CPU, several times slower than a GPU.
+inline uint64_t start_limit_seconds(SDL_Renderer *r) {
+  const char *name = r ? SDL_GetRendererName(r) : nullptr;
+  return name && std::string(name) == SDL_SOFTWARE_RENDERER ? 960 : 240;
+}
+
+// `seconds` of the 240 a start has, in the start's own limit (start_limit_seconds), in nanoseconds. A wait inside a
+// start that gives up before the start is stopped measures SelfTest::spent_ns against it.
+inline uint64_t start_share_ns(SDL_Renderer *r, uint64_t seconds) {
+  return seconds * 1000000000ull * start_limit_seconds(r) / 240;
+}
+
 inline void push_key(SDL_Window *window, SDL_Scancode sc, bool down) {
   SDL_Event e{};
   e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;

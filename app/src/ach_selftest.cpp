@@ -1,7 +1,7 @@
-// The achievements' self-test (achievements.h), after the play gadgets' start: four starts of Ibara, each from a
-// factory-fresh EEPROM with the art at hand, a credit played with the same presses from its coin (fire held, the
-// stick wandering by a fixed sequence, a bomb now and then; after the first game over, a coin and Start every few
-// seconds so the credit goes on).
+// The achievements' self-test (achievements.h): four starts of Ibara, each a group of the self-test of its own (ach-off,
+// ach-play, ach-records after those two, ach-p2), each from a factory-fresh EEPROM with the art at hand, a credit
+// played with the same presses from its coin (fire held, the stick wandering by a fixed sequence, a bomb now and then;
+// after the first game over, a coin and Start every few seconds so the credit goes on).
 //   22. Without the launcher's variables (no RL_SESSION, no RL_ACH_TEST): the credit to its first game over.
 //       ach-outside-noop: the tracker saw what it would send, yet nothing was sent, the library was not connected,
 //       and no records file or test log was written.
@@ -15,9 +15,9 @@
 //       ach-casual-silent   a state saved before the clear is loaded and the clear comes again at the same frame,
 //                           then one saved before the game over and the game over comes again: nothing is fired or
 //                           sent, and records.json is as it was.
-//   24. Test Mode again, in start 23's folder: records-page (the Records page from the title menu: the list, what was
-//       earned in start 23, the best score); ach-replay-silent (start 22's credit watched as a replay: the tracker sees
-//       its game over again, nothing is sent).
+//   24. Test Mode again, in a copy of start 23's folder: records-page (the Records page from the title menu: the list,
+//       what was earned in start 23, the best score); ach-replay-silent (start 22's credit watched as a replay: the
+//       tracker sees its game over again, at the frame and with the score start 22 noted, and nothing is sent).
 //   25. Test Mode, a fresh folder: ach-player2-silent (a credit started with Start 2 and played by player 2 alone,
 //       continuing, to the end of stage 1: the tracker follows player 1, so nothing is fired or sent).
 #include <algorithm>
@@ -41,11 +41,12 @@ namespace {
 
 using namespace selftest;
 
-constexpr const char *kSteps[] = {"ach-outside-noop", "ach-list-valid",    "ach-score-sent", "ach-stage-clear-fires",
-                                  "ach-casual-silent", "ach-replay-silent", "records-page", "ach-player2-silent"};
 constexpr uint64_t kCoinAfter = 10;   // the coin, frames after Play
 constexpr uint64_t kGiveUp = 17000;   // frames after the coin: stage 1 is cleared well before (about 11,000 here)
 constexpr uint64_t kSaveEvery = 500;  // frames between the states saved in start 23's credit
+// Fast-forwarded: board frames to each drawing (the presses and the tracker go frame by frame; nothing here looks at a
+// picture of the credit). One a loop just after the first game over, whose score the game shows is read then.
+constexpr int kFramesPerLoop = 24;
 
 void set_env(const char *name, const std::string &value) {
 #ifdef _WIN32
@@ -154,7 +155,7 @@ Presses g_presses;
 
 bool ach_play_held(ibara::Button b, uint64_t since_coin) { return g_presses.held(b, since_coin); }
 
-void ach_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first) {
+void ach_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int phase) {
   std::error_code ec;
   g = Shared{};
   const size_t steps_before = log.steps.size();
@@ -178,16 +179,22 @@ void ach_selftests(SelftestLog &log, const Options &options, const std::filesyst
     app.run();
   };
   g.list_file = ach_list_file("ibara");
-
-  // 22: outside the launcher.
-  g.off_data = fresh("selftest-ach-off");
+  g.off_data = options.data / "selftest-ach-off";
+  // What start 22 saw of its credit's game over, for start 24 (another group) to hold its replay against.
+  const std::filesystem::path off_over = g.off_data / "selftest-game-over.txt";
+  std::vector<std::string> mine;
   set_env("RL_SESSION", "");
   set_env("RL_ACH_TEST", "");
   set_env("RL_ACH_TEST_LOG", "");
-  const std::filesystem::path default_log = std::filesystem::current_path(ec) / "rl_achievements_test.log";
-  g.off_log_before = std::filesystem::exists(default_log, ec);
-  run(kAchOffSelftestPhase, g.off_data);
-  {
+
+  if (phase == kAchOffSelftestPhase) {
+    // 22: outside the launcher.
+    mine = {"ach-outside-noop"};
+    g.off_data = fresh("selftest-ach-off");
+    const std::filesystem::path default_log = std::filesystem::current_path(ec) / "rl_achievements_test.log";
+    g.off_log_before = std::filesystem::exists(default_log, ec);
+    run(kAchOffSelftestPhase, g.off_data);
+    std::ofstream(off_over, std::ios::binary) << g.off_over_value << " " << g.off_over_frame << "\n";
     // After the start has ended (its credit kept, its scores saved): what it left.
     const bool no_records = !std::filesystem::exists(ach_records_file(g.off_data, "ibara"), ec);
     const bool no_log = std::filesystem::exists(default_log, ec) == g.off_log_before;
@@ -204,16 +211,25 @@ void ach_selftests(SelftestLog &log, const Options &options, const std::filesyst
              (no_records ? "no records.json" : "records.json WRITTEN") + ", " +
              (no_log ? "no test log" : "a test log WRITTEN") + "; " + std::to_string(reps.size()) +
              " replay kept (watched in start 24)"});
-  }
-
-  // 23 and 24: the library's Test Mode.
-  g.play_data = fresh("selftest-ach");
-  g.log_file = g.play_data / "rl-achievements-test.log";
-  set_env("RL_ACH_TEST", path_to_utf8(g.list_file));
-  set_env("RL_ACH_TEST_LOG", path_to_utf8(g.log_file));
-  run(kAchPlaySelftestPhase, g.play_data);
-  // Start 22's credit, beside start 23's, for start 24 to watch.
-  {
+  } else if (phase == kAchPlaySelftestPhase) {
+    // 23: the library's Test Mode.
+    mine = {"ach-list-valid", "ach-score-sent", "ach-stage-clear-fires", "ach-casual-silent"};
+    g.play_data = fresh("selftest-ach");
+    g.log_file = g.play_data / "rl-achievements-test.log";
+    set_env("RL_ACH_TEST", path_to_utf8(g.list_file));
+    set_env("RL_ACH_TEST_LOG", path_to_utf8(g.log_file));
+    run(kAchPlaySelftestPhase, g.play_data);
+  } else if (phase == kAchRecordsSelftestPhase) {
+    // 24: Test Mode again, in a copy of start 23's folder (its records, its test log), with start 22's credit beside it.
+    mine = {"records-page", "ach-replay-silent"};
+    g.play_data = options.data / "selftest-ach-records";
+    std::filesystem::remove_all(g.play_data, ec);
+    std::filesystem::copy(options.data / "selftest-ach", g.play_data, std::filesystem::copy_options::recursive, ec);
+    g.log_file = g.play_data / "rl-achievements-test.log";
+    {
+      std::ifstream in(off_over, std::ios::binary);
+      if (!(in >> g.off_over_value >> g.off_over_frame)) g.off_over_value = -1;
+    }
     const std::vector<ReplayEntry> reps = list_replays(replays_dir(g.off_data, "ibara"));
     std::filesystem::create_directories(replays_dir(g.play_data, "ibara"), ec);
     for (const ReplayEntry &r : reps) {
@@ -223,16 +239,21 @@ void ach_selftests(SelftestLog &log, const Options &options, const std::filesyst
           std::filesystem::copy_file(f.path(), replays_dir(g.play_data, "ibara") / ("off-" + path_to_utf8(f.path().filename())),
                                      std::filesystem::copy_options::overwrite_existing, ec);
     }
+    set_env("RL_ACH_TEST", path_to_utf8(g.list_file));
+    set_env("RL_ACH_TEST_LOG", path_to_utf8(g.log_file));
+    run(kAchRecordsSelftestPhase, g.play_data);
+  } else if (phase == kAchPlayer2SelftestPhase) {
+    // 25: Test Mode, a fresh folder: a credit player 2 plays alone.
+    mine = {"ach-player2-silent"};
+    g.p2_data = fresh("selftest-ach-p2");
+    g.log_file = g.p2_data / "rl-achievements-test.log";
+    set_env("RL_ACH_TEST", path_to_utf8(g.list_file));
+    set_env("RL_ACH_TEST_LOG", path_to_utf8(g.log_file));
+    run(kAchPlayer2SelftestPhase, g.p2_data);
   }
-  run(kAchRecordsSelftestPhase, g.play_data);
-  // 25: Test Mode, a fresh folder: a credit player 2 plays alone.
-  g.p2_data = fresh("selftest-ach-p2");
-  g.log_file = g.p2_data / "rl-achievements-test.log";
-  set_env("RL_ACH_TEST_LOG", path_to_utf8(g.log_file));
-  run(kAchPlayer2SelftestPhase, g.p2_data);
   set_env("RL_ACH_TEST", "");
   set_env("RL_ACH_TEST_LOG", "");
-  for (const char *s : kSteps) {
+  for (const std::string &s : mine) {
     bool seen = false;
     for (size_t i = steps_before; i < log.steps.size(); ++i) seen = seen || log.steps[i].name == s;
     if (!seen) log.steps.push_back({s, false, "", "the achievements' starts ended before this step"});
@@ -256,7 +277,10 @@ void App::ach_inputs() {
     g.coin = g.play_from + kCoinAfter;
   }
   const AchTracker &tk = ach_.tracker();
-  if (!g.first_over && !g.p2 && tk.game_overs() > 0) g.first_over = tk.game_over_frame();
+  if (!g.first_over && !g.p2 && tk.game_overs() > 0) {
+    g.first_over = tk.game_over_frame();
+    st_->stop_loop = true;  // the loop ends here: ach_tick reads the game's texts frame by frame for a while
+  }
   // Player 2's game over, in start 25: their state from play to 0 (findings.md: their block moves as player 1's).
   if (g.p2) {
     if (!g.first_over && tk.now().in_play(g.p2_last) && tk.now().p2_state == 0 && tk.now().in_credit())
@@ -284,6 +308,7 @@ void App::ach_inputs() {
 void App::ach_tick() {
   if (!driven(opt_.selftest_phase)) return;
   if (!machine_ || !g.driving || mode_ != Mode::kGame || player_) return;
+  st_->fast_frames = g.first_over && !g.p2 && machine_->frame() < g.first_over + 4 ? 1 : kFramesPerLoop;
   if (ach_.tracker().now().playing()) g.p1_played = true;
   if (ach_.tracker().now().p2_playing()) g.p2_played = true;
   // Fast-forward held while the credit is driven: three board frames a loop. It does not make a credit casual (only
@@ -681,6 +706,7 @@ void App::add_ach_steps() {
     w->started = !w->file.empty() && watch_replay(w->file);
     const Binding &b = settings_.controls.bind[bind_index(Sys::kFastForward)];  // watched fast-forwarded
     if (w->started && !b.keys.empty()) push_key(window_, SDL_GetScancodeFromName(b.keys[0].c_str()), true);
+    st_->fast_frames = kFramesPerLoop;
     return true;
   });
   S_.push_back([this, w, step] {

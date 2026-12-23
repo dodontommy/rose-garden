@@ -18,8 +18,66 @@ struct Options;  // app.h
 // The zip the build makes beside the program: <exe dir>/package/RoseGarden-<version>-windows-x64.zip.
 std::filesystem::path release_zip(const std::filesystem::path &exe_dir);
 
-// The SHA-256 of the file `p`, in lower-case hex, by Windows' own (CNG) hashing. Returns what went wrong, or "".
+// The Linux release packaging/linux/build.py --package makes beside the program, from one folder:
+// <exe dir>/package/RoseGarden-<version>-linux-x86_64.tar.gz and RoseGarden-<version>-linux-x86_64.AppImage.
+std::filesystem::path release_tarball(const std::filesystem::path &exe_dir);
+std::filesystem::path release_appimage(const std::filesystem::path &exe_dir);
+
+// The folder the build packs the release into: package/ beside the program (program_dir()), and on macOS beside
+// RoseGarden.app (the program's own folder there is RoseGarden.app/Contents/Resources).
+std::filesystem::path package_dir();
+
+// The Mac release the build makes there (make_release.cmake -DSYSTEM=macos), for `word` "arm64" (Apple Silicon) or
+// "x64" (Intel): <package_dir>/RoseGarden-<version>-macos-<word>.zip.
+std::filesystem::path release_mac_zip(const std::string &word);
+
+// The names of the files in `zip` (not its folders), sorted, and those of the entries that are symbolic links (a
+// Unix mode kept in the zip, as ditto keeps it). Returns what went wrong, or "".
+std::string zip_names(const std::filesystem::path &zip, std::vector<std::string> &files,
+                      std::vector<std::string> &links);
+
+// The SHA-256 of the file `p`, in lower-case hex: by Windows' own (CNG) hashing on Windows, by the program's own
+// (FIPS 180-4) elsewhere. Returns what went wrong, or "".
 std::string file_sha256(const std::filesystem::path &p, std::string &hex);
+
+// One entry of a tar file: its path ('/'), its type ('0' a file, '2' a symbolic link, '5' a folder), its mode bits and
+// a link's target.
+struct TarEntry {
+  std::string name;
+  char type = '0';
+  unsigned mode = 0;
+  std::string link;
+};
+
+// Unpacks the gzip-compressed tar file `tgz` (ustar, as packaging/linux/package.py writes it) into `to` (emptied
+// first), files with their mode bits and links as links. `entries`: every entry, folders too, sorted by name. A name
+// that would land outside `to`, an entry of another type or a damaged file is refused. Returns what went wrong, or "".
+std::string unpack_tar_gz(const std::filesystem::path &tgz, const std::filesystem::path &to,
+                          std::vector<TarEntry> &entries);
+
+// What a Linux program (64-bit ELF) needs to start: the shared libraries it names (DT_NEEDED), its interpreter, and
+// the newest glibc symbol version it asks for ("GLIBC_2.35"). Returns what went wrong, or "".
+struct ElfNeeds {
+  std::vector<std::string> libraries;
+  std::string interpreter;
+  std::string newest_glibc;
+};
+std::string elf_needs(const std::filesystem::path &exe, ElfNeeds &out);
+
+// Whether every Linux with glibc has the shared library `soname`: glibc's own (libc.so.6, libm.so.6, the x86-64
+// loader...). Anything else must be beside the program.
+bool stock_library(const std::string &soname);
+
+// Below 0, 0 or above 0 as glibc version name `a` ("GLIBC_2.34") is older than, the same as or newer than `b`.
+int compare_glibc(const std::string &a, const std::string &b);
+
+// The entry of the manifest's start.program the launcher runs from a release whose files are `files`, on Windows or
+// on Linux and macOS (the launcher's guide, "start"): of the entries in the release, the first made for that system (a
+// .exe, .cmd or .bat on Windows, any other elsewhere), else the first in it. A Mac app's entry (RoseGarden.app) is in
+// the release when files inside it are. `appimage`: the release is an AppImage, which an .AppImage entry finds under
+// any name (and starts its AppRun, unpacked). "" when no entry is in it.
+std::string launcher_program(const json::Value &manifest, const std::vector<std::string> &files, bool windows,
+                             bool appimage);
 
 // Unpacks `zip` into `to` (emptied first). `names`: every file in it, folders joined with '/'. Returns what went
 // wrong, or "".
@@ -59,10 +117,21 @@ class ReadOnlyFolder {
 };
 
 // Runs `exe` with `args`, in the folder `cwd`, with this process's environment and `env` (which replaces a variable
-// of the same name); no window. Waits at most `seconds`. Returns its exit code, or -1 with `error` said.
+// of the same name; an empty value removes it); no window, below normal priority. Waits at most `seconds`. Returns
+// its exit code, or -1 with `error` said.
 int run_program(const std::filesystem::path &exe, const std::vector<std::string> &args,
                 const std::filesystem::path &cwd, const std::vector<std::pair<std::string, std::string>> &env,
                 int seconds, std::string &error);
+
+// Runs `exe` with `args` as run_program does, in this process's folder and environment, and keeps what it printed
+// (its standard output and error together, at most a megabyte) in `output`: the self-test's way of asking the
+// system's own tools (macOS's codesign, lipo, otool, plutil, ditto). Returns its exit code, or -1 with `error` said;
+// on Windows, -1 (it asks no tool there).
+int program_output(const std::filesystem::path &exe, const std::vector<std::string> &args, int seconds,
+                   std::string &output, std::string &error);
+
+// The file of this program, running (the self-test starts it again).
+std::filesystem::path this_program();
 
 // The arguments the launcher gives the program for `game` (its Play on that game's tile): start.args, then the game's
 // args; with no game (""), its Play on the release itself: start.args alone. Each with {install}, {data} and

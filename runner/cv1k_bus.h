@@ -66,6 +66,10 @@ class Cv1kBus final : public Sh3Bus, private Sh3Ports {
   // The index of the sound chip's stream sample that the CPU time `cycle` falls in.
   static uint64_t sound_sample_at(uint64_t cycle);
 
+  // One flag per kRamPage bytes of work RAM, set when anything on the bus writes there; whoever hashes the RAM clears
+  // them (Machine::ram_crc). Set them all after changing work RAM from outside the bus.
+  std::vector<uint8_t> &ram_written() { return ram_written_; }
+
   // A read of all of work RAM through the CPU's address space while the CPU is not running, at scheduler time
   // `now`, as a Lua script's read_range does: its only effect is that of reading the idle-loop speedup's 8 bytes
   // (speedup_r).
@@ -104,6 +108,7 @@ class Cv1kBus final : public Sh3Bus, private Sh3Ports {
   uint8_t port_c_ = 0xff, port_d_ = 0xff, port_l_ = 0xff;
   std::set<uint32_t> reported_;
   uint32_t reported_ports_ = 0;
+  std::vector<uint8_t> ram_written_;
 };
 
 }  // namespace ibara

@@ -188,15 +188,22 @@ void draw_sprite(uint32_t *vram, const Rect &clip, const DrawParams &p) {
 
   for (int y = starty; y < dimy; y++) {
     int64_t dst = int64_t{dst_y_start + y} * Cv1kBlitter::kVramWidth + dst_x_start + startx;
-    const int64_t end = dst + (dimx - startx);
+    int64_t end = dst + (dimx - startx);
     const int ysrc_index = ((src_y + yf * y) & 0x0fff) * Cv1kBlitter::kVramWidth;
     const uint32_t *gfx2 = vram + ysrc_index + (FlipX ? src_x - startx : src_x + startx);
+    // The pixels outside the video RAM are not written (nor are their sources read, which changes nothing): the row's
+    // span is cut to it once, rather than each pixel tested.
+    if (dst < 0) {
+      const int64_t skip = std::min<int64_t>(-dst, std::max<int64_t>(end - dst, 0));
+      dst += skip;
+      gfx2 += FlipX ? -skip : skip;
+    }
+    end = std::min(end, kVramPixels);
     for (; dst < end; ++dst, FlipX ? --gfx2 : ++gfx2) {
       const uint32_t pen = *gfx2;
       if constexpr (Transparent) {
         if (!(pen & kTransparentBit)) continue;
       }
-      if (dst < 0 || dst >= kVramPixels) continue;
       uint32_t &bmp = vram[dst];
       if constexpr (ReallySimple) {
         bmp = pen;
@@ -302,8 +309,6 @@ void Cv1kBlitter::write(uint32_t offset, uint32_t data, uint32_t mask) {
     default: break;  // MAME only logs
   }
 }
-
-std::optional<When> Cv1kBlitter::timer_expiry() const { return busy_until_; }
 
 // blitter_delay_callback
 void Cv1kBlitter::timer_fire() {

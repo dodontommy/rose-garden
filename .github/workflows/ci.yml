@@ -1,0 +1,127 @@
+# The build on GitHub, by hand (workflow_dispatch) or on a push to a branch named ci/...: the Windows build, the
+# Linux build and the Mac build, each as the release workflow builds it, and on each, after the build:
+#   - the recompiler's proof on its own made-up programs (packaging/recomp_check.py: ibara-recomp-check --written-over
+#     and --forms, in both CPU timings; no ROM set), so its machine code is made and proven against the interpreter on
+#     x86-64 (Windows, Linux, the Mac's Intel half through Rosetta 2) and on arm64 (Apple Silicon, MAP_JIT) at every
+#     push;
+#   - the self-test's steps that need no ROM set (no game data is on GitHub): the start that asks for a set and its
+#     screens, and the group `release`, which checks the release the build packed (the Windows zip; the Linux tarball
+#     and AppImage; the two Mac zips) and starts its unpacked program (packaging/selftest_noroms.py). On the Mac they
+#     run on the runner's own display, the program's window hidden: SDL's offscreen video needs EGL, which macOS
+#     lacks, so a Mac run with no display cannot open a window at all.
+# Each runs when the build did, whatever the other found. It makes no release; the pictures are kept as the run's
+# artifacts (and the Mac zips, for a person to try on a Mac).
+name: ci
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["ci/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the release and pack the zip (MSVC, Ninja)
+        id: build
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"
+          call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release || exit /b 1
+          cmake --build build/release || exit /b 1
+
+      - name: The recompiler's proof on its own programs (x86-64; no ROM set)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python packaging/recomp_check.py build/release/ibara-recomp-check.exe
+          if ($LASTEXITCODE -ne 0) { throw "the recompiler's proof failed" }
+
+      - name: The self-test's steps that need no ROM set
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python packaging/selftest_noroms.py build/release/RoseGarden.exe build/ci-selftest
+          if ($LASTEXITCODE -ne 0) { throw "the self-test failed" }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-windows-x64
+          path: build/ci-selftest
+          if-no-files-found: ignore
+
+  linux-x86_64:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Build in the container
+        id: build
+        run: uv run python packaging/linux/build.py
+
+      - name: The recompiler's proof on its own programs, in the container (x86-64; no ROM set)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: uv run python packaging/linux/build.py --recomp-check
+
+      - name: Pack the tarball and the AppImage, run the self-test's steps that need no ROM set
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: uv run python packaging/linux/build.py --package --selftest build/linux/ci-selftest
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-linux-x86_64
+          path: build/linux/ci-selftest
+          if-no-files-found: ignore
+
+  macos:
+    # GitHub's macOS 15 runner, Apple Silicon, with a display of its own: Apple Clang builds one program for arm64 and
+    # x86_64, and the build thins, signs and zips an app for each (packaging/macos/build.py). The self-test runs on
+    # that display, its window hidden: there is no run with no display on macOS (SDL's offscreen video needs EGL).
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rosetta 2, so the Intel app and the recompiler's x86_64 half run too
+        run: |
+          sudo softwareupdate --install-rosetta --agree-to-license \
+            || echo "Rosetta 2 could not be installed: the Intel app is checked but not started, the recompiler's x86_64 half not run"
+
+      - name: Build RoseGarden.app (arm64 and x86_64) and its two zips
+        id: build
+        run: python3 packaging/macos/build.py
+
+      - name: The recompiler's proof on its own programs, natively (arm64, MAP_JIT) and the x86_64 half through Rosetta 2
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 packaging/recomp_check.py build/macos/ibara-recomp-check --arch arm64 --arch x86_64
+
+      - name: The self-test's steps that need no ROM set, on the runner's own display (the window hidden)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 packaging/macos/build.py --selftest build/macos/ci-selftest
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-macos
+          path: |
+            build/macos/ci-selftest
+            build/macos/package-apps.txt
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-zips
+          path: |
+            build/macos/package/RoseGarden-*-macos-*.zip
+            build/macos/package/RoseGarden-*-macos-*.zip.sha256
+          if-no-files-found: ignore

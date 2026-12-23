@@ -2,8 +2,10 @@
 // a virtual SDL gamepad), takes a picture of each screen at the size a 1920 x 1080 display shows, and writes
 // OUT/selftest.json (format in tools/ibtools/smoke.py). Each step reports ok only for something it checked.
 //
-// It starts the program four times in one process, each a real start (a new App: SDL, settings and saves read from
-// the data folder):
+// It runs in groups (app/selftest-groups.txt, run_selftest), each a process the smoke gate runs beside the others, each
+// starting the program one or more times, each start a real one (a new App: SDL, settings and saves read from the data
+// folder). The group `base` cuts Ibara's art once (art-cache-kept), for the others to copy. The group `first-starts`
+// starts the program four times, one after another:
 //   1. a fresh data folder: the first-start guide, the title menu, the menus walked with the pad and the keyboard,
 //      the game played (coin, start, fire), the pause menu, the Controls page (a rebinding, rapid fire, a pad plugged
 //      in and pulled out), a state saved and loaded back, Sound and About, the language changed, back to the title;
@@ -12,7 +14,8 @@
 //      with Start alone, then slow motion and frame advance;
 //   3. a folder laid out as the first versions left it (saves/eeprom.nv): the save is carried into ibara/saves;
 //   4. no --game: the screen that says how to supply the set, measured with the others of its kind; Ibara's set
-//      chosen there, the guide with its ROM set page, the set forgotten again (selftest_before_rom.cpp);
+//      chosen there, the guide with its ROM set page, the set forgotten again (selftest_before_rom.cpp).
+// Other groups, a start or a few each:
 //   5. a fresh folder again: the gadgets (gadgets_selftest.cpp): their Settings page, a credit with them full and
 //      compact, the speed meter against the machine's own count, the pace by the clock, CPU timing in replays;
 //   6. a fresh folder again: the play gadgets (gadgets_play_selftest.cpp): a credit, its rank, medal chain, drop
@@ -962,7 +965,8 @@ void App::selftest_begin() {
   SelfTest &t = *st_;
   t.log = opt_.log;
   t.out = *opt_.selftest;
-  t.started_ns = SDL_GetTicksNS();
+  t.started_ns = t.moved_ns = SDL_GetTicksNS();
+  t.started_cpu = thread_cpu_seconds();
   input_.virtual_pads_only();
   // The first two starts' pictures and measures of the screen beside the game are of the side panels alone; the
   // fifth start shows the gadgets.
@@ -1476,6 +1480,30 @@ void App::selftest_begin() {
       quit_ = true;
       return true;
     });
+  } else if (opt_.selftest_phase == kArtSelftestPhase) {
+    // art-cache-kept (the group `base`, which every other waits for): Ibara's art cut from the board's video RAM, every
+    // piece, and kept in the cache, where the next start reads back the same pixels. The other groups copy it from here.
+    S_.push_back(art_ready);
+    S_.push_back([=, this] {
+      const std::filesystem::path cache = game_dir(opt_.data, "ibara") / "cache";
+      const size_t all = game_ ? game_->art.pieces.size() : 0;
+      ArtSet back;
+      const bool read = game_ && read_art_cache(cache, *game_, back);
+      size_t same = 0;
+      for (const auto &[name, im] : st_->art_set.pieces) {
+        const auto it = back.pieces.find(name);
+        same += it != back.pieces.end() && it->second.w == im.w && it->second.h == im.h && it->second.px == im.px;
+      }
+      const bool ok = art_.ok() && !st_->art_from_cache && all > 0 && st_->art_pieces == all && read &&
+                      back.pieces.size() == all && same == all;
+      step("art-cache-kept", ok, "",
+           art_note() + " (" + std::to_string(all) + " in the recipe); the cache " +
+               (read ? "read back " + std::to_string(back.pieces.size()) + " pieces, " + std::to_string(same) +
+                           " of them pixel for pixel as cut"
+                     : std::string("could NOT be read back")));
+      quit_ = true;
+      return true;
+    });
   } else if (opt_.selftest_phase == kGadgetSelftestPhase) {
     S_.push_back(art_ready);
     S_.push_back(wait(70));
@@ -1522,7 +1550,8 @@ void App::selftest_begin() {
     add_before_rom_steps();  // selftest_before_rom.cpp
     S_.push_back(key(SDL_SCANCODE_ESCAPE));  // Esc on the message screen ends the program
   }
-  if (opt_.selftest_phase >= 5 && opt_.selftest_phase <= 7) add_packaging_steps();  // selftest_packaging.cpp
+  if ((opt_.selftest_phase >= 5 && opt_.selftest_phase <= 7) || opt_.selftest_phase == kPathsSelftestPhase)
+    add_packaging_steps();  // selftest_packaging.cpp
   if (opt_.selftest_phase == 8 || opt_.selftest_phase == 9) add_blk_steps();     // selftest_blk.cpp
   if (opt_.selftest_phase == 10 || opt_.selftest_phase == 11) add_pink_steps();  // selftest_pink.cpp
   if (opt_.selftest_phase == kLoudnessSelftestPhase) add_loudness_steps();       // loudness_selftest.cpp
@@ -1540,6 +1569,11 @@ void App::selftest_begin() {
     add_zip_steps();  // selftest_zip.cpp
   if (opt_.selftest_phase >= kSessionSelftestFirst && opt_.selftest_phase <= kSessionSelftestLast)
     add_session_steps();  // ach_session_selftest.cpp
+  if (opt_.selftest_phase >= kDropIbaraSelftestPhase && opt_.selftest_phase <= kDropPinkSelftestPhase)
+    add_drop_steps();  // drop_selftest.cpp
+  if (opt_.selftest_phase == kLogSelftestPhase || opt_.selftest_phase == kLogNoFolderSelftestPhase)
+    add_log_steps();  // log_selftest.cpp
+  if (opt_.selftest_phase >= 51 && opt_.selftest_phase <= 53) add_engine_steps();  // engine_selftest.cpp
 }
 
 void App::add_display_steps() {
@@ -3213,9 +3247,19 @@ void App::add_launcher_steps() {
     return true;
   });
   S_.push_back(wait(20));
+  // The newer release carries a file for each system, as the release workflow attaches them, each with its .sha256.
+  static const std::vector<std::string> kFiles = {
+      "RoseGarden-99.1.0-windows-x64.zip",     "RoseGarden-99.1.0-windows-x64.zip.sha256",
+      "RoseGarden-99.1.0-linux-x86_64.tar.gz", "RoseGarden-99.1.0-linux-x86_64.tar.gz.sha256",
+      "RoseGarden-99.1.0-linux-x86_64.AppImage", "RoseGarden-99.1.0-linux-x86_64.AppImage.sha256",
+      "RoseGarden-99.1.0-macos-arm64.zip",     "RoseGarden-99.1.0-macos-arm64.zip.sha256",
+      "RoseGarden-99.1.0-macos-x64.zip",       "RoseGarden-99.1.0-macos-x64.zip.sha256"};
   S_.push_back([this] {
     st_->upd_not_offered = ui_->page() == Page::kTitle && !offer_;
-    update_answer(R"({"tag_name": "v99.1.0"})", false);
+    std::string assets;
+    for (const std::string &f : kFiles)
+      assets += (assets.empty() ? "" : ", ") + std::string(R"({"name": ")") + f + R"(", "size": 1})";
+    update_answer(R"({"tag_name": "v99.1.0", "assets": [)" + assets + "]}", false);
     return true;
   });
   S_.push_back(wait(20));
@@ -3227,6 +3271,112 @@ void App::add_launcher_steps() {
              "\" to settings.toml; v99.0.0 answered again " +
              (st_->upd_not_offered ? "was not offered" : "WAS OFFERED AGAIN") + "; v99.1.0 " +
              (newer_offered ? "was offered" : "was NOT offered"));
+    return true;
+  });
+  // update-file-for-system: the offer names the release's file for this system, and the dialog says it; the choice
+  // itself for each system, from the same files and from releases that lack some.
+  S_.push_back(wait(kSettle));
+  S_.push_back([=, this] {
+    InkLog &ink = ink_log();
+    ink.boxes.clear();
+    ink.regions.clear();
+    ink.on = true;
+    render();
+    ink.on = false;
+    const std::vector<InkBox> boxes = std::move(ink.boxes);
+    ink.boxes.clear();
+    present();
+    const ReleaseSystem sys = this_release_system();
+    const char *sys_name = sys == ReleaseSystem::kWindows        ? "Windows"
+                           : sys == ReleaseSystem::kLinuxTarball  ? "Linux, not started from an AppImage"
+                           : sys == ReleaseSystem::kLinuxAppImage ? "Linux, started from an AppImage"
+                           : sys == ReleaseSystem::kMacArm64      ? "macOS on Apple Silicon"
+                                                                  : "macOS on an Intel Mac";
+    const std::string want = sys == ReleaseSystem::kWindows         ? kFiles[0]
+                             : sys == ReleaseSystem::kLinuxTarball  ? kFiles[2]
+                             : sys == ReleaseSystem::kLinuxAppImage ? kFiles[4]
+                             : sys == ReleaseSystem::kMacArm64      ? kFiles[6]
+                                                                    : kFiles[8];
+    const std::string got = offered_ ? offered_->file : "";
+    // The line in this system's words: "this PC" on Windows and Linux, "this Mac" on a Mac.
+    const std::string line = format(tr(on_this_system(S::kUpdateFile, S::kUpdateFileMac)), {want});
+    bool said = false;
+    for (const InkBox &b : boxes)
+      said = said || (b.text.find(line) != std::string::npos && b.region == "the dialog");
+    // A Mac's own words in every language file, whatever system this is: the download for "this Mac", not a PC, and
+    // its keys for a window (Option+Return, fn+F11), not Alt+Enter.
+    std::vector<std::string> mac_words;
+    for (const char *code : {"en", "ja"}) {
+      const char *file = tr_from(code, S::kUpdateFileMac), *keys = tr_from(code, S::kWindowModeNoteMac);
+      const std::string f = file ? file : "", k = keys ? keys : "";
+      if (f.find("Mac") == std::string::npos || f.find("PC") != std::string::npos || f.find("{1}") == std::string::npos)
+        mac_words.push_back(std::string(code) + ".toml's " + key_of(S::kUpdateFileMac) + " is \"" + f + "\"");
+      if (k.find("Option+Return") == std::string::npos || k.find("fn+F11") == std::string::npos ||
+          k.find("Alt") != std::string::npos)
+        mac_words.push_back(std::string(code) + ".toml's " + key_of(S::kWindowModeNoteMac) + " is \"" + k + "\"");
+    }
+    // Every system's choice: from all ten files, from a release with the Windows zip alone, with one Linux file
+    // missing, with the Linux files alone, with one Mac zip or none, with the Mac zips alone, and with nothing for any
+    // system.
+    const std::vector<std::string> windows_only = {kFiles[0], kFiles[1]}, tar_only = {kFiles[0], kFiles[2], kFiles[3]};
+    const std::vector<std::string> appimage_only = {kFiles[0], kFiles[4]}, linux_only = {kFiles[2], kFiles[4]};
+    const std::vector<std::string> none = {"RoseGarden-99.1.0-source.tar.gz"};
+    const std::vector<std::string> no_mac(kFiles.begin(), kFiles.begin() + 6), mac_only = {kFiles[6], kFiles[8]};
+    const std::vector<std::string> arm64_only = {kFiles[0], kFiles[6], kFiles[7]}, x64_only = {kFiles[2], kFiles[8]};
+    struct Case {
+      const char *what;
+      const std::vector<std::string> *names;
+      ReleaseSystem sys;
+      std::string want;
+    };
+    const Case cases[] = {
+        {"Windows, every file", &kFiles, ReleaseSystem::kWindows, kFiles[0]},
+        {"Linux tarball, every file", &kFiles, ReleaseSystem::kLinuxTarball, kFiles[2]},
+        {"Linux AppImage, every file", &kFiles, ReleaseSystem::kLinuxAppImage, kFiles[4]},
+        {"Linux tarball, the Windows zip alone", &windows_only, ReleaseSystem::kLinuxTarball, ""},
+        {"Linux AppImage, the Windows zip alone", &windows_only, ReleaseSystem::kLinuxAppImage, ""},
+        {"Linux AppImage, no AppImage", &tar_only, ReleaseSystem::kLinuxAppImage, kFiles[2]},
+        {"Linux tarball, no tarball", &appimage_only, ReleaseSystem::kLinuxTarball, kFiles[4]},
+        {"Windows, the Linux files alone", &linux_only, ReleaseSystem::kWindows, ""},
+        {"macOS on Apple Silicon, every file", &kFiles, ReleaseSystem::kMacArm64, kFiles[6]},
+        {"macOS on an Intel Mac, every file", &kFiles, ReleaseSystem::kMacX64, kFiles[8]},
+        {"macOS on Apple Silicon, no arm64 zip (Rosetta 2 runs the Intel one)", &x64_only, ReleaseSystem::kMacArm64,
+         kFiles[8]},
+        {"macOS on an Intel Mac, the arm64 zip alone", &arm64_only, ReleaseSystem::kMacX64, ""},
+        {"macOS on Apple Silicon, no Mac file", &no_mac, ReleaseSystem::kMacArm64, ""},
+        {"macOS on an Intel Mac, no Mac file", &no_mac, ReleaseSystem::kMacX64, ""},
+        {"Windows, the Mac zips alone", &mac_only, ReleaseSystem::kWindows, ""},
+        {"Linux tarball, the Mac zips alone", &mac_only, ReleaseSystem::kLinuxTarball, ""},
+        {"Linux tarball, a source archive alone", &none, ReleaseSystem::kLinuxTarball, ""},
+    };
+    std::vector<std::string> wrong;
+    for (const Case &c : cases)
+      if (const std::string f = release_file_for(*c.names, c.sys); f != c.want)
+        wrong.push_back(std::string(c.what) + ": \"" + f + "\", not \"" + c.want + "\"");
+    const bool ok = ui_->page() == Page::kUpdate && !want.empty() && got == want && said && wrong.empty() &&
+                    mac_words.empty();
+    std::string note = std::string("on ") + sys_name + ", the offer of v99.1.0 (with a Windows zip, a Linux tarball, " +
+                       "a Linux AppImage and the two Mac zips, each with its .sha256) names " +
+                       (got.empty() ? "NO FILE" : got) + (got == want ? "" : " (NOT " + want + ")") +
+                       "; the dialog " + (said ? "says \"" + line + "\"" : "does NOT say \"" + line + "\"") + "; " +
+                       (mac_words.empty() ? std::string("in English and Japanese a Mac is told \"this Mac\" and its "
+                                                        "keys, Option+Return or fn+F11")
+                                          : "a Mac's words are WRONG: " + [&] {
+                                              std::string w;
+                                              for (const std::string &s : mac_words) w += (w.empty() ? "" : "; ") + s;
+                                              return w;
+                                            }()) +
+                       "; " +
+                       std::to_string(std::size(cases) - wrong.size()) + " of " + std::to_string(std::size(cases)) +
+                       " choices right (on Linux the other Linux file when one is missing, never the Windows zip; " +
+                       "on a Mac the zip for its processor, the Intel one on Apple Silicon when there is no other; " +
+                       "nothing for a system with no file)" + (wrong.empty() ? "" : ": WRONG: " + [&] {
+                         std::string w;
+                         for (const std::string &s : wrong) w += (w.empty() ? "" : "; ") + s;
+                         return w;
+                       }());
+    const bool wrote = shoot("update-file-for-system.png", note);
+    step("update-file-for-system", ok && wrote, "update-file-for-system.png", note);
     return true;
   });
   select_entry(1);  // Later
@@ -3446,7 +3596,8 @@ void App::selftest_tick() {
   SelfTest &t = *st_;
   if (opt_.selftest_phase == kGadgetSelftestPhase) gadget_tick();
   if (opt_.selftest_phase == kPlayGadgetSelftestPhase) play_gadget_tick();
-  ach_tick();  // the achievements' starts' presses (ach_selftest.cpp)
+  ach_tick();   // the achievements' starts' presses (ach_selftest.cpp)
+  drop_tick();  // the drop order's pictures, in its credits (drop_selftest.cpp)
   if (machine_ && mode_ == Mode::kGame && opt_.selftest_phase == 1) {
     // The game's inputs, by the machine's frame (the next frame to run is frame() + 1).
     const uint64_t frame = machine_->frame() + 1;
@@ -3465,8 +3616,22 @@ void App::selftest_tick() {
     fire(1800, 6);
     fire(1900, kPlayShotFrame + 1 - 1900);  // and hold fire into the stage
   }
-  // A start that does not reach its end in time is stopped (selftest_finish reports the stage it was at).
-  if (SDL_GetTicksNS() - t.started_ns > 240000000000ull) {
+  // A start that does not reach its end in its limit is stopped as hung (selftest_finish reports the stage it was at).
+  // The limit is on the start's own clock (its main thread's CPU, SelfTest::spent_ns): a script stuck on a stage while
+  // the loop and the board run on spends it as fast as on the wall clock of an idle machine, while other work on a busy
+  // machine does not. A start blocked, spending none, is stopped when it has stood still (its script on one stage, the
+  // board on one frame) as long on the wall clock; and any start at three times its limit on the wall clock.
+  const uint64_t now = SDL_GetTicksNS();
+  const uint64_t board_frame = machine_ ? machine_->frame() : 0;
+  if (t.stage != t.moved_stage || board_frame != t.moved_frame) {
+    t.moved_stage = t.stage;
+    t.moved_frame = board_frame;
+    t.moved_ns = now;
+  }
+  const uint64_t limit_ns = selftest::start_share_ns(renderer_, 240);
+  const bool spent = t.spent_ns() > limit_ns, still = now - t.moved_ns > limit_ns, wall = now - t.started_ns > 3 * limit_ns;
+  if (spent || still || wall) {
+    t.stop = spent ? SelfTest::Stop::kSpent : still ? SelfTest::Stop::kStill : SelfTest::Stop::kWall;
     t.timed_out = true;
     quit_ = true;
     return;
@@ -3612,11 +3777,19 @@ void App::selftest_after_frame(uint64_t frame) {
 
 void App::selftest_finish() {
   SelfTest &t = *st_;
-  if ((t.stage < t.script.size() || t.timed_out) && opt_.selftest_phase != 0)
+  if ((t.stage < t.script.size() || t.timed_out) && opt_.selftest_phase != 0) {
+    const std::string limit = std::to_string(selftest::start_limit_seconds(renderer_));
+    std::string why = "the start ended early";
+    if (t.timed_out && t.stop == SelfTest::Stop::kSpent)
+      why = "the start was stopped after " + limit + " s of its own (its main thread's CPU)";
+    else if (t.timed_out && t.stop == SelfTest::Stop::kStill)
+      why = "the start was stopped, standing still for " + limit + " s";
+    else if (t.timed_out)
+      why = "the start was stopped after " + std::to_string(3 * selftest::start_limit_seconds(renderer_)) + " s";
     t.log->steps.push_back({"selftest-phase-" + std::to_string(opt_.selftest_phase), false, "",
-                            std::string(t.timed_out ? "the start was stopped after 240 s" : "the start ended early") +
-                                " at its script's stage " + std::to_string(t.stage) + " of " +
+                            why + " at its script's stage " + std::to_string(t.stage) + " of " +
                                 std::to_string(t.script.size())});
+  }
   if (!t.settings_error.empty())
     t.log->steps.push_back({"settings-written", false, "", "settings.toml could not be written: " + t.settings_error});
   // The second start plays a credit (free-play-start), so the EEPROM the third start is given is the one it saved.
@@ -3674,9 +3847,11 @@ void App::selftest_finish() {
   // and two files of the wrong size, in a folder with a very long path: everything stays whole and above the keys.
   {
     SelftestLog::Step step{"bad-romset-many-problems", false, "", ""};
-    const std::filesystem::path other =
-        opt_.data / "a-rom-set-kept-somewhere-deep-inside-a-folder-whose-name-is-much-longer-than-any-screen-"
-                    "line-can-hold-so-the-path-must-be-shortened" / "ibarablk";
+    // Longer than a screen line whatever the data folder's own path is (a short one, /data, is padded with words).
+    std::string deep = "a-rom-set-kept-somewhere-deep-inside-a-folder-whose-name-is-much-longer-than-any-screen-"
+                       "line-can-hold-so-the-path-must-be-shortened";
+    while (path_to_utf8(opt_.data / deep / "ibarablk").size() < 200) deep += "-and-longer-still";
+    const std::filesystem::path other = opt_.data / deep / "ibarablk";
     std::error_code ec;
     std::filesystem::remove_all(other.parent_path(), ec);
     std::filesystem::create_directories(other, ec);
@@ -3755,6 +3930,14 @@ int run_selftest(const Options &options) {
     out.close();
     return all && out;
   };
+  // The exit code, from what the run would end with: a start that could not open its window, its renderer or anything
+  // else it needs (App::init_sdl) ends the run non-zero and says why, so a run that tested nothing never looks well.
+  auto finish = [&](int code) {
+    if (log.start_error.empty()) return code;
+    std::fprintf(stderr, "RoseGarden: the self-test could not start the program: %s (%zu steps reported)\n",
+                 log.start_error.c_str(), log.steps.size());
+    return code != 0 ? code : 3;
+  };
   // Each start in a folder of its own inside --data, made fresh, so the run repeats whatever the data folder holds
   // (a saved EEPROM changes what the game does: findings.md) and never touches a player's files.
   auto fresh = [&](const char *name) {
@@ -3773,32 +3956,57 @@ int run_selftest(const Options &options) {
     return app.run();
   };
 
+  if (!options.selftest_child.empty()) {  // one start the log's self-test made (log_selftest.cpp)
+    const int code = log_selftest_child(log, options);
+    return finish(write_json() && code == 0 ? 0 : 1);
+  }
   if (selftest_release_child()) {  // one start, from the unpacked release (selftest_packaging.cpp)
     start(7, options.data, true);
-    return write_json() ? 0 : 1;
+    return finish(write_json() ? 0 : 1);
   }
+  if (selftest_paths_child()) {  // one start, from another working folder (portable-paths, selftest_packaging.cpp)
+    start(kPathsSelftestPhase, options.data, false);
+    return finish(write_json() ? 0 : 1);
+  }
+  const char *only = SDL_getenv("ROSEGARDEN_SELFTEST_GROUP");
+  const std::string group = only ? only : "";
   if (!options.game) {
-    start(4, fresh("selftest-noset"), false);
-    return write_json() ? 0 : 1;
+    // With no ROM set: the start that asks for one, or the group `release`, which needs none (the CI workflow's).
+    if (group == "release")
+      release_selftests(log, options);
+    else
+      start(4, fresh("selftest-noset"), false);
+    return finish(write_json() ? 0 : 1);
   }
   // The self-test in groups (app/selftest-groups.txt names each and the groups it needs before it), so the smoke gate
   // runs them side by side, each a process with an OUT of its own, all on one --data: a group makes its own folders
   // there and only reads those of the groups before it. ROSEGARDEN_SELFTEST_GROUP names the one to run; without it
   // every group runs, one after another.
+  // `art`: the group `base`'s folder, where Ibara's art is cut once for every group after it (each copies it, so it is
+  // not cut again). `first`: the first start's own (the group `first-starts`).
+  const std::filesystem::path art = options.data / "selftest-art";
   const std::filesystem::path first = options.data / "selftest-run";
   const std::filesystem::path one_set = options.data / "selftest-one-set.txt";
   Settings guided;
   guided.first_run_done = true;
-  // A data folder of its own with the art the first start cut, so it is not cut again.
-  auto with_art = [&](const char *name) {
+  // A data folder of its own with the art cut in `from`.
+  auto with_art_from = [&](const std::filesystem::path &from, const char *name) {
     const std::filesystem::path d = fresh(name);
     std::filesystem::create_directories(game_dir(d, "ibara") / "cache", ec);
-    for (const auto &f : std::filesystem::directory_iterator(game_dir(first, "ibara") / "cache", ec))
+    for (const auto &f : std::filesystem::directory_iterator(game_dir(from, "ibara") / "cache", ec))
       std::filesystem::copy_file(f.path(), game_dir(d, "ibara") / "cache" / f.path().filename(), ec);
     return d;
   };
+  auto with_art = [&](const char *name) { return with_art_from(art, name); };
   int failed_start = 0;
+  // `base`: what the other groups read, alone: the art.
   auto base = [&] {
+    fresh("selftest-art");
+    save_settings(art, guided);
+    failed_start = start(kArtSelftestPhase, art, true);
+  };
+  // `first-starts`: the program's first four starts, one after another (each reads what the one before left).
+  auto first_starts = [&] {
     fresh("selftest-run");
     if (failed_start = start(1, first, true); failed_start != 0) return;
     // What title-games-entry (the group `select`) needs of this start.
@@ -3807,7 +4015,7 @@ int run_selftest(const Options &options) {
     {
       // A data folder as the first versions left it: the EEPROM in saves/, nothing else but what this start needs to
       // skip the guide, and the art.
-      const std::filesystem::path legacy = with_art("selftest-legacy");
+      const std::filesystem::path legacy = with_art_from(first, "selftest-legacy");
       std::filesystem::create_directories(legacy / "saves", ec);
       std::filesystem::copy_file(eeprom_path(first, "ibara"), legacy_eeprom_path(legacy), ec);
       save_settings(legacy, guided);
@@ -3817,7 +4025,7 @@ int run_selftest(const Options &options) {
       start(3, legacy, true);
     }
     // No set given, and Ibara's to choose on the screen that asks for one.
-    const std::filesystem::path noset = with_art("selftest-noset");
+    const std::filesystem::path noset = with_art_from(first, "selftest-noset");
     log.pick_set = *options.game;
     start(4, noset, false);
     log.pick_set.clear();
@@ -3835,30 +4043,48 @@ int run_selftest(const Options &options) {
       log.one_set_games = !t.empty() && t[0] == '1';
       log.one_set_note = t.empty() ? "" : t.substr(1);
     }
-    select_selftests(log, options, first);
+    select_selftests(log, options, art);
   };
+  // In an order that runs each after those it needs, for a run of them all in one process.
   const std::pair<const char *, std::function<void()>> groups[] = {
       {"base", base},
+      {"first-starts", first_starts},
       {"gadgets", [&] { guided_start(kGadgetSelftestPhase, "selftest-gadgets"); }},
       {"play-gadgets", [&] { guided_start(kPlayGadgetSelftestPhase, "selftest-play-gadgets"); }},
-      {"ach", [&] { ach_selftests(log, options, first); }},
-      {"boss", [&] { versus_selftests(log, options, first, kBossSelftestPhase); }},
-      {"pace", [&] { versus_selftests(log, options, first, kPaceSelftestPhase); }},
-      {"packaging", [&] { packaging_selftests(log, options, first); }},
-      {"blk", [&] { blk_selftests(log, options, first); }},
-      {"pink", [&] { pink_selftests(log, options, first); }},
-      {"rank-gauge", [&] { games_gadget_selftests(log, options, first, kRankGaugeSelftestPhase); }},
-      {"blk-gadgets", [&] { games_gadget_selftests(log, options, first, kBlkGadgetsSelftestPhase); }},
-      {"pink-gadgets", [&] { games_gadget_selftests(log, options, first, kPinkGadgetsSelftestPhase); }},
+      {"ach-off", [&] { ach_selftests(log, options, art, kAchOffSelftestPhase); }},
+      {"ach-play", [&] { ach_selftests(log, options, art, kAchPlaySelftestPhase); }},
+      {"ach-records", [&] { ach_selftests(log, options, art, kAchRecordsSelftestPhase); }},
+      {"ach-p2", [&] { ach_selftests(log, options, art, kAchPlayer2SelftestPhase); }},
+      {"boss", [&] { versus_selftests(log, options, art, kBossSelftestPhase); }},
+      {"pace", [&] { versus_selftests(log, options, art, kPaceSelftestPhase); }},
+      {"packaging", [&] { packaging_selftests(log, options, art); }},
+      {"release", [&] { release_selftests(log, options); }},
+      {"blk", [&] { blk_selftests(log, options, art); }},
+      {"pink", [&] { pink_selftests(log, options, art); }},
+      {"rank-gauge", [&] { games_gadget_selftests(log, options, art, kRankGaugeSelftestPhase); }},
+      {"blk-gadgets", [&] { games_gadget_selftests(log, options, art, kBlkGadgetsSelftestPhase); }},
+      {"pink-gadgets", [&] { games_gadget_selftests(log, options, art, kPinkGadgetsSelftestPhase); }},
+      {"blk-ach-plain", [&] { games_ach_selftests(log, options, kBlkAchPlainSelftestPhase); }},
       {"blk-ach", [&] { games_ach_selftests(log, options, kBlkAchSelftestPhase); }},
+      {"pink-ach-plain", [&] { games_ach_selftests(log, options, kPinkAchPlainSelftestPhase); }},
+      {"pink-ach-six", [&] { games_ach_selftests(log, options, kPinkAchSixSelftestPhase); }},
       {"pink-ach", [&] { games_ach_selftests(log, options, kPinkAchSelftestPhase); }},
-      {"session", [&] { session_selftests(log, options, first); }},
-      {"loudness", [&] { loudness_selftests(log, options, first); }},
+      {"session-ibara", [&] { session_selftests(log, options, art, kSessionSelftestFirst); }},
+      {"session-blk", [&] { session_selftests(log, options, art, kSessionSelftestFirst + 1); }},
+      {"session-pink", [&] { session_selftests(log, options, art, kSessionSelftestFirst + 2); }},
+      {"session-none", [&] { session_selftests(log, options, art, kSessionSelftestFirst + 3); }},
+      {"loudness", [&] { loudness_selftests(log, options, art); }},
       {"select", select},
-      {"zip", [&] { zip_selftests(log, options, first); }},
+      {"zip", [&] { zip_selftests(log, options, art); }},
+      {"drop-ibara", [&] { drop_selftests(log, options, art, kDropIbaraSelftestPhase); }},
+      {"drop-blk", [&] { drop_selftests(log, options, art, kDropBlkSelftestPhase); }},
+      {"drop-pink", [&] { drop_selftests(log, options, art, kDropPinkSelftestPhase); }},
+      {"drop-replays", [&] { drop_selftests(log, options, art, kDropReplaySelftestPhase); }},
+      {"log", [&] { log_selftests(log, options, false); }},
+      {"log-crash", [&] { log_selftests(log, options, true); }},
+      {"engine-same", [&] { engine_same_selftests(log, options); }},
+      {"engine-fallback", [&] { engine_fallback_selftests(log, options, art); }},
   };
-  const char *only = SDL_getenv("ROSEGARDEN_SELFTEST_GROUP");
-  const std::string group = only ? only : "";
   bool found = group.empty();
   for (const auto &[name, run] : groups) {
     if (!group.empty() && group != name) continue;
@@ -3866,14 +4092,14 @@ int run_selftest(const Options &options) {
     run();
     if (failed_start != 0) {
       write_json();
-      return failed_start;
+      return finish(failed_start);
     }
   }
   if (!found) {
     std::fprintf(stderr, "RoseGarden: the self-test has no group %s\n", group.c_str());
     return 2;
   }
-  return write_json() ? 0 : 1;
+  return finish(write_json() ? 0 : 1);
 }
 
 }  // namespace rg

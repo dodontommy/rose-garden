@@ -60,6 +60,7 @@ Machine::Machine(Roms roms, const RtcTime &clock)
 
 void Machine::run_frame() {
   ++frame_;
+  if (engine_) engine_->begin_frame();
   // PORT_C: service 1, test (Service 2), coin 1, coin 2, start 1, start 2, then two unused bits; PORT_D and PORT_L:
   // up, down, left, right, buttons 1 to 4 of players 1 and 2. All active low.
   auto port = [this](std::initializer_list<Button> bits) {
@@ -85,39 +86,21 @@ void Machine::run_frame() {
   Sh7709sOnChip &onchip = bus_->onchip();
   Cv1kBlitter &blitter = bus_->blitter();
   enum Event { kVblank, kRtc, kBlitter, kSpinEnd, kOnChip0, kNone = kOnChip0 + Sh7709sOnChip::kTimerCount };
-  auto event_time = [&](int e, When &when) {
-    switch (e) {
-      case kVblank: when = end; return true;
-      case kRtc: when = {(rtc_ticks_ + 1) * kCyclesPerSecond, 0}; return true;
-      case kBlitter: {
-        const std::optional<When> t = blitter.timer_expiry();
-        if (!t) return false;
-        when = *t;
-        return true;
-      }
-      case kSpinEnd: {
-        const std::optional<When> t = cpu_->spin_end();
-        if (!t) return false;
-        when = *t;
-        return true;
-      }
-      default: {
-        const std::optional<uint64_t> t = onchip.timer_expiry(e - kOnChip0);
-        if (!t) return false;
-        when = {*t, 0};
-        return true;
-      }
-    }
-  };
+  // The earliest event and its time; of events due at the same time, the first in Event's order.
   auto earliest = [&](When &when) {
-    int found = kNone;
-    for (int e = kVblank; e < kNone; ++e) {
-      When t;
-      if (event_time(e, t) && (found == kNone || t < when)) {
+    int found = kVblank;
+    when = end;
+    auto consider = [&](int e, const When &t) {
+      if (t < when) {
         found = e;
         when = t;
       }
-    }
+    };
+    consider(kRtc, When{(rtc_ticks_ + 1) * kCyclesPerSecond, 0});
+    if (const std::optional<When> &t = blitter.timer_expiry()) consider(kBlitter, *t);
+    if (const std::optional<When> t = cpu_->spin_end()) consider(kSpinEnd, *t);
+    for (int i = 0; i < Sh7709sOnChip::kTimerCount; ++i)
+      if (const std::optional<uint64_t> t = onchip.timer_expiry(i)) consider(kOnChip0 + i, When{*t, 0});
     return found;
   };
 
@@ -126,6 +109,8 @@ void Machine::run_frame() {
     earliest(next);
     if (cpu_->suspended())
       cpu_->eat_until(next.cycle);
+    else if (engine_)
+      engine_->run_until(next.cycle);
     else
       cpu_->run_until(next.cycle);
     When base = next;
@@ -190,7 +175,19 @@ void Machine::set_eeprom(const std::array<uint16_t, kEepromWords> &words) {
   bus_->rtc().set_eeprom(data);
 }
 
-uint32_t Machine::ram_crc() const { return crc32(0, work_ram_.data(), work_ram_.size()); }
+// The CRC of all 8 MB, from a part per page (crc32_of_pages): only the pages written since the last call are hashed
+// again.
+uint32_t Machine::ram_crc() const {
+  static_assert(Cv1kBus::kRamPage == kCrcPageSize && kWorkRamSize % kCrcPageSize == 0);
+  std::vector<uint8_t> &written = bus_->ram_written();
+  page_crc_.resize(written.size());
+  for (size_t i = 0; i < written.size(); ++i) {
+    if (!written[i]) continue;
+    written[i] = 0;
+    page_crc_[i] = crc32_page(work_ram_.data() + i * kCrcPageSize);
+  }
+  return crc32_of_pages(page_crc_.data(), page_crc_.size());
+}
 
 uint32_t Machine::picture_crc() const {
   // Three bytes per pixel, blue, green, red: MAME's bitmap_rgb32 pixel in memory order without its top byte.

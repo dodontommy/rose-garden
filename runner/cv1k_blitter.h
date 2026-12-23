@@ -49,7 +49,7 @@ class Cv1kBlitter {
   int firmware_version() const { return firmware_version_; }
 
   // The busy timer (m_blitter_delay_timer): when it fires, if set, and its callback.
-  std::optional<When> timer_expiry() const;
+  const std::optional<When> &timer_expiry() const { return busy_until_; }
   void timer_fire();
 
   // screen_update: the visible `width` x `height` picture, one pixel per entry as MAME's bitmap_rgb32 holds it.

@@ -22,7 +22,9 @@
 // - Medal (Ibara, Black Label): what the next medal is worth, and the chain's step.
 // - Ships (Pink Sweets): the number in stock as the game holds it, also where its own display cannot draw it, and the
 //   hits toward the next 1UP.
-// - Items: what the next item carrier drops, from the game's drop order, and the drops after it.
+// - Drop order: what the game's drop order gives next, to an item carrier shot down or to the last of a count of
+//   other kills (the count shown), and what it gives after; Pink Sweets' 1UP when the hits are there. Items from
+//   anything else (bonuses, ground targets, a ship's items lost as it is hit) are not in the order and leave it alone.
 // - Bombs (Ibara, Black Label): whole bombs and bomb pieces.
 // - Shield (Pink Sweets, in the bombs' place): the shield's charge, and the ship's speed.
 // - Boss: a boss's or mid-boss's health and its parts', and how long it has been on screen (boss_watch.h).
@@ -102,10 +104,17 @@ struct GadgetMemory {
   // The items in the air: `item_slots` of `item_size` bytes, +0 flags, +4 kind, +8 step. One is in the air when its
   // flags under `item_mask` are `item_live`.
   uint32_t item_pool = 0, item_slots = 0x140, item_size = 0x54, item_mask = 0xF0000000, item_live = 0xD0000000;
+  // The drop order (findings.md, "What takes from the drop order"): only an item carrier shot down, or the last of a
+  // count of other kills, takes its next item; every other item comes from elsewhere and leaves it alone.
   uint32_t drop_order = 0;   // Ibara's and Black Label's: bytes, 0xFF after the last. Pink Sweets': 8 pairs, kind and type
   bool drop_pairs = false;
-  uint32_t drop_place = 0;   // byte: where in the order the next carrier's code is (the demonstration has the one after)
-  uint32_t demo = 0;         // byte: 1 while the title's demonstration runs
+  // Bytes, one for each value of `drop_index` (the game's own index: 0 in a credit of player 1, 1 in the title's
+  // demonstration): where in the order the next item is, and the kills counted toward the next that takes from it.
+  uint32_t drop_place = 0, drop_index = 0, kills = 0;
+  int kills_every = 0;        // that count's length: the last of so many kills takes from the order
+  uint32_t every_kill = 0;    // Black Label: a long; above 6, every kill takes from the order
+  uint32_t kills_off = 0;     // Pink Sweets: a byte; not 0, no kill is counted
+  uint32_t extend_mode = 0;   // Pink Sweets: the credit's mode, a byte; 3 gives no 1UP
   uint32_t enemies = 0;      // the enemy slots
   EnemyLayout enemy;
   // The stage counter: 0 no credit, 1 the ship select, 2 the first stage and up. Pink Sweets has none: its stage byte
@@ -152,9 +161,13 @@ struct PlayReading {
   int medal_step = 0;        // 0 to 18
   uint32_t medal_value = 0;  // the next medal's score; 0 when not read
   int medals_out = 0;        // medals in the air
-  int drop_place = 0;
-  bool extend_next = false;  // the hits are there: the next carrier shot down in the upper half drops a 1UP
-  std::vector<uint8_t> next_codes;  // the next carriers' codes, the next first (up to 6)
+  int drop_place = 0, drop_length = 0;  // where the next is in the order, and the order's length
+  int kills = 0, kills_every = 0;       // kills counted toward the next, of how many (0: the game counts none)
+  bool every_kill = false;              // Black Label: every kill takes from the order now
+  // The hits are there: the next item that comes in the upper half is a 1UP, whatever would have come (next_codes[0] is
+  // then the 1UP, and next_codes[1] what the order gives lower down).
+  bool extend_next = false;
+  std::vector<uint8_t> next_codes;  // the codes the order gives next, the next first (up to 6)
   std::vector<int> items_out;       // each slot of the item pool: its kind while in the air, else -1
   std::vector<int> items_sub;       // and its step or type
 };

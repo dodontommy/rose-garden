@@ -893,7 +893,9 @@ game in every run (`gadget-rank-moves`, `gadget-medal-chain`, `gadget-item-order
   starts again from the first. Codes (the switch at 0x0C06B76E): 0, 2, 4-7 the kind of that number; 1 an option of a
   type picked by chance; 3 a medal at the chain's step; 8-14 an option of type code - 8. Verified: the place moved on
   at frames 2379, 2653, 2689, 2998 and 3587, and each time the item that came into the air was the one the gadget
-  showed the frame before (power, medal of step 0, power, medal of step 1, option of type 5).
+  showed the frame before (power, medal of step 0, power, medal of step 1, option of type 5). Not only carriers take
+  from it, most items never do, and the place is indexed by a byte, not picked by a flag: "What takes from the drop
+  order" below.
 - **Left out.** The other two games' are in "Gadgets for Black Label and Pink Sweets". The option types' names are not
   known: the gadget says OPTION. Player 2's values are at the same offsets in their block but were not checked; the
   gadgets show player 1's.
@@ -1053,7 +1055,8 @@ Drawn by 0x0C0703C0, called from 0x0C06CA14.
 - **Items**: 0x160 slots of 0x6C bytes from 0x0C5B68EC; in the air with the flags 0xC0800000 and a kind of 0 power, 1
   option, 2 medal, 3 1UP, 4 bonus (handlers from 0x0C1087F4). The order is 8 pairs, kind and type, at 0x0C108E36: power,
   medal, power, medal, power, medal, option, medal; its place 0x0C4240A4 (+ the demonstration's byte 0x0C3AE11C).
-  Verified: 10 drops of 10, one more taken by the ship in the very frame it came.
+  Verified: 10 drops of 10, one more taken by the ship in the very frame it came. The 1UP rule is the spawn's, for any
+  item made in the upper half, not the carrier's: "What takes from the drop order" below.
 - **No medal gadget.** A step byte (0x0C5C0162) exists, but Pink Sweets has no medal chain as Ibara has it.
 - **Shield**: the charge grows by one a frame from 20 frames after the shot (from the start of a short press) to 0x80, and
   goes to 0 when the shot is pressed; a full one is let go as the rose (0x0C0984B0). Verified: 655 changes, and the bar on
@@ -1161,7 +1164,8 @@ continues and a credit without, `--cpu-timing cache`:
 - **Correction to the gadgets' findings: the byte at 0x0C21CA15 is not the stage.** It stays 0 through every stage of
   a credit and is 1 in the attract demo; the code at 0x0C06B868 uses it ×8 into 0x0C21CC8C, likely the ship chosen.
   (The drop-order place it indexes is then per ship, not per stage; the gadget does not depend on it.) Not used as a
-  demo flag: the counter (0 in the demo) is.
+  demo flag: the counter (0 in the demo) is. The drop order's spawn indexes its place and its kill count by this byte's
+  value; the gadget now reads them so ("What takes from the drop order").
 
 **Events, lists and scores.** 27 achievements (450 points), each an event the tracker fires at its frame, at most
 once a credit (`ach_tracker_events`): each stage's clear and boss, the game cleared, one-credit stage 1, stage 3 and
@@ -1405,3 +1409,942 @@ sample values; LUFS is ITU-R BS.1770 integrated loudness of the mono signal, res
   999,000 once the ship is in play (`Machine::poke_work_ram`, the gadgets' lives and score), so the first life lost
   ends it quickly and the next points fire `score_1m`, an event all three lists have. Started for Ibara, Black Label's
   and Pink Sweets' credits then put no line at all on the pipe; Ibara's sends `boss_1`, `score_1m` and its score.
+
+## The recompiler's blocks (the `recomp-blocks` task, 2026-12-22)
+
+`runner/recomp/` (its README says what a block promises and how the proof works) makes SH-3 blocks into x86-64
+machine code in memory with SLJIT (BSD-2-Clause, fetched at a pinned commit), from the ROM set the program was given;
+nothing of a ROM or of the generated code is stored. The machine does not use it yet. Measured on the worker's PC
+(16 logical cores, Windows 11, MSVC release build), 2026-12-22.
+
+- **The proof.** `uv run python runner/recomp/check_blocks.py`: every scenario of the three games (`scenarios/`, 10,
+  81,900 frames), in both timings, in pieces of 3000 frames, 8 at a time. Every run of every block reached was checked:
+  the interpreter first on the live board (the accesses recorded), then the translated block from the same state on
+  the recording; every register, the cycle count, the slice, the interrupt state, the cache timing's model and cache,
+  and each access in order (size, address, data, cycle, PC) compared. Beside it the headless runner's own `Machine`
+  played the same inputs, CPU and work RAM compared at the end of every frame. **No difference** in any of the 64
+  pieces: 9,554,186,128 block runs checked, 62,477,629,844 instructions run by blocks (interpreter timing
+  4,815,185,067 runs and 32,679,731,482 instructions; cache timing 4,739,001,061 runs and 29,797,898,362). 9,116 s of
+  pieces (cache timing 6,000 s, interpreter 3,116 s), about 35 minutes on 8 cores.
+- **Blocks** (sums over the pieces; each piece translates afresh from its first frame): interpreter timing 247,201
+  blocks of 2,767,230 instructions, cache timing 192,841 of 2,150,412. 99.9% of them are in work RAM: the games copy
+  their code there and run it from there.
+- **Translated or handed.** Of the instructions in those blocks, 40 in each timing are handed to the interpreter's
+  body, all STC Rm_BANK,Rn and LDC Rm,Rn_BANK; every other one is translated. Run: 80 of the 32.68 G and 80 of the
+  29.80 G instructions blocks ran were handed (0.0000003%). The interpreter's loop ran 5,797,621 (interpreter timing)
+  and 5,630,305 (cache) instructions outside any block, 0.018% of all: RTE, TRAPA, SLEEP, LDC SR, LDC.L SR, branches
+  whose delay slot is one of those, and delay slots a slice's end cut from their branch. A first version handed DIV1,
+  ADDV, SUBV, SHAD and SHLD over too: 7.6% of the instructions run in attract's first 60 frames (interpreter timing),
+  11% in the cache timing; translated, those 60 frames proved in 4.7 s instead of 8.3.
+- **Time to translate**: 38.6 µs a block on average in the interpreter timing, 65.9 µs in the cache timing (2.9-5.9 µs
+  an SH-3 instruction: SLJIT's passes, and two page-protection changes per block). Played whole (the speed runs
+  below), a long play translates 16,489-20,920 blocks (interpreter timing) or 11,708-23,283 (cache), 188,912-261,762
+  instructions, in 0.43-1.0 s over its 5 minutes. In the cache timing the code model's walk is written out after
+  every instruction, so its blocks are larger: Black Label's and Pink Sweets' long plays filled the 64 MB once (every
+  block forgotten, then translated again as reached); no other run did, nor any piece of the proof. Those two were
+  then proven again whole, one piece of 18,000 frames each in the cache timing, the flush included: no difference
+  (824,076,793 and 882,320,726 block runs, 5.94 G and 5.38 G instructions).
+- **Code written over.** A RAM block keeps a copy of its bytes and is compared with it before each run (`memcmp`,
+  14.6 bytes on average in Ibara and Black Label, 11.5 in Pink Sweets; 9.55 G compares in the proof, about one per
+  run); a write from inside a block to the block's own bytes, through a device (a DMA), or by a handed instruction that
+  may write, makes it leave before its next instruction. None of the scenarios wrote over code once translated (0
+  translations made again in every run), so the proof did not exercise that path.
+- **Memory.** Never writable and executable at once: Windows `VirtualAlloc` + `VirtualProtect` (`PAGE_READWRITE` /
+  `PAGE_EXECUTE_READ`) + `FlushInstructionCache`; Linux `mmap` + `mprotect`; macOS arm64 `MAP_JIT` with
+  `pthread_jit_write_protect_np` and `sys_icache_invalidate`. Only Windows was built and run here.
+- **Speed, block only**: one checked run in 64 timed again 4 times on its recording, the interpreter's loop against the
+  machine code, the same instructions on the same replaying bus: interpreter timing 23.3 ns an instruction against
+  8.7 (2.7x), cache timing 37.3 against 14.9 (2.5x); 4.06 G instructions timed. The replaying bus's own work on each
+  access is in both numbers. The machine code reads and writes every SH-3 register in the CPU's state for each
+  instruction, and makes every access as a call into `Sh3::read_*`/`write_*` and the bus (not profiled here).
+- **Speed, whole play** (`check_blocks.py --speed`, one at a time, no other check running; the recompiler's machine is
+  the proof's copy with the recording bus in between, passing through; the headless runner's `Machine` for the
+  interpreter), frames a second:
+
+  | Scenario (frames) | Interpreter timing: recompiler / interpreter | Cache timing: recompiler / interpreter |
+  |---|---|---|
+  | attract (900) | 172.9 / 121.2 | 66.3 / 58.3 |
+  | attract-demo (9000) | 332.4 / 305.4 | 169.5 / 137.0 |
+  | coin-start (3600) | 285.7 / 227.0 | 149.7 / 158.5 |
+  | long-play (18000) | 297.8 / 234.9 | 181.8 / 146.8 |
+  | blk-attract (3600) | 296.8 / 234.0 | 170.3 / 147.6 |
+  | blk-coin-start (3600) | 308.9 / 235.2 | 153.0 / 115.9 |
+  | blk-long-play (18000) | 285.6 / 262.5 | 178.9 / 150.3 |
+  | pink-attract (3600) | 308.7 / 235.9 | 190.5 / 118.9 |
+  | pink-coin-start (3600) | 257.4 / 200.8 | 139.1 / 103.2 |
+  | pink-long-play (18000) | 317.4 / 282.7 | 203.8 / 195.8 |
+
+  1.09-1.43x in the interpreter timing, 0.94-1.60x in the cache timing. The PC's owner may have been using it
+  meanwhile, and single runs vary (coin-start's cache timing ran slower on the recompiler). The CPU is only part of a
+  frame: the blitter, the sound chip and the bus are the machine's own in both (their share was not measured).
+- The check's copies of the machine's loops (`stepper.cpp`, `play_machine.cpp`, the cache timing's opcode table
+  `drc_ops.cpp`) are proven by the lockstep above in every frame of every piece (the frames before a piece's first are
+  played by them alone, blocks off). A first lockstep compared the cache model's bytes, padding included, and differed
+  at the first frame; compared by its saved state they are alike.
+
+## What takes from the drop order (the `drop-order` task, 2026-12-22)
+
+The owner, after playing Ibara and Pink Sweets: the next-item gadget was "either updating too slow or just wrong".
+Read in each game's program (work RAM dumped by the headless runner, read with unidasm, callers found by their literal
+pools), then counted in play: the runner's `--watch` on the order's place, the kill counts and the flags and kinds of
+every item slot over a credit of 22,000 frames with the achievements' presses and a coin and Start every 300 frames
+(`--cpu-timing cache`, the runner's clock), and the caller of each kind of item named by `--cputrace` of the frames it
+came in (scripts under local/, thrown away); then in the program over a credit through the first boss of each game and
+the owner's two replays (`next-drop-ibara`, `next-drop-blk`, `next-drop-pink`, `next-drop-replays`,
+`app/src/drop_selftest.cpp`).
+
+- **The spawn** (Ibara 0x0C06B730, Black Label 0x0C07CC00, Pink Sweets 0x0C082AB0) takes a code. Code 0 takes the order's
+  next and moves the place on; any other code is that item, and the order is left alone. The place is the byte at
+  `drop_place` + the value of the index byte (0x0C21CA15, 0x0C22E015, 0x0C3AE11C), which was 0 in every credit and 1
+  in the title's demonstration. The gadget added 1 when that byte was not 0, which gives the same place for those two
+  values; it now adds the value, as the spawn does.
+- **Only two things give code 0.** Ibara's enemy death routine 0x0C06CB10 (called from the death handlers, e.g.
+  0x0C0A1030; Black Label's 0x0C07DCE0), for an enemy that dies within 104 pixels of the playfield's middle across and
+  more than 64 above its foot: one whose flags hold 0x04000000, an item carrier, takes from the order at once and sets
+  the count to 0; any other adds one to the count (the byte at 0x0C27DFF4 + the index byte; Black Label 0x0C297A38), and
+  the fifth takes from the order and sets it to 0. Black Label also takes on every kill while the long at 0x0C297498 is
+  above 6 (read in the code only: the long went 0 to 3 in the credit, up as options were taken and to 0 as lives were
+  lost; what it is was not looked for). Pink Sweets' 0x0C083AC0 counts at 0x0C453AAC + the index byte and the tenth
+  takes, while the byte at 0x0C3B298C is 0 (0 in every credit seen); its carriers call 0x0C083CD0 with code 0 (traced at
+  its call 0x0C083D66).
+- **Everything else is a fixed code** (Ibara, each traced): the ship hit scatters its own level (4), options (13, 1) and
+  bombs (5) through 0x0C06CC20 from 0x0C064A3A to 0x0C064B76; bonuses are code 7 through 0x0C06CC20 from 0x0C0A9F12;
+  ground targets give pieces (2) and medals (3) through 0x0C06CE70 (flags 0xD0000010) from 0x0C0A0A7E and 0x0C0A7730;
+  an enemy's part gives a medal through 0x0C06CD90 (flags 0xD0004000) from 0x0C07782E. Black Label's are the same
+  routines at 0x0C07CD80, 0x0C07DE60 and 0x0C07DF30.
+- **Counted over the runner's credits** (items after the coin):
+
+  | | Items | From the order, as shown the frame before | Of them the last of the count / a carrier | From elsewhere |
+  |---|---|---|---|---|
+  | Ibara | 1,004 | 55 of 55, 1 more taken in the frame it came | 34 / 22 | 949: 607 bonus, 203 pieces, 66 options, 37 levels, 18 medals, 11 bombs, 7 more in a frame the order moved |
+  | Black Label | 557 | 33 of 33 | 24 / 9 | 524: 279 bonus, 133 pieces, 47 options, 33 levels, 22 medals, 8 bombs, 2 more |
+  | Pink Sweets | 89 | 22 of 22, 3 more taken in the frame they came | 11 / 14 | 67: 64 bonus, 2 options, 1 medal |
+
+- **In the program** (each frame's reading of the panel against `drop_selftest.cpp`'s own reading of the game), four
+  groups of the self-test, each a start of its own and under two minutes alone (80, 76, 92 and 104 s on the worker's
+  machine; a first try that watched the other groups' credits and played the replays after the whole run put the
+  self-test past the gate's time). Each credit has the achievements' presses, continued, fast-forwarded 24 board frames
+  to a drawing; stage 1's boss's health is set to 2 once it has been fought 900 of the game's frames, and Pink Sweets'
+  hits for a 1UP are set 700 frames after the coin and again after each 1UP (three times). Ibara's
+  (`next-drop-ibara`, 6,934 frames of play, the boss from 7,221, beaten at 8,757), 341 items: 16 of 16 from the order
+  shown the frame before (7 power, 6 medals, 3 options), 325 from elsewhere (215 bonus, 60 pieces, 32 options, 14
+  levels, 4 bombs), the panel's order unchanged by each. Black Label's (`next-drop-blk`, 6,864 frames, the boss from
+  7,154 to 8,501), 150: 23 of 23 (10 power, 9 medals, 4 options), 127 elsewhere (82 pieces, 19 bonus, 15 options, 9
+  levels, 2 bombs). Pink Sweets' (`next-drop-pink`, 10,027 frames, the boss from 11,184 to 12,094), 15: 14 of 14
+  with three 1UPs from the upper half (5 power, 5 medals, 1 option, 3 1UPs), 1 more taken in the frame it came, 1
+  bonus. The owner's replays (`next-drop-replays`, 60 board frames to a drawing): Ibara's (ibara-20261221-160352,
+  3,335 frames of play), 133 items: 13 of 13 from the order (6 power, 5 medals, 2 options), 120 from elsewhere (54
+  bonus, 52 pieces, 9 options, 4 levels, 1 bomb); Pink Sweets' (pinkswts-20261221-160751, 7,096 frames of play), 38:
+  18 of 18 from the order (9 medals, 7 power, 2 options), 20 from elsewhere (15 bonus, 4 options, 1 medal). In every
+  frame of play the panel's place and kill count were the game's.
+- **So the gadget was never wrong about the order, and claimed what the order does not give.** Its title ("NEXT DROP")
+  and its settings line ("what the next item carrier drops") named every drop; 9 in 10 of the items in the owner's Ibara
+  credit and half in Pink Sweets' came from elsewhere, and the order moved once every 256 frames of play there, so it
+  looked slow and wrong. No reading was late: the panel reads after every board frame and draws the last. The place
+  moved with no item seen only when the ship took it in the same frame (1 and 3 times above); the panel follows the
+  place in that frame. No table was wrong.
+- **Pink Sweets' 1UP is the spawn's** (0x0C082AB0, before it looks at the code): past 2,500 hits, in any mode but 3 (the
+  byte at 0x0C4535F6), an item made higher than 0xA0 is a 1UP whatever its code, and the place does not move. So with
+  the hits there the next item made in the upper half is the 1UP, carrier or not, and the order's next comes lower down.
+- **The panel now** ("DROP ORDER", the Gadgets page's "Drop order"): the order's next item large, its place in the order
+  in the title band (Full only: Compact's band has room for the title alone), the kills counted toward the next as pips
+  beside it (5 or 10, the last ringed; all lit while Black Label takes on every kill; left out where the words on their
+  line leave no room), a line saying who takes it ("CARRIER OR 5TH KILL", "CARRIER OR 10TH KILL"), and the items
+  after it. With Pink Sweets' hits there: "1UP" and "TOP HALF", and under it "LOWER" and the order's item. Items from
+  elsewhere do not touch it. Pictures (the panel as it was the frame before, over the board the frame after):
+  `next-drop-<game id>-order.png` (before an order's drop), `next-drop-<game id>-other.png` (before another's),
+  `next-drop-pinkswts-1up.png`.
+
+## The self-test's groups, each under two minutes (the `short-groups` task, 2026-12-22)
+
+- **Where the time went** (each start timed on the worker's machine, about eight groups at once; that machine ran the
+  old `base` in 80 s where the task measured 67 s, so these numbers run high). The old `ach`: start 22 (outside the
+  launcher) 52 s, 23 (Test Mode, the credit to stage 1's end) 155 s, 24 (Records page, 22's replay) 48 s, 25 (player 2)
+  170 s. `session`: 89, 89, 88 and 34 s. `pink-ach`: plain 35 s, six ships 91 s, scripted 117 s. `blk-ach`: plain 40 s,
+  scripted 113 s. `base`: starts 1 to 4, 30, 25, 21 and 3 s, though the other groups read nothing of them but Ibara's
+  art cache and one line for `select`.
+- **What a credit costs is the board, not the drawing.** Drawing 24 board frames per loop instead of 3 while a credit is
+  fast-forwarded (as `drop-*` already did) took start 23 from 155 to 126 s and 25 from 170 to 128 s, mostly because
+  `ach_tick` reads the game's texts once a loop. The other games' starts and the session's barely changed (113 to 119,
+  89 to 92 s). Running the 1,560 frames of the boot behind the title menu at 24 a loop (up to the frame the board is
+  held at) changed nothing measurable either, so it was left out. What helps is playing fewer frames in one group:
+  splitting the starts apart.
+- **Pacing does not change the machine.** The presses, the pokes, the tracker and `Eyes` all work frame by frame
+  (before or after each board frame), so they are the same at any number of frames a loop. Only reads made once a loop
+  could move: start 23 reads the score the game shows at the first game over. That loop now
+  ends at the game over and the next few run one frame each, so it is read at the game over + 2, as before (before, the
+  read came at + 2 to + 4).
+- **The groups now** (seconds on the same machine, about eight at once): `base` 9 to 11 (its one start cuts Ibara's art
+  into `selftest-art`; every other group copies it from there), `first-starts` 90 (the old `base`'s four starts,
+  unchanged; `select` now waits for it as well, for its one line), `ach-off` 41, `ach-play` 115, `ach-records` 48 (after
+  `ach-off` and `ach-play`), `ach-p2` 118, `blk-ach-plain` 87, `blk-ach` 85 (after `blk-ach-plain`), `pink-ach-plain`
+  90, `pink-ach-six` 90, `pink-ach` 91 (after `pink-ach-plain`), `session-ibara` 106, `session-blk` 108, `session-pink`
+  108, `session-none` 38. A later run on the same code, with the machine busier (`first-starts` 101, `pink` 130),
+  took `ach-play` and `ach-p2` 145 each, `session-blk` 143, `session-ibara` 134, `session-pink` 126, `pink-ach-six`
+  120, `blk-ach-plain` 116. The longest are `ach-play` and `ach-p2`: each plays one plain credit to stage 1's end, and a
+  state loaded on the way would make that credit casual and the steps' "nothing was sent" true for the wrong reason.
+- **Two starts still play the same credit.** `ach-off` (start 22) and `ach-play` (23) both play the achievements'
+  presses from a fresh EEPROM to the first game over. They stay apart: 22 must run with no launcher variables from its
+  first frame (the library is set up when the program starts), 23 in Test Mode from its first frame, and a state from
+  one carried into the other would make the credit casual. They run side by side, so neither waits for the other.
+- **Steps renamed or split, and where each check is now:**
+  - `ach-session-game` became four steps, one for each start, each in its own group: `ach-session-ibara` (`--play
+    ibara`), `ach-session-blk` (`--play ibarablk`), `ach-session-pink` (`--play pinkswts`), `ach-session-none`
+    (RL_SESSION and no `--play`). Each checks what the old step checked of that start: it reached its end, the pipe
+    was made, every hello named that game's list, set_info was given that id alone; the other games' credits sent
+    nothing and were reported nowhere though the tracker saw their game over and an event; the session game's credit
+    sent exactly what it reported, its score to leaderboard 1. With no `--play`: the pipe was never opened, set_info
+    was never called, nothing was reported, though the tracker saw the credit's game over and an event.
+  - `ach-other-game-said` keeps its name and its pictures, in the group `session-ibara`. Its check that the note is
+    shown once a run (on the first other game reached only) covered all four starts. It now covers `--play ibara`;
+    the same check for the other three starts is in `ach-session-blk`, `ach-session-pink` and `ach-session-none`
+    (where no note may show).
+  - `blk-achievements` was split. `blk-ach-plain` (its own group) now checks the plain credit, which `blk-achievements`
+    used to check: it reached its first game over, reported what was due, each at its frame, the tracker saw exactly
+    what was reported, and the test log holds each once and nothing else. It also checks the credit watched as a
+    replay, which `blk-achievements` used to check: the tracker sees the same, nothing is reported, the test log and
+    records.json stay the same. `blk-achievements` (group `blk-ach`) keeps the list, the scripted credit, the casual
+    reload and the Records page, whose count of what was earned still covers both credits. It runs in a copy of the
+    plain start's folder and reads that start's note of its credit (`selftest-plain.txt`).
+  - `pink-achievements` was split the same way into `pink-ach-plain` and `pink-achievements` (group `pink-ach`). The
+    credit with six ships, which `pink-achievements` used to check, is now `pink-ach-six` (its own group), with the
+    same checks: the stage ends with six ships, one lost and not taken; the score passes the marks; from the first
+    ship lost, no score mark, nothing for one credit, and the score is sent once.
+  - Not renamed, only regrouped: `ach-outside-noop` (`ach-off`); `ach-list-valid`, `ach-score-sent`,
+    `ach-stage-clear-fires` and `ach-casual-silent` (`ach-play`); `records-page` and `ach-replay-silent`
+    (`ach-records`). That start runs in a copy of `ach-play`'s folder and holds the replay against the game over that
+    `ach-off` noted in `selftest-ach-off/selftest-game-over.txt`. `ach-player2-silent` is in `ach-p2`. Every step of
+    the old `base` is in `first-starts`, unchanged.
+  - New: `art-cache-kept` (`base`). Ibara's art is cut from video RAM, every piece in the recipe, and the cache reads
+    back every piece pixel for pixel.
+## A faster board (the `fast-board` task, 2026-12-22)
+
+The machine in `runner/` computes what it computed before, faster. Nothing in what it computes moved: on all three
+long-play scenarios in both timings, the trace (RAM and picture hash of all 18,000 frames), the sound (`--wav`) and the
+save states at frames 3000 and 9000 are byte for byte the old runner's (states: see the last point), and a state the
+old runner wrote at frame 9000, loaded into the new one, plays on to frame 18,000 with the old trace's lines.
+
+- **Where the time went** (measured on `scenarios/long-play.toml`, 18,000 frames, with temporary counters, the host's
+  time stamp counter around each part, and a temporary sampling profiler that read the main thread's instruction
+  pointer every millisecond; all thrown away):
+  - Interpreter timing, 559 G host cycles in all: the trace's own CRCs 275 G (49%; 8 MB of work RAM hashed every
+    frame, table-driven, about 2 host cycles a byte); everything inside the CPU's timeslices 261 G (47%), of which the
+    blitter's lists 48 G (9%) and the sound chip 1.9 G (0.3%); the screen copy 2.6 G (0.5%); the scheduler loop the
+    rest. Sampled: CRC 47%, the bus's `read16` (nearly all of it the instruction fetch, through a virtual call, the
+    speedup check and the range checks) 12%, decode and dispatch through the nested switches 16%, the execute loop
+    5%, data reads and writes through the bus 4%, the blitter's draw loops 8%, the scheduler's event search (`earliest`
+    and the timers' `optional`s across files) 3%, on-chip registers 1%, the sound decoder 0.2%. 6.97 G SH-3
+    instructions, about 30 host cycles each.
+  - Cache timing, 767 G: CRCs 275 G (36%), timeslices 474 G. Sampled: CRC 33%, `run_until_cache`'s own work 19%, fetch
+    12%, dispatch 6%, the cache model (`cache_access`, `access_penalty`) 5%, the recompiler's hash table
+    (`std::unordered_map` lookups at every jump) 2.5%, the head checks 0.6%, the blitter 7%.
+  - Waiting: the game's own idle loop (0x0C04A0AA-0x0C04A0B0 in Ibara) ran 90 M of the 6.97 G instructions (1.3%):
+    MAME's speedup already suspends it for 10 us at a time; its 22 M spins cost about 2-3% in the scheduler's round
+    trips. No other loop polls memory among the hottest: those are the game's copy and update loops (the hottest,
+    0x0C0AEB0C-0x0C0AEB4A, 8%).
+- **What was done, largest first** (each kept part stood for well over 5% of the time in the profile above):
+  - The trace's RAM hash (`crc32.cpp`, `Machine::ram_crc`): the bulk of a buffer is folded with carry-less
+    multiplication where the processor has it (x86-64 with PCLMULQDQ, checked at start-up; the tables otherwise), and
+    work RAM is hashed as 2048 pages of 4 KB: the bus flags each page a write reaches (`Cv1kBus::ram_written`, also set
+    by `poke_work_ram` and a state load), only flagged pages are hashed again, and the whole CRC is made from the pages'
+    parts, the register carried over 4 KB of zeros being linear (`crc32_of_pages`). Checked against the bitwise CRC on
+    40,000 random buffers and against the old traces. 275 G host cycles became about 6 G.
+  - Direct memory (`sh3_bus.h`, `Sh3Bus::Direct`): the CPU reads and writes work RAM and reads the program ROM (within
+    one 2 MB mirror) itself, big-endian as before; the speedup's 8 bytes, everything else and every access that falls
+    outside take the bus's calls as before. The fetch, the recompiler model's head checks and its compile use it too.
+  - Dispatch: MAME's nested decode switches are run once for all 65,536 opcodes at start-up into a byte per opcode
+    (`decode`, `kOpTable`); each instruction is one lookup and one switch, calling MAME's bodies with MAME's arguments.
+  - Cache timing: the recompiler-timing table packed into 16 bits an opcode; each compiled instruction keeps its decode
+    beside it (`desc_info_`, made again from the compiled opcodes, not state), used when the opcode fetched is still the
+    one compiled, so the decode does not wait for the fetch; the hash table of sequence heads open-addressed
+    (`ShDrcCode::PcMap`; a state still lists it sorted by PC); the cache model's commonest case, a hit on the line used
+    last in the first way with that tag, inline (`Sh7709sCache::access_penalty`; anything else goes to MAME's code as
+    before).
+  - The scheduler's event search (`Machine::run_frame`, `earliest`) reads the timers directly, inline, ties going to
+    the first event in the same order as before: 1.07 and 1.09x in interpreter timing (Black Label, Pink Sweets; 4,000
+    frames, each build run three times alternately, the best of each kept), 0.92-1.04 in cache timing (noise).
+  - The blitter cuts each row to the video RAM once instead of testing each pixel (`draw_sprite`; the pixels outside
+    were never written, and their sources are no longer read, which no one sees): 1.03-1.07x in interpreter timing
+    (1.05 on average over four measurements as above), 0.92-1.00 in cache timing (noise). The two together measured
+    1.07-1.10 in interpreter timing on all three games.
+- **Left out** (under 5%): link-time code generation (1.00x cache timing, 1.02x interpreter on 4000 frames, taken in
+  turn); skipping whole turns of the idle loop (its spins are 2-3% of the old time). The sound decoder is untouched.
+- **States hold no uninitialised bytes now.** The old runner's states carried, in each sound channel, bytes no one had
+  written yet (the decoder's arrays before its first frame, the output buffer past what was decoded), so two runs of
+  the same build wrote states differing in 8 runs of 51 bytes; the sound never did. `mpeg_audio`'s and `Ymz770`'s
+  constructors now zero them (marked "Not in MAME"). Compared with the old runner's states, the new ones differ only
+  where the old held such bytes, and are zero there.
+- **Frames a second**, one run at a time, 18,000 frames of each long-play scenario, trace, sound and two states
+  written, the old runner and the new taken in turn on the same PC, twice on different days' loads (the same code both
+  times; a third turn of the cache cases, in between, without the scheduler and blitter parts, gave 1.99, 1.95 and
+  1.93). The PC had other work running throughout and the same build's speed moved by up to 25% from one run to the
+  next (the old runner's quiet figures were 167 and 126 for Ibara), so the ratio of a pair is the figure to read:
+
+  | Game | Timing | Before | After | Ratio |
+  | --- | --- | ---: | ---: | ---: |
+  | Ibara | interpreter | 129.9 / 134.5 | 380.7 / 376.7 | 2.93 / 2.80 |
+  | Ibara | cache | 98.4 / 96.5 | 296.2 / 200.6 | 3.01 / 2.08 |
+  | Black Label | interpreter | 157.7 / 142.5 | 405.2 / 386.8 | 2.57 / 2.71 |
+  | Black Label | cache | 98.5, 88.2 / 92.2 | 196.2, 191.5 / 179.2 | 1.99, 2.17 / 1.94 |
+  | Pink Sweets | interpreter | 141.5 / 94.4 | 416.3 / 253.8 | 2.94 / 2.69 |
+  | Pink Sweets | cache | 100.5, 100.6 / 73.4 | 215.7, 218.9 / 154.2 | 2.15, 2.18 / 2.10 |
+
+  Running each twice, alternately, over Ibara's first 4,000 frames and keeping each one's best gave 3.20 (interpreter)
+  and 2.20 (cache); Ibara's cache 3.01 above is flattered by a slow turn of the old runner. **The interpreter timing is
+  2.6-2.9 times as fast; the cache timing ends at about 2 (1.94-2.18 over the turns), Black Label's below 2 in two of
+  its four turns, so the 2x target is met in the interpreter timing and only about met in the cache timing.** The
+  cache timing does per instruction what the recompiler's generated code does (sequence bookkeeping, the cache model on
+  every memory access and every group 0, 4 and 15 instruction) on top of the interpreter's work; a profile of the
+  final build (Black Label, cache timing) puts 59% in `run_until_cache` with what it inlines (the dispatch's indirect
+  jump 15%, the fetch 6%, the sequence bookkeeping after each instruction about 12%), the blitter's draw loops 15%,
+  the cache model's misses 5%, the head checks 2%. Three further tries there were measured and dropped: the
+  post-instruction switches as ordered tests (0.99), every cache hit taken inline (0.97), and one bit per compiled
+  instruction saying that nothing follows it but the next (1.00-1.05).
+## Linux (the `linux-build` task, 2026-12-22)
+
+- **One source.** The same tree builds with MSVC, with GCC 12 and with Clang 15. What only Windows has sits beside
+  its other-system part behind `#ifdef _WIN32` (and `__APPLE__` where macOS differs from Linux): the update check's
+  request (`update.cpp`), the self-test's start of the program (`run_program` and `this_program` in
+  `release_check.cpp`), the fake launcher of the session self-test (`ach_session_selftest.cpp`), the data folder
+  (`data_dir.cpp`). `cpu_time.cpp`, `power_on_clock.cpp` and the file reads had their other part already. In CMake,
+  `/W4 /utf-8` stay MSVC's; GCC and Clang get `-Wall -Wextra`, and the machine `-ffp-contract=off`, the same rule as
+  MSVC's `/fp:precise` (GCC contracts `a*b+c` into a fused multiply-add by default where the target has one; the
+  sound decoder's double arithmetic must stay in source order). winhttp, advapi32 and bcrypt stay `if(WIN32)`; the
+  `WIN32` keyword of `add_executable` means nothing to CMake elsewhere. What GCC refused, and the fix: `app/src`
+  given with `-I` made the program's `strings.h` stand in for the C library's `<strings.h>` (which `<string.h>`
+  includes), so GCC and Clang get `-iquote app/src` instead; `std::chrono::clock_cast` is not in GCC 12's library
+  (nor libc++), whose `file_clock::to_sys` does the same; a `constexpr` local a lambda used by reference is now
+  `static constexpr`.
+- **The build** (`packaging/linux/build.py`, `packaging/linux/Dockerfile`). Docker Desktop, an Ubuntu 22.04 image
+  (glibc 2.35) with GCC 12, Clang 15, Ninja, CMake 3.31.6 from PyPI (22.04's own is 3.22) and the headers SDL's back
+  ends build against; the tree mounted read-only, the build in `build/linux/<compiler>/`, at most 8 jobs under
+  `nice`. SDL 3.4.22 is linked statically as on Windows, with every back end a desktop or a Steam Deck needs loaded
+  by SDL itself at run time: video x11, wayland (with libdecor) and kmsdrm; audio pipewire, pulseaudio, alsa and
+  jack; hidapi with libusb; dbus, ibus and udev. The C++ runtime is linked in (`-static-libstdc++ -static-libgcc`).
+  `ldd build/linux/gcc/RoseGarden`: `linux-vdso.so.1`, `libm.so.6`, `libc.so.6`, `/lib64/ld-linux-x86-64.so.2`:
+  glibc alone, on every Linux; the newest glibc symbol version it asks for is GLIBC_2.35. The Clang 15 build
+  (`--compiler clang`, into `build/linux/clang/`) builds and needs the same. The GCC build tried in an
+  `archlinux:latest` container (what SteamOS 3 is made from; glibc 2.44): `ldd` finds the same four, its update
+  check's request through Arch's `/usr/lib/libcurl.so.4` was answered 200, and its start with no ROM set (the self-test
+  of the screen that asks for one) ended with 0.
+- **Where files go.** The data folder: `--data`, else `RECOMPLAUNCHER_DATA`, else on Linux `$XDG_DATA_HOME/RoseGarden`
+  (an absolute path; an empty or relative one is ignored, as the XDG specification says) or `~/.local/share/RoseGarden`
+  (HOME, else the password database's home); macOS keeps SDL's `~/Library/Application Support/RoseGarden`. SDL's own
+  `SDL_GetPrefPath` is not used on Linux: it reads an empty `XDG_DATA_HOME` before its first byte. The program's own
+  files (assets, lang, the achievement lists) are found from SDL_GetBasePath, which on Linux reads `/proc/self/exe`:
+  never the working folder. The self-test step `portable-paths` (every system) starts the program again as a process
+  of its own (`fork` and `execve` on Linux, `CreateProcessW` on Windows) from an empty working folder with no ROM
+  set, once for each way: on Linux `XDG_DATA_HOME` set, unset, and relative, `RECOMPLAUNCHER_DATA`, and `--data`
+  with `RECOMPLAUNCHER_DATA` (on Windows `%APPDATA%` instead of the first three), each with a HOME (APPDATA) of the
+  self-test's own. Each start reports the data folder it used and the folder it took as its own, that it found its
+  fonts, both languages and the licence texts there and showed the screen asking for a set; the step checks each
+  data folder was made by that start, and that nothing was written in the working folder.
+- **The update check's one request on Linux** (`update.cpp`): libcurl, loaded at run time with `dlopen`, so the program
+  links nothing for it: `libcurl.so.4`, else `libcurl-gnutls.so.4`, else `libcurl-nss.so.4`. A stock Ubuntu 22.04
+  desktop has the first two (Ubuntu's `ubuntu-22.04.5-desktop-amd64.manifest` lists `libcurl4` and
+  `libcurl3-gnutls`, 7.81.0); SteamOS is Arch, whose pacman needs libcurl.so.4. The names, the
+  option numbers and the way are the achievements library's own (`rl_ra_http.c`). It asks GET
+  `https://api.github.com/repos/dodontommy/rose-garden/releases/latest` with the User-Agent `RoseGarden/<version>`, no
+  cookies and no credentials, redirects followed (as WinHTTP does), 5 s to connect and 15 s in all, TLS with the
+  system's certificates; with no libcurl it asks nothing, as when offline. Tried once in the build image (Ubuntu
+  22.04, libcurl-gnutls.so.4): GitHub answered 200 (5,958 bytes, release 0.1.1).
+- **Achievements on Linux.** The library (RecompAchievements at the pinned commit, `sdk/src/rl_achievements.c`,
+  `conn_open`) connects on Linux and macOS to a Unix socket whose path `RL_SESSION` gives (or `tcp:host:port`), where
+  Windows opens the named pipe `\\.\pipe\<RL_SESSION>`; the rest is the same. The session self-test's fake launcher
+  serves such a socket (in the temporary folder) on Linux, the pipe on Windows.
+- **The self-test on Linux** (`uv run python packaging/linux/build.py --selftest build/linux/selftest --roms
+  C:/Tools/mame/roms`). Each group runs in a container of its own from the image (`--network none`), at most 8 at
+  once through the same machine-wide slots as `ibara smoke`, the ROM folder mounted read-only at `/roms`, the data
+  folder a Docker volume made for the run and removed after it (no ROM or anything made from one lands in the tree or
+  an image layer), the result merged into `build/linux/selftest/selftest.json` with the pictures beside it. No display:
+  SDL's `offscreen` video driver and its `software` renderer, which draw real frames into memory, read back for the
+  pictures as on Windows. The owner's replays (`next-drop-replays`), found as the program finds them run from the
+  tree, a folder `_owner-replays` in the tree or above it, are mounted read-only and named by
+  `ROSEGARDEN_OWNER_REPLAYS`. Run on 2026-12-23 against the final tree (this task's work on the integration branch
+  with the short groups and the Next Drop steps), as a full `uv run ibara smoke` on Windows just before it:
+  **Windows 131 steps, Linux 129 steps, 0 failed**. The two not on Linux are the Windows zip's:
+  `manifest-valid` (it checks `recomplauncher.json` as packed in `RoseGarden-<version>-windows-x64.zip`; on Linux the
+  build copies the same file beside the program, which `start-args-open-select` and `start-args-bad-set-said` start
+  the program with, as the launcher would) and `release-zip-contents` (it unpacks that zip, reads its DLL imports and
+  `.sha256`, and starts its `RoseGarden.exe` from a folder Windows' access list makes read-only). `build.py` fails
+  if any other Windows step is missing or any step fails, if a step's picture is missing, smaller than 320x240 or has
+  fewer than 16 colours (`ibara smoke`'s check), or if the program given no ROM set does not end non-zero. The Linux
+  steps are the Windows list minus those two, name for name (`app/selftest-steps.txt`), `portable-paths` included.
+  On Linux the files the program reads beside it (assets, lang, the achievement lists, the licences) and the
+  launcher's manifest are copied by a rule of their own (`rosegarden-files`), remade when any of them changes, as the
+  Windows zip's rule does there: a change to a lang file alone reaches the build folder without the program being
+  linked again (tried: `app/lang/en.toml` touched, the next build ran that rule alone).
+- **The same game on both.** `uv run python packaging/linux/compare.py local/selftest build/linux/selftest` reads both
+  results step by step. 92 of the 129 notes are word for word the same, and those include every credit played from
+  a scripted frame with nothing on the clock in it: the owner's own two credits played back as replays
+  (`next-drop-replays`: Ibara's 3335 frames of play with 133 items, Pink Sweets' 7096 with 38, every drop where
+  Windows has it), the Next Drop credits (`next-drop-ibara`, `next-drop-blk`, `next-drop-pink`: stage 1's boss and
+  every item to it), the achievements (`ach-score-sent`: game over at frame 4584 with 65950;
+  `ach-stage-clear-fires`: the boss beaten at frame 11880, stage 1 cleared at 12468; `pink-achievements`: game over
+  at 4319 with 9260, a credit to its stage's end at 10942 with 3135140; `blk-achievements`: game over at 4696 with
+  93710, stage 1 cleared at 8101 with 10240370; `ach-session-ibara`, `-blk`, `-pink`, `-none`: game overs with
+  1030210, 1017240 and 1000650), their replays (`ach-replay-silent`: to frame 4584 with 65950), the gadgets
+  (`gadget-boss-bar`: the boss beaten at 11880, score 149554 to 249564, a state of frame 7425 played again for 304
+  frames the same;
+  `gadget-rank-moves`, `gadget-medal-chain`, `gadget-item-order`, `gadget-bombs`: game over at 3615;
+  `gadget-score-pace`: game overs with 16110, 41410 and 30200; `pink-gadgets`, `blk-gadgets`: every life, 1UP, drop
+  and boss frame; `speed-gadget-tracks`), `blk-play` (coin at 1500, score 3600 at 2800), the sound
+  (`loudness-equal`, `menu-sound-level`, `game-volume-trim`: the same dBFS to the hundredth, so the decoder's double
+  arithmetic is the same with `-ffp-contract=off`), `sound-plays`, `rapid-fire-rate`, `fast-forward`, `slow-motion`,
+  `frame-advance`, and every check of the screens before a ROM set. The 37 others differ in:
+  - 11 by a path or a time of day alone: `/roms/ibara.zip` against `C:\Tools\mame\roms\ibara.zip`, `/` against `\`,
+    file names stamped with the hour (`screenshot-native`, `game-data-panel`, `mame-import-roundtrip`,
+    `play-arg-title`, `no-game-named-select`, `start-args-open-select`, `start-args-bad-set-said`,
+    `blk-data-separate`, `pink-data-separate`, `portable-paths` (5 starts on Linux, 3 on Windows),
+    `bad-romset-many-problems` (a 210-character path against 213).
+  - 4 by what the wall clock measures: `idle-redraw` (after a key press Linux drew 7 frames in 0.3 s, Windows 1667:
+    the software renderer composes a 1920x1080 frame in about 40 ms on one core, beside 7 other containers; both above
+    the step's floor), `pace-by-clock` (602 frames in 10.011 s on Linux, 600 in 10.001 on Windows, the gadget's pace
+    60.37 against 59.90, and the sound queued at the end), and the seconds `blk-card-ready` and `pink-card-ready` took
+    to cut the other games' art while the cards were shown (8.5 and 19.5 s against 9.4 and 19.6).
+  - 6 by a measure taken on a scaled or blended picture: `boot-picture` (the same frame 700, the same 71520 lit
+    pixels; 472 colours on the screen against 417), `type-title-menu`, `title-menu-japanese` and `language-files` (the
+    menu's words differ from the English by 8.8 against 8.9), `cards-even` (a card's picture against its game's art:
+    1.3, 1.9 and 1.2 off against 1.1, 1.5 and 0.9; at most 6 allowed) and `rank-gauge-direction` (the same rank in
+    work RAM, `00cf75b8`, its bar measured on the picture 25.69 px against 25.70: the bar's end is blended). SDL's
+    software renderer scales with its own bilinear filter where Direct3D 11's GPU sampler filters on Windows; pictures
+    drawn 1:1 or whole-number scaled are the same.
+  - 13 by the board's frame a menu-driven credit starts at: `state-slots`, `state-exact`, `replays-page`,
+    `replay-exact`, `pause-menu`, `display-rotated-90`, `display-crt-filter`, `display-side-art`, Black Label's
+    `blk-state-exact` and `blk-replay-exact`, and Pink Sweets' `pink-play`, `pink-state-exact` and
+    `pink-replay-exact`. These credits are reached through the guide and the menus, whose easing runs on the clock
+    while the board runs behind them one frame a loop; a slower loop reaches the coin, or the pause, at another board
+    frame (Pink Sweets' coin at 1500 on Linux, 1572 on Windows), so the credit is a different one. They differ between
+    Windows runs too: in the seven Windows runs of this task (the gate's among them) `state-exact` saved at frames 3000
+    to 3005, `replay-exact` ended at 3302 to 3307, Pink Sweets' coin went in at 1505 to 1572 and `pink-state-exact`
+    saved at 2824 to 2892; on Linux 2987, 3289, 1500 and 2810 in the final run (2989 to 2990, 3291 to 3292, 1500 and
+    2810 in earlier ones).
+  - 3 by the 10 s on the clock inside the play gadgets' credit: `pace-by-clock` runs the board by the clock as for a
+    player in the middle of the credit that `gadgets-full`, `gadgets-compact` and `cpu-timing-replay` go on with, so
+    what follows is shifted by the frames those 10 s held (in the final runs 602 on Linux, 600 on Windows; 599 to 601
+    in earlier runs of either): `gadgets-full` at frame 4504 against 4502, `gadgets-compact` 4505 against 4503, the
+    first credit's replay played back exact to frame 4507 against 4505 (4504 to 4506 in earlier Windows runs, 4505
+    and 4506 in earlier Linux ones), two frames later each, as the 10 s held two more. Their pace figures and the
+    panels' difference from the screen without them (63.5 and 45.7 against 63.2 and 45.5) are the clock's. The second
+    credit, with nothing on the clock, ends at frame 1862 on both.
+  Each of these steps checks its own credit against itself (the state loaded back, the replay played to its end:
+  RAM and picture hashes the same) and passed on both.
+- **The pictures.** Of the pictures in both results, those that differ by more than text's anti-aliasing, each looked
+  at, in the final runs: the gameplay pictures of the menu-driven credits above (`display-*`, `pause-menu`,
+  `state-slots`, `pink-play`, the replays' end pages), `casual-mark` and the Replays page's last picture of that
+  credit (other frames of the game: 12 to 64% of pixels over 8); the settings pages drawn over the paused game
+  (`settings-*`, `screenshot-rebind`, `hold-start-pauses`: 20 to 32%: the same page over a different frame, dimmed,
+  and on the Display page the preview of that frame); the scaled art (the game select at 1280x720, its cards: 4.9% of
+  pixels over 8, 0.19% over 64, and 1.6% in `start-args-bad-set-said-1280x720`; `first-run-orientation` and
+  `guide-skips-rom-page`'s preview of the title art, 0.84 and 0.87%; `first-run-welcome`'s art behind the page,
+  0.41 to 0.59%, no pixel more than 25 off: the bilinear filter above, and the menus' check marks); and the screens
+  that print a path (`bad-romset-*`, `zip-in-zip-*`, 0.34 to 0.93%: `/DATA/SELFTEST-RUN/...` where Windows prints
+  `C:\USERS\...`). Every other picture is within 0.25% of pixels over 8, most within 0.03%: the game data panels and
+  `*-wrong-set` (the set's path printed, 0.12 to 0.21%), `copy-fits` (0.145%: its pages' printed paths, scaled art and
+  icons' blended edges), Pink Sweets' title menu over its scaled art (0.137%), and the in-play pictures of the
+  scripted credits (`gadget-*`, `pink-gadgets*`, `blk-gadgets*`, `blk-play`, `cpu-timing-replay`, up to 0.243%), none
+  of it in the game's picture: the panels' pace figure (the clock's) and the blended edges of their round and slanted
+  shapes.
+- **Its time.** The software renderer and 8 containers in Docker Desktop's VM make Linux's groups that draw much up
+  to 6.3 times as long as Windows' in the final runs (first-starts 569 s against 90, gadgets 376 against 115, pace
+  366 against 93, play-gadgets 153 against 32), those that mostly run the board about as long (session-none 33
+  against 35, drop-replays 83 against 103); 8 to 569 s. `build.py` gives a group 4 times `ibara smoke`'s 900 s. The
+  self-test's guard on one start was 240 s of wall clock: an earlier Linux run had a base start stopped by it, and a
+  Windows gate run on a machine busy with other checks (its groups 1.1 to 3.8 times as long as
+  in a full `ibara smoke` here: zip 47 s against 13, boss 241 against 147) had the boss start stopped at its
+  script's stage 34 of 42, still playing. The 240 s are now counted on the start's own clock, the CPU its main thread
+  (the loop, the board, the script) has used (`thread_cpu_seconds`, `SelfTest::spent_ns`): a script stuck on a stage
+  while the loop and the board run on spends it as fast as the wall clock of an idle machine runs, so it is stopped
+  at 240 s as before, while other work on a busy machine does not count. A start that uses no CPU and stands still
+  (its script on one stage, the board on one frame) is stopped after 240 s of wall clock, and any start after 720 s
+  of it. On SDL's software renderer the limit is 960 s (`selftest::start_limit_seconds`). The waits inside a start
+  that give up before it is stopped (200 and 215 s of its 240) are on the same clock (`selftest::start_share_ns`). A
+  hung start is still stopped and reported at its stage, with why; a slow one finishes. `portable-paths`' own start
+  first had the phase number 46, which the Next Drop steps took on the integration branch meanwhile (the merged
+  self-test ran the paths start's script in `drop-ibara` and the other way round); it is 90 now, away from the
+  numbers tasks add one after another. One
+  step failed on Linux and was fixed in the step, not the program: `bad-romset-many-problems` made its long path from
+  the data folder's, 159 characters under `/data`, short of the 160 it means to show; its folder name is now
+  lengthened to at least 200 characters of path. Clang 15 with GCC 12's library refused `json::Value` holding a map of
+  itself, its special members declared in the class; they are now defined in `json.cpp`.
+
+## The Linux release (the `linux-release` task, 2026-12-23)
+
+- **What RecompLauncher asks of a Linux release** (its developer guide, "Releases that install cleanly", "Where your
+  game writes", "AppImages", "Your AppImage has to run unpacked"; read from the owner's copy, not kept here): a
+  tarball and an AppImage of the same folder, built once portably (an `ubuntu:22.04` container), each running from
+  wherever it is unpacked; the system and processor in each file's name; `recomplauncher.json` at the top of the
+  tarball and at the AppImage's root; one `start.program` entry per system, the first in the release made for the
+  player's system running (`.exe`/`.cmd`/`.bat` on Windows, anything else on Linux); an `.AppImage` entry finds the
+  installed AppImage under any name and, since the launcher never runs an AppImage but unpacks it with its own
+  reader, starts its `AppRun` with `APPDIR` set and `APPIMAGE` unset; links inside the AppImage kept, relative and
+  inside it; nothing written beside the program (`{install}/...`), only to `{data}`. So `start.program` is now
+  `["RoseGarden.exe", "RoseGarden-x86_64.AppImage", "RoseGarden"]`: from the Windows zip the launcher runs
+  `RoseGarden.exe` as before, from the AppImage its `AppRun`, from the tarball `RoseGarden`. Nothing else in the
+  manifest changed; it holds to the pinned schema (commit 39e0b4fd6829).
+- **The packing** (`packaging/linux/build.py --package`): `make_release.cmake -DSYSTEM=linux` stages the one
+  folder with the Windows zip's rules (the same licence texts, MAME's holders read from `runner/`), with `RoseGarden`
+  for `RoseGarden.exe`, no Microsoft runtime, and `packaging/linux/README.txt` (how to start each, where files go:
+  `$XDG_DATA_HOME/RoseGarden` or `~/.local/share/RoseGarden`, or `--data`). `packaging/linux/package.py` (Python's
+  standard library, in the container with no network) adds `licences/AppImage-runtime.txt`, writes the tarball
+  (ustar, the folder at its top, `RoseGarden` 755, everything else 644, no links) and makes the AppImage with
+  appimagetool 1.9.1 and the type-2 runtime of release 20251108 (`--runtime-file`, so appimagetool fetches nothing
+  itself), zstd SquashFS, the AppDir being the same folder with `AppRun -> RoseGarden`, `rose-garden.desktop`,
+  `rose-garden.png` (a rose curve drawn by `package.py`) and `.DirIcon -> rose-garden.png`. AppRun is a link, not a
+  script: the program finds its files from `/proc/self/exe` (SDL_GetBasePath), which resolves the link to the
+  folder's own `RoseGarden`, and needs no library path. Each tool and licence text is fetched once into
+  `build/linux/tools/` and checked against its pinned SHA-256 on every use (`TOOLS` in `build.py`; the two binaries'
+  sums equal the digests GitHub's API gives for those release assets). The base image is `ubuntu:22.04` by digest
+  (`sha256:f8094bc5...`), the same in both workflows.
+- **The AppImage runtime ships, and holds LGPL code.** The runtime at the head of the AppImage file is MIT, but its
+  own licence says it links statically musl 1.2.5 (MIT), squashfuse 0.5.2 (BSD-2), zstd 1.5.6 (BSD), zlib 1.3.1, and
+  **libfuse 3.15.0 under the LGPL 2.1** (versions from type2-runtime's build scripts at the tag). Every type-2
+  AppImage made with AppImage's runtime carries it. Nothing of it is in the repository or in the program; it is only
+  in the `.AppImage` file. Its texts (the LGPL's included) are in `licences/AppImage-runtime.txt`, and THIRD_PARTY.md
+  names it with where its source is. For the owner to decide: if a release must hold nothing under the GPL family
+  at all, the AppImage needs another runtime (none checked here) or is left out and the tarball alone shipped (the
+  launcher installs the tarball when there is no AppImage).
+- **The self-test's release steps on Linux** (group `release`, now on its own on both systems; `selftest_packaging.cpp`):
+  `manifest-valid` reads the tarball's manifest (the AppImage's must be the same file) against the schema and the
+  program; `release-zip-contents` unpacks the tarball with the program's own reader (gzip with its CRC-32 and size,
+  ustar with each header's checksum, names that would land outside refused) and the AppImage by running it with
+  `--appimage-extract`, then checks: the tarball's files exactly (nothing missing, nothing else, assets and lang as
+  the build has them, the program the build's own, its mode 755 and nothing else executable); the AppImage's the same
+  files byte for byte plus its four, its two links and nothing else, `AI\x02` at byte 8 (type 2); README.txt's Linux
+  words; the program's ELF needs (DT_NEEDED: only glibc's own libraries, the x86-64 loader, glibc symbols no newer
+  than 2.35); which `start.program` entry the launcher runs from each; each `.sha256` (one line, a line feed, the
+  file's own sum, taken by a SHA-256 of the program's own on Linux); then each program started from an empty working
+  folder as the launcher starts Ibara's tile (with a ROM set: start 7, the first start's guide, art cut, settings and
+  EEPROM in the fresh data folder) or Play on the release with no set (without one: the screen that asks for one,
+  reporting the data folder given and its own folder): the tarball's `RoseGarden`, and the unpacked AppImage's
+  `AppRun` with `APPIMAGE` unset and `APPDIR`, `OWD`, `ARGV0` set as the launcher sets them. Each own folder is
+  unchanged afterwards and the working folder still empty. On Linux the container runs as root, so the folder is not
+  made read-only as on Windows: that it is unchanged is what is checked. Windows' step also now checks that the
+  launcher runs `RoseGarden.exe` from the zip, and runs with no ROM set too.
+- **The update check** names the release's file for this system (`release_file_for`, from the assets of GitHub's
+  answer): the Windows zip on Windows; on Linux the tarball, or the AppImage when started through an AppImage's
+  `AppRun` (`APPDIR` set), each the other Linux file when one is missing, never the Windows zip, nothing when the
+  release has no file for the system. The dialog says "The download for this PC: <file>"; Open still opens the
+  release page. Step `update-file-for-system` (group `first-starts`): the offer and the dialog's words, and ten
+  choices from releases with some files missing.
+- **Workflows.** `release.yml` keeps the Windows job's build and schema steps; its zip, and the Linux job's files,
+  go to `publish-windows` and `publish-linux`, which share a concurrency group so one runs at a time: the first makes
+  the draft, the other adds to it, each writing the notes from every `.sha256` the draft holds
+  (`packaging/publish_release.py`). The Linux job (ubuntu-22.04 runner) runs `build.py --package --selftest` with no
+  ROM set and checks the packed manifest with `jsonschema` against the pinned schema. `ci.yml` (by hand, or a push to
+  `ci/**`) builds both and runs the steps that need no ROM set (`packaging/selftest_noroms.py`; on Linux in the
+  container); it makes no release. Not run on GitHub from here: tried on this PC, the Windows no-ROM run (6 steps,
+  0 failed) and the Linux one (6 steps, 0 failed). `build.py` now caps Docker's `--cpus` at the machine's count
+  (GitHub's runners have 4; Docker refuses more). The containers run as root: on a Linux host (GitHub's runners, unlike
+  Docker Desktop here) what they write in a bind-mounted folder is root's, and the host's user could not move the
+  self-test's pictures out of the folders the program made, nor remove them. `build.py` gives each such folder back
+  to its own user after the containers write in it (`give_back`: `chown -R` in the image; nothing to do on
+  Windows), and `selftest_noroms.py` copies the pictures rather than moving them. Tried in the image: an unprivileged
+  user's move out of a root-made folder was refused, and allowed after that `chown`.
+- **Proof on this PC**, `uv run python packaging/linux/build.py --package --selftest build/linux/selftest --roms
+  C:/Tools/mame/roms`: **132 steps, 0 failed**, every step of
+  `app/selftest-steps.txt` (`release`: 20 s; the longest group, `first-starts`, 540 s). The files (`app/VERSION`
+  0.1.1):
+  - `RoseGarden-0.1.1-linux-x86_64.tar.gz`, 17,936,151 bytes, SHA-256
+    `70951737a9634f8a452d3e8015e10b65f9d755f01660d8df807c9e813a088dac` (25 files);
+  - `RoseGarden-0.1.1-linux-x86_64.AppImage`, 18,295,288 bytes, SHA-256
+    `8d3bc2b13f6406c60b7cad4230bbe2255bd195693e2b8b0b1ea119c6008975d0` (the same 25 and its 4).
+
+  The times in both are the build's, so each packing has its own sums (`package.py` takes `SOURCE_DATE_EPOCH` for them when it is set; not tried). `ldd` of the
+  packed program, unpacked from the tarball in the build image (`-rwxr-xr-x`, 11,828,624 bytes): `linux-vdso.so.1`,
+  `libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6`, `libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6`,
+  `/lib64/ld-linux-x86-64.so.2`; the newest glibc symbol it asks for, GLIBC_2.35. On Windows, `ibara smoke --only` with the groups
+  `first-starts`, `release` and `packaging` passed with the manifest's new `start.program`.
+## The log file on Linux (the `linux-log` task, 2026-12-23)
+
+`log-file` (`app/src/run_log.cpp`) was merged without ever being built for Linux. What was wrong there, and why:
+
+- **It did not compile with GCC.** In `note_modules()` the struct handed to `dl_iterate_phdr` had a member `keep`, the
+  same name as the lambda it points to (`decltype(keep) *keep;`), which GCC refuses and MSVC never saw (it is in the
+  Linux branch). The member is now `add`.
+- **The null write at the stage menus ended on SIGABRT: the compiler did it, not the handler.** The self-test's
+  fault was `int *volatile nowhere = nullptr; *nowhere = 42; std::abort();`. Only the pointer was volatile, so the
+  store through it was ordinary, and GCC 12 at -O2 deleted it as a dead store: `abort()` is a builtin that never
+  returns and reads no memory, so nothing could see what was written. The object file shows the volatile load of the
+  pointer followed straight by `call abort` (`objdump -dr` of `run_log.cpp.o`, `stage()`'s cold part). So the start
+  really aborted, and the handler logged that correctly: "fatal signal 6, SIGABRT, at libc.so.6+0x968ec" is glibc's
+  `pthread_kill` under `abort()`. No thread was left joinable (that would go through `std::terminate`, whose handler
+  logs first) and the handler does not turn one signal into another. The store is now volatile too (`volatile int
+  *volatile`), so no compiler can drop it. The log now reads "crash: fatal signal 11, SIGSEGV (a bad memory access), at
+  RoseGarden+0x83627, touching 0x0; the start had reached: menus" with GCC (`addr2line`: `stage()`; the instruction
+  there is `movl $0x2a,(%rax)`), and the same with Clang at its own offset, and the start ends by signal 11. The
+  handler keeps the system's own handling (`SA_RESETHAND`, then the signal raised again: the exit is by the signal,
+  and a core dump stays possible; only the self-test's crashing children set `RLIMIT_CORE` to 0).
+- **After std::terminate, the C++ runtime's own words came after the crash line: the program was wrong, not the
+  step.** libstdc++'s default terminate handler, which ours calls on after writing its line (as it should: the system's
+  own handling follows), prints "terminate called without an active exception" on stderr. stderr goes through the log's
+  pipe, so that came in as a "printed on stderr" line after the crash. MSVC's runtime prints nothing there, so Windows
+  never showed it. The crash line should be the log's last (it is where a reader looks, and it already says what the
+  exception was, with its `what()`). Now nothing is logged once a crash line is written: those words still reach the
+  stderr there was, but not the log. Turned around, a real crash's own words printed *before* it (glibc's "free():
+  invalid pointer" or "stack smashing detected" ahead of its `abort()`) must not be lost to that. So each handler
+  first waits, at most 300 ms, until the pipe's thread has logged what it was given (Linux: the pipe empty by
+  `FIONREAD` and the thread not busy, seen twice 1 ms apart; both are safe in a signal handler). On Windows only the
+  thread's busy flag is read: `PeekNamedPipe` on the reading end of the C library's pipe (made for synchronous use)
+  waits behind the thread's blocking `ReadFile` on it. Tried that way first, it hung both crashing starts of the
+  self-test until their 120 s were up.
+- **The exception out of the start** was right on both: `App::run`'s caller catches it and ends with the error line
+  ("error: the program stops on an error: ...", exit 1). It is no crash, so no handler is involved, and the program's
+  own "RoseGarden: ..." line on stderr is not logged a second time.
+- Run on 2026-12-23 against the final source: the groups `log`, `log-crash`, `first-starts` and `packaging` passed on
+  Linux built with GCC 12 (72 steps, 0 failed), on Linux built with Clang 15 (72 steps, 0 failed, a run of its own
+  after the last change to `run_log.cpp`) and on Windows (74: with `manifest-valid` and `release-zip-contents`).
+
+## macOS (the `mac-build` task, 2026-12-23)
+
+**Nothing of this was built or run on a Mac here.** This PC is Windows; it cannot run Apple Clang, `lipo`,
+`codesign`, `ditto`, `otool` or `plutil`, nor start a Mac program. Every Mac-only line (the `__APPLE__` branches, the
+`APPLE` parts of `app/CMakeLists.txt`, `make_release.cmake -DSYSTEM=macos`, `packaging/macos/build.py`, the macOS
+jobs of both workflows, the self-test's Mac release step) was written from Apple's and SDL's documentation, and no
+Mac compiler has seen any of it yet. The proof is the macOS job of `ci.yml` on GitHub's `macos-15` runner (Apple Silicon), then
+the owner's own Mac. What was run here, on 2026-12-23 against the final source: on Windows, `ibara smoke --only
+release packaging first-starts log` (74 steps, 0 failed; `update-file-for-system` now with the Mac cases, 17 of 17
+choices right); on Linux in the container built with Clang 15, `build.py --package --selftest` with no ROM set (6
+steps, 0 failed: the tarball and AppImage checked with the new `start.program`), the build with no warning in any file
+this task changed (`mac_release_steps` is compiled on Linux too, so its C++ at least compiles; what it asks of
+macOS's tools is not run); `packaging/macos/icon.py` (plain Python), whose icon was looked at.
+
+- **The build.** `packaging/macos/build.py` configures with `CMAKE_OSX_ARCHITECTURES=arm64;x86_64` and
+  `CMAKE_OSX_DEPLOYMENT_TARGET=13.0` on the command line (the top `CMakeLists.txt` is not this task's to change), so
+  SDL3, built from source and linked statically as on the other systems, is universal too, with its Metal renderer
+  and CoreAudio. `app/CMakeLists.txt` warns when the deployment target is unset or newer than 13.0. The program is a
+  `MACOSX_BUNDLE`: `packaging/macos/Info.plist.in` (bundle id `io.github.dodontommy.rosegarden`, both version keys
+  from `app/VERSION`, `NSHighResolutionCapable`, `LSApplicationCategoryType` `public.app-category.arcade-games`,
+  `LSMinimumSystemVersion` 13.0), the icon, and the program's own files (assets, lang, legal, achievements) copied by
+  the build into `Contents/Resources`, which is what `SDL_GetBasePath` returns inside a bundle (SDL3's
+  documentation), so `program_dir()` finds them with no Mac-only code.
+- **The icon** `RoseGarden.icns` is drawn at build time by `packaging/macos/icon.py`, calling the Linux icon's
+  drawing in `packaging/linux/package.py` (one drawing, not a copy), set inside the 824-of-1024 body Apple's icon
+  template leaves, at the ten sizes of an `.icns` (16 to 1024, PNG in each). `icon()` took the inset as a new argument;
+  with none it draws the AppImage's icon byte for byte as before (compared here).
+- **Data folder**: `~/Library/Application Support/RoseGarden` (from `HOME`, else the password entry's home), unless
+  `--data` or `RECOMPLAUNCHER_DATA`; the order of those is the other systems'. Step `portable-paths` has its Mac case.
+- **The update check** uses `/usr/lib/libcurl.4.dylib`, macOS's own, loaded at run time as on Linux. The release file
+  for this Mac: `-macos-arm64.zip` on Apple Silicon (by `hw.optional.arm64`, so the Intel app run by Rosetta 2 still
+  offers the arm64 zip), the x64 zip when there is no arm64 one; `-macos-x64.zip` alone on an Intel Mac; never a
+  Windows or Linux file. Step `update-file-for-system` checks these choices on every system (they are plain
+  functions of a file list and the system).
+- **A Mac's words.** Two strings differ on a Mac (`on_this_system` in `strings.h`): the update dialog's
+  `update_file_mac` ("The download for this Mac") and the Display page's `window_mode_note_mac` (Option+Return or
+  fn+F11; SDL reads Option as Alt, so the program's Alt+Enter is Option+Return there, and F11 needs fn on a Mac's
+  keyboard). `update-file-for-system` checks the dialog draws this system's whole line, and on every system that
+  both languages' Mac strings say Mac and its keys, not PC or Alt. `fullscreen_note` also names F11 or Alt+Enter, but
+  no screen shows it, so it has no Mac version.
+- **Achievements.** The RecompAchievements SDK reaches the launcher on macOS the way it does on Linux, a Unix socket
+  at the path the launcher gives; its README says it builds for macOS. It sends with `MSG_NOSIGNAL`, which older macOS SDKs do
+  not define (GUESS: whether the runner's SDK does was not seen); `app/CMakeLists.txt` defines it as 0 for the SDK's
+  build when `sys/socket.h` lacks it. A write to a closed socket would then end the program by SIGPIPE, so on macOS
+  `main` ignores SIGPIPE; the SDK's `send` then fails as on Linux. Not run: no launcher on a Mac here.
+- **The log file** names macOS's version (`kern.osproductversion`), the processor (`machdep.cpu.brand_string`), and
+  says when the Intel app runs under Rosetta 2 (`sysctl.proc_translated`); a crash gives the address in the program
+  (dyld's images, the `__TEXT` segment's end; `__pc` on arm64, `__rip` on x86_64).
+- **Two zips, not one universal app.** The launcher's guide picks a release's file by the words in its name; it reads
+  `arm64` for ARM and takes x64 for Intel, so `RoseGarden-<version>-macos-arm64.zip` and `-macos-x64.zip` each hold an
+  app thinned to one architecture (`lipo -thin` from the universal build). Nothing in the guide needs a universal
+  app, and each zip is about half the size. Each app is then cleared of extended attributes, signed ad hoc
+  (`codesign --force --sign - --timestamp=none`: Apple Silicon starts nothing unsigned) and verified
+  (`codesign --verify --strict`). Not notarized: `packaging/macos/README.txt` and README.md tell a player to
+  Control-click, Open the first time, or Open Anyway in Privacy & Security on macOS 15, and that the launcher needs
+  none of it.
+- **`ditto -c -k` without `--keepParent`.** The task names `ditto -c -k --keepParent`, which puts the packed folder
+  itself at the top of the zip. The guide wants the app at the top of the zip with `recomplauncher.json` beside it,
+  as `README.txt` and `licences/` are in the other releases, so the staging folder's contents are packed (ditto
+  without `--keepParent` stores the folder's children at the top); ditto still keeps links, modes and the
+  signature's files, and `--norsrc --noextattr --noacl --noqtn` leave out `__MACOSX/` and `._` entries.
+- **`start.program`** is `["RoseGarden.exe", "RoseGarden.app", "RoseGarden-x86_64.AppImage", "RoseGarden"]`: the
+  guide's order puts the app before the AppImage; the Windows zip still runs `RoseGarden.exe` and the Linux files
+  theirs (the self-test's `manifest-valid` checks which entry runs from each release).
+- **The self-test's release step on a Mac** (group `release`, `mac_release_steps` in `selftest_packaging.cpp`):
+  `manifest-valid` reads the arm64 zip's manifest (the x64 zip's must be the same file); `release-zip-contents`
+  unpacks both with `ditto -x -k` and checks for each: exactly the files wanted (the app's program, Info.plist, icon,
+  `_CodeSignature`, `Contents/Resources` the same as the built app's, the top files, the licences), no links, the
+  program executable, ten Info.plist values (`plutil -extract`), `codesign --verify --strict` and an ad-hoc signature
+  with the bundle id, `lipo -archs` the zip's one architecture, `minos 13.0` (`otool -l`), every linked library under
+  `/usr/lib/` or `/System/Library/` (`otool -L`), the README's Mac words, the launcher's entry `RoseGarden.app`, each
+  `.sha256`; then starts each app this Mac can run (the native one, and the Intel one through Rosetta 2 on Apple
+  Silicon when it is installed; the CI jobs install it) with no ROM set, checks the folder it reports as its own is
+  the app's `Contents/Resources`, and starts the native one once more with a fresh `HOME` and no `--data` to see
+  `~/Library/Application Support/RoseGarden` made and used. The Windows and Linux steps are unchanged.
+- **Workflows.** `ci.yml`'s `macos` job (macos-15) installs Rosetta 2, builds (`build.py`), runs the recompiler's
+  proof on its own programs (below, the `mac-ci` task), then `build.py --selftest` on the runner's own display, and
+  keeps the pictures, `package-apps.txt` (what lipo, otool and codesign say of each zipped app) and the zips.
+  `release.yml`'s `macos` job builds and runs the self-test the same way on a tag, checks the staged manifest with
+  `jsonschema` and each `.sha256` with `shasum -c`; `publish-macos` adds the two zips and their sums to the same draft
+  release, in the publish jobs' concurrency group. (This task ran them with `--offscreen`, SDL's offscreen video and
+  software renderer as the Linux container runs; that cannot work on macOS, below, and the option is gone.)
+
+### What has run on a Mac (the `mac-ci` task, 2026-12-23)
+
+Still nothing on this PC: the runs below are GitHub's, read from the conductor's report of the first `ci.yml` runs on
+the `macos-15` runner (Apple Silicon, with a display of its own) on 2026-12-23.
+
+- **The build, at the first try.** Apple Clang built the universal program, the bundle and the `.icns`; the release step
+  thinned, signed and zipped an app for arm64 and one for x86_64.
+- **No run with no display.** With `--offscreen` (`SDL_VIDEO_DRIVER=offscreen`) no start could open a window: "cannot
+  open a window: Could not initialize OpenGL / GLES library". SDL3's offscreen video makes its windows through EGL,
+  which macOS does not have, so on a Mac there is no display-less run; `--offscreen` is gone from
+  `packaging/macos/build.py`, and both workflows run the Mac self-test on the runner's own display, the window hidden as
+  on Windows.
+- **Such a start looked well.** A start under `--selftest` that could not open its window (or its renderer, or SDL)
+  returned 1 to `run_selftest`, which did not look: it wrote an empty `selftest.json` and exited 0, so only the steps
+  the CI script asks for by name showed that nothing was tested. Now `App::init_sdl` returns why, the start records it
+  in the self-test's shared log (`SelftestLog::start_error`), and the self-test ends with exit 3 (or the start's own
+  failing code) and prints "the self-test could not start the program: ..." on stderr. `packaging/selftest_noroms.py`
+  keeps what each start prints and fails a start that exits non-zero or reports no step, naming the end of what it
+  printed (the Linux container's run passes it the same).
+- **On the display, all 6 steps that need no ROM set passed**, and both apps started from their unpacked zips: the arm64
+  one natively, the x86_64 one through Rosetta 2.
+- **The recompiler on arm64.** `ci.yml` now runs `ibara-recomp-check --written-over` and `--forms` in both CPU timings
+  after every system's build (`packaging/recomp_check.py`); both programs are made up in the check (no ROM bytes, and
+  with no `--rom-dir` the board holds blank ROMs neither reads). On the Mac the universal `ibara-recomp-check` runs
+  natively (`arch -arm64`: SLJIT's arm64 back end, the `MAP_JIT` mapping switched by `pthread_jit_write_protect_np`,
+  `sys_icache_invalidate`) and its x86_64 half through Rosetta 2 (`arch -x86_64`; `mmap` and `mprotect`), and each run
+  must say it ran on that host (`host: arm64`, `host: x86-64`). `--written-over` alone reaches about 20 instruction
+  forms (moves, adds, a compare, BT, BRA, BSR, RTS and the stores that write code), too few to say anything of the arm64
+  translation, so `--forms` (`runner/recomp/every_form.cpp`) runs every SH-3 integer form the translator makes machine
+  code for (151 forms: 135 it translates and 16 it hands to the interpreter; every branch with other instructions in its
+  delay slot; delay loops that branch to their own start; long pieces of random register-only instructions over all 16
+  registers, for the host-register allocation), each in 4 pieces with other registers, immediates and displacements,
+  cached and uncached addresses, its operands loaded from 16 words a random-number generator fills anew each pass (from
+  full 32-bit values down to 0 and -1). On this PC (x86-64) 8 frames make about 990 passes in the interpreter timing and
+  510 in the cache timing (13.3 M and 6.8 M instructions run in blocks, every block run proven), in about a second each,
+  with no difference; a fault planted in SWAP.B's translation (its high half's mask) was found on the 29th checked run.
+  `--written-over` runs one frame in CI (its default three took 238 s to prove in the cache timing here, one 28 s;
+  `packaging/recomp_check.py`'s four runs together 36 s). Whether the arm64 runs pass is for the first `ci/` push of
+  this task to say.
+- **`MAP_JIT` and a notarized app.** No entitlement is used: the apps are signed ad hoc without the hardened runtime,
+  under which `MAP_JIT` needs none, and the app does not use the recompiler yet (only `ibara-recomp-check` does). A
+  later notarized app must be signed with the hardened runtime (`codesign --options runtime`, a Developer ID
+  certificate, `notarytool`), and for the recompiler it would then need the `com.apple.security.cs.allow-jit`
+  entitlement for the arm64 `MAP_JIT` mapping; the x86_64 half's `mmap` + `mprotect` to executable would need
+  `com.apple.security.cs.allow-unsigned-executable-memory` instead, or `exec_memory.cpp` would map with `MAP_JIT` on
+  x86_64 as well and need only `allow-jit` (from Apple's Hardened Runtime documentation; not tried).
+- **Not run on a Mac yet:** a game with its ROM set (the self-test's groups that need one: `build.py --roms DIR` runs
+  them; no runner has the sets), a real display with sound and pads (the self-test opens no sound device and plays with
+  a virtual pad, and which renderer SDL chose on the runner was not reported: the owner's Mac); the Intel app on a real
+  Intel Mac (only through Rosetta 2); the achievements socket with the launcher on a Mac; the update check's request
+  from a Mac; Gatekeeper's first open of a downloaded (quarantined) app, which the README describes from Apple's support
+  pages; the release workflow's macOS and publish-macos jobs.
+
+## The recompiler made fast (the `recomp-fast` task, 2026-12-23)
+
+`runner/recomp/` (its README says what a block now promises) computes what it computed before, in less of the CPU's
+time. Measured with `ibara-recomp-check --speed --profile` on the three long plays (18,000 frames each), **cache
+timing**: the recompiler on the check's copy of the machine loop (`play_machine.cpp`; the recording bus out of the way,
+the picture made at vblank as `Machine` makes it, no trace hashing), then fast-board's interpreter (the headless
+runner's own `Machine`) in the same process. A temporary sampling profiler (`profiler.cpp`, kept as `--profile`) read
+the play thread's instruction pointer every millisecond and weighed each sample by the cycles the thread ran since the
+one before; the parts are named from debug symbols (`ibara-machine` was compiled with `/Z7` for these runs only). **The
+CPU's share** is everything but the blitter, the sound chip, the bus and devices, and the frame loop, as a share of
+the thread's own CPU time (`GetThreadTimes`). Worker's PC, 16 logical cores, Windows 11, MSVC release; the owner was
+using it throughout, and the same build's figures moved by up to 25% from run to run.
+
+- **Before** (the merged tree; the three plays run side by side, one slot each):
+
+  | Game | Recompiler: fps, CPU s | Interpreter: fps, CPU s | Whole | CPU |
+  | --- | --- | --- | ---: | ---: |
+  | Ibara | 356.7, 37.4 (74% of 50.5 s) | 292.1, 50.4 (82% of 61.6 s) | 1.22x | 1.35x |
+  | Black Label | 343.1, 38.8 | 287.0, 50.9 | 1.20x | 1.31x |
+  | Pink Sweets | 382.0, 33.7 | 339.1, 41.5 | 1.13x | 1.23x |
+
+  Where Ibara's recompiler frame went (% of the thread's time): the engine between blocks 18 (looking up the block,
+  9; starting it, 7), comparing each RAM block's bytes before its run 5 (889 M `memcmp`s, 15.6 GB, one per run), the
+  blocks' own machine code 16, called from blocks: the interpreter's accessors 12, the recompiler's helpers 8 (the
+  icache update 4.6), the cache model 6, the code model's checks 4 and jumps 4; the blitter 18, devices 4, the frame
+  loop 3, sound 1. 890 M runs of 7.7 instructions, 6.84 G instructions. Every register went to and from `Sh3`'s
+  fields in each instruction, and every access was a call.
+
+- **What was done, largest first.** Gains are Ibara's within-run CPU ratio unless named; single runs on the busy PC
+  (±5% or more), so the small ones are within the noise:
+  - *The rewrite of the block and the engine*, measured together (1.35x to about 2.65x): SH-3 registers held in host
+    registers across a block, written back at exits, links and handed instructions, and held across device accesses
+    (a device reads none of them; the proof poisons them on every recorded access); work RAM read and written by the
+    machine code itself, its page flags set as the bus sets them, a write over code found through a byte per 128
+    bytes; the cache model's hit on the line used last and the icache's tick inline (the model's layout checked at
+    start, `cache_layout.cpp`); links: a block jumps into the next through a cell of its own, checked in machine code
+    (target, generation, the target's RAM epoch), the engine asked only when the cell fails; RAM blocks compared only
+    when an epoch says RAM may have changed unseen, instead of before every run. The figure then was understated: see
+    the measurement's own fix below.
+  - *The epoch moves only where RAM can change unseen*: a write to the DMA controller's registers (not every device
+    write: the proof checks on every recorded access that no other device access wrote RAM), and of the instructions
+    handed over or run outside blocks, those that may write (`may_write`, decoded exactly; was every instruction).
+    Links not through the hash table keep their cell while the code model grows (their target does not depend on it).
+    RAM compares in the long play 31.7 M to 6.2 M; 2.65x to 2.72x.
+  - *Delay loops looped in place*: a small block that branches back to its own start and reaches nothing outside the
+    CPU is emitted a second time as a loop with its registers held, the link checks made once on entry. Ibara's six
+    copies of `NOP; DT R9; BF/S; NOP` alone ran 23% of all instructions. 2.78x to 3.01x.
+  - *The jump cache, in the machine code*: Pink Sweets' long play took 32 M engine lookups, 26 M of them to a
+    register's target (RTS, JSR @Rn), whose cell holds one target. The engine keeps its answers by target (the same
+    terms as a cell), and the machine code reads that table itself and refills its cell before asking the engine. In
+    `Engine::link` alone it gave little (Pink Sweets 2.82x to about 2.85x); read by the machine code, 2.85x to 3.16 and
+    3.23x (both normalised by board cycles, below).
+  - *Small ones*: a cache hit on a line not used last inline as well (its LRU bytes moved as `cache_access` moves
+    them; 2.72x to 2.76x); before an icache update, no line lookup when nothing since the last one in the block could
+    have touched the model (2.76x to 2.78x); the links counted from the budget instead of a count per link.
+  - *The measurement's own fix*: with `--speed` the check still made its checker, which bounds a chain to 16 links
+    for the proof, so the timed recompiler went back to the engine every 16 links (68.3 M engine runs in Ibara's long
+    play; 18.6 M after). Play has no bound. Black Label 2.72x to 3.08x on that alone. Figures before it understate the
+    recompiler.
+- **Tried and dropped**: the epoch moved by every device write and every instruction run outside a block (31.7 M RAM
+  compares; replaced by the rule above); link cells emptied by any compile into the code model (replaced by the two
+  generations); a first jump cache read by the machine code that did not refill the cell (163 M links in 1,500 frames
+  of Pink Sweets then took the slower path; fixed). **Left out**: running a delay loop's passes in one step (exact
+  would need each pass's icache tick: precharge and write-back counts); the cache model's misses in machine code
+  (they are MAME's model, 9-11% of the recompiler's time now; the machine code would copy it, so they stay calls).
+- **After** (the final build; each play twice, the two runs of a pair one after the other in one process):
+
+  | Game | Recompiler fps | Interpreter fps | Recompiler CPU s | Interpreter CPU s | Whole | CPU | CPU per board cycle |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Ibara | 576.0 / 557.1 | 258.9 / 248.6 | 17.6 / 17.9 | 55.7 / 57.7 | 2.24x / 2.24x | 3.16x / 3.23x | 3.29x / 3.47x |
+  | Black Label | 565.4 / 641.9 | 210.4 / 286.6 | 17.3 / 15.7 | 67.2 / 49.8 | 2.69x / 2.25x | 3.88x / 3.17x | 3.42x / 3.19x |
+  | Pink Sweets | 582.1 / 701.2 | 262.7 / 240.4 | 16.3 / 13.5 | 52.1 / 54.6 | 2.21x / 2.80x | 3.20x / 4.03x | 3.12x / 3.02x |
+
+  "CPU per board cycle" divides each play's CPU cycles by its blitter, sound and bus cycles, the same work in both,
+  so that a run slowed by the PC's other work counts less: Black Label's first interpreter run and Pink Sweets'
+  second ran on a slower machine (board 71 G cycles against the recompiler's 63 and 53), and their plain ratios
+  flatter the recompiler. **The CPU's share is at least 3x as fast as fast-board's interpreter in all three long
+  plays, cache timing: 3.16-3.88x in plain ratio, 3.02-3.47x per board cycle; Pink Sweets' 3.02 is the thinnest.**
+  The whole frame is 2.2-2.8x as fast: the blitter (now a third of the recompiler's time) is the machine's own.
+- **Where Ibara's recompiler frame goes now** (% of 31.4 s): the blocks' machine code 37 (6.84 G instructions, about
+  1.7 ns each, every access's cache model check and every icache tick inline), the cache model's misses 11, the
+  helpers 3 (the miss's call), the engine 2 (18.6 M runs, 9.2 M lookups, 4.1 M jump cache answers), the code
+  model's checks and the stepper under 1; the blitter 33, devices 7, sound 1, the frame loop 1.5. 853 M links;
+  6.2 M RAM compares (121 MB) instead of 889 M (15.6 GB).
+- **The proof** (`check_blocks.py`, now at most 8 runs at once, each holding a slot, at low priority): what it
+  compares is unchanged, plus: a run goes on through links (16 at most) and the interpreter follows the same blocks;
+  only device accesses are recorded and compared (plain RAM is live), and every 4 KB page of RAM either run wrote is
+  compared byte for byte; around each recorded device access the registers a block holds are poisoned and checked;
+  a device access other than to the DMA controller that writes RAM is a difference; a difference is located by link
+  count first, then by cutting the block. Its own programs (`written_over.cpp`, no ROM bytes) write over translated
+  code from inside the block, from another block and by a DMA, in both timings. On the final code, every scenario in
+  both timings in pieces of 3000 frames, and the three programs in both timings: **66 of 66 runs without a
+  difference**. Interpreter timing 385,666,318 checked runs (a run now follows up to 16 links: 4.43 G links), 32.68 G
+  instructions; cache timing 363,793,392 runs, 4.50 G links, 32.26 G instructions; 37.5 M and 41.4 M links answered by
+  the jump cache; 11,054 s of pieces, a little over an hour on the machine's slots. The programs that write over
+  code: 912,401 and 620,742 runs checked. Four deliberate faults put in while working, and taken out, were all found:
+  an ADDI off by one (the linked block named), a code write not reported, a device write not reported (the DMA's), an
+  extra cycle on a loop's back edge.
+- `uv run ibara check` passes (19 of 19) on the final code: the machine is untouched.
+- **Proven on Linux too**: the same files build with GCC (`packaging/linux/build.py`), and `ibara-recomp-check` there
+  finds no difference over 2,500 frames of each of the three long plays, in both timings.
+- **The proof no longer moves the epoch itself** (review): it used to call `ram_changed()` after every 64th checked
+  run (the block-only timing, on by default) and after every run the machine code stopped early, so every RAM block
+  was compared again within a few dozen runs and play's long trust in an unchanged epoch was never tested. Now the
+  timing is opt-in (`--time-every`, default 0), and after an early stop the checker marks only the blocks over the
+  bytes the interpreter's instructions past the stop changed, and those its runs translated (`Engine::ram_written`).
+  The proof reports its own epoch moves (`checker_epoch_moves`): 0 in every run. After the change, 600 frames of
+  attract, blk-long-play and pink-long-play in both timings, and the written-over programs: 8 of 8 without a
+  difference. With the code map's marking taken out on purpose, the written-over programs fail in both timings.
+
+## The games on the recompiler (the `recomp-play` task, 2026-12-23)
+
+The machine runs its CPU on the recompiler when asked, and computes what the interpreter computes.
+
+- **How.** `ibara::Machine` takes a CPU engine (`ibara::CpuEngine`, `runner/machine.h`): when it has one, its frame
+  loop calls the engine's `run_until` where it called `Sh3::run_until`; nothing else in the machine changed.
+  `ibara::recomp::use_recompiler(machine)` (`runner/recomp/machine_engine.h`) gives it the recompiler's `Engine` on the
+  machine's own CPU, bus, ROM and RAM, or returns false and leaves it on the interpreter where the system refuses
+  executable memory. The machine tells the engine of a poke (the epoch moves on), of a state loaded (every block
+  forgotten: they were made for the code model and RAM before it) and of each frame's start (below). The engine is not
+  state. `ibara-headless --engine interpreter|recomp`, the interpreter by default, so every case of `ibara check` runs as
+  before (19 of 19 pass on the final code).
+- **RoseGarden** runs on the recompiler where the system gives it executable memory, and on the interpreter, silently,
+  where it does not. settings.toml's `[game] cpu_engine = "auto"` (the default) or `"interpreter"` chooses; there is no
+  menu entry. System > About says under the version which runs the board ("Runs on the recompiler: ...", "Runs on the
+  interpreter, as settings.toml asks (cpu_engine).", or "Runs on the interpreter: this system does not let the
+  recompiler make code. The game is the same, only slower."), and the log file says it once per start. Every board the
+  program plays on takes it: a credit's, a restart's and a replay's (the copy of the machine that cuts the menus' art at
+  a game's first start, on a worker thread, stays on the interpreter).
+- **The proof** (`runner/recomp/prove.py`): every scenario of the three games (10), in both timings, played by
+  `ibara-headless` on each engine side by side (at most 8 runs at once, each holding a slot, at low priority), each
+  frame's work RAM CRC, picture CRC and sound CRC (`--sound-trace`, the samples the speaker got in that frame) compared;
+  the first frame that differs would be named with what differs. Then each engine plays the second half again from the
+  state the other saved at the middle, and must give the first run's lines. On the final code: **20 of 20 runs the same
+  on both engines, and from each other's states**, 163,800 frames on each engine. A replay is the inputs from power-on
+  with the clock and EEPROM it started from (`app/src/replay.h`), and holds nothing of the engine: these runs from a
+  scenario's inputs are exactly a replay's playback, so a replay recorded on one engine plays on the other to the same
+  frames; the program's own replay steps (first-starts' `replay-exact` and pink's `pink-replay-exact` among those run
+  here) pass with the program now on the recompiler.
+- **No hitch.** Translating is fast on average (25-35 us a block, 13,000-18,000 blocks in a long play, 0.4-0.5 s in
+  all) but comes in bursts: the first frames of a game, the frame a credit starts (new code), and the frame after the
+  code memory (64 MB) filled and every block was forgotten. Before the fix, Pink Sweets' long play (interpreter timing)
+  had a frame of 56 ms at frame 13,762, 54 ms of it translating, right after the code memory filled; its cache timing
+  a frame of 30 ms. The fix: at most 3 ms of a frame is spent translating (`Engine::set_translate_budget`, given at
+  each frame's start by the machine's engine); past it no block is translated or linked to in that frame, and the
+  interpreter's loop runs that code, as it runs anything the engine has no block for, until a later frame translates
+  it. What is computed is the same (the proof above ran with it). After it, no frame after boot spends more than
+  3.1 ms translating, in any long play, either timing. The code memory comes close to full in a long play (53-63 MB
+  of the 64 after 18,000 frames, 3.4-4.0 KB of machine code a block; none of the six filled it with the budget on, the
+  blocks starting at other places than before), so a longer session fills it and forgets every block now and then;
+  the refill is spread over frames the same way. (The engine's `flushes` count is 1 in each cache-timing play: that is
+  the empty table it forgets when it first sees the cache timing, not a full memory.)
+- **Frames a second**, the machine alone (`--speed-out`: `run_frame` only, no trace hashing, no files), each long
+  play's 18,000 frames, one run at a time holding one slot, two turns with the engines' order swapped; worker's PC
+  (16 logical cores, Windows 11, MSVC release), quiet this time (the two turns within 1%). The interpreter is the one
+  `fast-board` left (nothing since changed it). Longest frame: of the frames after boot (frame 601 on), and of all
+  (boot included), in ms, with the frame.
+
+  | Game | Timing | Interpreter fps | Recompiler fps | Ratio | Longest after boot, interpreter / recompiler | Longest of all, interpreter / recompiler |
+  | --- | --- | ---: | ---: | ---: | --- | --- |
+  | Ibara | interpreter | 572 / 571 | 1175 / 1174 | 2.05 / 2.06 | 5.5 (3441), 6.3 / 4.7 (1508), 4.8 | 17.9 (18), 17.4 / 13.0 (5), 13.1 |
+  | Ibara | cache | 309 / 309 | 706 / 712 | 2.29 / 2.31 | 10.6 (3746), 13.9 / 7.2 (1507), 7.5 | 13.3 (452), 13.9 / 12.6 (96), 12.3 |
+  | Black Label | interpreter | 574 / 572 | 1142 / 1146 | 1.99 / 2.00 | 6.7 (16124), 5.0 / 4.9 (1494), 4.6 | 17.8 (22), 17.7 / 13.9 (16), 13.0 |
+  | Black Label | cache | 304 / 304 | 674 / 677 | 2.22 / 2.23 | 12.3 (611), 11.9 / 7.1 (1507), 7.3 | 12.3 (611), 12.5 / 15.1 (111), 15.2 |
+  | Pink Sweets | interpreter | 642 / 639 | 1162 / 1156 | 1.81 / 1.81 | 8.0 (8253), 7.7 / 8.0 (1508), 7.7 | 18.4 (19), 17.5 / 18.1 (44), 18.1 |
+  | Pink Sweets | cache | 359 / 360 | 749 / 753 | 2.09 / 2.09 | 52.3 (755), 14.2 / 5.7 (7938), 5.7 | 52.3 (755), 14.2 / 20.4 (98), 20.6 |
+
+  No frame after boot took longer than the board's 16.7 ms on the recompiler, in any of the 12 runs; the interpreter's
+  52 ms at Pink Sweets' frame 755 came in one turn of two (the PC's, not the machine's: the other turn's longest there
+  is 14 ms). The longest frames of all are boot's (frames 5-111, the game unpacking itself from the NAND), on both
+  engines; the recompiler's there carry its first 3 ms bursts of translating. Side by side, 8 runs at once (prove.py),
+  the recompiler's longest after boot was 7.4-15.4 ms.
+- **The target: twice the interpreter as `fast-board` left it.** Met in the cache timing, which players use (2.09-2.31x
+  on all three games), and in the interpreter timing for Ibara and Black Label (2.00-2.06x). Pink Sweets in the
+  interpreter timing is 1.81x: there **the CPU is no longer most of the time; the blitter is**. Where the time goes
+  now (`ibara-recomp-check --speed --profile` on the same plays, the machine's own functions named from debug symbols
+  built for this measurement only; the profiled play is the check's copy of the frame loop with the same engine, % of
+  the play thread's CPU time):
+
+  | Game | Timing | Engine | s | CPU | Blitter | Bus and devices | Sound | Frame loop | Other |
+  | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Ibara | cache | recompiler | 25.7 | 56.2 | 32.4 | 7.0 | 1.3 | 1.1 | 1.9 |
+  | Ibara | cache | interpreter | 57.8 | 81.0 | 14.6 | 3.1 | 0.5 | 0.6 | 0.1 |
+  | Ibara | interpreter | recompiler | 15.4 | 28.4 | 52.9 | 11.6 | 1.9 | 2.2 | 3.0 |
+  | Ibara | interpreter | interpreter | 28.7 | 63.7 | 27.6 | 6.0 | 1.0 | 1.5 | 0.3 |
+  | Black Label | cache | recompiler | 26.9 | 56.3 | 33.5 | 5.8 | 1.2 | 1.3 | 2.0 |
+  | Black Label | interpreter | recompiler | 16.2 | 29.4 | 52.4 | 10.4 | 1.8 | 2.8 | 3.2 |
+  | Pink Sweets | cache | recompiler | 24.8 | 50.2 | 38.4 | 5.5 | 1.0 | 1.6 | 3.2 |
+  | Pink Sweets | interpreter | recompiler | 15.8 | 27.8 | 54.5 | 9.3 | 1.7 | 2.3 | 4.5 |
+  | Pink Sweets | interpreter | interpreter | 26.7 | 59.1 | 33.0 | 5.4 | 0.9 | 1.3 | 0.3 |
+
+  "CPU" is the blocks' machine code, the engine, the helpers, the cache model, the code model, the interpreter and
+  translating, whether called from blocks or not; "Blitter" the blitter's work wherever it is called from (mostly from
+  a block's write to its registers, which runs a display list). In the interpreter timing the CPU is under a third of
+  the recompiler's frame and the blitter over half, the same work on both engines (8.7 s of Pink Sweets' 15.8 s, 8.8 s
+  of the interpreter's 26.7 s); in the cache timing the CPU is still about half, and of it the blocks' machine code is
+  37% of the frame and the cache model's misses 11%. The next gain is the blitter's draw loops (`Cv1kBlitter::draw`
+  and what it inlines), then the cache model's misses; neither is the recompiler's.
+- **The self-test**: `engine-same` (the group of the same name, about 30 s): each game's credit, scenarios/long-play's
+  presses, from power-on to 3,000 frames after the coin at 1500, cache timing, both engines side by side (the three
+  games at once), every frame's work RAM, picture and sound alike, the score the same at the end (Ibara 16,110, Black
+  Label 29,810, Pink Sweets 9,340) and above 0; then each engine plays the second half again from the state the other
+  saved at frame 3000, alike. `engine-fallback` (its own group, about 15 s): the program started with executable memory
+  refused by the recompiler's test switch (`refuse_exec_memory`) runs its board on the interpreter, a credit played
+  600 frames from its coin moves on and scores, and About (reached from the pause menu) says so; the same start without
+  the switch runs on the recompiler and About says so; with `cpu_engine = "interpreter"` the interpreter, and About
+  says it was asked for. With the program on the recompiler by default, every other group runs on it too
+  (first-starts' states and replays, the gadgets' speed meter and drop-pink's pokes among those run here: all pass).
+- **Linux**: `packaging/linux/build.py --selftest --only engine-same engine-fallback` builds with GCC 12 in Ubuntu 22.04
+  and both pass there (the recompiler's `mmap`/`mprotect` memory; 27 s and 97 s, the latter drawing with SDL's software
+  renderer).
+- **SLJIT ships now**: its BSD-2-Clause text is in THIRD_PARTY.md (shown on About, and copied into the release's
+  `licences/`). Since 0.2.0 (the `release-0-2-0` task) it also has a file of its own there, `licences/SLJIT.txt`, the
+  `LICENSE` of the fetched commit (`packaging/make_release.cmake`, `-DSLJIT_LICENSE`, by default
+  `BUILD_DIR/_deps/sljit-src/LICENSE`), in the Windows zip, the Linux tarball and AppImage and the Mac zips; the
+  self-test's `release-zip-contents` requires it on each system and that it is SLJIT's text (its name, its author's
+  and the binary-redistribution clause).

@@ -110,7 +110,18 @@ void select_selftests(SelftestLog &log, const Options &options, const std::files
     const std::filesystem::path data = fresh("selftest-start-args"), program = options.data / "selftest-start-program";
     const char *base = SDL_GetBasePath();
     std::vector<std::string> names;
+#ifdef _WIN32
     std::string trouble = unpack_zip(release_zip(path_from_utf8(base ? base : "")), program, names);
+#else
+    // No Windows release zip on this system: the build put the same manifest in package/ (on a Mac, the package folder
+    // beside RoseGarden.app).
+    (void)base;
+    std::error_code cec;
+    std::filesystem::create_directories(program, cec);
+    std::filesystem::copy_file(package_dir() / "recomplauncher.json", program / "recomplauncher.json",
+                               std::filesystem::copy_options::overwrite_existing, cec);
+    std::string trouble = cec ? "the launcher's manifest is not in the program's package folder: " + cec.message() : "";
+#endif
     std::string line;
     Options o;
     if (trouble.empty()) {
@@ -238,7 +249,7 @@ void App::add_select_steps() {
   };
   // Every other ready card's art there: from the copied cache, or cut while the cards are shown, one after the other.
   auto cards_drawn = [this] {
-    if (SDL_GetTicksNS() - st_->started_ns > 200000000000ull) return true;
+    if (st_->spent_ns() > start_share_ns(renderer_, 200)) return true;
     if (cards_.busy()) return false;
     for (const GameDesc &g : games()) {
       const auto set = settings_.rom_set.find(g.id);

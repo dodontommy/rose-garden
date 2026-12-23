@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "app.h"
+#include "cpu_time.h"
 
 namespace rg {
 
@@ -31,10 +32,25 @@ struct App::SelfTest {
   std::vector<std::function<bool()>> script;
   size_t stage = 0;
   uint64_t started_ns = 0;
+  // The start's own clock: the CPU the program's main thread (the loop, the board, the script) has used since the
+  // start began. A machine busy with other work makes a start longer on the wall clock, not on this one; a script that
+  // spins on one stage runs it as fast as before (selftest_tick).
+  double started_cpu = 0;
+  uint64_t spent_ns() const { return static_cast<uint64_t>((thread_cpu_seconds() - started_cpu) * 1e9); }
+  // The last time the start moved (its script a stage on, or the board a frame on), and what it had moved to then: a
+  // start blocked, using no CPU, is stopped when it stands still too long (selftest_tick).
+  uint64_t moved_ns = 0;
+  size_t moved_stage = 0;
+  uint64_t moved_frame = 0;
   bool timed_out = false;
+  enum class Stop { kSpent, kStill, kWall } stop = Stop::kSpent;  // why a timed-out start was stopped
   uint64_t stage_frames = 0;  // loops spent in this stage
   bool waiting_for_art = true;
   bool hold_machine() const { return waiting_for_art; }
+  // Board frames a loop runs fast-forwarded where a start draws nothing it looks at (0: kFastForward, as the player's).
+  int fast_frames = 0;
+  // A start wants a picture of the frame just run: the loop runs no more frames (cleared each loop, drop_tick).
+  bool stop_loop = false;
 
   SDL_JoystickID pad_id = 0;  // the virtual pad that presses fire and walks the menus
   SDL_Joystick *pad = nullptr;

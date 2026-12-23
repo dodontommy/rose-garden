@@ -49,6 +49,9 @@ struct Settings {
   GadgetPlace gadget_boss = GadgetPlace::kRight, gadget_pace = GadgetPlace::kRight;
   // [game]: the CPU's cache timing (on), or MAME's interpreter timing; a new board takes it at power-on.
   bool cpu_cache_timing = true;
+  // [game] cpu_engine: "auto" (the recompiler where the system gives it executable memory, else the interpreter) or
+  // "interpreter". No menu entry: About says which runs.
+  bool cpu_engine_auto = true;
   // [sound]
   int master_volume = 80;  // percent
   int latency_ms = 50;     // the sound kept queued: 30, 50, 80 or 120

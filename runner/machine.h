@@ -27,6 +27,41 @@ enum class Button : uint8_t {
 
 std::optional<Button> button_from_name(std::string_view name);
 
+// What runs the CPU's instructions in Sh3::run_until's place: the same instructions at the same cycles, so the machine
+// computes the same (the recompiler, runner/recomp/machine_engine.h). Without one the interpreter runs them.
+class CpuEngine {
+ public:
+  virtual ~CpuEngine() = default;
+  // Sh3::run_until.
+  virtual void run_until(uint64_t target) = 0;
+  // Work RAM was written outside the CPU (a poke).
+  virtual void ram_changed() = 0;
+  // The machine was loaded from a state: anything the engine made from what the CPU ran before is forgotten.
+  virtual void state_loaded() = 0;
+  // Its name, as the program shows it: "recompiler".
+  virtual const char *name() const = 0;
+  // A video frame begins (Machine::run_frame): the engine may spread its own work over frames.
+  virtual void begin_frame() {}
+  // What it has done so far, for measurements (ibara-headless --speed-out).
+  struct Stats {
+    uint64_t blocks = 0;        // blocks of code it made
+    uint64_t make_ns = 0;       // the time it spent making them
+    uint64_t flushes = 0;       // times it forgot all it had made (memory full, a state loaded, the timing changed)
+    uint64_t remade = 0;        // blocks made again because the code they were made from was written over
+    uint64_t deferred = 0;      // times a block was left to the interpreter for want of time in the frame
+    uint64_t code_bytes = 0;    // the memory its code takes now
+  };
+  virtual Stats stats() const = 0;
+};
+
+// The parts of a machine an engine runs on.
+struct CpuEngineParts {
+  Sh3 &cpu;
+  Cv1kBus &bus;
+  const Roms &roms;
+  const std::vector<uint8_t> &work_ram;
+};
+
 class Machine {
  public:
   static constexpr uint32_t kWorkRamBase = Cv1kBus::kRamBase;
@@ -77,7 +112,26 @@ class Machine {
   // For research and the self-test only: a value the game would reach after an hour's play is set, and what its own
   // code then does is watched (docs/notes/findings.md, "Gadgets for Black Label and Pink Sweets"). Nothing calls it
   // while a player plays, nor in a run that is compared with MAME.
-  void poke_work_ram(uint32_t address, uint8_t value) { work_ram_.at(address - kWorkRamBase) = value; }
+  void poke_work_ram(uint32_t address, uint8_t value) {
+    work_ram_.at(address - kWorkRamBase) = value;
+    bus_->ram_written()[(address - kWorkRamBase) >> Cv1kBus::kRamPageShift] = 1;
+    if (engine_) engine_->ram_changed();
+  }
+
+  // The CPU engine: `make(CpuEngineParts)` gives the one to run the CPU from now on (it may give null: the
+  // interpreter); set_interpreter() puts the interpreter back. The engine is not state and changes nothing the machine
+  // computes: a state saved under one runs on under the other, as does a replay. Set it between two frames.
+  template <class Make>
+  void set_cpu_engine(Make &&make) {
+    engine_.reset();
+    engine_ = make(CpuEngineParts{*cpu_, *bus_, roms_, work_ram_});
+  }
+  void set_interpreter() { engine_.reset(); }
+  // The engine in use, null for the interpreter.
+  const CpuEngine *cpu_engine() const { return engine_.get(); }
+  // Its name: "interpreter" or the engine's own.
+  const char *cpu_engine_name() const { return engine_ ? engine_->name() : "interpreter"; }
+
   // The visible area of the screen bitmap MAME's screen:pixels() reads at the end of the frame, row by row, one
   // bitmap_rgb32 pixel each (0x--RRGGBB; the top byte holds the blitter's transparency bit). The screen keeps two
   // bitmaps and switches them after each update, so this is the drawing of the frame before (see run_frame); the
@@ -131,6 +185,8 @@ class Machine {
   uint64_t frame_ = 0;
   uint64_t rtc_ticks_ = 0;  // seconds the clock chip has counted since power-on
   bool frame_end_ram_read_ = true;
+  mutable std::vector<uint32_t> page_crc_;  // ram_crc's part for each page of work RAM, as it was last hashed
+  std::unique_ptr<CpuEngine> engine_;       // last: it runs on the parts above, and goes before them
 };
 
 }  // namespace ibara

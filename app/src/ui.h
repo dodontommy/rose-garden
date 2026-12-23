@@ -66,9 +66,10 @@ struct GameDataView {
   bool message_bad = false;
 };
 
-// A newer release found (UiState::update): its version, and this program's.
+// A newer release found (UiState::update): its version, this program's, and the release's file for this system
+// (empty when it has none).
 struct UpdateView {
-  std::string version, current;
+  std::string version, current, file;
 };
 
 // A save-state slot as the menus show it.
@@ -97,6 +98,10 @@ struct ReplayView {
 
 enum class Device { kKeyboard, kPad, kMouse };
 
+// What runs the board's CPU (About says): the recompiler, or the interpreter because settings.toml asks for it
+// (cpu_engine = "interpreter") or because the system gives no executable memory. None: no board yet.
+enum class CpuEngineUse { kNone, kRecompiler, kInterpreterChosen, kInterpreterNoMemory };
+
 // What the program tells the menus each frame.
 struct UiState {
   const GameDesc *game = nullptr;
@@ -104,6 +109,7 @@ struct UiState {
   std::string set_inner;         // the zip inside it that was read as the set, or ""
   bool set_given = false;        // on the command line, as the launcher's Easy Setup does: the guide says nothing of it
   bool machine_running = false;  // a machine exists (the set is good)
+  CpuEngineUse cpu_engine = CpuEngineUse::kNone;  // what runs its CPU
   uint64_t machine_frame = 0;
   SDL_Texture *game_tex = nullptr;  // the live picture, upright 240 x 320
   bool game_drawn = false;          // the game has drawn something

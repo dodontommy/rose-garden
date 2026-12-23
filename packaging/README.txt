@@ -60,8 +60,18 @@ LICENCES
 --------
 
 Rose Garden is under the BSD 3-Clause licence. The folder licences/ holds its licence and those of everything it
-is built with: parts adapted from MAME (BSD 3-Clause), SDL 3 (zlib), miniz (MIT), stb_truetype (MIT or public
-domain) and the Noto fonts (SIL Open Font Licence). The Microsoft Visual C++ runtime files beside the program
+is built with: parts adapted from MAME (BSD 3-Clause), SDL 3 (zlib), SLJIT (BSD 2-Clause), miniz (MIT),
+stb_truetype (MIT or public domain), the Noto fonts (SIL Open Font Licence) and Recomp Achievements with rcheevos
+and cJSON. The Microsoft Visual C++ runtime files beside the program
 (msvcp140*.dll, vcruntime140*.dll and the like) are Microsoft's, redistributed as Visual Studio allows.
 
 https://github.com/dodontommy/rose-garden
+
+
+THE LOG FILE
+------------
+
+Each start writes rose-garden.log in the data folder (above: %APPDATA%\RoseGarden on Windows,
+~/.local/share/RoseGarden on Linux, ~/Library/Application Support/RoseGarden on a Mac), and keeps the start
+before's as rose-garden.old.log. Attach it to a problem report: it holds no names, and nothing is ever sent
+anywhere.

@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/dodontommy/rose-garden/releases/latest"><b>Download the latest release</b></a>
-  · Windows x64 · also on RecompLauncher
+  · Windows x64 · Linux x86_64 (tarball or AppImage) · macOS (Apple Silicon or Intel) · also on RecompLauncher
 </p>
 
 <p align="center">
@@ -37,9 +37,15 @@ the sets for the games you own.
 
 1. Have your own ROM set for the game, as MAME names it (for Ibara, `ibara.zip`). A zip or an unzipped folder
    both work.
-2. Either install Rose Garden through [RecompLauncher](https://recomplauncher.com), or download the zip from
-   [Releases](https://github.com/dodontommy/rose-garden/releases/latest), unzip it anywhere and start
-   `RoseGarden.exe`.
+2. Either install Rose Garden through [RecompLauncher](https://recomplauncher.com), or download it from
+   [Releases](https://github.com/dodontommy/rose-garden/releases/latest): on Windows unzip the `-windows-x64.zip`
+   anywhere and start `RoseGarden.exe`; on Linux (glibc 2.35 or newer, a Steam Deck included) unpack the
+   `-linux-x86_64.tar.gz` into a folder and start `./RoseGarden`, or keep the `-linux-x86_64.AppImage` and start it.
+   On a Mac (macOS 13 or newer) unzip the `-macos-arm64.zip` (Apple Silicon) or `-macos-x64.zip` (Intel) and move
+   `RoseGarden.app` where you like. The app is not notarized by Apple, so the first time you open it yourself,
+   Control-click (or right-click) it and choose Open, then Open again; on macOS 15 and newer, if no Open is offered,
+   choose Open Anyway under System Settings, Privacy & Security. After that it opens like any other app. When
+   RecompLauncher starts it, none of this is needed.
 3. Choose your ROM set once. Every file is checked, and a wrong or incomplete set is named file by file.
 
 ## A look around
@@ -60,13 +66,15 @@ fast-forwarded self-test, so their speed readout is above 60.
 **The arcade game, as the board runs it**
 - Picture and sound match MAME 0.289's, frame for frame and sample for sample.
 - Slowdown follows MAME's standard timing, including the CPU's cache, so busy scenes drag as they do there.
+- The game's program runs as machine code made on your computer as it plays (see below).
 - Upright or rotated screens, whole-number scaling, scanline and arcade-monitor filters.
 - The operator menu, with scores and settings kept between sessions.
 
 **Around the game**
-- Gadgets beside the playfield, read from the game's own memory: speed, inputs, rank, medal chain, bombs, next
-  item drop, boss health and time, score pace. Each game shows the ones that make sense for it; Black Label has
-  shot power in place of rank, and Pink Sweets has ships in stock, shield and ship speed.
+- Gadgets beside the playfield, read from the game's own memory: speed, inputs, rank, medal chain, bombs, Drop
+  Order (the item the next carrier or count of kills gives, and the ones after it), boss health and time, score
+  pace. Each game shows the ones that make sense for it; Black Label has shot power in place of rank, and Pink
+  Sweets has ships in stock, shield and ship speed.
 - Save states with ten slots, each with a thumbnail.
 - A replay of every credit, played back exactly.
 - Fast-forward, slow motion and frame advance. Credits that use them, or a loaded state, are marked *Casual*.
@@ -76,17 +84,20 @@ fast-forwarded self-test, so their speed readout is above 60.
 - In RecompLauncher: one-step setup, and achievements and leaderboards for each game. Casual credits and replays
   never count.
 
-**Next**
-- A recompiler in place of the interpreter (see below).
-
 ## How it works
 
 The board has one SH-3 processor, a 2D blitter and a sound chip. Rose Garden is a small reimplementation of that
 one board, written for these games only, with the hardware layer adapted from MAME's BSD-3-Clause CV1000 code.
 
-Today the game's SH-3 program runs on an interpreter inside that layer. The next milestone is a recompiler: it will
-turn the program in your own ROM set into machine code on your PC, in memory, as the game starts. It is not built
-yet. The interpreter already runs the game at close to three times real speed on one core.
+The game's SH-3 program, from your own ROM set, is turned into machine code on your computer, in memory, as the game
+runs, a block at a time ([SLJIT](https://github.com/zherczeg/sljit) writes it, for x86-64 or arm64). Nothing of
+that code is shipped with Rose Garden or written to disk. The interpreter remains, as the reference the recompiler
+is checked against, and as the fallback where a system does not let a program make code: the game is the same
+there, only slower. System > About says which one runs.
+
+On one PC (16 logical cores, Windows 11), the emulated board alone, with no window or sound, ran each game's
+five-minute session at 674-753 frames a second on the recompiler and 304-360 on the interpreter, in the timing
+players use (with the CPU's cache), against the arcade's 60. Those figures are that PC's, not a promise for yours.
 
 ### How it is checked
 
@@ -99,9 +110,16 @@ MAME's, for all three games:
 | Picture | MAME's interpreter | Identical, every frame |
 | Sound | MAME's recorded output | Identical, every sample |
 | Slowdown (pace) | MAME's recompiler | Every picture within 4 frames |
+| The recompiler: work memory, picture and sound | The interpreter, given the same inputs | Identical, every frame of every scenario |
 
-The longest case for each game is a five-minute played session of 18,000 frames. The program around the machine
-has its own hidden self-test, which drives every screen and saves a picture of each.
+The longest case for each game is a five-minute played session of 18,000 frames. The recompiler has been compared
+with the interpreter over the games themselves on Windows and Linux; on the Mac, only over its own test programs,
+which run every integer instruction form it translates. The program around the machine has its own hidden
+self-test, which drives every screen and saves a picture of each.
+
+Not tried yet: Linux has run only in a container, with no display or sound device, not on a Linux desktop or a Steam
+Deck; on a Mac, only GitHub's test machine has run the program, with no ROM set, sound or pad, and the Intel app only
+through Rosetta 2.
 
 ### How it is made
 
@@ -120,6 +138,13 @@ uv run ibara check      # compare the machine with MAME
 
 `ibara.local.example.toml` shows where to point the checks at MAME and your ROM set.
 
+The Linux build and its release run in a Docker container (`uv run python packaging/linux/build.py --package`):
+see [packaging/README.md](packaging/README.md).
+
+The Mac build runs on a Mac with Xcode's command-line tools, CMake and Python 3
+(`python3 packaging/macos/build.py`): it makes `RoseGarden.app` for Apple Silicon and Intel, and its two release
+zips. The same page says how.
+
 ## Licence and credits
 
 BSD 3-Clause ([LICENSE](LICENSE)). Third-party code is listed in [THIRD_PARTY.md](THIRD_PARTY.md).
@@ -128,3 +153,9 @@ BSD 3-Clause ([LICENSE](LICENSE)). Third-party code is listed in [THIRD_PARTY.md
 - The blitter's timing follows "CV1000 Blitter Research" by buffi, through MAME's implementation of it.
 
 Rose Garden is not affiliated with or endorsed by Cave. Ibara and Pink Sweets are trademarks of their owners.
+
+## The log file
+
+Each start writes `rose-garden.log` in the data folder (`%APPDATA%\RoseGarden` on Windows,
+`~/.local/share/RoseGarden` on Linux, `~/Library/Application Support/RoseGarden` on a Mac, or the launcher's data folder for the game), keeping the start before's as
+`rose-garden.old.log`. Attach it to a problem report: it holds no names, and nothing is ever sent anywhere.

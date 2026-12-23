@@ -7,6 +7,15 @@
 #include <cstdio>
 #include <iterator>
 
+#if defined(_MSC_VER)
+#define IBARA_INLINE __forceinline
+#define IBARA_INLINE_SHARED __forceinline
+#else
+#define IBARA_INLINE inline __attribute__((always_inline))
+// Inlined here, and kept as a function too for runner/recomp/, which calls it (GCC and Clang drop it otherwise).
+#define IBARA_INLINE_SHARED inline __attribute__((always_inline, used))
+#endif
+
 namespace ibara {
 namespace {
 
@@ -225,20 +234,251 @@ DrcOp drc_op(uint16_t op) {
   }
 }
 
+// drc_op for every opcode, packed in 16 bits so that the table stays small in the host's caches: the cycles in bits
+// 0-3, the kind in 4-7, then arg0, no_penalty and illegal.
+constexpr uint32_t kDrcArg0 = 0x100, kDrcNoPenalty = 0x200, kDrcIllegal = 0x400;
 struct DrcTable {
-  DrcOp op[65536];
+  uint16_t op[65536];
   DrcTable() {
-    for (uint32_t i = 0; i < 65536; ++i) op[i] = drc_op(static_cast<uint16_t>(i));
+    for (uint32_t i = 0; i < 65536; ++i) {
+      const DrcOp d = drc_op(static_cast<uint16_t>(i));
+      op[i] = static_cast<uint16_t>(d.cycles | (d.kind << 4) | (d.arg0 ? kDrcArg0 : 0) |
+                                    (d.no_penalty ? kDrcNoPenalty : 0) | (d.illegal ? kDrcIllegal : 0));
+    }
   }
 };
+static_assert(kDrcSleep < 16);
 
-const DrcTable &drc_table() {
-  static const DrcTable table;
-  return table;
-}
+const DrcTable kDrcTable;
 
 // What run_until_cache does after the delay slot in progress (Sh3::slot_update_).
 constexpr uint8_t kSlotNone = 0, kSlotUpdate = 1, kSlotRte = 2;
+
+}  // namespace
+
+// ---- Decoding (sh.cpp and sh4.cpp) ----
+//
+// MAME decodes each opcode through nested switches (execute_one, then execute_one_0000, op0010 and the rest, and for
+// groups 0 and 4 the SH-3/4 opcodes by their low byte before the SH-2's by their low six bits). Here those switches are
+// run once for all 65,536 opcodes, at start-up, into a table of what each one is (decode); each instruction executed is
+// then one table lookup and one switch (execute_one). The instructions and their arguments are MAME's.
+
+namespace {
+
+enum Op : uint8_t {
+  kNop,  // ILLEGAL, NOP, and the opcodes MAME's SH-3 does nothing for
+  kUnimplemented,
+  // group 0
+  kStcRbank, kStcSsr, kStcSpc, kPref, kMovcaL, kClrs, kSets, kStcSgr, kStcDbr, kStcSr, kBsrf, kMovbs0, kMovws0, kMovls0,
+  kMull, kClrt, kStsMach, kRts, kMovbl0, kMovwl0, kMovll0, kMacL, kStcGbr, kSett, kDiv0u, kStsMacl, kSleep, kStcVbr,
+  kBraf, kClrmac, kMovt, kStsPr, kRte,
+  // groups 1, 5, 7, 9-11, 13, 14
+  kMovls4, kMovll4, kAddi, kMovwi, kBra, kBsr, kMovli, kMovi,
+  // group 2
+  kMovbs, kMovws, kMovls, kMovbm, kMovwm, kMovlm, kDiv0s, kTst, kAnd, kXor, kOr, kCmpstr, kXtrct, kMulu, kMuls,
+  // group 3
+  kCmpeq, kCmphs, kCmpge, kDiv1, kDmulu, kCmphi, kCmpgt, kSub, kSubc, kSubv, kAdd, kDmuls, kAddc, kAddv,
+  // group 4
+  kShad, kShld, kLdcRbank, kStcmRbank, kLdcmRbank, kStcmSgr, kStcmSsr, kLdcmSsr, kLdcSsr, kStcmSpc, kLdcmSpc, kLdcSpc,
+  kStcmDbr, kLdcmDbr, kLdcDbr, kShll, kShlr, kStsmMach, kStcmSr, kRotl, kRotr, kLdsmMach, kLdcmSr, kShll2, kShlr2,
+  kLdsMach, kJsr, kLdcSr, kMacW, kDt, kCmppz, kStsmMacl, kStcmGbr, kCmppl, kLdsmMacl, kLdcmGbr, kShll8, kShlr8,
+  kLdsMacl, kTas, kLdcGbr, kShal, kShar, kStsmPr, kStcmVbr, kRotcl, kRotcr, kLdsmPr, kLdcmVbr, kShll16, kShlr16, kLdsPr,
+  kJmp, kLdcVbr,
+  // group 6
+  kMovbl, kMovwl, kMovll, kMov, kMovbp, kMovwp, kMovlp, kNot, kSwapb, kSwapw, kNegc, kNeg, kExtub, kExtuw, kExtsb,
+  kExtsw,
+  // group 8
+  kMovbs4, kMovws4, kMovbl4, kMovwl4, kCmpim, kBt, kBf, kBts, kBfs,
+  // group 12
+  kMovbsg, kMovwsg, kMovlsg, kTrapa, kMovblg, kMovwlg, kMovllg, kMova, kTsti, kAndi, kXori, kOri, kTstm, kAndm, kXorm,
+  kOrm,
+  kOpCount
+};
+static_assert(kOpCount <= 256);
+
+// sh34_base_device::execute_one_0000 and sh_common_execution::execute_one_0000's switches.
+Op decode_0000(uint16_t opcode) {
+  switch (opcode & 0xff) {
+    case 0x52: case 0x62: case 0x43: case 0x63: case 0xe3: case 0x68: case 0xe8: case 0x4a: case 0xca:
+      return kNop;  // ILLEGAL
+    case 0x93: case 0xa3: case 0xb3:
+      return kNop;  // TODO in MAME: nothing
+    case 0x82: case 0x92: case 0xa2: case 0xb2: case 0xc2: case 0xd2: case 0xe2: case 0xf2: return kStcRbank;
+    case 0x32: return kStcSsr;
+    case 0x42: return kStcSpc;
+    case 0x83: return kPref;
+    case 0xc3: return kMovcaL;
+    case 0x38: case 0xb8: return kNop;  // LDTLB: only logged for an SH-3
+    case 0x48: case 0xc8: return kClrs;
+    case 0x58: case 0xd8: return kSets;
+    case 0x3a: case 0xba: return kStcSgr;
+    case 0x5a: case 0xda: case 0x6a: case 0xea: return kUnimplemented;  // STS FPUL/FPSCR,Rn
+    case 0x7a: case 0xfa: return kStcDbr;
+    default: break;
+  }
+  switch (opcode & 0x3f) {
+    case 0x02: return kStcSr;
+    case 0x03: return kBsrf;
+    case 0x04: case 0x14: case 0x24: case 0x34: return kMovbs0;
+    case 0x05: case 0x15: case 0x25: case 0x35: return kMovws0;
+    case 0x06: case 0x16: case 0x26: case 0x36: return kMovls0;
+    case 0x07: case 0x17: case 0x27: case 0x37: return kMull;
+    case 0x08: return kClrt;
+    case 0x09: return kNop;
+    case 0x0a: return kStsMach;
+    case 0x0b: return kRts;
+    case 0x0c: case 0x1c: case 0x2c: case 0x3c: return kMovbl0;
+    case 0x0d: case 0x1d: case 0x2d: case 0x3d: return kMovwl0;
+    case 0x0e: case 0x1e: case 0x2e: case 0x3e: return kMovll0;
+    case 0x0f: case 0x1f: case 0x2f: case 0x3f: return kMacL;
+    case 0x12: return kStcGbr;
+    case 0x18: return kSett;
+    case 0x19: return kDiv0u;
+    case 0x1a: return kStsMacl;
+    case 0x1b: return kSleep;
+    case 0x22: return kStcVbr;
+    case 0x23: return kBraf;
+    case 0x28: return kClrmac;
+    case 0x29: return kMovt;
+    case 0x2a: return kStsPr;
+    case 0x2b: return kRte;
+    default: return kNop;  // ILLEGAL
+  }
+}
+
+// sh34_base_device::execute_one_4000 and sh_common_execution::execute_one_4000's switches.
+Op decode_4000(uint16_t opcode) {
+  switch (opcode & 0xff) {
+    case 0x42: case 0x46: case 0x4a: case 0x53: case 0x57: case 0x5e: case 0x63: case 0x67: case 0x6e:
+    case 0x82: case 0x86: case 0x8a: case 0x92: case 0x96: case 0x9a: case 0xa2: case 0xa6: case 0xaa:
+    case 0xc2: case 0xc6: case 0xca: case 0xd2: case 0xd6: case 0xda: case 0xe2: case 0xe6: case 0xea:
+      return kNop;  // ILLEGAL
+    case 0x0c: case 0x1c: case 0x2c: case 0x3c: case 0x4c: case 0x5c: case 0x6c: case 0x7c:
+    case 0x8c: case 0x9c: case 0xac: case 0xbc: case 0xcc: case 0xdc: case 0xec: case 0xfc:
+      return kShad;
+    case 0x0d: case 0x1d: case 0x2d: case 0x3d: case 0x4d: case 0x5d: case 0x6d: case 0x7d:
+    case 0x8d: case 0x9d: case 0xad: case 0xbd: case 0xcd: case 0xdd: case 0xed: case 0xfd:
+      return kShld;
+    case 0x8e: case 0x9e: case 0xae: case 0xbe: case 0xce: case 0xde: case 0xee: case 0xfe: return kLdcRbank;
+    case 0x83: case 0x93: case 0xa3: case 0xb3: case 0xc3: case 0xd3: case 0xe3: case 0xf3: return kStcmRbank;
+    case 0x87: case 0x97: case 0xa7: case 0xb7: case 0xc7: case 0xd7: case 0xe7: case 0xf7: return kLdcmRbank;
+    case 0x32: return kStcmSgr;
+    case 0x33: return kStcmSsr;
+    case 0x37: return kLdcmSsr;
+    case 0x3e: return kLdcSsr;
+    case 0x43: return kStcmSpc;
+    case 0x47: return kLdcmSpc;
+    case 0x4e: return kLdcSpc;
+    case 0x52: case 0x56: case 0x5a: case 0x62: case 0x66: case 0x6a: return kUnimplemented;  // FPUL and FPSCR
+    case 0xf2: return kStcmDbr;
+    case 0xf6: return kLdcmDbr;
+    case 0xfa: return kLdcDbr;
+    default: break;
+  }
+  switch (opcode & 0x3f) {
+    case 0x00: return kShll;
+    case 0x01: return kShlr;
+    case 0x02: return kStsmMach;
+    case 0x03: return kStcmSr;
+    case 0x04: return kRotl;
+    case 0x05: return kRotr;
+    case 0x06: return kLdsmMach;
+    case 0x07: return kLdcmSr;
+    case 0x08: return kShll2;
+    case 0x09: return kShlr2;
+    case 0x0a: return kLdsMach;
+    case 0x0b: return kJsr;
+    case 0x0e: return kLdcSr;
+    case 0x0f: case 0x1f: case 0x2f: case 0x3f: return kMacW;
+    case 0x10: return kDt;
+    case 0x11: return kCmppz;
+    case 0x12: return kStsmMacl;
+    case 0x13: return kStcmGbr;
+    case 0x15: return kCmppl;
+    case 0x16: return kLdsmMacl;
+    case 0x17: return kLdcmGbr;
+    case 0x18: return kShll8;
+    case 0x19: return kShlr8;
+    case 0x1a: return kLdsMacl;
+    case 0x1b: return kTas;
+    case 0x1e: return kLdcGbr;
+    case 0x20: return kShal;
+    case 0x21: return kShar;
+    case 0x22: return kStsmPr;
+    case 0x23: return kStcmVbr;
+    case 0x24: return kRotcl;
+    case 0x25: return kRotcr;
+    case 0x26: return kLdsmPr;
+    case 0x27: return kLdcmVbr;
+    case 0x28: return kShll16;
+    case 0x29: return kShlr16;
+    case 0x2a: return kLdsPr;
+    case 0x2b: return kJmp;
+    case 0x2e: return kLdcVbr;
+    default: return kNop;  // ILLEGAL
+  }
+}
+
+// execute_one, op0010, op0011, op0110, op1000 and op1100's switches.
+Op decode(uint16_t opcode) {
+  switch ((opcode >> 12) & 15) {
+    case 0: return decode_0000(opcode);
+    case 1: return kMovls4;
+    case 2: {
+      constexpr Op ops[16] = {kMovbs, kMovws, kMovls, kNop, kMovbm, kMovwm, kMovlm, kDiv0s,
+                              kTst,   kAnd,   kXor,   kOr,  kCmpstr, kXtrct, kMulu, kMuls};
+      return ops[opcode & 15];
+    }
+    case 3: {
+      constexpr Op ops[16] = {kCmpeq, kNop, kCmphs, kCmpge, kDiv1, kDmulu, kCmphi, kCmpgt,
+                              kSub,   kNop, kSubc,  kSubv,  kAdd,  kDmuls, kAddc,  kAddv};
+      return ops[opcode & 15];
+    }
+    case 4: return decode_4000(opcode);
+    case 5: return kMovll4;
+    case 6: {
+      constexpr Op ops[16] = {kMovbl, kMovwl, kMovll, kMov,  kMovbp, kMovwp, kMovlp, kNot,
+                              kSwapb, kSwapw, kNegc,  kNeg,  kExtub, kExtuw, kExtsb, kExtsw};
+      return ops[opcode & 15];
+    }
+    case 7: return kAddi;
+    case 8:
+      switch ((opcode >> 8) & 15) {
+        case 0: return kMovbs4;
+        case 1: return kMovws4;
+        case 4: return kMovbl4;
+        case 5: return kMovwl4;
+        case 8: return kCmpim;
+        case 9: return kBt;
+        case 11: return kBf;
+        case 13: return kBts;
+        case 15: return kBfs;
+        default: return kNop;  // ILLEGAL
+      }
+    case 9: return kMovwi;
+    case 10: return kBra;
+    case 11: return kBsr;
+    case 12: {
+      constexpr Op ops[16] = {kMovbsg, kMovwsg, kMovlsg, kTrapa, kMovblg, kMovwlg, kMovllg, kMova,
+                              kTsti,   kAndi,   kXori,   kOri,   kTstm,   kAndm,   kXorm,   kOrm};
+      return ops[(opcode >> 8) & 15];
+    }
+    case 13: return kMovli;
+    case 14: return kMovi;
+    default: return kUnimplemented;  // floating point: the SH7709S has no FPU
+  }
+}
+
+struct OpTable {
+  uint8_t op[65536];
+  OpTable() {
+    for (uint32_t i = 0; i < 65536; ++i) op[i] = decode(static_cast<uint16_t>(i));
+  }
+};
+const OpTable kOpTable;
+
+// An opcode's decode for the cache timing's loop: its Op in bits 0-7, its packed DrcTable entry above.
+inline uint32_t op_info(uint16_t opcode) { return kOpTable.op[opcode] | (uint32_t{kDrcTable.op[opcode]} << 8); }
 
 }  // namespace
 
@@ -273,6 +513,13 @@ void Sh3::reset() {
   no_penalty_ = false;
   interpreter_body_ = false;
   code_.reset();
+  desc_info_.clear();
+}
+
+// desc_info_ for the instructions compiled since it was last made.
+void Sh3::sync_desc_info() {
+  for (size_t i = desc_info_.size(); i < code_.size(); ++i)
+    desc_info_.push_back(op_info(code_.desc(static_cast<uint32_t>(i)).opcode));
 }
 
 // sh4_default_exception_priorities
@@ -453,7 +700,7 @@ void Sh3::run_until(uint64_t target) {
   }
   do {
     if (trace_) trace_line();
-    const uint16_t opcode = bus_.read16(s_.pc & SH34_AM);
+    const uint16_t opcode = fetch(s_.pc);
     if (s_.delay) {
       s_.pc = s_.delay;
       s_.delay = 0;
@@ -490,13 +737,14 @@ void Sh3::run_until(uint64_t target) {
 //   compiled and the entry point runs again).
 void Sh3::run_until_cache() {
   enum { kActNone, kActTake, kActTakeJump, kActCheck, kActDrop, kActLose };
-  const DrcTable &table = drc_table();
+  const uint32_t *const flushes = pc_flushes_.data();
+  const size_t flush_count = pc_flushes_.size();
   if (s_.delay) {
     // Only a save state made under interpreter timing (which can stop between a delayed branch and its slot; the
     // generated code never does) gets here: finish the slot as the interpreter would before the entry point's
     // interrupt check, so no interrupt lands between the two.
     if (trace_) trace_line();
-    const uint16_t opcode = bus_.read16(s_.pc & SH34_AM);
+    const uint16_t opcode = fetch(s_.pc);
     s_.pc = s_.delay;
     s_.delay = 0;
     slot_update_ = kSlotNone;
@@ -510,7 +758,7 @@ void Sh3::run_until_cache() {
   for (;;) {
     if (trace_) trace_line();
     const uint32_t insn_pc = s_.pc;
-    const uint16_t opcode = bus_.read16(insn_pc & SH34_AM);
+    const uint16_t opcode = fetch(insn_pc);
     const bool in_slot = s_.delay != 0;
     // The generated code follows the instructions as they run, so it is always at the PC. (Should an instruction
     // leave the PC anywhere else, the CPU goes on from the code compiled for there.)
@@ -521,22 +769,27 @@ void Sh3::run_until_cache() {
     } else {
       s_.pc += 2;
     }
-    const DrcOp &d = table.op[opcode];
+    // The decode compiled with the code, when the opcode is still the one compiled (always, but in a delay slot or for
+    // code changed since).
+    const ShDrcCode::Desc &desc = code_.desc(at);
+    const uint32_t info = !in_slot && desc.opcode == opcode ? desc_info_[at] : op_info(opcode);
+    const uint32_t d = info >> 8;
+    const uint32_t d_kind = (d >> 4) & 15;
     // generate_sequence_instruction: a driver-selected PC flush, then the cycles join the sequence's.
-    for (uint32_t f : pc_flushes_)
-      if (f == insn_pc) drc_pc_ = insn_pc;
-    pending_ += d.cycles;
+    for (size_t f = 0; f < flush_count; ++f)
+      if (flushes[f] == insn_pc) drc_pc_ = insn_pc;
+    pending_ += static_cast<int>(d & 15);
     // sh7709s_device::generate_group_0/4/15: callc cfunc_drc_update_icache before the instruction.
     const uint32_t group = opcode >> 12;
     if (group == 0 || group == 4 || group == 15) {
       cache_.update_icache_tick();
       icount_ -= static_cast<int>(cache_.access_penalty(drc_pc_, false));
     }
-    if (d.arg0) arg0_ = opcode;
-    if (d.illegal) drc_pc_ = insn_pc;
+    if (d & kDrcArg0) arg0_ = opcode;
+    if (d & kDrcIllegal) drc_pc_ = insn_pc;
     const bool t = (s_.sr & SH_T) != 0;
     int act = kActNone;
-    if (d.kind == kDrcSleep && !in_slot) {
+    if (d_kind == kDrcSleep && !in_slot) {
       // generate_group_0 SLEEP: with sleep_mode 2 it becomes 0 and the code goes on (on a path whose count the
       // other one zeroed); otherwise sleep_mode becomes 1, the cycles are taken off, and the CPU stops to come back
       // to the SLEEP if icount went below zero, else goes on to the next instruction.
@@ -554,9 +807,9 @@ void Sh3::run_until_cache() {
         }
       }
     } else {
-      no_penalty_ = d.no_penalty;
-      interpreter_body_ = d.arg0 && !d.illegal;
-      execute_one(opcode);
+      no_penalty_ = (d & kDrcNoPenalty) != 0;
+      interpreter_body_ = (d & (kDrcArg0 | kDrcIllegal)) == kDrcArg0;
+      execute_op(info & 0xff, opcode);
       no_penalty_ = false;
       interpreter_body_ = false;
     }
@@ -566,7 +819,7 @@ void Sh3::run_until_cache() {
       if (slot_update_ == kSlotRte) act = kActCheck;
       slot_update_ = kSlotNone;
     } else {
-      switch (d.kind) {
+      switch (d_kind) {
         case kDrcAccess: act = kActTake; break;
         case kDrcCond:
           // BT taken with T set, BF with T clear
@@ -652,7 +905,7 @@ void Sh3::run_until_cache() {
 
 // static_generate_memory_accessor (sh7709s.cpp): an address below 0xE0000000 is stored in arg0 first; one at or
 // above it jumps past that store, so access_penalty then charges for whatever arg0 last held.
-void Sh3::drc_access(uint32_t address, bool write) {
+IBARA_INLINE void Sh3::drc_access(uint32_t address, bool write) {
   if (no_penalty_) return;
   if (address < 0xe0000000) arg0_ = address;
   icount_ -= static_cast<int>(cache_.access_penalty(arg0_, write));
@@ -665,7 +918,7 @@ void Sh3::drc_check_irq() {
 }
 
 // hashjmp [pc],nocode: to the code compiled for the PC, through its check that the code there is unchanged.
-uint32_t Sh3::drc_jump() {
+IBARA_INLINE uint32_t Sh3::drc_jump() {
   uint32_t at = 0;
   if (code_.find(s_.pc, at) && code_.valid(at, bus_)) return at;
   return drc_nocode();
@@ -677,6 +930,7 @@ uint32_t Sh3::drc_nocode() {
   for (;;) {
     drc_pc_ = s_.pc;
     code_.compile(s_.pc, bus_);
+    sync_desc_info();
     drc_check_irq();
     uint32_t at = 0;
     if (code_.find(s_.pc, at) && code_.valid(at, bus_)) return at;
@@ -718,32 +972,50 @@ void Sh3::report_unimplemented(uint16_t opcode) {
 // 0xE0000000 and above is not.
 // With cache timing each access then pays access_penalty, after the device has seen it, as the recompiler's memory
 // accessors call it after the read or write (drc_access).
-uint8_t Sh3::read_byte(uint32_t a) {
-  const uint8_t v = bus_.read8(a >= 0xe0000000 ? a : a & SH34_AM);
+// Plain RAM and ROM are read and written directly (Sh3Bus::Direct), the rest through the bus.
+IBARA_INLINE_SHARED uint8_t Sh3::read_byte(uint32_t a) {
+  const uint32_t pa = a >= 0xe0000000 ? a : a & SH34_AM;
+  uint32_t v;
+  if (!direct_read<1>(direct_, pa, v)) v = bus_.read8(pa);
+  if (cache_timing_) drc_access(a, false);
+  return static_cast<uint8_t>(v);
+}
+IBARA_INLINE_SHARED uint16_t Sh3::read_word(uint32_t a) {
+  const uint32_t pa = a >= 0xe0000000 ? a : a & SH34_AM;
+  uint32_t v;
+  if (!direct_read<2>(direct_, pa, v)) v = bus_.read16(pa);
+  if (cache_timing_) drc_access(a, false);
+  return static_cast<uint16_t>(v);
+}
+IBARA_INLINE_SHARED uint32_t Sh3::read_long(uint32_t a) {
+  const uint32_t pa = a >= 0xe0000000 ? a : a & SH34_AM;
+  uint32_t v;
+  if (!direct_read<4>(direct_, pa, v)) v = bus_.read32(pa);
   if (cache_timing_) drc_access(a, false);
   return v;
 }
-uint16_t Sh3::read_word(uint32_t a) {
-  const uint16_t v = bus_.read16(a >= 0xe0000000 ? a : a & SH34_AM);
-  if (cache_timing_) drc_access(a, false);
-  return v;
-}
-uint32_t Sh3::read_long(uint32_t a) {
-  const uint32_t v = bus_.read32(a >= 0xe0000000 ? a : a & SH34_AM);
-  if (cache_timing_) drc_access(a, false);
-  return v;
-}
-void Sh3::write_byte(uint32_t a, uint8_t d) {
-  bus_.write8(a >= 0xe0000000 ? a : a & SH34_AM, d);
+IBARA_INLINE_SHARED void Sh3::write_byte(uint32_t a, uint8_t d) {
+  const uint32_t pa = a >= 0xe0000000 ? a : a & SH34_AM;
+  if (!direct_write<1>(direct_, pa, d)) bus_.write8(pa, d);
   if (cache_timing_) drc_access(a, true);
 }
-void Sh3::write_word(uint32_t a, uint16_t d) {
-  bus_.write16(a >= 0xe0000000 ? a : a & SH34_AM, d);
+IBARA_INLINE_SHARED void Sh3::write_word(uint32_t a, uint16_t d) {
+  const uint32_t pa = a >= 0xe0000000 ? a : a & SH34_AM;
+  if (!direct_write<2>(direct_, pa, d)) bus_.write16(pa, d);
   if (cache_timing_) drc_access(a, true);
 }
-void Sh3::write_long(uint32_t a, uint32_t d) {
-  bus_.write32(a >= 0xe0000000 ? a : a & SH34_AM, d);
+IBARA_INLINE_SHARED void Sh3::write_long(uint32_t a, uint32_t d) {
+  const uint32_t pa = a >= 0xe0000000 ? a : a & SH34_AM;
+  if (!direct_write<4>(direct_, pa, d)) bus_.write32(pa, d);
   if (cache_timing_) drc_access(a, true);
+}
+
+// The instruction fetch: the PC masked to 29 bits, whatever its region.
+IBARA_INLINE uint16_t Sh3::fetch(uint32_t pc) {
+  const uint32_t pa = pc & SH34_AM;
+  uint32_t v;
+  if (!direct_read<2>(direct_, pa, v)) v = bus_.read16(pa);
+  return static_cast<uint16_t>(v);
 }
 
 // sh34_base_device::sh4_change_register_bank
@@ -1710,310 +1982,223 @@ void Sh3::SHLD(uint16_t opcode) {
     s_.r[n] = s_.r[n] >> ((~s_.r[m] & 0x1F) + 1);
 }
 
-// ---- Dispatch (sh.cpp and sh4.cpp) ----
+// ---- Dispatch (sh.cpp and sh4.cpp): the decode is at the top of this file ----
 
-void Sh3::op0010(uint16_t opcode) {
+IBARA_INLINE_SHARED void Sh3::execute_one(uint16_t opcode) { execute_op(kOpTable.op[opcode], opcode); }
+
+IBARA_INLINE void Sh3::execute_op(uint32_t op, uint16_t opcode) {
   const uint32_t m = REG_M(opcode), n = REG_N(opcode);
-  switch (opcode & 15) {
-    case 0: MOVBS(m, n); break;
-    case 1: MOVWS(m, n); break;
-    case 2: MOVLS(m, n); break;
-    case 3: break;  // ILLEGAL: a NOP in MAME's SH-3/4
-    case 4: MOVBM(m, n); break;
-    case 5: MOVWM(m, n); break;
-    case 6: MOVLM(m, n); break;
-    case 7: DIV0S(m, n); break;
-    case 8: TST(m, n); break;
-    case 9: AND(m, n); break;
-    case 10: XOR(m, n); break;
-    case 11: OR(m, n); break;
-    case 12: CMPSTR(m, n); break;
-    case 13: XTRCT(m, n); break;
-    case 14: MULU(m, n); break;
-    case 15: MULS(m, n); break;
-  }
-}
-
-void Sh3::op0011(uint16_t opcode) {
-  const uint32_t m = REG_M(opcode), n = REG_N(opcode);
-  switch (opcode & 15) {
-    case 0: CMPEQ(m, n); break;
-    case 1: break;  // ILLEGAL
-    case 2: CMPHS(m, n); break;
-    case 3: CMPGE(m, n); break;
-    case 4: DIV1(m, n); break;
-    case 5: DMULU(m, n); break;
-    case 6: CMPHI(m, n); break;
-    case 7: CMPGT(m, n); break;
-    case 8: SUB(m, n); break;
-    case 9: break;  // ILLEGAL
-    case 10: SUBC(m, n); break;
-    case 11: SUBV(m, n); break;
-    case 12: ADD(m, n); break;
-    case 13: DMULS(m, n); break;
-    case 14: ADDC(m, n); break;
-    case 15: ADDV(m, n); break;
-  }
-}
-
-void Sh3::op0110(uint16_t opcode) {
-  const uint32_t m = REG_M(opcode), n = REG_N(opcode);
-  switch (opcode & 15) {
-    case 0: MOVBL(m, n); break;
-    case 1: MOVWL(m, n); break;
-    case 2: MOVLL(m, n); break;
-    case 3: MOV(m, n); break;
-    case 4: MOVBP(m, n); break;
-    case 5: MOVWP(m, n); break;
-    case 6: MOVLP(m, n); break;
-    case 7: NOT(m, n); break;
-    case 8: SWAPB(m, n); break;
-    case 9: SWAPW(m, n); break;
-    case 10: NEGC(m, n); break;
-    case 11: NEG(m, n); break;
-    case 12: EXTUB(m, n); break;
-    case 13: EXTUW(m, n); break;
-    case 14: EXTSB(m, n); break;
-    case 15: EXTSW(m, n); break;
-  }
-}
-
-void Sh3::op1000(uint16_t opcode) {
-  switch ((opcode >> 8) & 15) {
-    case 0: MOVBS4(opcode & 0x0f, REG_M(opcode)); break;
-    case 1: MOVWS4(opcode & 0x0f, REG_M(opcode)); break;
-    case 4: MOVBL4(REG_M(opcode), opcode & 0x0f); break;
-    case 5: MOVWL4(REG_M(opcode), opcode & 0x0f); break;
-    case 8: CMPIM(opcode & 0xff); break;
-    case 9: BT(opcode & 0xff); break;
-    case 11: BF(opcode & 0xff); break;
-    case 13: BTS(opcode & 0xff); break;
-    case 15: BFS(opcode & 0xff); break;
-    default: break;  // ILLEGAL
-  }
-}
-
-void Sh3::op1100(uint16_t opcode) {
-  const uint32_t i = opcode & 0xff;
-  switch ((opcode >> 8) & 15) {
-    case 0: MOVBSG(i); break;
-    case 1: MOVWSG(i); break;
-    case 2: MOVLSG(i); break;
-    case 3: TRAPA(i); break;
-    case 4: MOVBLG(i); break;
-    case 5: MOVWLG(i); break;
-    case 6: MOVLLG(i); break;
-    case 7: MOVA(i); break;
-    case 8: TSTI(i); break;
-    case 9: ANDI(i); break;
-    case 10: XORI(i); break;
-    case 11: ORI(i); break;
-    case 12: TSTM(i); break;
-    case 13: ANDM(i); break;
-    case 14: XORM(i); break;
-    case 15: ORM(i); break;
-  }
-}
-
-// sh34_base_device::execute_one_0000: SH-3/4 instructions first, the rest as the SH-2 decodes them.
-void Sh3::execute_one_0000(uint16_t opcode) {
-  const uint32_t n = REG_N(opcode);
-  switch (opcode & 0xff) {
-    case 0x52: case 0x62: case 0x43: case 0x63: case 0xe3: case 0x68: case 0xe8: case 0x4a: case 0xca:
-      break;  // ILLEGAL
-    case 0x93: case 0xa3: case 0xb3:
-      break;  // TODO in MAME: nothing
-    case 0x82: case 0x92: case 0xa2: case 0xb2: case 0xc2: case 0xd2: case 0xe2: case 0xf2:
-      STCRBANK(opcode);
-      break;
-    case 0x32: s_.r[n] = s_.ssr; break;  // STC SSR,Rn
-    case 0x42: s_.r[n] = s_.spc; break;  // STC SPC,Rn
-    case 0x83:                           // PREF @Rn: MAME stops with a fatal error for an SH-3 in 0xE0000000-0xE3FFFFFF
+  const uint32_t i8 = opcode & 0xff, d4 = opcode & 0x0f;
+  switch (static_cast<Op>(op)) {
+    case kNop: break;
+    case kUnimplemented: report_unimplemented(opcode); break;
+    // group 0
+    case kStcRbank: STCRBANK(opcode); break;
+    case kStcSsr: s_.r[n] = s_.ssr; break;  // STC SSR,Rn
+    case kStcSpc: s_.r[n] = s_.spc; break;  // STC SPC,Rn
+    case kPref:  // PREF @Rn: MAME stops with a fatal error for an SH-3 in 0xE0000000-0xE3FFFFFF
       if (s_.r[n] >= 0xE0000000 && s_.r[n] <= 0xE3FFFFFF) report_unimplemented(opcode);
       break;
-    case 0xc3:  // MOVCA.L R0,@Rn
+    case kMovcaL:  // MOVCA.L R0,@Rn
       s_.ea = s_.r[n];
       write_long(s_.ea, s_.r[0]);
       break;
-    case 0x38: case 0xb8:
-      break;  // LDTLB: only logged for an SH-3
-    case 0x48: case 0xc8: s_.sr &= ~SH_S; break;  // CLRS
-    case 0x58: case 0xd8: s_.sr |= SH_S; break;   // SETS
-    case 0x3a: case 0xba: s_.r[n] = s_.sgr; break;  // STC SGR,Rn
-    case 0x5a: case 0xda: case 0x6a: case 0xea:      // STS FPUL/FPSCR,Rn
-      report_unimplemented(opcode);
-      break;
-    case 0x7a: case 0xfa: s_.r[n] = s_.dbr; break;  // STC DBR,Rn
-    default: execute_one_0000_common(opcode); break;
-  }
-}
-
-void Sh3::execute_one_0000_common(uint16_t opcode) {
-  const uint32_t m = REG_M(opcode), n = REG_N(opcode);
-  switch (opcode & 0x3f) {
-    case 0x02: s_.r[n] = s_.sr; break;  // STC SR,Rn
-    case 0x03: BSRF(n); break;
-    case 0x04: case 0x14: case 0x24: case 0x34: MOVBS0(m, n); break;
-    case 0x05: case 0x15: case 0x25: case 0x35: MOVWS0(m, n); break;
-    case 0x06: case 0x16: case 0x26: case 0x36: MOVLS0(m, n); break;
-    case 0x07: case 0x17: case 0x27: case 0x37: MULL(m, n); break;
-    case 0x08: CLRT(); break;
-    case 0x09: break;  // NOP
-    case 0x0a: s_.r[n] = s_.mach; break;  // STS MACH,Rn
-    case 0x0b: RTS(); break;
-    case 0x0c: case 0x1c: case 0x2c: case 0x3c: MOVBL0(m, n); break;
-    case 0x0d: case 0x1d: case 0x2d: case 0x3d: MOVWL0(m, n); break;
-    case 0x0e: case 0x1e: case 0x2e: case 0x3e: MOVLL0(m, n); break;
-    case 0x0f: case 0x1f: case 0x2f: case 0x3f: MAC_L(m, n); break;
-    case 0x12: s_.r[n] = s_.gbr; break;  // STC GBR,Rn
-    case 0x18: SETT(); break;
-    case 0x19: DIV0U(); break;
-    case 0x1a: s_.r[n] = s_.macl; break;  // STS MACL,Rn
-    case 0x1b: SLEEP(); break;
-    case 0x22: s_.r[n] = s_.vbr; break;  // STC VBR,Rn
-    case 0x23: BRAF(n); break;
-    case 0x28: CLRMAC(); break;
-    case 0x29: MOVT(n); break;
-    case 0x2a: s_.r[n] = s_.pr; break;  // STS PR,Rn
-    case 0x2b: RTE(); break;
-    default: break;  // ILLEGAL
-  }
-}
-
-// sh34_base_device::execute_one_4000
-void Sh3::execute_one_4000(uint16_t opcode) {
-  const uint32_t n = REG_N(opcode);
-  switch (opcode & 0xff) {
-    case 0x42: case 0x46: case 0x4a: case 0x53: case 0x57: case 0x5e: case 0x63: case 0x67: case 0x6e:
-    case 0x82: case 0x86: case 0x8a: case 0x92: case 0x96: case 0x9a: case 0xa2: case 0xa6: case 0xaa:
-    case 0xc2: case 0xc6: case 0xca: case 0xd2: case 0xd6: case 0xda: case 0xe2: case 0xe6: case 0xea:
-      break;  // ILLEGAL
-    case 0x0c: case 0x1c: case 0x2c: case 0x3c: case 0x4c: case 0x5c: case 0x6c: case 0x7c:
-    case 0x8c: case 0x9c: case 0xac: case 0xbc: case 0xcc: case 0xdc: case 0xec: case 0xfc:
-      SHAD(opcode);
-      break;
-    case 0x0d: case 0x1d: case 0x2d: case 0x3d: case 0x4d: case 0x5d: case 0x6d: case 0x7d:
-    case 0x8d: case 0x9d: case 0xad: case 0xbd: case 0xcd: case 0xdd: case 0xed: case 0xfd:
-      SHLD(opcode);
-      break;
-    case 0x8e: case 0x9e: case 0xae: case 0xbe: case 0xce: case 0xde: case 0xee: case 0xfe:
-      LDCRBANK(opcode);
-      break;
-    case 0x83: case 0x93: case 0xa3: case 0xb3: case 0xc3: case 0xd3: case 0xe3: case 0xf3:
-      STCMRBANK(opcode);
-      break;
-    case 0x87: case 0x97: case 0xa7: case 0xb7: case 0xc7: case 0xd7: case 0xe7: case 0xf7:
-      LDCMRBANK(opcode);
-      break;
-    case 0x32:  // STC.L SGR,@-Rn
+    case kClrs: s_.sr &= ~SH_S; break;
+    case kSets: s_.sr |= SH_S; break;
+    case kStcSgr: s_.r[n] = s_.sgr; break;  // STC SGR,Rn
+    case kStcDbr: s_.r[n] = s_.dbr; break;  // STC DBR,Rn
+    case kStcSr: s_.r[n] = s_.sr; break;    // STC SR,Rn
+    case kBsrf: BSRF(n); break;
+    case kMovbs0: MOVBS0(m, n); break;
+    case kMovws0: MOVWS0(m, n); break;
+    case kMovls0: MOVLS0(m, n); break;
+    case kMull: MULL(m, n); break;
+    case kClrt: CLRT(); break;
+    case kStsMach: s_.r[n] = s_.mach; break;  // STS MACH,Rn
+    case kRts: RTS(); break;
+    case kMovbl0: MOVBL0(m, n); break;
+    case kMovwl0: MOVWL0(m, n); break;
+    case kMovll0: MOVLL0(m, n); break;
+    case kMacL: MAC_L(m, n); break;
+    case kStcGbr: s_.r[n] = s_.gbr; break;  // STC GBR,Rn
+    case kSett: SETT(); break;
+    case kDiv0u: DIV0U(); break;
+    case kStsMacl: s_.r[n] = s_.macl; break;  // STS MACL,Rn
+    case kSleep: SLEEP(); break;
+    case kStcVbr: s_.r[n] = s_.vbr; break;  // STC VBR,Rn
+    case kBraf: BRAF(n); break;
+    case kClrmac: CLRMAC(); break;
+    case kMovt: MOVT(n); break;
+    case kStsPr: s_.r[n] = s_.pr; break;  // STS PR,Rn
+    case kRte: RTE(); break;
+    // groups 1, 5, 7, 9-11, 13, 14
+    case kMovls4: MOVLS4(m, d4, n); break;
+    case kMovll4: MOVLL4(m, d4, n); break;
+    case kAddi: ADDI(i8, n); break;
+    case kMovwi: MOVWI(i8, n); break;
+    case kBra: BRA(opcode & 0xfff); break;
+    case kBsr: BSR(opcode & 0xfff); break;
+    case kMovli: MOVLI(i8, n); break;
+    case kMovi: MOVI(i8, n); break;
+    // group 2
+    case kMovbs: MOVBS(m, n); break;
+    case kMovws: MOVWS(m, n); break;
+    case kMovls: MOVLS(m, n); break;
+    case kMovbm: MOVBM(m, n); break;
+    case kMovwm: MOVWM(m, n); break;
+    case kMovlm: MOVLM(m, n); break;
+    case kDiv0s: DIV0S(m, n); break;
+    case kTst: TST(m, n); break;
+    case kAnd: AND(m, n); break;
+    case kXor: XOR(m, n); break;
+    case kOr: OR(m, n); break;
+    case kCmpstr: CMPSTR(m, n); break;
+    case kXtrct: XTRCT(m, n); break;
+    case kMulu: MULU(m, n); break;
+    case kMuls: MULS(m, n); break;
+    // group 3
+    case kCmpeq: CMPEQ(m, n); break;
+    case kCmphs: CMPHS(m, n); break;
+    case kCmpge: CMPGE(m, n); break;
+    case kDiv1: DIV1(m, n); break;
+    case kDmulu: DMULU(m, n); break;
+    case kCmphi: CMPHI(m, n); break;
+    case kCmpgt: CMPGT(m, n); break;
+    case kSub: SUB(m, n); break;
+    case kSubc: SUBC(m, n); break;
+    case kSubv: SUBV(m, n); break;
+    case kAdd: ADD(m, n); break;
+    case kDmuls: DMULS(m, n); break;
+    case kAddc: ADDC(m, n); break;
+    case kAddv: ADDV(m, n); break;
+    // group 4
+    case kShad: SHAD(opcode); break;
+    case kShld: SHLD(opcode); break;
+    case kLdcRbank: LDCRBANK(opcode); break;
+    case kStcmRbank: STCMRBANK(opcode); break;
+    case kLdcmRbank: LDCMRBANK(opcode); break;
+    case kStcmSgr:  // STC.L SGR,@-Rn
       s_.r[n] -= 4;
       s_.ea = s_.r[n];
       write_long(s_.ea, s_.sgr);
       break;
-    case 0x33:  // STC.L SSR,@-Rn
+    case kStcmSsr:  // STC.L SSR,@-Rn
       s_.r[n] -= 4;
       s_.ea = s_.r[n];
       write_long(s_.ea, s_.ssr);
       break;
-    case 0x37:  // LDC.L @Rn+,SSR
+    case kLdcmSsr:  // LDC.L @Rn+,SSR
       s_.ea = s_.r[n];
       s_.ssr = read_long(s_.ea);
       s_.r[n] += 4;
       break;
-    case 0x3e: s_.ssr = s_.r[n]; break;  // LDC Rn,SSR
-    case 0x43:                           // STC.L SPC,@-Rn
+    case kLdcSsr: s_.ssr = s_.r[n]; break;  // LDC Rn,SSR
+    case kStcmSpc:                          // STC.L SPC,@-Rn
       s_.r[n] -= 4;
       s_.ea = s_.r[n];
       write_long(s_.ea, s_.spc);
       break;
-    case 0x47:  // LDC.L @Rn+,SPC
+    case kLdcmSpc:  // LDC.L @Rn+,SPC
       s_.ea = s_.r[n];
       s_.spc = read_long(s_.ea);
       s_.r[n] += 4;
       break;
-    case 0x4e: s_.spc = s_.r[n]; break;  // LDC Rn,SPC
-    case 0x52: case 0x56: case 0x5a: case 0x62: case 0x66: case 0x6a:  // FPUL and FPSCR
-      report_unimplemented(opcode);
-      break;
-    case 0xf2:  // STC.L DBR,@-Rn
+    case kLdcSpc: s_.spc = s_.r[n]; break;  // LDC Rn,SPC
+    case kStcmDbr:                          // STC.L DBR,@-Rn
       s_.r[n] -= 4;
       s_.ea = s_.r[n];
       write_long(s_.ea, s_.dbr);
       break;
-    case 0xf6:  // LDC.L @Rn+,DBR
+    case kLdcmDbr:  // LDC.L @Rn+,DBR
       s_.ea = s_.r[n];
       s_.dbr = read_long(s_.ea);
       s_.r[n] += 4;
       break;
-    case 0xfa: s_.dbr = s_.r[n]; break;  // LDC Rn,DBR
-    default: execute_one_4000_common(opcode); break;
-  }
-}
-
-void Sh3::execute_one_4000_common(uint16_t opcode) {
-  const uint32_t m = REG_M(opcode), n = REG_N(opcode);
-  switch (opcode & 0x3f) {
-    case 0x00: SHLL(n); break;
-    case 0x01: SHLR(n); break;
-    case 0x02: STSMMACH(n); break;
-    case 0x03: STCMSR(n); break;
-    case 0x04: ROTL(n); break;
-    case 0x05: ROTR(n); break;
-    case 0x06: LDSMMACH(n); break;
-    case 0x07: LDCMSR(opcode); break;
-    case 0x08: s_.r[n] <<= 2; break;  // SHLL2
-    case 0x09: s_.r[n] >>= 2; break;  // SHLR2
-    case 0x0a: LDSMACH(n); break;
-    case 0x0b: JSR(n); break;
-    case 0x0e: LDCSR(opcode); break;
-    case 0x0f: case 0x1f: case 0x2f: case 0x3f: MAC_W(m, n); break;
-    case 0x10: DT(n); break;
-    case 0x11: CMPPZ(n); break;
-    case 0x12: STSMMACL(n); break;
-    case 0x13: STCMGBR(n); break;
-    case 0x15: CMPPL(n); break;
-    case 0x16: LDSMMACL(n); break;
-    case 0x17: LDCMGBR(n); break;
-    case 0x18: s_.r[n] <<= 8; break;  // SHLL8
-    case 0x19: s_.r[n] >>= 8; break;  // SHLR8
-    case 0x1a: LDSMACL(n); break;
-    case 0x1b: TAS(n); break;
-    case 0x1e: LDCGBR(n); break;
-    case 0x20: SHAL(n); break;
-    case 0x21: SHAR(n); break;
-    case 0x22: STSMPR(n); break;
-    case 0x23: STCMVBR(n); break;
-    case 0x24: ROTCL(n); break;
-    case 0x25: ROTCR(n); break;
-    case 0x26: LDSMPR(n); break;
-    case 0x27: LDCMVBR(n); break;
-    case 0x28: s_.r[n] <<= 16; break;  // SHLL16
-    case 0x29: s_.r[n] >>= 16; break;  // SHLR16
-    case 0x2a: LDSPR(n); break;
-    case 0x2b: JMP(n); break;
-    case 0x2e: LDCVBR(n); break;
-    default: break;  // ILLEGAL
-  }
-}
-
-void Sh3::execute_one(uint16_t opcode) {
-  switch ((opcode >> 12) & 15) {
-    case 0: execute_one_0000(opcode); break;
-    case 1: MOVLS4(REG_M(opcode), opcode & 0x0f, REG_N(opcode)); break;
-    case 2: op0010(opcode); break;
-    case 3: op0011(opcode); break;
-    case 4: execute_one_4000(opcode); break;
-    case 5: MOVLL4(REG_M(opcode), opcode & 0x0f, REG_N(opcode)); break;
-    case 6: op0110(opcode); break;
-    case 7: ADDI(opcode & 0xff, REG_N(opcode)); break;
-    case 8: op1000(opcode); break;
-    case 9: MOVWI(opcode & 0xff, REG_N(opcode)); break;
-    case 10: BRA(opcode & 0xfff); break;
-    case 11: BSR(opcode & 0xfff); break;
-    case 12: op1100(opcode); break;
-    case 13: MOVLI(opcode & 0xff, REG_N(opcode)); break;
-    case 14: MOVI(opcode & 0xff, REG_N(opcode)); break;
-    case 15: report_unimplemented(opcode); break;  // floating point: the SH7709S has no FPU
+    case kLdcDbr: s_.dbr = s_.r[n]; break;  // LDC Rn,DBR
+    case kShll: SHLL(n); break;
+    case kShlr: SHLR(n); break;
+    case kStsmMach: STSMMACH(n); break;
+    case kStcmSr: STCMSR(n); break;
+    case kRotl: ROTL(n); break;
+    case kRotr: ROTR(n); break;
+    case kLdsmMach: LDSMMACH(n); break;
+    case kLdcmSr: LDCMSR(opcode); break;
+    case kShll2: s_.r[n] <<= 2; break;  // SHLL2
+    case kShlr2: s_.r[n] >>= 2; break;  // SHLR2
+    case kLdsMach: LDSMACH(n); break;
+    case kJsr: JSR(n); break;
+    case kLdcSr: LDCSR(opcode); break;
+    case kMacW: MAC_W(m, n); break;
+    case kDt: DT(n); break;
+    case kCmppz: CMPPZ(n); break;
+    case kStsmMacl: STSMMACL(n); break;
+    case kStcmGbr: STCMGBR(n); break;
+    case kCmppl: CMPPL(n); break;
+    case kLdsmMacl: LDSMMACL(n); break;
+    case kLdcmGbr: LDCMGBR(n); break;
+    case kShll8: s_.r[n] <<= 8; break;  // SHLL8
+    case kShlr8: s_.r[n] >>= 8; break;  // SHLR8
+    case kLdsMacl: LDSMACL(n); break;
+    case kTas: TAS(n); break;
+    case kLdcGbr: LDCGBR(n); break;
+    case kShal: SHAL(n); break;
+    case kShar: SHAR(n); break;
+    case kStsmPr: STSMPR(n); break;
+    case kStcmVbr: STCMVBR(n); break;
+    case kRotcl: ROTCL(n); break;
+    case kRotcr: ROTCR(n); break;
+    case kLdsmPr: LDSMPR(n); break;
+    case kLdcmVbr: LDCMVBR(n); break;
+    case kShll16: s_.r[n] <<= 16; break;  // SHLL16
+    case kShlr16: s_.r[n] >>= 16; break;  // SHLR16
+    case kLdsPr: LDSPR(n); break;
+    case kJmp: JMP(n); break;
+    case kLdcVbr: LDCVBR(n); break;
+    // group 6
+    case kMovbl: MOVBL(m, n); break;
+    case kMovwl: MOVWL(m, n); break;
+    case kMovll: MOVLL(m, n); break;
+    case kMov: MOV(m, n); break;
+    case kMovbp: MOVBP(m, n); break;
+    case kMovwp: MOVWP(m, n); break;
+    case kMovlp: MOVLP(m, n); break;
+    case kNot: NOT(m, n); break;
+    case kSwapb: SWAPB(m, n); break;
+    case kSwapw: SWAPW(m, n); break;
+    case kNegc: NEGC(m, n); break;
+    case kNeg: NEG(m, n); break;
+    case kExtub: EXTUB(m, n); break;
+    case kExtuw: EXTUW(m, n); break;
+    case kExtsb: EXTSB(m, n); break;
+    case kExtsw: EXTSW(m, n); break;
+    // group 8: the register is in the Rm field
+    case kMovbs4: MOVBS4(d4, m); break;
+    case kMovws4: MOVWS4(d4, m); break;
+    case kMovbl4: MOVBL4(m, d4); break;
+    case kMovwl4: MOVWL4(m, d4); break;
+    case kCmpim: CMPIM(i8); break;
+    case kBt: BT(i8); break;
+    case kBf: BF(i8); break;
+    case kBts: BTS(i8); break;
+    case kBfs: BFS(i8); break;
+    // group 12
+    case kMovbsg: MOVBSG(i8); break;
+    case kMovwsg: MOVWSG(i8); break;
+    case kMovlsg: MOVLSG(i8); break;
+    case kTrapa: TRAPA(i8); break;
+    case kMovblg: MOVBLG(i8); break;
+    case kMovwlg: MOVWLG(i8); break;
+    case kMovllg: MOVLLG(i8); break;
+    case kMova: MOVA(i8); break;
+    case kTsti: TSTI(i8); break;
+    case kAndi: ANDI(i8); break;
+    case kXori: XORI(i8); break;
+    case kOri: ORI(i8); break;
+    case kTstm: TSTM(i8); break;
+    case kAndm: ANDM(i8); break;
+    case kXorm: XORM(i8); break;
+    case kOrm: ORM(i8); break;
+    default: break;
   }
 }
 

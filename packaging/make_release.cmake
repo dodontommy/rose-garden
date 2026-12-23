@@ -1,7 +1,19 @@
 # Builds the release zip from a release build (docs/spec/launcher.md, "The release"):
 #
 #   cmake -DBUILD_DIR=build/release [-DOUT_DIR=DIR] [-DRUNTIME_DIR=DIR] [-DSDL_LICENSE=FILE] [-DRL_ACH_DIR=DIR]
-#         -P packaging/make_release.cmake
+#         [-DSLJIT_LICENSE=FILE] -P packaging/make_release.cmake
+#
+# With -DSYSTEM=linux it makes OUT_DIR/stage alone, the Linux release's folder (no zip): the program RoseGarden in
+# place of RoseGarden.exe and the Microsoft runtime, packaging/linux/README.txt as README.txt, the rest the same;
+# packaging/linux/package.py packs that one folder as the tarball and the AppImage (packaging/linux/build.py --package).
+#
+# With -DSYSTEM=macos (the build runs it on a Mac, target rosegarden-zip) it makes the Mac release from BUILD_DIR's
+# RoseGarden.app (its program, Info.plist, icon, and in Contents/Resources the assets and lang the program reads):
+# one zip for each architecture the build's program holds, OUT_DIR/RoseGarden-<version>-macos-arm64.zip (Apple
+# Silicon) and RoseGarden-<version>-macos-x64.zip (Intel), each with its .sha256. Each holds at its top RoseGarden.app,
+# its program thinned to that one architecture (lipo) and signed ad hoc (codesign -s -: not notarized), beside
+# recomplauncher.json, packaging/macos/README.txt as README.txt and licences/; ditto packs it, as Finder would, keeping
+# links and the signature.
 #
 # Writes OUT_DIR/RoseGarden-<version>-windows-x64.zip and its .sha256 (OUT_DIR: BUILD_DIR/package). The zip holds, at
 # its top, what a player needs and nothing else:
@@ -29,8 +41,26 @@ if(NOT OUT_DIR)
   set(OUT_DIR "${BUILD_DIR}/package")
 endif()
 get_filename_component(OUT_DIR "${OUT_DIR}" ABSOLUTE)
-if(NOT EXISTS "${BUILD_DIR}/RoseGarden.exe")
-  message(FATAL_ERROR "${BUILD_DIR}/RoseGarden.exe is not there: build the release first")
+if(NOT SYSTEM)
+  set(SYSTEM windows)
+endif()
+if(SYSTEM STREQUAL "windows")
+  set(PROGRAM RoseGarden.exe)
+  set(README_IN "${CMAKE_CURRENT_LIST_DIR}/README.txt")
+  set(README_NEWLINES CRLF)
+elseif(SYSTEM STREQUAL "linux")
+  set(PROGRAM RoseGarden)
+  set(README_IN "${CMAKE_CURRENT_LIST_DIR}/linux/README.txt")
+  set(README_NEWLINES UNIX)
+elseif(SYSTEM STREQUAL "macos")
+  set(PROGRAM RoseGarden.app)
+  set(README_IN "${CMAKE_CURRENT_LIST_DIR}/macos/README.txt")
+  set(README_NEWLINES UNIX)
+else()
+  message(FATAL_ERROR "SYSTEM is windows, linux or macos, not `${SYSTEM}`")
+endif()
+if(NOT EXISTS "${BUILD_DIR}/${PROGRAM}")
+  message(FATAL_ERROR "${BUILD_DIR}/${PROGRAM} is not there: build the release first")
 endif()
 
 file(STRINGS "${ROOT}/app/VERSION" VERSION LIMIT_COUNT 1)
@@ -40,20 +70,25 @@ if(NOT VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+")
 endif()
 set(NAME "RoseGarden-${VERSION}-windows-x64.zip")
 
-# The Visual C++ runtime the program needs beside it (a fresh Windows has none).
-if(NOT RUNTIME_DIR AND DEFINED ENV{VCToolsRedistDir})
+# The Visual C++ runtime the program needs beside it (a fresh Windows has none). Linux needs none: the program links
+# its C++ runtime in and needs glibc alone.
+set(RUNTIME_DLLS "")
+if(SYSTEM STREQUAL "windows" AND NOT RUNTIME_DIR AND DEFINED ENV{VCToolsRedistDir})
   file(GLOB _crt LIST_DIRECTORIES true "$ENV{VCToolsRedistDir}/x64/Microsoft.VC*.CRT")
   list(SORT _crt)
   list(REVERSE _crt)
   list(GET _crt 0 RUNTIME_DIR)
 endif()
-if(NOT RUNTIME_DIR OR NOT EXISTS "${RUNTIME_DIR}/vcruntime140.dll")
-  message(FATAL_ERROR "the Visual C++ runtime was not found (`${RUNTIME_DIR}`): run from a Developer prompt "
-                      "(vcvars64), or give its Microsoft.VC*.CRT folder as -DRUNTIME_DIR")
+if(SYSTEM STREQUAL "windows")
+  if(NOT RUNTIME_DIR OR NOT EXISTS "${RUNTIME_DIR}/vcruntime140.dll")
+    message(FATAL_ERROR "the Visual C++ runtime was not found (`${RUNTIME_DIR}`): run from a Developer prompt "
+                        "(vcvars64), or give its Microsoft.VC*.CRT folder as -DRUNTIME_DIR")
+  endif()
+  # The C++ runtime proper (not vccorlib, which is for C++/CX): the self-test checks every DLL the program imports is
+  # Windows' own or one of these.
+  file(GLOB RUNTIME_DLLS "${RUNTIME_DIR}/msvcp140*.dll" "${RUNTIME_DIR}/vcruntime140*.dll"
+       "${RUNTIME_DIR}/concrt140.dll")
 endif()
-# The C++ runtime proper (not vccorlib, which is for C++/CX): the self-test checks every DLL the program imports is
-# Windows' own or one of these.
-file(GLOB RUNTIME_DLLS "${RUNTIME_DIR}/msvcp140*.dll" "${RUNTIME_DIR}/vcruntime140*.dll" "${RUNTIME_DIR}/concrt140.dll")
 
 if(NOT SDL_LICENSE)
   set(SDL_LICENSE "${BUILD_DIR}/_deps/sdl3-src/LICENSE.txt")
@@ -70,21 +105,35 @@ foreach(_f LICENSE sdk/third_party/rcheevos/LICENSE sdk/third_party/cjson/LICENS
     message(FATAL_ERROR "Recomp Achievements' ${_f} is not in ${RL_ACH_DIR}: give its source as -DRL_ACH_DIR")
   endif()
 endforeach()
+# SLJIT's source as the build fetched it (runner/recomp/CMakeLists.txt): the recompiler links it into the program.
+if(NOT SLJIT_LICENSE)
+  set(SLJIT_LICENSE "${BUILD_DIR}/_deps/sljit-src/LICENSE")
+endif()
+if(NOT EXISTS "${SLJIT_LICENSE}")
+  message(FATAL_ERROR "SLJIT's licence is not at ${SLJIT_LICENSE}: give it as -DSLJIT_LICENSE")
+endif()
 
 # The folder as it goes into the zip, made afresh.
 set(STAGE "${OUT_DIR}/stage")
 file(REMOVE_RECURSE "${STAGE}")
-file(MAKE_DIRECTORY "${STAGE}/assets/legal" "${STAGE}/lang" "${STAGE}/licences")
+# Where the files the program reads go: beside it, or in a Mac app's Contents/Resources (SDL_GetBasePath's answer).
+set(FILES_DIR "${STAGE}")
+if(SYSTEM STREQUAL "macos")
+  set(FILES_DIR "${STAGE}/RoseGarden.app/Contents/Resources")
+endif()
 
-file(COPY "${BUILD_DIR}/RoseGarden.exe" DESTINATION "${STAGE}")
+file(COPY "${BUILD_DIR}/${PROGRAM}" DESTINATION "${STAGE}")
+file(MAKE_DIRECTORY "${FILES_DIR}/assets/legal" "${FILES_DIR}/lang" "${STAGE}/licences")
 file(COPY "${ROOT}/recomplauncher.json" DESTINATION "${STAGE}")
-configure_file("${CMAKE_CURRENT_LIST_DIR}/README.txt" "${STAGE}/README.txt" @ONLY NEWLINE_STYLE CRLF)
-file(COPY "${ROOT}/app/assets/" DESTINATION "${STAGE}/assets")
-file(COPY "${ROOT}/THIRD_PARTY.md" "${ROOT}/LICENSE" DESTINATION "${STAGE}/assets/legal")
-file(COPY "${ROOT}/packaging/achievements/" DESTINATION "${STAGE}/assets/achievements")
+configure_file("${README_IN}" "${STAGE}/README.txt" @ONLY NEWLINE_STYLE ${README_NEWLINES})
+file(COPY "${ROOT}/app/assets/" DESTINATION "${FILES_DIR}/assets")
+file(COPY "${ROOT}/THIRD_PARTY.md" "${ROOT}/LICENSE" DESTINATION "${FILES_DIR}/assets/legal")
+file(COPY "${ROOT}/packaging/achievements/" DESTINATION "${FILES_DIR}/assets/achievements")
 file(GLOB LANGS "${ROOT}/app/lang/*.toml")
-file(COPY ${LANGS} DESTINATION "${STAGE}/lang")
-file(COPY ${RUNTIME_DLLS} DESTINATION "${STAGE}")
+file(COPY ${LANGS} DESTINATION "${FILES_DIR}/lang")
+if(RUNTIME_DLLS)
+  file(COPY ${RUNTIME_DLLS} DESTINATION "${STAGE}")
+endif()
 
 # licences/: each licence as its own file.
 configure_file("${ROOT}/LICENSE" "${STAGE}/licences/RoseGarden.txt" COPYONLY)
@@ -95,6 +144,7 @@ configure_file("${ROOT}/app/assets/fonts/OFL.txt" "${STAGE}/licences/Noto-fonts-
 configure_file("${RL_ACH_DIR}/LICENSE" "${STAGE}/licences/RecompAchievements.txt" COPYONLY)
 configure_file("${RL_ACH_DIR}/sdk/third_party/rcheevos/LICENSE" "${STAGE}/licences/rcheevos.txt" COPYONLY)
 configure_file("${RL_ACH_DIR}/sdk/third_party/cjson/LICENSE" "${STAGE}/licences/cJSON.txt" COPYONLY)
+configure_file("${SLJIT_LICENSE}" "${STAGE}/licences/SLJIT.txt" COPYONLY)
 # stb_truetype keeps its licence at the end of the header.
 file(READ "${ROOT}/app/third_party/stb/stb_truetype.h" _stb)
 string(FIND "${_stb}" "This software is available under 2 licenses" _from)
@@ -165,6 +215,77 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ")
 
+if(SYSTEM STREQUAL "linux")
+  message(STATUS "${STAGE}: the Linux release's folder (packaging/linux/package.py packs it)")
+  return()
+endif()
+
+# The `.sha256` beside a release file: one line, `<sum>  <name>`, ended by a line feed alone: `sha256sum -c` on Linux
+# and `shasum -c` on macOS read a carriage return as part of the file's name (file(WRITE) writes in text mode, which
+# on Windows turns "\n" into CR LF).
+function(write_sum name)
+  file(SHA256 "${OUT_DIR}/${name}" _sha)
+  string(TOLOWER "${_sha}" _sha)
+  file(CONFIGURE OUTPUT "${OUT_DIR}/${name}.sha256" CONTENT "${_sha}  ${name}\n" @ONLY NEWLINE_STYLE UNIX)
+  message(STATUS "${OUT_DIR}/${name}")
+  message(STATUS "sha256 ${_sha}")
+endfunction()
+
+if(SYSTEM STREQUAL "macos")
+  # macOS's own tools, each run in turn; any that fails stops the release.
+  function(mac_run what)
+    execute_process(COMMAND ${ARGN} RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _out)
+    if(NOT _rc EQUAL 0)
+      message(FATAL_ERROR "${what} failed (${_rc}): ${_out}")
+    endif()
+  endfunction()
+  set(_program "${STAGE}/RoseGarden.app/Contents/MacOS/RoseGarden")
+  execute_process(COMMAND lipo -archs "${_program}" OUTPUT_VARIABLE _archs RESULT_VARIABLE _rc
+                  OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(NOT _rc EQUAL 0)
+    message(FATAL_ERROR "lipo cannot read ${_program}")
+  endif()
+  separate_arguments(_archs UNIX_COMMAND "${_archs}")
+  list(LENGTH _archs _count)
+  set(_made 0)
+  # Apple's name for each architecture, and the word the file's name says it by (the launcher's guide: arm64 for ARM).
+  foreach(_pair "arm64=arm64" "x86_64=x64")
+    string(REPLACE "=" ";" _pair "${_pair}")
+    list(GET _pair 0 _arch)
+    list(GET _pair 1 _word)
+    if(NOT _arch IN_LIST _archs)
+      message(STATUS "the program holds no ${_arch}: no -macos-${_word}.zip (build with "
+                     "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64 for both)")
+      continue()
+    endif()
+    set(_name "RoseGarden-${VERSION}-macos-${_word}.zip")
+    set(_dir "${OUT_DIR}/stage-macos-${_word}")
+    set(_app "${_dir}/RoseGarden.app")
+    file(REMOVE_RECURSE "${_dir}")
+    file(MAKE_DIRECTORY "${_dir}")
+    file(COPY "${STAGE}/" DESTINATION "${_dir}")
+    if(_count GREATER 1)
+      mac_run("lipo -thin ${_arch}" lipo "${_program}" -thin ${_arch} -output "${_app}/Contents/MacOS/RoseGarden")
+    endif()
+    # No extended attributes (codesign refuses a bundle with Finder information or resource forks in it), then the
+    # ad-hoc signature of the whole app, sealing Info.plist and every file in Resources.
+    mac_run("xattr -cr" xattr -cr "${_app}")
+    mac_run("codesign" codesign --force --sign - --timestamp=none "${_app}")
+    mac_run("codesign --verify" codesign --verify --strict --verbose=2 "${_app}")
+    # The folder's contents at the zip's top (RoseGarden.app beside recomplauncher.json), packed by ditto as Finder's
+    # Compress packs: links stay links and the signature stays whole. No extended attributes, resource forks, ACLs or
+    # quarantine (none is wanted, and none then turns up as __MACOSX/ or ._ files).
+    file(REMOVE "${OUT_DIR}/${_name}" "${OUT_DIR}/${_name}.sha256")
+    mac_run("ditto" ditto -c -k --norsrc --noextattr --noacl --noqtn "${_dir}" "${OUT_DIR}/${_name}")
+    write_sum("${_name}")
+    math(EXPR _made "${_made} + 1")
+  endforeach()
+  if(_made EQUAL 0)
+    message(FATAL_ERROR "${_program} holds neither arm64 nor x86_64 (lipo says: ${_archs})")
+  endif()
+  return()
+endif()
+
 # The zip: the stage's top-level entries, stored with paths from the stage (so the manifest is at the top).
 file(GLOB _top RELATIVE "${STAGE}" "${STAGE}/*")
 list(SORT _top)
@@ -174,10 +295,4 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${OUT_DIR}/${NAME}" --form
 if(NOT _rc EQUAL 0)
   message(FATAL_ERROR "the zip could not be made (${_rc})")
 endif()
-file(SHA256 "${OUT_DIR}/${NAME}" _sha)
-# One line, `<sum>  <name>`, ended by a line feed alone: `sha256sum -c` on Linux and macOS reads a carriage return as
-# part of the file's name (file(WRITE) writes in text mode, which on Windows turns "\n" into CR LF).
-string(TOLOWER "${_sha}" _sha)
-file(CONFIGURE OUTPUT "${OUT_DIR}/${NAME}.sha256" CONTENT "${_sha}  ${NAME}\n" @ONLY NEWLINE_STYLE UNIX)
-message(STATUS "${OUT_DIR}/${NAME}")
-message(STATUS "sha256 ${_sha}")
+write_sum("${NAME}")

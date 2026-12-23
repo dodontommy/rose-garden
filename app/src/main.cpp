@@ -1,20 +1,34 @@
 // RoseGarden --game PATH [--data DIR] [--selftest OUT]
 // Plays Ibara from the player's ROM set in a window with sound, controls and menus (docs/spec/app.md).
 // Exit 0 when the player quits; 2 for a bad command line (or, under --selftest, a ROM set that cannot be played);
-// under --selftest 1 if a step failed.
+// under --selftest 1 if a step failed, and 3 (or the start's own code) if a start could not open its window, renderer
+// or anything else it needs, with why on stderr.
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include <csignal>
 #include <cstdio>
 #include <exception>
 #include <string>
 
 #include "app.h"
+#include "run_log.h"
 
 int main(int argc, char *argv[]) {
+#ifdef __APPLE__
+  // The achievements library reaches RecompLauncher over a Unix socket (RL_SESSION); a launcher that goes away while a
+  // line is being written must end that line with an error, not the game: macOS signals a write to a closed socket
+  // with SIGPIPE, which would end the program.
+  std::signal(SIGPIPE, SIG_IGN);
+#endif
+  // What is printed on stderr (the machine's warnings too) and a crash are written in the log (run_log.h), once one is
+  // open.
+  rg::runlog::capture_stderr();
+  rg::runlog::install_crash_handlers();
   try {
     rg::Options options;
     if (std::string e = rg::parse_options(argc, argv, options); !e.empty()) {
+      // No data folder is known yet, so no log: stderr and the message box say it.
       std::fprintf(stderr, "RoseGarden: %s\n", e.c_str());
       bool hidden = false;  // the self-test shows no window, not even this one
       for (int i = 1; i < argc; ++i) hidden = hidden || std::string(argv[i]) == "--selftest";
@@ -29,7 +43,11 @@ int main(int argc, char *argv[]) {
     rg::App app(std::move(options));
     return app.run();
   } catch (const std::exception &e) {
+    // App::run has written it in the log as it ended.
     std::fprintf(stderr, "RoseGarden: %s\n", e.what());
+    return 1;
+  } catch (...) {
+    std::fprintf(stderr, "RoseGarden: the program stopped on an error of an unknown kind\n");
     return 1;
   }
 }

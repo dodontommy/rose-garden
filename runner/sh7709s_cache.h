@@ -29,10 +29,32 @@ class Sh7709sCache {
   void set_bsc(const Bsc &bsc) { bsc_ = bsc; }
 
   // sh7709s_device::access_penalty: the cycles an access to `address` (the CPU's virtual address) costs, and the
-  // cache updated as the access leaves it.
-  unsigned access_penalty(uint32_t address, bool write);
+  // cache updated as the access leaves it. The commonest case is taken here: a cacheable address whose line the
+  // cache holds, in the first way that has its tag, as the line used last (cache_access changes nothing then but the
+  // dirty bit of a write, and the access costs nothing).
+  unsigned access_penalty(uint32_t address, bool write) {
+    if (is_cacheable(address)) {
+      const uint32_t cache_address = (address & 0x1fffffff) / kLineSize;
+      Entry *block = cache_[cache_address % kBlocks];
+      for (uint32_t i = 0; i < kWays; i++) {
+        if (block[i].tag != cache_address) continue;
+        if (block[i].lru != kWays - 1) break;
+        if (write) block[i].dirty = 1;
+        return 0;
+      }
+    }
+    return access_penalty_full(address, write);
+  }
   // The first half of sh7709s_device::drc_update_icache: the write-back or precharge in progress moves on a cycle.
-  void update_icache_tick();
+  void update_icache_tick() {
+    if (wb_active_cycles_ > 0) {
+      wb_active_cycles_--;
+      // If we had an active wb complete set the remaining precharge cycles in case of bank conflict
+      if (wb_active_cycles_ == 0) precharge_remaining_cycles_ = mcr_tpc() * 2;
+    } else if (precharge_remaining_cycles_ > 0) {
+      precharge_remaining_cycles_--;
+    }
+  }
   // ccr_w with the CF bit: every line forgotten, dirty or not.
   void invalidate();
   // The memory-mapped address array (0xF0000000-0xF0FFFFFF, cache_7709s_map), with MAME's handler offset: the 32-bit
@@ -57,10 +79,18 @@ class Sh7709sCache {
     uint8_t dirty;  // dirty bit for write eviction
   };
 
+  static bool is_cacheable(uint32_t address) {
+    // 0x00000000 - 0x80000000 2GB cacheable virtual space
+    // 0x80000000 - 0xA0000000 0.5GB fixed physical cacheable space
+    // 0xC0000000 - 0xE0000000 0.5GB virtual cacheable space
+    const uint8_t region = static_cast<uint8_t>(address >> 29);
+    return region != 0x5 && region != 0x7;
+  }
+  unsigned access_penalty_full(uint32_t address, bool write);
   bool cache_access(uint32_t address, bool write);
   uint32_t wcr1_timing(uint32_t address) const;
   uint32_t wcr2_timing(uint32_t address) const;
-  uint32_t mcr_tpc() const;
+  uint32_t mcr_tpc() const { return ((bsc_.mcr >> 14) & 0x3) + 1; }
   uint32_t mcr_rcd() const;
   uint32_t mcr_trwl() const;
   uint32_t cache_line_fetch_count(uint32_t address) const;

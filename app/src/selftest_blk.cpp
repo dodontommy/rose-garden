@@ -19,6 +19,7 @@
 
 #include "app.h"
 #include "ink_log.h"
+#include "run_log.h"
 #include "selftest_state.h"
 #include "selftest_util.h"
 #include "utf8.h"
@@ -642,11 +643,12 @@ void App::add_blk_steps() {
       const std::optional<Eeprom> ib_nv = load_eeprom(eeprom_path(opt_.data, ibara.id), warning);
       const std::optional<Eeprom> bk_nv = load_eeprom(eeprom_path(opt_.data, blk.id), warning);
       const bool nv = ib_nv && bk_nv && saved_eeprom_ && *ib_nv == *saved_eeprom_ && *ib_nv != *bk_nv;
-      // Nothing beside the games' folders but settings.toml.
+      // Nothing beside the games' folders but settings.toml and the program's log (run_log.h), which are no game's.
       std::vector<std::string> stray;
       for (const auto &e : std::filesystem::directory_iterator(opt_.data, ec)) {
         const std::string n = path_to_utf8(e.path().filename());
-        if (n != "settings.toml" && n != ibara.id && n != blk.id) stray.push_back(n);
+        if (n != "settings.toml" && n != runlog::kFileName && n != runlog::kOldFileName && n != ibara.id && n != blk.id)
+          stray.push_back(n);
       }
       const bool ok = g_blk.switched && wrong_place.empty() && in_ibara.empty() && in_blk.empty() && ib_replays >= 1 &&
                       bk_replays >= 1 && bk_states >= 1 && blk_shot && ib_shot && nv && stray.empty();

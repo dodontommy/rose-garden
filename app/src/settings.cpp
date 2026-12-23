@@ -232,6 +232,8 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
                                  : s.gadget_pace) = place;
     } else if (key == "game.cpu_timing" && v.type == T::kString && pick(v.s, {"interpreter", "cache"}) >= 0) {
       s.cpu_cache_timing = v.s == "cache";
+    } else if (key == "game.cpu_engine" && v.type == T::kString && pick(v.s, {"auto", "interpreter"}) >= 0) {
+      s.cpu_engine_auto = v.s == "auto";
     } else if (key == "controls.screenshot_key" && v.type == T::kString) {
       // The first versions' one screenshot key (and pad button, below): kept for a file they wrote.
       s.controls.bind[bind_index(Sys::kScreenshot)].keys = inputs_of({v.s});
@@ -326,7 +328,10 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   o << "score_pace = " << quoted(places[static_cast<int>(s.gadget_pace)]) << "  # off, left or right\n\n";
   o << "[game]\n";
   o << "cpu_timing = " << quoted(s.cpu_cache_timing ? "cache" : "interpreter")
-    << "  # cache: the CPU's cache timing; interpreter: MAME's interpreter's. From the next credit\n\n";
+    << "  # cache: the CPU's cache timing; interpreter: MAME's interpreter's. From the next credit\n";
+  o << "cpu_engine = " << quoted(s.cpu_engine_auto ? "auto" : "interpreter")
+    << "  # auto: the recompiler where the system allows it, else the interpreter; interpreter: always it. The same\n"
+       "# game either way. From the next credit\n\n";
   o << "[sound]\n";
   o << "master_volume = " << s.master_volume << "  # percent\n";
   o << "latency_ms = " << s.latency_ms << "  # 30, 50, 80 or 120\n";

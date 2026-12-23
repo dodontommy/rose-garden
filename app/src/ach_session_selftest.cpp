@@ -1,8 +1,9 @@
 // The launcher's session (achievements.h): achievements go only to the game the launcher started. Four starts, where
-// ROSEGARDEN_SELFTEST_ROMS holds Black Label's and Pink Sweets' sets (else both steps are reported skipped), each with a
+// ROSEGARDEN_SELFTEST_ROMS holds Black Label's and Pink Sweets' sets (else their steps are reported skipped), each with a
 // --rom for every game as the launcher gives them and RL_SESSION naming a pipe this file serves as RecompLauncher does
 // (FakeLauncher: it answers hello with quiet and a list, as the library's own tests/fake_launcher.py does, and keeps
-// every line the program sends).
+// every line the program sends). Each start stands alone, a group of the self-test of its own (session-ibara,
+// session-blk, session-pink, session-none), so they run side by side.
 //   42. --play ibara, as Ibara's tile starts the program: a credit of Black Label, one of Pink Sweets, then one of
 //       Ibara, each game reached through the game select as a player reaches it. On reaching Black Label the note
 //       that only Ibara counts is pictured in English and Japanese, and so is Black Label's Records page.
@@ -13,14 +14,16 @@
 // stock taken away and the score set a touch short of 1,000,000 once the ship is first in play: the next points fire
 // score_1m, an event all three games' lists have (the 0.1.0 fault: one game's events unlocking another's), and the
 // first life lost ends the credit, whose game over sends its score.
-//   ach-session-game     in 42 to 44 the other games' credits: the tracker saw their game over, yet nothing reached
-//                        the pipe while they were on the board (no line at all) and nothing was reported; the session
-//                        game's credit: what it reported reached the pipe, event by event and score by score; every
-//                        hello named the session game's list and rl_ach_set_info was given that id alone. In 45 the
-//                        pipe was never opened and nothing was reported or given to set_info.
-//   ach-other-game-said  the note, on reaching a game that is not the session's, pictured in both languages with every
-//                        glyph in the faces and every line inside its panel; shown once a run (not again on reaching
-//                        the second other game); the Records page of the other game saying the same.
+//   ach-session-ibara, ach-session-blk, ach-session-pink (42 to 44): the other games' credits: the tracker saw their
+//                        game over, yet nothing reached the pipe while they were on the board (no line at all) and
+//                        nothing was reported; the session game's credit: what it reported reached the pipe, event by
+//                        event and score by score; every hello named the session game's list and rl_ach_set_info was
+//                        given that id alone; the note shown on reaching the first other game only, never on the
+//                        second nor on the session game's own menu.
+//   ach-session-none (45): the pipe was never opened and nothing was reported or given to set_info; no note shown.
+//   ach-other-game-said (42): the note, on reaching a game that is not the session's, pictured in both languages with
+//                        every glyph in the faces and every line inside its panel; shown once a run (not again on
+//                        reaching the second other game); the Records page of the other game saying the same.
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
@@ -47,6 +50,16 @@
 #include <windows.h>
 #undef near
 #undef far
+#else
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include <cstring>
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0  // macOS: no SIGPIPE flag on send; the program's end is seen by recv first
+#endif
 #endif
 
 namespace rg {
@@ -60,6 +73,7 @@ constexpr int kSessionIbara = kSessionSelftestFirst, kSessionBlk = kSessionIbara
 static_assert(kSessionNone == kSessionSelftestLast);
 constexpr uint64_t kCoinAfter = 10;  // the coin, frames after Play
 constexpr uint64_t kGiveUp = 9000;   // frames after the coin: the first life lost comes well before
+constexpr int kFramesPerLoop = 24;   // board frames to each drawing, fast-forwarded (no picture is taken in play)
 
 bool ours(int phase) { return phase >= kSessionIbara && phase <= kSessionNone; }
 
@@ -75,16 +89,18 @@ void set_env(const char *name, const std::string &value) {
 }
 
 // RecompLauncher's side of the channel, as its SPEC.md has it: a named pipe in byte mode that the library connects to
-// (RL_SESSION). Every line the program sends is kept; a hello is answered with quiet and a list.
+// (RL_SESSION); on Linux and macOS a Unix socket, whose path RL_SESSION gives (the library's conn_open). Every line the
+// program sends is kept; a hello is answered with quiet and a list.
 class FakeLauncher {
  public:
-  explicit FakeLauncher(const std::string &name) : path_("\\\\.\\pipe\\" + name) {
 #ifdef _WIN32
+  explicit FakeLauncher(const std::string &name) : path_("\\\\.\\pipe\\" + name) {
+#else
+  explicit FakeLauncher(const std::string &name)
+      : path_(path_to_utf8(std::filesystem::temp_directory_path() / (name + ".sock"))) {
+#endif
     thread_ = std::thread([this] { serve(); });
     while (!ready_) std::this_thread::yield();
-#else
-    failed_ = true;
-#endif
   }
   ~FakeLauncher() { stop(); }
   FakeLauncher(const FakeLauncher &) = delete;
@@ -112,11 +128,74 @@ class FakeLauncher {
       Sleep(5);
     }
     thread_.join();
+#else
+    if (!thread_.joinable()) return;
+    stop_ = true;  // the thread looks every few milliseconds
+    thread_.join();
 #endif
   }
 
  private:
-#ifdef _WIN32
+  // The whole lines in `buf`, kept; a hello answered through `answer`.
+  template <typename Answer>
+  void take_lines(std::string &buf, Answer answer) {
+    for (size_t nl; (nl = buf.find('\n')) != std::string::npos;) {
+      std::string line = buf.substr(0, nl);
+      buf.erase(0, nl + 1);
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      if (line.find("\"t\":\"hello\"") != std::string::npos)
+        answer(std::string("{\"t\":\"quiet\"}\n{\"t\":\"list\",\"achievements\":[],\"leaderboards\":[]}\n"));
+      std::lock_guard<std::mutex> l(mu_);
+      lines_.push_back(std::move(line));
+    }
+  }
+#ifndef _WIN32
+  void serve() {
+    const int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    sockaddr_un sa{};
+    sa.sun_family = AF_UNIX;
+    unlink(path_.c_str());
+    if (s < 0 || path_.size() >= sizeof sa.sun_path) {
+      if (s >= 0) close(s);
+      failed_ = true;
+      ready_ = done_ = true;
+      return;
+    }
+    std::memcpy(sa.sun_path, path_.c_str(), path_.size() + 1);
+    if (bind(s, reinterpret_cast<sockaddr *>(&sa), sizeof sa) != 0 || listen(s, 4) != 0) {
+      close(s);
+      failed_ = true;
+      ready_ = done_ = true;
+      return;
+    }
+    ready_ = true;
+    // One connection at a time, as the pipe above serves them, each read until the program lets go of it.
+    while (!stop_) {
+      pollfd wait_for{s, POLLIN, 0};
+      if (poll(&wait_for, 1, 5) <= 0) continue;
+      const int c = accept(s, nullptr, nullptr);
+      if (c < 0) continue;
+      ++connections_;
+      std::string buf;
+      char chunk[4096];
+      for (;;) {  // on stop, what is still in the socket is read first
+        pollfd in{c, POLLIN, 0};
+        if (poll(&in, 1, 5) <= 0) {
+          if (stop_) break;
+          continue;
+        }
+        const ssize_t got = recv(c, chunk, sizeof chunk, 0);
+        if (got <= 0) break;
+        buf.append(chunk, static_cast<size_t>(got));
+        take_lines(buf, [c](const std::string &answer) { send(c, answer.data(), answer.size(), MSG_NOSIGNAL); });
+      }
+      close(c);
+    }
+    close(s);
+    unlink(path_.c_str());
+    done_ = true;
+  }
+#else
   void serve() {
     while (!stop_) {
       HANDLE p = CreateNamedPipeA(path_.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
@@ -137,18 +216,10 @@ class FakeLauncher {
       DWORD got = 0;
       while (ReadFile(p, chunk, sizeof chunk, &got, nullptr) && got > 0) {
         buf.append(chunk, got);
-        for (size_t nl; (nl = buf.find('\n')) != std::string::npos;) {
-          std::string line = buf.substr(0, nl);
-          buf.erase(0, nl + 1);
-          if (!line.empty() && line.back() == '\r') line.pop_back();
-          if (line.find("\"t\":\"hello\"") != std::string::npos) {
-            const std::string answer = "{\"t\":\"quiet\"}\n{\"t\":\"list\",\"achievements\":[],\"leaderboards\":[]}\n";
-            DWORD put = 0;
-            WriteFile(p, answer.data(), static_cast<DWORD>(answer.size()), &put, nullptr);
-          }
-          std::lock_guard<std::mutex> l(mu_);
-          lines_.push_back(std::move(line));
-        }
+        take_lines(buf, [p](const std::string &answer) {
+          DWORD put = 0;
+          WriteFile(p, answer.data(), static_cast<DWORD>(answer.size()), &put, nullptr);
+        });
       }
       DisconnectNamedPipe(p);
       CloseHandle(p);
@@ -156,8 +227,8 @@ class FakeLauncher {
     ready_ = true;
     done_ = true;
   }
-  std::thread thread_;
 #endif
+  std::thread thread_;
   std::string path_;
   std::atomic<bool> ready_{false}, stop_{false}, done_{false}, failed_{false};
   std::atomic<int> connections_{0};
@@ -214,8 +285,16 @@ std::string what(const AchHappening &h) {
 
 }  // namespace
 
-void session_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first) {
+void session_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &art_from, int phase) {
   std::error_code ec;
+  const std::pair<int, const char *> plan[] = {
+      {kSessionIbara, "ibara"}, {kSessionBlk, "ibarablk"}, {kSessionPink, "pinkswts"}, {kSessionNone, ""}};
+  const char *session = nullptr;
+  for (const auto &[p, id] : plan)
+    if (p == phase) session = id;
+  if (!session) return;
+  const std::string step = std::string("ach-session-") +
+                           (phase == kSessionIbara ? "ibara" : phase == kSessionBlk ? "blk" : phase == kSessionPink ? "pink" : "none");
   const char *roms = SDL_getenv("ROSEGARDEN_SELFTEST_ROMS");
   std::map<std::string, std::filesystem::path> sets;
   if (options.game) sets["ibara"] = *options.game;
@@ -227,8 +306,8 @@ void session_selftests(SelftestLog &log, const Options &options, const std::file
   if (sets.size() < 3) {
     const std::string why = !roms || !*roms ? "skipped: ROSEGARDEN_SELFTEST_ROMS is not set, so the other games' sets are not known"
                                             : std::string("skipped: ") + roms + " does not hold both ibarablk.zip and pinkswts.zip";
-    log.steps.push_back({"ach-session-game", true, "", why});
-    log.steps.push_back({"ach-other-game-said", true, "", why});
+    log.steps.push_back({step, true, "", why});
+    if (phase == kSessionIbara) log.steps.push_back({"ach-other-game-said", true, "", why});
     return;
   }
   g = Shared{};
@@ -237,7 +316,7 @@ void session_selftests(SelftestLog &log, const Options &options, const std::file
   auto fresh = [&](const std::string &name) {
     const std::filesystem::path d = options.data / name;
     std::filesystem::remove_all(d, ec);
-    const std::pair<const char *, std::filesystem::path> art[] = {{"ibara", first},
+    const std::pair<const char *, std::filesystem::path> art[] = {{"ibara", art_from},
                                                                   {"ibarablk", options.data / "selftest-blk"},
                                                                   {"pinkswts", options.data / "selftest-pink"}};
     for (const auto &[id, from] : art) {
@@ -252,10 +331,8 @@ void session_selftests(SelftestLog &log, const Options &options, const std::file
   };
   set_env("RL_ACH_TEST", "");
   set_env("RL_ACH_TEST_LOG", "");
-  const std::pair<int, const char *> plan[] = {
-      {kSessionIbara, "ibara"}, {kSessionBlk, "ibarablk"}, {kSessionPink, "pinkswts"}, {kSessionNone, ""}};
-  g.starts.reserve(std::size(plan));
-  for (const auto &[phase, session] : plan) {
+  g.starts.reserve(1);
+  {
     Start &s = g.starts.emplace_back();
     s.phase = phase;
     s.session = session;
@@ -282,7 +359,7 @@ void session_selftests(SelftestLog &log, const Options &options, const std::file
   }
   set_env("RL_SESSION", "");
 
-  // ach-session-game, from what the four starts saw.
+  // ach-session-<game>, from what the start saw.
   bool ok = true;
   std::string note;
   for (const Start &s : g.starts) {
@@ -379,32 +456,33 @@ void session_selftests(SelftestLog &log, const Options &options, const std::file
     ok = ok && good;
     note += (note.empty() ? "" : "; AND ") + n;
   }
-  log.steps.push_back({"ach-session-game", ok, "", note});
   // The note once a run: on the first other game reached, not on the second, never on the session game's own menu,
   // and not with no game named (there is none to name; the Records page says how achievements count).
-  {
-    bool once = true;
-    std::string seen;
-    for (const Start &s : g.starts) {
-      std::string n = s.session.empty() ? "no --play:" : std::string("--play ") + s.session + ":";
-      for (size_t i = 0; i < s.credits.size(); ++i) {
-        const Credit &c = s.credits[i];
-        const bool want = !s.session.empty() && i == 0;
-        once = once && (c.note > 0) == want;
-        n += std::string(" ") + short_name(c.game) + (c.note > 0 ? " shown" : " not shown") +
-             ((c.note > 0) == want ? "" : " (WRONG)");
-      }
-      if (s.credits.empty()) once = false;
-      seen += (seen.empty() ? "" : "; ") + n;
+  bool once = true;
+  std::string seen;
+  for (const Start &s : g.starts) {
+    for (size_t i = 0; i < s.credits.size(); ++i) {
+      const Credit &c = s.credits[i];
+      const bool want = !s.session.empty() && i == 0;
+      once = once && (c.note > 0) == want;
+      seen += std::string(" ") + short_name(c.game) + (c.note > 0 ? " shown" : " not shown") +
+              ((c.note > 0) == want ? "" : " (WRONG)");
     }
-    g.said.ok = g.said.ok && once;
-    g.said.note += "; the note on reaching each game's title menu: " + seen;
+    if (s.credits.empty()) once = false;
   }
-  log.steps.push_back({"ach-other-game-said", g.said.ok, g.said.shot, g.said.note});
-  for (const char *step : {"ach-session-game", "ach-other-game-said"}) {
-    bool seen = false;
-    for (size_t i = before; i < log.steps.size(); ++i) seen = seen || log.steps[i].name == step;
-    if (!seen) log.steps.push_back({step, false, "", "the session's starts ended before this step"});
+  note += "; the note that only the session game counts, on reaching each game's title menu:" + seen;
+  log.steps.push_back({step, ok && once, "", note});
+  if (phase == kSessionIbara) {
+    g.said.ok = g.said.ok && once;
+    g.said.note += "; the note on reaching each game's title menu:" + seen;
+    log.steps.push_back({"ach-other-game-said", g.said.ok, g.said.shot, g.said.note});
+  }
+  std::vector<std::string> mine = {step};
+  if (phase == kSessionIbara) mine.push_back("ach-other-game-said");
+  for (const std::string &name : mine) {
+    bool there = false;
+    for (size_t i = before; i < log.steps.size(); ++i) there = there || log.steps[i].name == name;
+    if (!there) log.steps.push_back({name, false, "", "the session's start ended before this step"});
   }
 }
 
@@ -433,6 +511,7 @@ void App::add_session_steps() {
   auto &S_ = st_->script;
   const int phase = opt_.selftest_phase;
   Start &start = *g.start;
+  st_->fast_frames = kFramesPerLoop;
   auto wait = [this](uint64_t n) { return [this, n] { return st_->stage_frames >= n; }; };
   auto key = [this](SDL_Scancode sc) {
     return [this, sc] {
@@ -497,7 +576,7 @@ void App::add_session_steps() {
     });
     S_.push_back([this, id, settled] {
       if (settled(id)) return true;
-      if (SDL_GetTicksNS() - st_->started_ns > 200000000000ull) return true;  // the credit below says it never came
+      if (st_->spent_ns() > start_share_ns(renderer_, 200)) return true;  // the credit below says it never came
       return false;
     });
     S_.push_back([this, id] {
@@ -651,7 +730,7 @@ void App::add_session_steps() {
       const uint64_t f = machine_->frame();
       const bool over = tk.game_overs() > 0 && f >= tk.game_over_frame() + 60;
       const bool gave_up = g.play_from && f > g.play_from + kCoinAfter + kGiveUp;
-      if (!over && !gave_up && SDL_GetTicksNS() - st_->started_ns < 215000000000ull) return false;
+      if (!over && !gave_up && st_->spent_ns() < start_share_ns(renderer_, 215)) return false;
       Credit &c = g.start->credits.back();
       c.happened = ach_.happened();
       c.reported = ach_.reported();

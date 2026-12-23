@@ -70,8 +70,9 @@ namespace rg {
   X(GdFolderKey) X(GdPicking) X(GdInUse) X(GdLaterGame) X(GdMegabytes) X(GdScores) X(GdScoresNone) X(GdScoresKept) \
   X(GdImportedNew) X(GdNoSetFile) \
   X(CheckUpdates) X(CheckUpdatesNote) X(CheckNow) X(CheckNowNote) X(UpdatesByLauncher) X(UpdateChecking) \
-  X(UpdateNone) X(UpdateFailed) X(UpdateTitle) X(UpdateBody) X(UpdateOpen) X(UpdateOpenNote) X(UpdateLater) \
+  X(UpdateNone) X(UpdateFailed) X(UpdateTitle) X(UpdateBody) X(UpdateFile) X(UpdateOpen) X(UpdateOpenNote) X(UpdateLater) \
   X(UpdateLaterNote) X(UpdateSkip) X(UpdateSkipNote) X(UpdateSkipped) X(AboutVersion) \
+  X(AboutCpuRecompiler) X(AboutCpuInterpreter) X(AboutCpuNoMemory) \
   X(IoCannotWrite) X(IoCannotReplace) X(IoCannotMakeFolder) X(IoCannotRead) X(EepromUnreadable) \
   X(ReplayInputIncomplete) X(ReplayInputAtZero) X(ReplayLineNotPair) X(ReplayLineBadValue) \
   X(ReplayHeadIncomplete) X(ReplayInputPastEnd) X(StateNoPicture) X(StateNotCompressed) X(PickFilterZip) \
@@ -91,7 +92,8 @@ namespace rg {
   X(MarkBad) X(MarkReading) X(MarkNoSet) X(MarkUnread) X(CheckNotFound) X(CheckNotZip) X(CheckMissingOther) \
   X(CheckWrongSize) X(CheckOtherGame) X(CheckBadCrc) X(CheckZipDamaged) X(CheckUnpackFailed) X(CheckOpenFailed) \
   X(CheckReadFailed) X(CheckLaterGame) X(CheckSetOtherGame) X(CheckMore) \
-  X(HoldStart) X(HoldStartNote)
+  X(HoldStart) X(HoldStartNote) \
+  X(WindowModeNoteMac) X(UpdateFileMac)
 
 enum class S {
 #define RG_ENUM(name) k##name,
@@ -128,6 +130,14 @@ std::string language_name(const std::string &code);
 
 // The string in the language in use, else in English, else its key (so a missing file shows the key, not nothing).
 const char *tr(S id);
+// `id`, or on a Mac `mac`: the string with a Mac's words where they differ (its keys, "this Mac" for "this PC").
+constexpr S on_this_system(S id, [[maybe_unused]] S mac) {
+#ifdef __APPLE__
+  return mac;
+#else
+  return id;
+#endif
+}
 // The same in English, for the log.
 const char *tr_en(S id);
 // The key of a string in the files: "play_note".

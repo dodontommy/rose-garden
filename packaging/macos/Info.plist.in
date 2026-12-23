@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- RoseGarden.app's Info.plist (app/CMakeLists.txt fills in the version from app/VERSION). The keys are Apple's
+     (Bundle Resources, "Information Property List"); the self-test's release step reads them back from the zip. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Rose Garden</string>
+	<key>CFBundleExecutable</key>
+	<string>RoseGarden</string>
+	<key>CFBundleIconFile</key>
+	<string>RoseGarden</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.dodontommy.rosegarden</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Rose Garden</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@ROSEGARDEN_VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@ROSEGARDEN_VERSION@</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.arcade-games</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Rose Garden is under the BSD 3-Clause licence. It contains no game data.</string>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+</dict>
+</plist>

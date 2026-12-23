@@ -1,5 +1,6 @@
 #include "update.h"
 
+#include <cstdlib>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -9,7 +10,15 @@
 #define NOMINMAX
 #include <windows.h>
 #include <winhttp.h>
+#else
+#include <dlfcn.h>
 #endif
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#include <sys/types.h>
+#endif
+
+#include "json.h"
 
 // The version comes from one place, app/VERSION, through the build (app/CMakeLists.txt).
 #ifndef ROSEGARDEN_VERSION
@@ -66,7 +75,80 @@ std::optional<std::string> fetch_latest() {
   WinHttpCloseHandle(session);
   return out;
 #else
-  return std::nullopt;  // the release is for Windows; elsewhere nothing is asked
+  // libcurl, loaded at run time from the system (the program links nothing for it): libcurl.so.4 on SteamOS and most
+  // systems, libcurl-gnutls.so.4 on a stock Ubuntu desktop, macOS's own in /usr/lib. The same names, option numbers
+  // and way as the achievements library's (rl_ra_http.c). It does TLS with the system's certificates; without libcurl
+  // nothing is asked, as when offline.
+  struct Curl {
+    void *(*easy_init)() = nullptr;
+    int (*easy_setopt)(void *, int, ...) = nullptr;
+    int (*easy_perform)(void *) = nullptr;
+    int (*easy_getinfo)(void *, int, ...) = nullptr;
+    void (*easy_cleanup)(void *) = nullptr;
+    bool ok = false;
+  };
+  static const Curl curl = [] {
+    Curl c;
+    static const char *const names[] = {
+#ifdef __APPLE__
+        "/usr/lib/libcurl.4.dylib", "libcurl.4.dylib", "libcurl.dylib",
+#else
+        "libcurl.so.4", "libcurl-gnutls.so.4", "libcurl-nss.so.4", "libcurl.so",
+#endif
+    };
+    void *lib = nullptr;
+    for (const char *n : names)
+      if ((lib = dlopen(n, RTLD_NOW | RTLD_LOCAL)) != nullptr) break;
+    if (!lib) return c;
+    int (*global_init)(long) = nullptr;
+    *reinterpret_cast<void **>(&global_init) = dlsym(lib, "curl_global_init");
+    *reinterpret_cast<void **>(&c.easy_init) = dlsym(lib, "curl_easy_init");
+    *reinterpret_cast<void **>(&c.easy_setopt) = dlsym(lib, "curl_easy_setopt");
+    *reinterpret_cast<void **>(&c.easy_perform) = dlsym(lib, "curl_easy_perform");
+    *reinterpret_cast<void **>(&c.easy_getinfo) = dlsym(lib, "curl_easy_getinfo");
+    *reinterpret_cast<void **>(&c.easy_cleanup) = dlsym(lib, "curl_easy_cleanup");
+    c.ok = global_init && c.easy_init && c.easy_setopt && c.easy_perform && c.easy_getinfo && c.easy_cleanup &&
+           global_init(3 /* CURL_GLOBAL_DEFAULT */) == 0;
+    return c;
+  }();
+  if (!curl.ok) return std::nullopt;
+  // curl.h's option numbers, unchanged since they were added.
+  constexpr int kWriteData = 10001, kUrl = 10002, kWriteFunction = 20011, kTimeout = 13, kUserAgent = 10018,
+                kConnectTimeout = 78, kNoSignal = 99, kFollowLocation = 52, kResponseCode = 0x200002;
+  struct Body {
+    std::string text;
+    bool too_big = false;
+  } body;
+  using Write = size_t (*)(char *, size_t, size_t, void *);
+  const Write write = [](char *p, size_t size, size_t n, void *to) -> size_t {
+    Body &b = *static_cast<Body *>(to);
+    if (b.text.size() + size * n > (1u << 20)) {  // a release's answer is a few kilobytes
+      b.too_big = true;
+      return 0;
+    }
+    b.text.append(p, size * n);
+    return size * n;
+  };
+  const std::string agent = std::string("RoseGarden/") + ROSEGARDEN_VERSION;
+  const std::string url = std::string("https://api.github.com/repos/") + kRepo + "/releases/latest";
+  void *h = curl.easy_init();
+  if (!h) return std::nullopt;
+  // No cookies (none is set up), no credentials: the request carries the User-Agent and what HTTP itself needs.
+  curl.easy_setopt(h, kUrl, url.c_str());
+  curl.easy_setopt(h, kUserAgent, agent.c_str());
+  curl.easy_setopt(h, kNoSignal, 1L);
+  curl.easy_setopt(h, kFollowLocation, 1L);  // as WinHTTP does by default
+  curl.easy_setopt(h, kConnectTimeout, 5L);
+  curl.easy_setopt(h, kTimeout, 15L);
+  curl.easy_setopt(h, kWriteFunction, write);
+  curl.easy_setopt(h, kWriteData, static_cast<void *>(&body));
+  std::optional<std::string> out;
+  long status = 0;
+  if (curl.easy_perform(h) == 0 && curl.easy_getinfo(h, kResponseCode, &status) == 0 && status == 200 &&
+      !body.too_big)
+    out = std::move(body.text);
+  curl.easy_cleanup(h);
+  return out;
 #endif
 }
 
@@ -96,6 +178,52 @@ std::optional<std::string> json_string(const std::string &json, const std::strin
 
 const char *program_version() { return ROSEGARDEN_VERSION; }
 
+ReleaseSystem this_release_system() {
+#ifdef _WIN32
+  return ReleaseSystem::kWindows;
+#elif defined(__APPLE__)
+  // The Mac's processor, not the program's: hw.optional.arm64 is 1 on Apple Silicon, also to an Intel program that
+  // Rosetta 2 runs there (Apple, "About the Rosetta translation environment"), which is then offered the native zip.
+  int arm64 = 0;
+  size_t size = sizeof arm64;
+  if (sysctlbyname("hw.optional.arm64", &arm64, &size, nullptr, 0) != 0) arm64 = 0;
+  return arm64 ? ReleaseSystem::kMacArm64 : ReleaseSystem::kMacX64;
+#else
+  // An AppImage's AppRun runs with APPDIR set, by the AppImage's own runtime or by a launcher that unpacked it.
+  const char *appdir = std::getenv("APPDIR");
+  return appdir && *appdir ? ReleaseSystem::kLinuxAppImage : ReleaseSystem::kLinuxTarball;
+#endif
+}
+
+std::string release_file_for(const std::vector<std::string> &names, ReleaseSystem system) {
+  const auto ends = [](const std::string &s, const std::string &tail) {
+    return s.size() > tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
+  };
+  const auto first = [&](const std::string &tail) -> std::string {
+    for (const std::string &n : names)
+      if (n.rfind("RoseGarden-", 0) == 0 && ends(n, tail)) return n;
+    return {};
+  };
+  const std::string tar = "-linux-x86_64.tar.gz", appimage = "-linux-x86_64.AppImage";
+  switch (system) {
+    case ReleaseSystem::kWindows: return first("-windows-x64.zip");
+    case ReleaseSystem::kLinuxTarball: {
+      const std::string t = first(tar);
+      return t.empty() ? first(appimage) : t;
+    }
+    case ReleaseSystem::kLinuxAppImage: {
+      const std::string a = first(appimage);
+      return a.empty() ? first(tar) : a;
+    }
+    case ReleaseSystem::kMacArm64: {
+      const std::string m = first("-macos-arm64.zip");
+      return m.empty() ? first("-macos-x64.zip") : m;
+    }
+    case ReleaseSystem::kMacX64: return first("-macos-x64.zip");
+  }
+  return {};
+}
+
 std::optional<Release> parse_release(const std::string &json) {
   std::optional<std::string> tag = json_string(json, "tag_name");
   if (!tag || tag->empty()) return std::nullopt;
@@ -108,6 +236,13 @@ std::optional<Release> parse_release(const std::string &json) {
   r.version = (*tag)[0] == 'v' || (*tag)[0] == 'V' ? tag->substr(1) : *tag;
   if (r.version.empty() || r.version[0] < '0' || r.version[0] > '9') return std::nullopt;
   r.url = std::string("https://github.com/") + kRepo + "/releases/tag/" + *tag;
+  // Its files: the names of the release's assets. An answer that is not JSON as a whole names none.
+  std::string err;
+  std::vector<std::string> names;
+  if (const std::optional<json::Value> v = json::parse(json, err))
+    if (const json::Value *assets = v->get("assets"); assets && assets->is(json::Value::Type::kArray))
+      for (const json::Value &a : assets->array) names.push_back(a.str("name"));
+  r.file = release_file_for(names, this_release_system());
   return r;
 }
 

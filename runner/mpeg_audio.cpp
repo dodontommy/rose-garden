@@ -25,6 +25,19 @@ mpeg_audio::mpeg_audio(const void *base, unsigned int accepted, bool lsb_first, 
 	do_gb = lsb_first ? do_gb_lsb : do_gb_msb;
 	m_position_align = position_align ? position_align - 1 : 0;
 
+	// Not in MAME: the decoding state starts at zero rather than as the allocation left it, so that a save state
+	// (machine_state.cpp), which holds it whole, holds no uninitialised bytes and is the same from run to run. Before,
+	// those bytes differed between two runs while the sound did not.
+	m_sampling_rate = m_last_frame_number = m_param_index = m_cbr_param_index = 0;
+	m_channel_count = m_total_bands = m_joint_bands = 0;
+	memset(m_band_param, 0, sizeof(m_band_param));
+	memset(m_scfsi, 0, sizeof(m_scfsi));
+	memset(m_scf, 0, sizeof(m_scf));
+	memset(m_amp_values, 0, sizeof(m_amp_values));
+	memset(m_bdata, 0, sizeof(m_bdata));
+	memset(m_subbuffer, 0, sizeof(m_subbuffer));
+	m_current_pos = m_current_limit = 0;
+
 	for (int i = 0; i < 32; i++) {
 		for (int j = 0; j < 32; j++)
 			m_cos_cache[i][j] = cos(i*(2 * j + 1) * std::numbers::pi / 64);

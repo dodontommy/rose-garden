@@ -27,6 +27,15 @@ FetchContent_Declare(rl_achievements
   SOURCE_SUBDIR sdk
 )
 FetchContent_MakeAvailable(rl_achievements)
+if(APPLE)
+  # Its socket writes pass MSG_NOSIGNAL, which older macOS SDKs do not define. Where it is missing it is 0 here: the
+  # program ignores SIGPIPE on macOS (main.cpp), so a write to a closed socket fails as on Linux instead.
+  include(CheckSymbolExists)
+  check_symbol_exists(MSG_NOSIGNAL "sys/socket.h" RG_HAVE_MSG_NOSIGNAL)
+  if(NOT RG_HAVE_MSG_NOSIGNAL)
+    target_compile_definitions(rl_achievements PRIVATE MSG_NOSIGNAL=0)
+  endif()
+endif()
 
 # miniz 3.1.2 (MIT), vendored: reads the zipped ROM set, writes the PNGs (screenshots, replays' pictures, the
 # self-test's) and compresses save states.
@@ -34,7 +43,8 @@ add_library(rg-miniz STATIC third_party/miniz/miniz.c)
 target_include_directories(rg-miniz PUBLIC third_party/miniz)
 target_compile_definitions(rg-miniz PUBLIC MINIZ_NO_ARCHIVE_WRITING_APIS)
 
-add_executable(RoseGarden WIN32
+# WIN32: a Windows program with no console. MACOSX_BUNDLE: on a Mac the program is RoseGarden.app (below).
+add_executable(RoseGarden WIN32 MACOSX_BUNDLE
   src/main.cpp
   src/ach_list.cpp
   src/ach_records.cpp
@@ -68,6 +78,8 @@ add_executable(RoseGarden WIN32
   src/gadgets_versus_selftest.cpp
   src/games_ach_selftest.cpp
   src/games_gadgets_selftest.cpp
+  src/drop_selftest.cpp
+  src/engine_selftest.cpp
   src/score_pace.cpp
   src/game_type.cpp
   src/games.cpp
@@ -76,10 +88,13 @@ add_executable(RoseGarden WIN32
   src/json.cpp
   src/json_schema.cpp
   src/limiter.cpp
+  src/log_info.cpp
+  src/log_selftest.cpp
   src/loudness_selftest.cpp
   src/release_check.cpp
   src/replay.cpp
   src/romset.cpp
+  src/run_log.cpp
   src/screen.cpp
   src/screens.cpp
   src/selftest_before_rom.cpp
@@ -96,8 +111,17 @@ add_executable(RoseGarden WIN32
   src/ui.cpp
   src/update.cpp
 )
-target_include_directories(RoseGarden PRIVATE src third_party/stb)
-target_link_libraries(RoseGarden PRIVATE ibara-machine SDL3::SDL3-static rg-miniz rl_achievements)
+if(MSVC)
+  target_include_directories(RoseGarden PRIVATE src third_party/stb)
+else()
+  # The program's headers for #include "...", not <...>: its strings.h must not stand in for the system's <strings.h>,
+  # which the C library's <string.h> includes.
+  target_include_directories(RoseGarden PRIVATE third_party/stb)
+  target_compile_options(RoseGarden PRIVATE -iquote ${CMAKE_CURRENT_SOURCE_DIR}/src)
+endif()
+# ibara-recomp: the recompiler, which runs the board's CPU where the system gives it executable memory
+# (runner/recomp/machine_engine.h).
+target_link_libraries(RoseGarden PRIVATE ibara-machine ibara-recomp SDL3::SDL3-static rg-miniz rl_achievements)
 # The program's version, from its one place, app/VERSION: the update check compares it with the newest release's tag,
 # About shows it, and the release zip is named by it (packaging/make_release.cmake reads the same file).
 file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/VERSION ROSEGARDEN_VERSION LIMIT_COUNT 1)
@@ -111,24 +135,60 @@ if(WIN32)
 endif()
 if(MSVC)
   target_compile_options(RoseGarden PRIVATE /W4 /utf-8)
+else()
+  # GCC and Clang read the sources as UTF-8 already.
+  target_compile_options(RoseGarden PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+endif()
+if(UNIX AND NOT APPLE)
+  # The C++ runtime inside the program, as on Windows (the release has its own beside it): it then needs only what
+  # every Linux has, glibc (packaging/linux/build.py builds against Ubuntu 22.04's). SDL loads its back ends (X11,
+  # Wayland, PipeWire, PulseAudio, ALSA...) itself at run time; the update check loads libcurl (update.cpp).
+  target_link_options(RoseGarden PRIVATE -static-libstdc++ -static-libgcc)
+  target_link_libraries(RoseGarden PRIVATE ${CMAKE_DL_LIBS})
+endif()
+# Where the program's own files go: beside it; in a Mac app, in its Contents/Resources (where SDL_GetBasePath points).
+set(RG_FILES_DIR $<TARGET_FILE_DIR:RoseGarden>)
+if(APPLE)
+  # RoseGarden.app (Apple's Bundle Programming Guide): Contents/MacOS/RoseGarden, Contents/Info.plist
+  # (packaging/macos/Info.plist.in, the version from app/VERSION) and in Contents/Resources the icon, the assets and
+  # lang. macOS 13 or newer, Apple Clang; arm64 and x86_64 when CMAKE_OSX_ARCHITECTURES names both (packaging/README.md).
+  # SDL draws with Metal through its renderer and plays through CoreAudio; its CMake target brings the frameworks.
+  # The update check loads libcurl, macOS's own, at run time (update.cpp); nothing else is linked but the system's.
+  set(RG_FILES_DIR $<TARGET_BUNDLE_CONTENT_DIR:RoseGarden>/Resources)
+  configure_file(${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in ${CMAKE_CURRENT_BINARY_DIR}/Info.plist @ONLY)
+  set_target_properties(RoseGarden PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/Info.plist)
+  # The icon: the program's own rose (packaging/linux/package.py draws it for the AppImage), as an .icns.
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  set(RG_ICNS ${CMAKE_CURRENT_BINARY_DIR}/RoseGarden.icns)
+  add_custom_command(OUTPUT ${RG_ICNS}
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/packaging/macos/icon.py ${RG_ICNS}
+    DEPENDS ${PROJECT_SOURCE_DIR}/packaging/macos/icon.py ${PROJECT_SOURCE_DIR}/packaging/linux/package.py
+    VERBATIM
+  )
+  target_sources(RoseGarden PRIVATE ${RG_ICNS})
+  set_source_files_properties(${RG_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  if(NOT CMAKE_OSX_DEPLOYMENT_TARGET OR CMAKE_OSX_DEPLOYMENT_TARGET VERSION_GREATER 13.0)
+    message(WARNING "CMAKE_OSX_DEPLOYMENT_TARGET is `${CMAKE_OSX_DEPLOYMENT_TARGET}`: the release is for macOS 13.0 "
+                    "and newer (Info.plist says so); configure with -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0")
+  endif()
 endif()
 
 # The fonts go beside the program, where it looks for them (assets/fonts), the language files (lang: every string
 # the program shows, one file a language) and the licence texts its About page shows (assets/legal: THIRD_PARTY.md
 # and LICENSE from the top of the repository).
 add_custom_command(TARGET RoseGarden POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/assets $<TARGET_FILE_DIR:RoseGarden>/assets
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/lang $<TARGET_FILE_DIR:RoseGarden>/lang
-  COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:RoseGarden>/assets/legal
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/assets ${RG_FILES_DIR}/assets
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/lang ${RG_FILES_DIR}/lang
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${RG_FILES_DIR}/assets/legal
   COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/THIRD_PARTY.md ${PROJECT_SOURCE_DIR}/LICENSE
-          $<TARGET_FILE_DIR:RoseGarden>/assets/legal/
+          ${RG_FILES_DIR}/assets/legal/
   VERBATIM
 )
 # Each game's achievement list (packaging/achievements: the document pasted into RecompLauncher's developer hub) goes
 # beside the program too, in assets/achievements, where the Records page reads its titles.
 add_custom_command(TARGET RoseGarden POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/packaging/achievements
-          $<TARGET_FILE_DIR:RoseGarden>/assets/achievements
+          ${RG_FILES_DIR}/assets/achievements
   VERBATIM
 )
 
@@ -167,6 +227,8 @@ endif()
 string(REPLACE ";" "\n" rg_pin_text "${RG_SCHEMA_PIN}")
 file(WRITE ${RG_PACKAGE_DIR}/recomplauncher.schema.source "${rg_pin_text}\n")
 
+# SLJIT's source, as runner/recomp fetched it: its licence goes into the release's licences/.
+FetchContent_GetProperties(sljit SOURCE_DIR rg_sljit_src)
 # The release zip, remade whenever the program or anything packed with it changes (target rosegarden-zip), with the
 # Visual C++ runtime the program is linked against beside it.
 set(RG_RUNTIME_DIR "")
@@ -192,7 +254,7 @@ if(RG_RUNTIME_DIR)
             $<TARGET_FILE_DIR:RoseGarden>/assets/achievements
     COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=$<TARGET_FILE_DIR:RoseGarden> -DOUT_DIR=${RG_PACKAGE_DIR}
             -DRUNTIME_DIR=${RG_RUNTIME_DIR} -DSDL_LICENSE=${sdl3_SOURCE_DIR}/LICENSE.txt
-            -DRL_ACH_DIR=${rl_achievements_SOURCE_DIR}
+            -DRL_ACH_DIR=${rl_achievements_SOURCE_DIR} -DSLJIT_LICENSE=${rg_sljit_src}/LICENSE
             -P ${PROJECT_SOURCE_DIR}/packaging/make_release.cmake
     DEPENDS RoseGarden ${rg_packed} ${rg_lists} ${CMAKE_CURRENT_SOURCE_DIR}/VERSION
             ${PROJECT_SOURCE_DIR}/recomplauncher.json
@@ -201,6 +263,58 @@ if(RG_RUNTIME_DIR)
     VERBATIM
   )
   add_custom_target(rosegarden-zip ALL DEPENDS ${RG_ZIP})
-else()
+elseif(WIN32)
   message(WARNING "the Visual C++ runtime was not found (VCToolsRedistDir): no release zip is made")
+elseif(APPLE)
+  # The Mac release, remade whenever the app or anything packed with it changes: a zip for each architecture the
+  # program holds (packaging/make_release.cmake -DSYSTEM=macos thins, signs ad hoc and packs with ditto), and the
+  # launcher's manifest in the package folder, from which the self-test reads the command line the launcher gives
+  # (selftest_select.cpp).
+  file(GLOB_RECURSE rg_packed CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/* ${CMAKE_CURRENT_SOURCE_DIR}/lang/*)
+  file(GLOB rg_lists CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/packaging/achievements/*.json)
+  set(RG_MAC_STAMP ${RG_PACKAGE_DIR}/macos.stamp)
+  add_custom_command(OUTPUT ${RG_MAC_STAMP}
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/assets ${RG_FILES_DIR}/assets
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/lang ${RG_FILES_DIR}/lang
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${RG_FILES_DIR}/assets/legal
+    COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/THIRD_PARTY.md ${PROJECT_SOURCE_DIR}/LICENSE
+            ${RG_FILES_DIR}/assets/legal/
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/packaging/achievements
+            ${RG_FILES_DIR}/assets/achievements
+    COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/recomplauncher.json ${RG_PACKAGE_DIR}/recomplauncher.json
+    COMMAND ${CMAKE_COMMAND} -DSYSTEM=macos -DBUILD_DIR=$<TARGET_BUNDLE_DIR:RoseGarden>/.. -DOUT_DIR=${RG_PACKAGE_DIR}
+            -DSDL_LICENSE=${sdl3_SOURCE_DIR}/LICENSE.txt -DRL_ACH_DIR=${rl_achievements_SOURCE_DIR}
+            -DSLJIT_LICENSE=${rg_sljit_src}/LICENSE
+            -P ${PROJECT_SOURCE_DIR}/packaging/make_release.cmake
+    COMMAND ${CMAKE_COMMAND} -E touch ${RG_MAC_STAMP}
+    DEPENDS RoseGarden ${rg_packed} ${rg_lists} ${CMAKE_CURRENT_SOURCE_DIR}/VERSION
+            ${PROJECT_SOURCE_DIR}/recomplauncher.json
+            ${PROJECT_SOURCE_DIR}/packaging/make_release.cmake ${PROJECT_SOURCE_DIR}/packaging/macos/README.txt
+            ${PROJECT_SOURCE_DIR}/LICENSE ${PROJECT_SOURCE_DIR}/THIRD_PARTY.md
+    VERBATIM
+  )
+  add_custom_target(rosegarden-zip ALL DEPENDS ${RG_MAC_STAMP})
+else()
+  # No release zip on this system (it is the Windows release). What the zip's rule keeps current is kept current here
+  # by a rule of its own, remade whenever the program or any of those files changes (not only when the program is
+  # linked): the files the program reads beside it, and the launcher's manifest in the package folder, from which the
+  # self-test reads the command line the launcher would give (selftest_select.cpp).
+  file(GLOB_RECURSE rg_packed CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/* ${CMAKE_CURRENT_SOURCE_DIR}/lang/*)
+  file(GLOB rg_lists CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/packaging/achievements/*.json)
+  set(RG_FILES_STAMP ${RG_PACKAGE_DIR}/files.stamp)
+  add_custom_command(OUTPUT ${RG_FILES_STAMP}
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/assets $<TARGET_FILE_DIR:RoseGarden>/assets
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/lang $<TARGET_FILE_DIR:RoseGarden>/lang
+    COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:RoseGarden>/assets/legal
+    COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/THIRD_PARTY.md ${PROJECT_SOURCE_DIR}/LICENSE
+            $<TARGET_FILE_DIR:RoseGarden>/assets/legal/
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/packaging/achievements
+            $<TARGET_FILE_DIR:RoseGarden>/assets/achievements
+    COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/recomplauncher.json ${RG_PACKAGE_DIR}/recomplauncher.json
+    COMMAND ${CMAKE_COMMAND} -E touch ${RG_FILES_STAMP}
+    DEPENDS RoseGarden ${rg_packed} ${rg_lists} ${PROJECT_SOURCE_DIR}/recomplauncher.json
+            ${PROJECT_SOURCE_DIR}/LICENSE ${PROJECT_SOURCE_DIR}/THIRD_PARTY.md
+    VERBATIM
+  )
+  add_custom_target(rosegarden-files ALL DEPENDS ${RG_FILES_STAMP})
 endif()

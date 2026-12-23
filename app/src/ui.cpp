@@ -202,7 +202,7 @@ std::vector<Ui::Item> Ui::items(Page p) const {
                   {kIdStrength, S::kFilterStrength, S::kFilterStrengthNote, K::kSlider},
                   {kIdBrightness, S::kBrightness, S::kBrightnessNote, K::kSlider},
                   {kIdSide, S::kSidePanels, S::kSidePanelsNote, K::kChoice},
-                  {kIdWindow, S::kWindowMode, S::kWindowModeNote, K::kChoice},
+                  {kIdWindow, S::kWindowMode, on_this_system(S::kWindowModeNote, S::kWindowModeNoteMac), K::kChoice},
                   {kIdVsync, S::kVsync, S::kVsyncNote, K::kToggle},
                   {kIdShotKey, S::kScreenshotKey, S::kScreenshotKeyNote, K::kKey}};
         case 1:
@@ -2210,6 +2210,17 @@ void Ui::draw_about(const UiState &st) {
   text_.draw(format(tr(S::kAboutVersion), {program_version()}), left, y - 4 * u, Weight::kBold, 22 * u,
              rgb(kGold, 0.9f * e));
   y += 50 * u;
+  // What runs the board's CPU, under the version (no menu entry: settings.toml's cpu_engine chooses).
+  if (st.cpu_engine != CpuEngineUse::kNone) {
+    const S line = st.cpu_engine == CpuEngineUse::kRecompiler          ? S::kAboutCpuRecompiler
+                   : st.cpu_engine == CpuEngineUse::kInterpreterChosen ? S::kAboutCpuInterpreter
+                                                                       : S::kAboutCpuNoMemory;
+    for (const std::string &l : text_.wrap(tr(line), Weight::kBold, 22 * u, lw)) {
+      text_.draw(l, left, y - 18 * u, Weight::kBold, 22 * u, rgb(kGold, 0.7f * e));
+      y += 32 * u;
+    }
+    y += 24 * u;
+  }
   for (const S para : {S::kAboutLead, S::kAboutBuild, S::kAboutNoData}) {
     for (const std::string &l : text_.wrap(tr(para), Weight::kRegular, 26 * u, lw)) {
       text_.draw(l, left, y, Weight::kRegular, 26 * u, rgb(kCream, (para == S::kAboutLead ? 0.95f : 0.74f) * e));
@@ -4262,8 +4273,11 @@ void Ui::draw_game_data(const UiState &st) {
 void Ui::draw_update(const UiState &st) {
   const float u = s_;
   draw_under(st, 0.6f);
-  draw_dialog(tr(S::kUpdateTitle), {format(tr(S::kUpdateBody), {st.update.version, st.update.current})},
-              Page::kUpdate, 1000 * u);
+  // The release's file made for this system, named when it has one (on Linux the tarball or the AppImage).
+  std::vector<std::string> body = {format(tr(S::kUpdateBody), {st.update.version, st.update.current})};
+  if (!st.update.file.empty())
+    body.push_back(format(tr(on_this_system(S::kUpdateFile, S::kUpdateFileMac)), {st.update.file}));
+  draw_dialog(tr(S::kUpdateTitle), body, Page::kUpdate, 1000 * u);
   draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kUpdateLater)}});
 }
 
