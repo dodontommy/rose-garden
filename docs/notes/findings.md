@@ -1545,3 +1545,86 @@ the owner's two replays (`next-drop-ibara`, `next-drop-blk`, `next-drop-pink`, `
     the old `base` is in `first-starts`, unchanged.
   - New: `art-cache-kept` (`base`). Ibara's art is cut from video RAM, every piece in the recipe, and the cache reads
     back every piece pixel for pixel.
+## A faster board (the `fast-board` task, 2026-12-22)
+
+The machine in `runner/` computes what it computed before, faster. Nothing in what it computes moved: on all three
+long-play scenarios in both timings, the trace (RAM and picture hash of all 18,000 frames), the sound (`--wav`) and the
+save states at frames 3000 and 9000 are byte for byte the old runner's (states: see the last point), and a state the
+old runner wrote at frame 9000, loaded into the new one, plays on to frame 18,000 with the old trace's lines.
+
+- **Where the time went** (measured on `scenarios/long-play.toml`, 18,000 frames, with temporary counters, the host's
+  time stamp counter around each part, and a temporary sampling profiler that read the main thread's instruction
+  pointer every millisecond; all thrown away):
+  - Interpreter timing, 559 G host cycles in all: the trace's own CRCs 275 G (49%; 8 MB of work RAM hashed every
+    frame, table-driven, about 2 host cycles a byte); everything inside the CPU's timeslices 261 G (47%), of which the
+    blitter's lists 48 G (9%) and the sound chip 1.9 G (0.3%); the screen copy 2.6 G (0.5%); the scheduler loop the
+    rest. Sampled: CRC 47%, the bus's `read16` (nearly all of it the instruction fetch, through a virtual call, the
+    speedup check and the range checks) 12%, decode and dispatch through the nested switches 16%, the execute loop
+    5%, data reads and writes through the bus 4%, the blitter's draw loops 8%, the scheduler's event search (`earliest`
+    and the timers' `optional`s across files) 3%, on-chip registers 1%, the sound decoder 0.2%. 6.97 G SH-3
+    instructions, about 30 host cycles each.
+  - Cache timing, 767 G: CRCs 275 G (36%), timeslices 474 G. Sampled: CRC 33%, `run_until_cache`'s own work 19%, fetch
+    12%, dispatch 6%, the cache model (`cache_access`, `access_penalty`) 5%, the recompiler's hash table
+    (`std::unordered_map` lookups at every jump) 2.5%, the head checks 0.6%, the blitter 7%.
+  - Waiting: the game's own idle loop (0x0C04A0AA-0x0C04A0B0 in Ibara) ran 90 M of the 6.97 G instructions (1.3%):
+    MAME's speedup already suspends it for 10 us at a time; its 22 M spins cost about 2-3% in the scheduler's round
+    trips. No other loop polls memory among the hottest: those are the game's copy and update loops (the hottest,
+    0x0C0AEB0C-0x0C0AEB4A, 8%).
+- **What was done, largest first** (each kept part stood for well over 5% of the time in the profile above):
+  - The trace's RAM hash (`crc32.cpp`, `Machine::ram_crc`): the bulk of a buffer is folded with carry-less
+    multiplication where the processor has it (x86-64 with PCLMULQDQ, checked at start-up; the tables otherwise), and
+    work RAM is hashed as 2048 pages of 4 KB: the bus flags each page a write reaches (`Cv1kBus::ram_written`, also set
+    by `poke_work_ram` and a state load), only flagged pages are hashed again, and the whole CRC is made from the pages'
+    parts, the register carried over 4 KB of zeros being linear (`crc32_of_pages`). Checked against the bitwise CRC on
+    40,000 random buffers and against the old traces. 275 G host cycles became about 6 G.
+  - Direct memory (`sh3_bus.h`, `Sh3Bus::Direct`): the CPU reads and writes work RAM and reads the program ROM (within
+    one 2 MB mirror) itself, big-endian as before; the speedup's 8 bytes, everything else and every access that falls
+    outside take the bus's calls as before. The fetch, the recompiler model's head checks and its compile use it too.
+  - Dispatch: MAME's nested decode switches are run once for all 65,536 opcodes at start-up into a byte per opcode
+    (`decode`, `kOpTable`); each instruction is one lookup and one switch, calling MAME's bodies with MAME's arguments.
+  - Cache timing: the recompiler-timing table packed into 16 bits an opcode; each compiled instruction keeps its decode
+    beside it (`desc_info_`, made again from the compiled opcodes, not state), used when the opcode fetched is still the
+    one compiled, so the decode does not wait for the fetch; the hash table of sequence heads open-addressed
+    (`ShDrcCode::PcMap`; a state still lists it sorted by PC); the cache model's commonest case, a hit on the line used
+    last in the first way with that tag, inline (`Sh7709sCache::access_penalty`; anything else goes to MAME's code as
+    before).
+  - The scheduler's event search (`Machine::run_frame`, `earliest`) reads the timers directly, inline, ties going to
+    the first event in the same order as before: 1.07 and 1.09x in interpreter timing (Black Label, Pink Sweets; 4,000
+    frames, each build run three times alternately, the best of each kept), 0.92-1.04 in cache timing (noise).
+  - The blitter cuts each row to the video RAM once instead of testing each pixel (`draw_sprite`; the pixels outside
+    were never written, and their sources are no longer read, which no one sees): 1.03-1.07x in interpreter timing
+    (1.05 on average over four measurements as above), 0.92-1.00 in cache timing (noise). The two together measured
+    1.07-1.10 in interpreter timing on all three games.
+- **Left out** (under 5%): link-time code generation (1.00x cache timing, 1.02x interpreter on 4000 frames, taken in
+  turn); skipping whole turns of the idle loop (its spins are 2-3% of the old time). The sound decoder is untouched.
+- **States hold no uninitialised bytes now.** The old runner's states carried, in each sound channel, bytes no one had
+  written yet (the decoder's arrays before its first frame, the output buffer past what was decoded), so two runs of
+  the same build wrote states differing in 8 runs of 51 bytes; the sound never did. `mpeg_audio`'s and `Ymz770`'s
+  constructors now zero them (marked "Not in MAME"). Compared with the old runner's states, the new ones differ only
+  where the old held such bytes, and are zero there.
+- **Frames a second**, one run at a time, 18,000 frames of each long-play scenario, trace, sound and two states
+  written, the old runner and the new taken in turn on the same PC, twice on different days' loads (the same code both
+  times; a third turn of the cache cases, in between, without the scheduler and blitter parts, gave 1.99, 1.95 and
+  1.93). The PC had other work running throughout and the same build's speed moved by up to 25% from one run to the
+  next (the old runner's quiet figures were 167 and 126 for Ibara), so the ratio of a pair is the figure to read:
+
+  | Game | Timing | Before | After | Ratio |
+  | --- | --- | ---: | ---: | ---: |
+  | Ibara | interpreter | 129.9 / 134.5 | 380.7 / 376.7 | 2.93 / 2.80 |
+  | Ibara | cache | 98.4 / 96.5 | 296.2 / 200.6 | 3.01 / 2.08 |
+  | Black Label | interpreter | 157.7 / 142.5 | 405.2 / 386.8 | 2.57 / 2.71 |
+  | Black Label | cache | 98.5, 88.2 / 92.2 | 196.2, 191.5 / 179.2 | 1.99, 2.17 / 1.94 |
+  | Pink Sweets | interpreter | 141.5 / 94.4 | 416.3 / 253.8 | 2.94 / 2.69 |
+  | Pink Sweets | cache | 100.5, 100.6 / 73.4 | 215.7, 218.9 / 154.2 | 2.15, 2.18 / 2.10 |
+
+  Running each twice, alternately, over Ibara's first 4,000 frames and keeping each one's best gave 3.20 (interpreter)
+  and 2.20 (cache); Ibara's cache 3.01 above is flattered by a slow turn of the old runner. **The interpreter timing is
+  2.6-2.9 times as fast; the cache timing ends at about 2 (1.94-2.18 over the turns), Black Label's below 2 in two of
+  its four turns, so the 2x target is met in the interpreter timing and only about met in the cache timing.** The
+  cache timing does per instruction what the recompiler's generated code does (sequence bookkeeping, the cache model on
+  every memory access and every group 0, 4 and 15 instruction) on top of the interpreter's work; a profile of the
+  final build (Black Label, cache timing) puts 59% in `run_until_cache` with what it inlines (the dispatch's indirect
+  jump 15%, the fetch 6%, the sequence bookkeeping after each instruction about 12%), the blitter's draw loops 15%,
+  the cache model's misses 5%, the head checks 2%. Three further tries there were measured and dropped: the
+  post-instruction switches as ordered tests (0.99), every cache hit taken inline (0.97), and one bit per compiled
+  instruction saying that nothing follows it but the next (1.00-1.05).

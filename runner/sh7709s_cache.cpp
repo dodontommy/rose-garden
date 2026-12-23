@@ -11,14 +11,6 @@ namespace {
 
 constexpr uint32_t SH34_AM = 0x1fffffff;
 
-bool is_cacheable(uint32_t address) {
-  // 0x00000000 - 0x80000000 2GB cacheable virtual space
-  // 0x80000000 - 0xA0000000 0.5GB fixed physical cacheable space
-  // 0xC0000000 - 0xE0000000 0.5GB virtual cacheable space
-  const uint8_t region = static_cast<uint8_t>(address >> 29);
-  return region != 0x5 && region != 0x7;
-}
-
 uint32_t get_area(uint32_t address) {
   // Mask to 29 bit physical space
   return (address & SH34_AM) >> 26;
@@ -158,7 +150,6 @@ uint32_t Sh7709sCache::wcr2_timing(uint32_t address) const {
   return 2;  // Unreachable
 }
 
-uint32_t Sh7709sCache::mcr_tpc() const { return ((bsc_.mcr >> 14) & 0x3) + 1; }
 uint32_t Sh7709sCache::mcr_rcd() const { return ((bsc_.mcr >> 12) & 0x3) + 1; }
 uint32_t Sh7709sCache::mcr_trwl() const { return ((bsc_.mcr >> 10) & 0x3) + 1; }
 
@@ -177,7 +168,7 @@ uint32_t Sh7709sCache::cache_line_fetch_count(uint32_t address) const {
 }
 
 // cpu->bus cycle conversion hardcoded to 2x as cv1k sh3 runs the bus at 50mhz
-unsigned Sh7709sCache::access_penalty(uint32_t address, bool write) {
+unsigned Sh7709sCache::access_penalty_full(uint32_t address, bool write) {
   const uint32_t area = get_area(address);
   const bool is_in_cache = cache_access(address, write);
 
@@ -243,16 +234,6 @@ unsigned Sh7709sCache::access_penalty(uint32_t address, bool write) {
   }
 
   return cpu_penalty + (bus_penalty * 2);
-}
-
-void Sh7709sCache::update_icache_tick() {
-  if (wb_active_cycles_ > 0) {
-    wb_active_cycles_--;
-    // If we had an active wb complete set the remaining precharge cycles in case of bank conflict
-    if (wb_active_cycles_ == 0) precharge_remaining_cycles_ = mcr_tpc() * 2;
-  } else if (precharge_remaining_cycles_ > 0) {
-    precharge_remaining_cycles_--;
-  }
 }
 
 void Sh7709sCache::invalidate() {

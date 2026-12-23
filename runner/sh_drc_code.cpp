@@ -62,32 +62,41 @@ FrontEnd describe(uint16_t op, uint32_t pc) {
   return f;
 }
 
-// sh4_frontend::read_word: the opcode at the physical address.
-uint16_t fetch(Sh3Bus &bus, uint32_t pc) { return bus.read16(pc >= 0xe0000000 ? pc : pc & SH34_AM); }
-
 }  // namespace
+
+void ShDrcCode::PcMap::set(uint32_t pc, uint32_t at) {
+  if ((count_ + 1) * 2 > slots_.size()) {
+    // Grow to keep the table at most half full: every entry again into one twice the size.
+    std::vector<Slot> old = std::move(slots_);
+    slots_.assign(old.empty() ? 1024 : old.size() * 2, Slot{});
+    count_ = 0;
+    for (const Slot &o : old)
+      if (o.at_plus_one != 0) set(o.pc, o.at_plus_one - 1);
+  }
+  const size_t mask = slots_.size() - 1;
+  for (size_t i = hash(pc) & mask;; i = (i + 1) & mask) {
+    Slot &s = slots_[i];
+    if (s.at_plus_one == 0) {
+      s = {pc, at + 1};
+      ++count_;
+      return;
+    }
+    if (s.pc == pc) {
+      s.at_plus_one = at + 1;
+      return;
+    }
+  }
+}
 
 void ShDrcCode::reset() {
   descs_.clear();
   hash_.clear();
 }
 
-bool ShDrcCode::find(uint32_t pc, uint32_t &at) const {
-  const auto it = hash_.find(pc);
-  if (it == hash_.end()) return false;
-  at = it->second;
-  return true;
-}
-
 bool ShDrcCode::next(uint32_t at, uint32_t &following) const {
   if (descs_[at].flags & kLast) return false;
   following = at + 1;
   return true;
-}
-
-bool ShDrcCode::valid(uint32_t at, Sh3Bus &bus) const {
-  const Desc &d = descs_[at];
-  return !(d.flags & kValidate) || fetch(bus, d.pc) == d.opcode;
 }
 
 void ShDrcCode::compile(uint32_t startpc, Sh3Bus &bus) {
@@ -162,10 +171,10 @@ void ShDrcCode::compile(uint32_t startpc, Sh3Bus &bus) {
   for (uint32_t i = first; i < descs_.size(); ++i) {
     Desc &d = descs_[i];
     if (head) {
-      const bool exists = hash_.count(d.pc) != 0;
+      const bool exists = hash_.contains(d.pc);
       if (override || !exists || i == first) {
         if (exists && i == first) override = true;
-        hash_[d.pc] = i;
+        hash_.set(d.pc, i);
         d.flags |= kHead;
         // validate this code block if we're not pointing into ROM
         if (bus.writable(d.pc >= 0xe0000000 ? d.pc : d.pc & SH34_AM)) d.flags |= kValidate;
@@ -187,7 +196,7 @@ void ShDrcCode::save(StateWriter &w) const {
   w.vec(descs_);
   std::vector<HashEntry> hash;
   hash.reserve(hash_.size());
-  for (const auto &[pc, at] : hash_) hash.push_back({pc, at});
+  hash_.for_each([&hash](uint32_t pc, uint32_t at) { hash.push_back({pc, at}); });
   std::sort(hash.begin(), hash.end(), [](const HashEntry &a, const HashEntry &b) { return a.pc < b.pc; });
   w.vec(hash);
 }
@@ -199,7 +208,7 @@ void ShDrcCode::load(StateReader &r) {
   hash_.clear();
   for (const HashEntry &e : hash) {
     if (e.at >= descs_.size()) throw StateError("the state does not fit this machine");
-    hash_[e.pc] = e.at;
+    hash_.set(e.pc, e.at);
   }
   if (!descs_.empty() && !(descs_.back().flags & kLast)) throw StateError("the state does not fit this machine");
 }

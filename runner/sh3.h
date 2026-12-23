@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "event_time.h"
+#include "sh3_bus.h"
 #include "sh7709s_cache.h"
 #include "sh_drc_code.h"
 
@@ -34,22 +35,6 @@ namespace ibara {
 
 class StateWriter;
 class StateReader;
-
-// What the CPU sees on its bus: MAME's AS_PROGRAM address space, after the CPU's own address translation
-// (addresses at 0xE0000000 and above unchanged, the rest masked to 29 bits).
-class Sh3Bus {
- public:
-  virtual ~Sh3Bus() = default;
-  virtual uint8_t read8(uint32_t address) = 0;
-  virtual uint16_t read16(uint32_t address) = 0;
-  virtual uint32_t read32(uint32_t address) = 0;
-  virtual void write8(uint32_t address, uint8_t data) = 0;
-  virtual void write16(uint32_t address, uint16_t data) = 0;
-  virtual void write32(uint32_t address, uint32_t data) = 0;
-  // Whether `address` is memory the CPU can write as plain RAM (MAME's get_write_ptr gives a pointer): the
-  // recompiler checks that code compiled from there has not changed (cache timing only).
-  virtual bool writable(uint32_t address) const = 0;
-};
 
 class Sh3 {
  public:
@@ -63,7 +48,8 @@ class Sh3 {
   static constexpr int kIntcAti = 60, kIntcPri = 61, kIntcCui = 62;
   static constexpr int kIntcCount = 74;  // SH4_INTC_ROVI + 1
 
-  explicit Sh3(Sh3Bus &bus) : bus_(bus) {}
+  // The bus has its Direct memory set when the CPU is made; the CPU keeps a copy.
+  explicit Sh3(Sh3Bus &bus) : bus_(bus), direct_(bus.direct) {}
 
   // MAME's sh34_base_device::device_reset: PC 0xA0000000, R15 from the long word at 4, SR 0x700000F0, default
   // interrupt priorities, no request pending.
@@ -185,16 +171,11 @@ class Sh3 {
   void write_word(uint32_t a, uint16_t d);
   void write_long(uint32_t a, uint32_t d);
 
+  uint16_t fetch(uint32_t pc);
   void execute_one(uint16_t opcode);
-  void execute_one_0000(uint16_t opcode);
-  void execute_one_0000_common(uint16_t opcode);
-  void execute_one_4000(uint16_t opcode);
-  void execute_one_4000_common(uint16_t opcode);
-  void op0010(uint16_t opcode);
-  void op0011(uint16_t opcode);
-  void op0110(uint16_t opcode);
-  void op1000(uint16_t opcode);
-  void op1100(uint16_t opcode);
+  // execute_one when the opcode's decode is known: `op` its Op (sh3.cpp).
+  void execute_op(uint32_t op, uint16_t opcode);
+  void sync_desc_info();
   void change_register_bank(int to);
 
   // Instructions, named as in MAME.
@@ -336,6 +317,7 @@ class Sh3 {
   void SHLD(uint16_t opcode);
 
   Sh3Bus &bus_;
+  const Sh3Bus::Direct direct_;
   State s_;
   int icount_ = 0;
   uint64_t cycles_ = 0;
@@ -367,6 +349,9 @@ class Sh3 {
   bool no_penalty_ = false;    // the instruction in progress reaches memory through a C function, or not at all
   bool interpreter_body_ = false;  // the instruction in progress is the interpreter's, called from generated code
   ShDrcCode code_;                 // the code the recompiler has compiled
+  // The decode of each instruction code_ holds, from the opcode it was compiled from (op_info in sh3.cpp), so that the
+  // instruction's decode need not wait for its fetch. Not state: made again from code_ (sync_desc_info).
+  std::vector<uint32_t> desc_info_;
 };
 
 }  // namespace ibara

@@ -12,12 +12,12 @@
 // (docs/notes/findings.md).
 #pragma once
 #include <cstdint>
-#include <unordered_map>
 #include <vector>
+
+#include "sh3_bus.h"
 
 namespace ibara {
 
-class Sh3Bus;
 class StateWriter;
 class StateReader;
 
@@ -42,22 +42,73 @@ class ShDrcCode {
 
   void reset();
   // The hash table: the generated code for `pc`, a sequence head, if any.
-  bool find(uint32_t pc, uint32_t &at) const;
+  bool find(uint32_t pc, uint32_t &at) const { return hash_.find(pc, at); }
   // code_compile_block(0, pc): describe the code around `pc` as the front end does, then enter every sequence head
   // not yet in the hash table (all of them when `pc` already is: the code there changed).
   void compile(uint32_t pc, Sh3Bus &bus);
   const Desc &desc(uint32_t at) const { return descs_[at]; }
+  size_t size() const { return descs_.size(); }
   // The instruction compiled after `at` in its block, if any.
   bool next(uint32_t at, uint32_t &following) const;
   // generate_checksum_block with SH2DRC_FASTEST_OPTIONS: the head's opcode is still in memory.
-  bool valid(uint32_t at, Sh3Bus &bus) const;
+  bool valid(uint32_t at, Sh3Bus &bus) const {
+    const Desc &d = descs_[at];
+    return !(d.flags & kValidate) || fetch(bus, d.pc) == d.opcode;
+  }
+  // sh4_frontend::read_word: the opcode at the physical address.
+  static uint16_t fetch(Sh3Bus &bus, uint32_t pc) {
+    const uint32_t pa = pc >= 0xe0000000 ? pc : pc & 0x1fffffff;
+    uint32_t v;
+    if (direct_read<2>(bus.direct, pa, v)) return static_cast<uint16_t>(v);
+    return bus.read16(pa);
+  }
 
   void save(StateWriter &w) const;
   void load(StateReader &r);
 
  private:
-  std::vector<Desc> descs_;                     // every block's instructions, block after block
-  std::unordered_map<uint32_t, uint32_t> hash_;  // sequence head PC -> its index in descs_
+  // A map from a PC to an index in descs_, open-addressed (the recompiler's hash table is looked up at every jump).
+  class PcMap {
+   public:
+    void clear() {
+      slots_.clear();
+      count_ = 0;
+    }
+    bool find(uint32_t pc, uint32_t &at) const {
+      if (slots_.empty()) return false;
+      const size_t mask = slots_.size() - 1;
+      for (size_t i = hash(pc) & mask;; i = (i + 1) & mask) {
+        const Slot &s = slots_[i];
+        if (s.at_plus_one == 0) return false;
+        if (s.pc == pc) {
+          at = s.at_plus_one - 1;
+          return true;
+        }
+      }
+    }
+    bool contains(uint32_t pc) const {
+      uint32_t at = 0;
+      return find(pc, at);
+    }
+    void set(uint32_t pc, uint32_t at);
+    size_t size() const { return count_; }
+    template <class F>
+    void for_each(F f) const {
+      for (const Slot &s : slots_)
+        if (s.at_plus_one != 0) f(s.pc, s.at_plus_one - 1);
+    }
+
+   private:
+    struct Slot {
+      uint32_t pc = 0, at_plus_one = 0;  // 0: empty
+    };
+    static size_t hash(uint32_t pc) { return static_cast<size_t>((pc >> 1) * 0x9E3779B1u) >> 8; }
+    std::vector<Slot> slots_;
+    size_t count_ = 0;
+  };
+
+  std::vector<Desc> descs_;  // every block's instructions, block after block
+  PcMap hash_;               // sequence head PC -> its index in descs_
 };
 
 }  // namespace ibara

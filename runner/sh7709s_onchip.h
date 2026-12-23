@@ -53,7 +53,10 @@ class Sh7709sOnChip {
   // The on-chip timers MAME's scheduler fires: 0-2 the TMU channels' underflows (sh4_timer_callback), 3-6 the
   // DMA channels' ends (sh4_dmac_callback). timer_expiry gives the CPU cycle a timer fires at, if it is set.
   static constexpr int kTimerCount = 7;
-  std::optional<uint64_t> timer_expiry(int timer) const;
+  std::optional<uint64_t> timer_expiry(int timer) const {
+    if (!timer_set_[timer]) return std::nullopt;
+    return timer_expire_[timer];
+  }
   void timer_fire(int timer);
 
   // Save states (state.h, machine_state.cpp).

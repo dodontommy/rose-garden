@@ -15,13 +15,19 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 namespace ibara {
 
 // device_start: one decoder per channel over the whole ROM region, AMM format, most significant bit first, no
 // position alignment. device_reset follows at power-on.
 Ymz770::Ymz770(const std::vector<uint8_t> &rom) : m_rom(rom) {
+  // Not in MAME: each channel's output buffer and the sequences, padding included, start at zero rather than as the
+  // allocation left them, so that a save state (machine_state.cpp), which holds them whole, holds no uninitialised
+  // bytes. Before, the buffer's bytes past what the decoder had written differed between two runs; the sound did not.
+  std::memset(static_cast<void *>(m_sequences), 0, sizeof(m_sequences));
   for (auto &channel : m_channels) {
+    std::memset(channel.output_data, 0, sizeof(channel.output_data));
     channel.is_playing = false;
     channel.decoder = std::make_unique<mpeg_audio>(m_rom.data(), mpeg_audio::AMM, false, 0);
   }

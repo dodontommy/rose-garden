@@ -77,7 +77,10 @@ class Machine {
   // For research and the self-test only: a value the game would reach after an hour's play is set, and what its own
   // code then does is watched (docs/notes/findings.md, "Gadgets for Black Label and Pink Sweets"). Nothing calls it
   // while a player plays, nor in a run that is compared with MAME.
-  void poke_work_ram(uint32_t address, uint8_t value) { work_ram_.at(address - kWorkRamBase) = value; }
+  void poke_work_ram(uint32_t address, uint8_t value) {
+    work_ram_.at(address - kWorkRamBase) = value;
+    bus_->ram_written()[(address - kWorkRamBase) >> Cv1kBus::kRamPageShift] = 1;
+  }
   // The visible area of the screen bitmap MAME's screen:pixels() reads at the end of the frame, row by row, one
   // bitmap_rgb32 pixel each (0x--RRGGBB; the top byte holds the blitter's transparency bit). The screen keeps two
   // bitmaps and switches them after each update, so this is the drawing of the frame before (see run_frame); the
@@ -131,6 +134,7 @@ class Machine {
   uint64_t frame_ = 0;
   uint64_t rtc_ticks_ = 0;  // seconds the clock chip has counted since power-on
   bool frame_end_ram_read_ = true;
+  mutable std::vector<uint32_t> page_crc_;  // ram_crc's part for each page of work RAM, as it was last hashed
 };
 
 }  // namespace ibara

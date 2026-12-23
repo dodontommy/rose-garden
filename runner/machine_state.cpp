@@ -94,6 +94,8 @@ void Sh3::load(StateReader &r) {
   r.pod(arg0_);
   r.pod(slot_update_);
   code_.load(r);
+  desc_info_.clear();
+  sync_desc_info();
 }
 
 void Sh7709sOnChip::save(StateWriter &w) const {
@@ -413,12 +415,16 @@ void Machine::load_state(const std::vector<uint8_t> &state) {
     bus_->load(r);
     if (!r.at_end()) throw StateError("the state is damaged");
   };
+  // Work RAM changes here behind the bus's back: every page is hashed again.
+  std::vector<uint8_t> &written = bus_->ram_written();
   try {
     read(state);
   } catch (const StateError &) {
     read(before);
+    std::fill(written.begin(), written.end(), uint8_t{1});
     throw;
   }
+  std::fill(written.begin(), written.end(), uint8_t{1});
 }
 
 }  // namespace ibara

@@ -37,7 +37,21 @@ Cv1kBus::Cv1kBus(const Game &game, const std::vector<uint8_t> &rom, std::vector<
       rtc_(clock),
       nand_(nand),
       blitter_(ram),
-      sound_(sound) {}
+      sound_(sound),
+      ram_written_(kRamSize >> kRamPageShift, 1) {
+  // What the CPU may reach without the calls below: work RAM but for the speedup's bytes, and the program ROM where it
+  // repeats at a power-of-two size (as u4 does).
+  direct.ram = ram_.data();
+  direct.ram_base = kRamBase;
+  direct.ram_size = kRamSize;
+  direct.ram_written = ram_written_.data();
+  direct.hooked = idle_ram_;
+  if (!rom_.empty() && rom_.size() <= kRomRegionSize && (rom_.size() & (rom_.size() - 1)) == 0) {
+    direct.rom = rom_.data();
+    direct.rom_region = kRomRegionSize;
+    direct.rom_mask = static_cast<uint32_t>(rom_.size() - 1);
+  }
+}
 
 uint64_t Cv1kBus::sound_sample_at(uint64_t cycle) { return cycle / kCyclesPerSample; }
 
@@ -219,9 +233,10 @@ void Cv1kBus::write_other(uint32_t address, int size, uint32_t data) {
     const uint32_t a = address + static_cast<uint32_t>(i);
     const auto b = static_cast<uint8_t>(data >> (8 * (size - 1 - i)));
     if (a < kRomRegionSize) continue;  // .nopw()
-    if (a - kRamBase < kRamSize)
+    if (a - kRamBase < kRamSize) {
       ram_[a - kRamBase] = b;
-    else if (a - kCacheRam < kCacheRamSize)
+      ram_written_[(a - kRamBase) >> kRamPageShift] = 1;
+    } else if (a - kCacheRam < kCacheRamSize)
       cache_ram_[a - kCacheRam] = b;
     else
       write_device_byte(a, b);
@@ -261,6 +276,7 @@ uint32_t Cv1kBus::read32(uint32_t a) {
 void Cv1kBus::write8(uint32_t a, uint8_t d) {
   if (a - kRamBase < kRamSize) {
     ram_[a - kRamBase] = d;
+    ram_written_[(a - kRamBase) >> kRamPageShift] = 1;
     return;
   }
   write_other(a, 1, d);
@@ -271,6 +287,8 @@ void Cv1kBus::write16(uint32_t a, uint16_t d) {
     uint8_t *p = ram_.data() + (a - kRamBase);
     p[0] = static_cast<uint8_t>(d >> 8);
     p[1] = static_cast<uint8_t>(d);
+    ram_written_[(a - kRamBase) >> kRamPageShift] = 1;
+    ram_written_[(a - kRamBase + 1) >> kRamPageShift] = 1;
     return;
   }
   write_other(a, 2, d);
@@ -283,6 +301,8 @@ void Cv1kBus::write32(uint32_t a, uint32_t d) {
     p[1] = static_cast<uint8_t>(d >> 16);
     p[2] = static_cast<uint8_t>(d >> 8);
     p[3] = static_cast<uint8_t>(d);
+    ram_written_[(a - kRamBase) >> kRamPageShift] = 1;
+    ram_written_[(a - kRamBase + 3) >> kRamPageShift] = 1;
     return;
   }
   write_other(a, 4, d);

@@ -182,11 +182,6 @@ void Sh7709sOnChip::report(const char *what, uint32_t address) {
   std::fprintf(stderr, "ibara-headless: %s of on-chip register %08X is not modelled\n", what, address);
 }
 
-std::optional<uint64_t> Sh7709sOnChip::timer_expiry(int timer) const {
-  if (!timer_set_[timer]) return std::nullopt;
-  return timer_expire_[timer];
-}
-
 void Sh7709sOnChip::timer_fire(int timer) {
   if (timer < kTimerDma0)
     tmu_underflow(timer - kTimerTmu0);
