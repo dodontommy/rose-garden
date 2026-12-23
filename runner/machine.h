@@ -174,8 +174,16 @@ class Machine {
   // Throws StateError, leaving the machine as it was, for a state that is damaged, from another version of the
   // machine or from another ROM set.
   void load_state(const std::vector<uint8_t> &state);
+  // The same for a state this program saved itself and kept in memory, whole (practice's Start again: at once). It keeps
+  // no copy of the machine to put back: a state that is damaged after all still throws StateError, but leaves the
+  // machine half loaded. What the machine computes from it is the same as after load_state.
+  void load_own_state(const std::vector<uint8_t> &state);
 
  private:
+  void load_state(const std::vector<uint8_t> &state, bool keep_before);
+  uint32_t program_crc() const;  // the program ROM's CRC-32, worked out once
+  mutable uint32_t program_crc_ = 0;
+  mutable bool program_crc_known_ = false;
   Roms roms_;
   std::vector<uint8_t> work_ram_;
   std::vector<uint32_t> picture_, drawn_;

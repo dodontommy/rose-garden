@@ -89,6 +89,32 @@ bool parse_clock(const std::string &s, ibara::RtcTime &t) {
          t.minute < 60 && t.second >= 0 && t.second < 60;
 }
 
+// `pokes`'s value: FRAME:ADDRESS:BYTES separated by spaces, in frame order, each inside work RAM.
+bool parse_pokes(const std::string &v, std::vector<ReplayPoke> &out) {
+  out.clear();
+  std::istringstream in(v);
+  for (std::string item; in >> item;) {
+    const size_t a = item.find(':'), b = item.find(':', a == std::string::npos ? a : a + 1);
+    if (a == std::string::npos || b == std::string::npos) return false;
+    ReplayPoke p;
+    const std::string bytes = item.substr(b + 1);
+    if (!number(item.substr(0, a), p.frame) || p.frame == 0 || !number(item.substr(a + 1, b - a - 1), p.address, 16) ||
+        bytes.empty() || bytes.size() % 2 != 0)
+      return false;
+    for (size_t i = 0; i < bytes.size(); i += 2) {
+      uint8_t byte = 0;
+      if (!number(bytes.substr(i, 2), byte, 16)) return false;
+      p.bytes.push_back(byte);
+    }
+    if (p.address < ibara::Machine::kWorkRamBase ||
+        p.address - ibara::Machine::kWorkRamBase + p.bytes.size() > ibara::Machine::kWorkRamSize)
+      return false;
+    if (!out.empty() && p.frame < out.back().frame) return false;
+    out.push_back(std::move(p));
+  }
+  return true;
+}
+
 // The PNG the replay's picture is kept in, as miniz writes it: 8-bit RGB, rows unfiltered.
 bool decode_own_png(const std::string &png, std::vector<uint32_t> &out, int want_w, int want_h) {
   auto be32 = [&](size_t at) {
@@ -183,6 +209,23 @@ std::string replay_text(const Replay &r, bool open) {
   o << "credit = " << (r.credit ? "true" : "false") << "\n";
   // cache: the CPU's cache timing (Settings, Game); interpreter: MAME's interpreter's.
   o << "cpu_timing = " << (r.cpu_timing == ibara::Machine::CpuTiming::cache ? "\"cache\"" : "\"interpreter\"") << "\n";
+  if (!r.practice.empty()) o << "practice = " << quoted(r.practice) << "\n";
+  if (!r.pokes.empty()) {
+    // A practice credit's writes to work RAM, each FRAME:ADDRESS:BYTES (hexadecimal address and bytes).
+    std::string text;
+    for (const ReplayPoke &p : r.pokes) {
+      char head[48];
+      std::snprintf(head, sizeof head, "%s%llu:%08X:", text.empty() ? "" : " ",
+                    static_cast<unsigned long long>(p.frame), p.address);
+      text += head;
+      for (const uint8_t b : p.bytes) {
+        char h[4];
+        std::snprintf(h, sizeof h, "%02X", b);
+        text += h;
+      }
+    }
+    o << "pokes = " << quoted(text) << "\n";
+  }
   if (!r.recorded.empty()) o << "recorded = " << quoted(r.recorded) << "\n";
   if (!r.stage.empty()) o << "stage = " << quoted(r.stage) << "\n";
   if (r.score >= 0) o << "score = " << r.score << "\n";
@@ -278,6 +321,10 @@ std::string parse_replay(const std::string &text, Replay &out, bool head_only) {
     } else if (key == "cpu_timing") {
       ok = v == "cache" || v == "interpreter";
       out.cpu_timing = v == "cache" ? ibara::Machine::CpuTiming::cache : ibara::Machine::CpuTiming::interpreter;
+    } else if (key == "practice") {
+      out.practice = v;
+    } else if (key == "pokes") {
+      ok = parse_pokes(v, out.pokes);
     } else if (key == "recorded") {
       out.recorded = v;
     } else if (key == "stage") {
@@ -303,7 +350,11 @@ std::string parse_replay(const std::string &text, Replay &out, bool head_only) {
   return {};
 }
 
-ReplayPlayer::ReplayPlayer(const Replay &r) : frames_(r.frames) {
+void apply_poke(ibara::Machine &m, const ReplayPoke &p) {
+  for (size_t i = 0; i < p.bytes.size(); ++i) m.poke_work_ram(p.address + static_cast<uint32_t>(i), p.bytes[i]);
+}
+
+ReplayPlayer::ReplayPlayer(const Replay &r) : pokes_(r.pokes), frames_(r.frames) {
   for (const ReplayInput &in : r.events()) {
     edges_.push_back({in.frame, in.button, true});
     edges_.push_back({in.frame + in.hold, in.button, false});
@@ -317,6 +368,7 @@ ReplayPlayer::ReplayPlayer(const Replay &r) : frames_(r.frames) {
 void ReplayPlayer::apply(ibara::Machine &m) {
   const uint64_t f = m.frame() + 1;
   for (; next_ < edges_.size() && edges_[next_].frame <= f; ++next_) m.set_button(edges_[next_].button, edges_[next_].down);
+  for (; next_poke_ < pokes_.size() && pokes_[next_poke_].frame <= f; ++next_poke_) apply_poke(m, pokes_[next_poke_]);
 }
 
 std::filesystem::path replays_dir(const std::filesystem::path &data_dir, const std::string &game_id) {

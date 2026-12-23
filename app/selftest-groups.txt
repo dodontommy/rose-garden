@@ -2,6 +2,8 @@
 # app/src/app_selftest.cpp runs them): the smoke gate runs them side by side.
 # name: the groups that must have run before it. The longest come first, so they start first.
 base:
+practice:
+practice-boss:
 engine-same:
 museum:
 museum-blk:

@@ -2631,3 +2631,119 @@ short at each tenth, refused without a thing read into the catalogue; and ten or
 same run: each picture against the screen as the list drew it (the list replayed for which draw wrote each pixel last),
 three sounds against the speaker by normalised correlation (0.83-0.99: the game's effects sound over them). Pictures:
 `museum-<game>.png`, one sheet a game.
+## Practice (the `practice-engine` task, 2026-12-23)
+
+The engine (`app/src/practice.*`, nothing drawn) takes over a replay at a frame, or starts a credit at a stage or a
+boss, in all three games. Every such credit is Casual from its first frame and its replay's head says
+`practice = "stage 3"` (or `"boss 2"`, `"take over at frame N"`); it earns nothing (`earns()` in `replay.h`: no
+achievement, no leaderboard, and the EEPROM's score table is not kept). The memory practice writes goes in the replay
+as `pokes = "FRAME:ADDRESS:BYTES ..."`, written before that frame runs, so the replay plays back exactly
+(`ReplayPlayer` applies them). Found with the runner (`--watch`, `--poke`, `--ram`, `--cputrace`) on this Mac; the
+addresses in the program are the ones below.
+
+- **How each game holds its stages.** A scene list per game: 6-byte entries (a time word, the command word 0xFF02
+  "next scene", the scene's id). The stage counter goes up by one as each scene is entered; the scene byte says which.
+  - Ibara: counter 0x0C392B08 (2 in the first stage), the list's place saved at 0x0C392D10, the depth of the script at
+    0x0C28530C, the scene byte 0x0C22486E. The script runner (0x0C061550, command 2) reads the next entry from the saved
+    place when the scene before it ends. The list's order of scenes: 1 3 4 2 5 6.
+  - Black Label: the same form, counter 0x0C3C4170, place 0x0C3C4378, depth 0x0C2A6D90, scene 0x0C23E0A6; 1 3 4 2 5 6.
+  - Pink Sweets: counter 0x0C5C00CA (0xFF for a frame as the credit is set up, then 0), the list read in place through
+    the pointer at 0x0C4ABEDC (no saved place), scene 0x0C3B64A6; seven stages, 1 6 2 3 4 5 7.
+- **Start at a stage N**: the credit is played from power-on by its own presses (coin at 1500, Start, the stick and the
+  press for the ship) to the first stage's entry: Ibara and Black Label in the frame where the counter is 1 and the depth
+  1, Pink Sweets in the frame where the counter is 0xFF and the entry under its pointer is 0xFF02. There the list's place
+  (or pointer) is moved on by N-1 entries and the counter set to the stage before; the game's own code then enters
+  stage N, loading its scene, banner, music and enemies. The board at that entry is kept (per game and ship), so the
+  next start goes from there. Verified by `practice-stage-starts`, every stage of every game: the counter and scene
+  byte are the stage's, the place is as the list says, and the first ten kinds of enemy in its first 520 frames are the
+  same, in order, as in runs that reached the stage by play (Ibara's and Black Label's stage 4 bring two kinds in
+  either order by a frame; the first ten agree).
+- **The values a start may set**, written the frame after the stage began (and kept 150 frames on, checked):
+
+  | Value | Ibara | Black Label | Pink Sweets |
+  |---|---|---|---|
+  | Lives (ships in stock), at most | player +0x253, 5 | +0x25A, 5 | +0x27B, 5 (six is endless, "Pink Sweets") |
+  | Bombs | +0x256, 4 | +0x25D, 4 | none |
+  | Bomb pieces | +0x257, 38 | +0x25E, 39 | none |
+  | Shot power (and +1, its count to the next level, set to 0) | +0x254, 4 | +0x25B, 6 | +0x27D, 3, by its items (below) |
+  | Options, by the game's items (below) | count +0x26A, 3; types +0x265.. (type*2) | count 0x0C29749B, 7 | count +0x290, 2 |
+  | Medal chain step | 0x0C392D78, 18 | 0x0C3C53E0, 18 | none |
+  | Shield charge | none | none | +0x286, 0x80 |
+  | Rank (long word, lower is harder) | 0x0C27DFF8 | 0x0C297A3C | 0x0C453AB0 |
+  | The ship | one for one player | weapon type +0x07 (0 or 4) | character +0x0B (0, 4, 8, 12) |
+  | Custom type | none | A-D, the low two bits of +0x07 | none |
+
+  Player blocks 0x0C283794, 0x0C29D1D8, 0x0C49C5DC (the gadgets' own; how each byte was found is in "Rank, medals, items
+  and bombs" and "Gadgets for Black Label and Pink Sweets"). The rank is never set easier than the ceiling the game
+  holds then (0x0C21F5E4, 0x0C237C0C, 0x0C3B0B08): a lost life puts it back up to the ceiling, never past. Verified in
+  memory and on the game's own display: the start with other values differs from the plain one only in the HUD's bands
+  (the stock, bombs, power, shield bar), nowhere in the play field. Pink Sweets draws its stock only when bit 31 of the
+  long word at player +4 is set (the HUD's loop 0x0C075872 calls 0x0C0782F0, which clears it): practice sets it with
+  the lives, else the old stock stays drawn.
+  **Options and Pink Sweets' shot power are made by the game's own items.** An option is an object the pickup builds
+  (Ibara 0x0C06BB60 into four slots at 0x0C27DC84; Black Label's from its own list; Pink Sweets 0x0C083220, object
+  0xC4000004), so writing the count alone gives a count with nothing flying. Practice instead puts items in free slots
+  of the game's item pool, each written field for field as the game's own drop writes it (Ibara: pool 0x0C38C064, 0x54
+  bytes, 256 slots, spawn 0x0C06CC20/0x0C06B730/0x0C06ACA0, kinds table 0x0C177790; Black Label: pool 0x0C3BC7CC, 0x60
+  bytes, 256 slots, spawn 0x0C07CD80/0x0C07CC00/0x0C07BF80, kinds 0x0C189B20; Pink Sweets: pool 0x0C5B68EC, 0x6C bytes,
+  free slots from the word list at 0x0C5B026C to 0x0C4535E8, spawn 0x0C083CD0/0x0C082AB0, kinds 0x0C1087F4), placed on
+  the ship; the game moves a new item once and takes it on the second frame (Pink Sweets' characters 2 and 3 enter the
+  stage three frames earlier, before the pickup runs: there it takes three; practice runs on until the game has taken
+  them all, at most 60 frames). Ibara's option item takes the type chosen (0-6, its drop codes 8-14; type 5 shows
+  "MACHINE GUN"); Black Label's gives the next type in the game's own order (table 0x0C186870: 5 6 2 0 1 4 3, the first
+  not held, 0x0C22E028 + 4*type), so its types are not a choice; Pink Sweets' power item (kind 0, 0x0C082C60) adds one
+  level up to 3. Each pickup moves the rank as in play (Ibara 0x10000, Pink Sweets 0x4000 an item): the rank is
+  written after them. Verified with `--watch` on the counts and slots, on the pictures (the options flying, Black
+  Label's HUD foot naming the types taken) and by `practice-stage-starts`, which asks the count, the types (Ibara) or
+  Black Label's held types and the power the frame after and 150 frames on.
+  **Black Label's custom type** (A-D) is chosen at its second select by the stick held down before the press (the
+  start presses it from coin+220, every 12 frames); it is the low two bits of +0x07 (weapon*4 + custom), checked at
+  every stage start.
+  Left out, with the reason: Pink Sweets' bombs, pieces and medal chain (the game has none), Pink Sweets' speed (the
+  player's own choice in play), Black Label's option types (the game hands them out in its own order) and Pink Sweets'
+  (one kind). Ibara's ship for one player is Bond; player 2's Dyke is not offered.
+- **Start at a boss**: no way of the games' own to a boss was found (the scene list names stages, not bosses), so
+  the stage is run on from its start in memory, nothing pressed, the ship kept from harm by the game's own time without
+  harm: the byte at player +0x269 (Ibara), +0x288 (Black Label), +0x28F (Pink Sweets) is set to 236-240 as a ship comes
+  back and counts down to 0 (watched with `--watch` over lost lives; in Ibara the same byte counts a hit's frames to the
+  life's loss, under the hit state 0xE0). While the ship is in play (state 0xDC, Pink Sweets 0xCE) and it is under 16,
+  practice sets it to 240 again (30-42 times a stage; each write is in the replay). The boss is the frame `boss_here`
+  (a core worth 100,000 or more, "Bosses") first sees it; the board goes back to the last of the states kept every 300
+  frames and runs on to two frames before the frame before (the items' two frames), the items are put, then the values
+  set. The guard is then set to 120 and left to the game to count down, as it does for a ship coming back: with the
+  guard put to 0 at once, Black Label's ship was destroyed by the bullets already on the board in the boss's first
+  frames. `practice-boss` checks the ship in play and its lives kept through those 120 frames, and the guard at 0 at
+  their end. Measured (cache timing, this Mac's Apple Clang build, the interpreter): Ibara stage 2's boss at frame
+  8554, 23.8 s; Black Label's stage 2 at 8784, 22.3 s; Pink Sweets' stage 1 at 11461, 36.9 s; hits taken 0 in each.
+  The state is kept (`PracticeKeep`) for the next try: 0.12-0.15 s of the thread's CPU. Pink Sweets' stage 2 boss
+  comes 17,852 frames after its start, too long for the self-test.
+- **Take over and Start again**: the replay is played to the frame, its pokes before it kept, and the credit goes on
+  from there with everything as it was. Start again loads the state saved at the start with `Machine::load_own_state`
+  (no copy of the board for rolling back, the program's CRC computed once): 15-55 ms wall, at most 49 ms of the
+  thread's CPU while two other groups ran (`practice-take-over` asks under 0.1 s).
+- **The rank to offer**: `replay_rank_moments` plays a replay (not a practice one) and reads the rank as each stage
+  begins (the counter moving on from the stage before) and as its boss comes. They are kept in
+  `{data}/<game>/practice-ranks.txt`, one line per replay file: `name 1:s:CFEB58 1:b:DFCEB0 ...` (stage, s or b, the raw
+  rank); a replay is read once, a deleted one dropped. The offer: lowest (the highest raw value), usual (the median) and
+  highest (the lowest raw). With no replay of that stage, a fixed table (`practice.cpp`, `kTable`) made by one scripted
+  credit per game: factory-fresh EEPROM, the self-test's clock, cache timing, coin at 1500 and Start, then the shot held
+  50 frames of every 60 with the stick moved at random (seed 7), its lives set to 2 every 300 frames from frame 2000 so
+  it goes through every stage; the rank read with `--watch` at the counter's moves and at the boss's coming by the
+  same rule. Such a player is hit often and each hit puts the rank back to its ceiling: the table is an easy credit's
+  (Black Label's mostly 0xFFFFFF, the ceiling there). Stage starts and bosses in that run (frames): Ibara 1881/6841,
+  11043/17769, 24054/32977, 41616/53169, 68012/83241, 87681/99417; Black Label 2111/7049, 10381/17081, 22897/31369,
+  36364/47881, 56656/70233, 74390/86193; Pink Sweets 2059/8481, 12242/25761, 34562/48977, 59702/78393, 91622/103153,
+  119884/165753, 190160/209361.
+- **The self-test**: `practice` (about 85 s alone here): per game a take-over at frame 3000 checked frame by frame
+  against the same inputs played straight to 4500, and Start again; every stage's start (two threads a game), the
+  rank compared with the one chosen (or the game's ceiling, if easier) less at most 0x700 a frame, the shield with the
+  one chosen plus at most one charge a frame, the score 0, the options, power and custom type as chosen; every
+  replay played back from power-on to the same picture and RAM; the Casual mark and practice head; the rank file made
+  from the straight and take-over replays, read again without replaying, a deleted replay dropped.
+  `practice-boss` (about 85 s): one boss a game with every option and the power at its most, its 120 frames without
+  harm watched, its second try from the kept state, and its replay played back.
+  Pictures: `practice-take-over.png`, `practice-stage-starts.png`, `practice-boss.png`.
+- **The runner**: `Machine::load_own_state` (a state this machine saved; no rollback copy) and the program's CRC
+  cached after the first computation; states and their checks are otherwise the same. On this Mac `ibara check` fails
+  the same way with these files and with the runner as it was before the task: `m1` and `m2` at frame 33, `blk` at
+  43 and `pink` at 41 (the clock's copy at boot), the same CRCs either way; `m0`, `m4` and the pace cases pass.

@@ -96,7 +96,7 @@ void App::run_frame(bool live) {
     rec_.note(*machine_);  // what the board is given, frame by frame, for the credit's replay
   }
   machine_->run_frame();
-  const bool plain = !player_ && !rec_.casual;
+  const bool plain = !player_ && earns(rec_);
   gadgets_.after_frame(*machine_, SDL_GetTicksNS(), plain);  // they read; they change nothing
   if (const std::string e = gadgets_.take_problem(); !e.empty()) warn(e);
   if (st_) versus_after_frame(), games_gadget_after_frame(), games_ach_after_frame(), drop_after_frame();

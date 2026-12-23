@@ -375,7 +375,7 @@ std::vector<uint8_t> Machine::save_state() const {
   StateWriter w(out);
   w.bytes(kMagic, sizeof kMagic);
   w.pod(kVersion);
-  w.pod(crc32(0, roms_.program.data(), roms_.program.size()));
+  w.pod(program_crc());
   w.rle(work_ram_);
   w.rle(picture_);
   w.rle(drawn_);
@@ -387,18 +387,29 @@ std::vector<uint8_t> Machine::save_state() const {
   return out;
 }
 
-void Machine::load_state(const std::vector<uint8_t> &state) {
+uint32_t Machine::program_crc() const {
+  if (!program_crc_known_) {
+    program_crc_ = crc32(0, roms_.program.data(), roms_.program.size());
+    program_crc_known_ = true;
+  }
+  return program_crc_;
+}
+
+void Machine::load_state(const std::vector<uint8_t> &state) { load_state(state, true); }
+
+void Machine::load_own_state(const std::vector<uint8_t> &state) { load_state(state, false); }
+
+void Machine::load_state(const std::vector<uint8_t> &state, bool keep_before) {
   {
     StateReader head(state.data(), state.size());
     char magic[sizeof kMagic];
     head.bytes(magic, sizeof magic);
     if (std::memcmp(magic, kMagic, sizeof kMagic) != 0) throw StateError("not a save state");
     if (head.get<uint32_t>() != kVersion) throw StateError("the state is from another version of the program");
-    if (head.get<uint32_t>() != crc32(0, roms_.program.data(), roms_.program.size()))
-      throw StateError("the state is from another ROM set");
+    if (head.get<uint32_t>() != program_crc()) throw StateError("the state is from another ROM set");
   }
   // A state damaged past its head is found only while it is read: the machine as it was is put back then.
-  const std::vector<uint8_t> before = save_state();
+  const std::vector<uint8_t> before = keep_before ? save_state() : std::vector<uint8_t>();
   auto read = [this](const std::vector<uint8_t> &s) {
     StateReader r(s.data(), s.size());
     char magic[sizeof kMagic];
@@ -420,7 +431,7 @@ void Machine::load_state(const std::vector<uint8_t> &state) {
   try {
     read(state);
   } catch (const StateError &) {
-    read(before);
+    if (keep_before) read(before);
     std::fill(written.begin(), written.end(), uint8_t{1});
     if (engine_) engine_->state_loaded();
     throw;

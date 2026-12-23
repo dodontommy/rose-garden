@@ -215,6 +215,7 @@ void App::save_eeprom_now() {
   // After a state load the board holds the EEPROM the state was saved with, perhaps weeks old: writing it would undo
   // every score and operator setting kept since. The casual credit keeps its scores to itself until the next power-on.
   if (eeprom_from_state_) return;
+  if (!rec_.practice.empty()) return;  // a practice credit (practice.h) earns no score: its table is not kept
   const Eeprom e = machine_->eeprom();
   if (saved_eeprom_ && *saved_eeprom_ == e) return;
   if (std::string err = save_eeprom(eeprom_path(opt_.data, game_id()), e); !err.empty()) {

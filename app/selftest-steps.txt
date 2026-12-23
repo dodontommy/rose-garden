@@ -162,3 +162,9 @@ museum-ibarablk
 museum-ibarablk-game
 museum-pinkswts
 museum-pinkswts-game
+practice-take-over
+practice-stage-starts
+practice-boss
+practice-replay-exact
+practice-casual
+practice-rank-offer

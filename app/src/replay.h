@@ -27,12 +27,24 @@ struct ReplayInput {
   uint64_t hold = 0;
 };
 
+// A write to work RAM a practice credit made (practice.h): `bytes` written at `address` before frame `frame` runs, as
+// Machine::poke_work_ram writes them. A replay that has them plays them back at the same frames.
+struct ReplayPoke {
+  uint64_t frame = 0;
+  uint32_t address = 0;
+  std::vector<uint8_t> bytes;
+};
+
 struct Replay {
   std::string game;           // the game's id
   ibara::RtcTime clock;       // the clock chip's time at power-on
   Eeprom eeprom{};            // the EEPROM at power-on
   uint64_t frames = 0;        // frames recorded
   bool casual = false;        // states loaded, slow motion or frame advance in this credit
+  // A practice credit's (practice.h): what it began as ("stage 3", "boss 2", "take over at 41250 of ..."), empty for
+  // any other credit. A practice credit is casual from its first frame and earns nothing.
+  std::string practice;
+  std::vector<ReplayPoke> pokes;  // in frame order
   bool credit = false;        // a coin, a Start or the service button was pressed: a credit, worth keeping
   // How the board counted the CPU's time (Machine::CpuTiming): played back with the same. A file without the line was
   // made before the setting existed, under MAME's interpreter timing.
@@ -54,13 +66,18 @@ struct Replay {
   double seconds() const;
 };
 
+// The credit earns what a plain credit earns (achievements, a place on the leaderboards, the best pace): not casual, and
+// not begun by practice.
+inline bool earns(const Replay &r) { return !r.casual && r.practice.empty(); }
+
 // The file's text. `open` keeps presses still held as `hold = 0` (a save state's recording); otherwise they are let
 // go after the last frame.
 std::string replay_text(const Replay &r, bool open);
 // Reads it back; `head_only` stops at the first input (for the list). Returns an error text, or an empty string.
 std::string parse_replay(const std::string &text, Replay &out, bool head_only = false);
 
-// Plays a replay's inputs back: before each frame the machine runs, the buttons as they were recorded.
+// Plays a replay's inputs back: before each frame the machine runs, the buttons as they were recorded, and a practice
+// credit's writes to work RAM.
 class ReplayPlayer {
  public:
   explicit ReplayPlayer(const Replay &r);
@@ -75,8 +92,13 @@ class ReplayPlayer {
   };
   std::vector<Edge> edges_;
   size_t next_ = 0;
+  std::vector<ReplayPoke> pokes_;
+  size_t next_poke_ = 0;
   uint64_t frames_ = 0;
 };
+
+// Writes `p` into the machine's work RAM.
+void apply_poke(ibara::Machine &m, const ReplayPoke &p);
 
 // A replay in the folder.
 struct ReplayEntry {
