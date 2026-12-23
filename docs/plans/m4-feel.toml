@@ -696,7 +696,8 @@ kind = "app"
 depends_on = ["linux-build"]
 goal = """The Linux release: a tarball and an AppImage the launcher installs.
 
-RecompLauncher's rules for releases are in C:/fw/ibara/_docs/rl-DEVELOPERS.md (read "Releases that install
+RecompLauncher's rules for releases are in C:/fw/ibara/_docs/rl-DEVELOPERS.md, outside the worktree: your file tools
+cannot open it, but an allowed `uv run python` script may copy it to local/ (git-ignored) to be read there (read "Releases that install
 cleanly", "Where your game writes", "AppImages", "Your AppImage has to run unpacked", "Mac apps" and the
 checklist at its end; never copy that file into the repository). Hold to them.
 
@@ -814,3 +815,67 @@ step checks nothing about the way there.
 Nothing checked today is lost: list in findings.md each step that changed its name or was split, and where each thing
 it checked is checked now. app/selftest-steps.txt has every step's name."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "recomp-blocks"
+kind = "app"
+depends_on = ["release-0-1-1"]
+goal = """The recompiler's core: SH-3 blocks as machine code, each proven against the interpreter.
+
+Decided 2026-12-22: the game's program is turned into machine code in memory, on the player's PC, from the player's
+own ROM set, as it first runs; nothing made from a ROM is ever stored or shipped, and no compiler is needed. The
+interpreter stays as the reference and for whatever is not translated. SLJIT (github.com/zherczeg/sljit, BSD-2-Clause)
+makes the machine code, for x86-64 and arm64. This task builds and proves the translator alone. It is not yet used
+by the machine: another task is changing runner/sh3.cpp now, so do not edit it.
+
+- `runner/recomp/`: C++20, a library of its own. SLJIT is fetched at a pinned commit with its SHA-256 and built from
+  source as the app's libraries are; its licence goes in THIRD_PARTY.md. Of the existing files only
+  runner/CMakeLists.txt (one line that adds the folder) and runner/sh3.h (what it needs to reach the registers,
+  nothing that changes behaviour) may be touched.
+- A block starts at any address the CPU is at and ends at a branch with its delay slot, or at a length limit. Every
+  integer instruction runner/sh3.cpp executes is translated or handed to the interpreter, one instruction at a time;
+  count which. Registers live in the CPU's own state at every point where anything outside can look: a memory access
+  that may reach a device, an interrupt, the end of a slice.
+- Exact cycles, in both timings (runner/sh3.h's opening comment; `cache` is what players use): the count at every bus
+  access and block end is the interpreter's, a slice stops at the same instruction, and an interrupt is taken at the
+  same instruction. Where a block cannot promise that, it leaves to the interpreter before the point in question.
+- Code written over is translated anew: say how a write to translated RAM is noticed and what it costs.
+- Memory is never writable and executable at once if SLJIT and the system allow it at a fair price; say what is used
+  on Windows, Linux and macOS (arm64 needs MAP_JIT).
+- Proof: `ibara-recomp-check`, a developer program that plays a scenario on the interpreter and, for every block
+  reached, runs the translated block and the interpreter from the same state on a recorded bus and compares all
+  registers, the cycle count and each bus access in order. Over every scenario of the three games, both timings: no
+  difference. It names the first one: block, instruction, register. findings.md gets the numbers (blocks,
+  instructions, share handed to the interpreter, time to translate) and the machine code's speed on a block-only
+  measure against the interpreter.
+
+No ROM bytes, listing or generated code is committed. The program's self-test is not concerned: do not add a step."""
+allowed_paths = ["runner/recomp/**", "runner/CMakeLists.txt", "runner/sh3.h", "THIRD_PARTY.md",
+                 "docs/notes/findings.md"]
+
+[[task]]
+id = "recomp-play"
+kind = "app"
+depends_on = ["recomp-blocks", "fast-board", "linux-build"]
+goal = """The games run on the recompiler, computing exactly what the interpreter computes.
+
+`recomp-blocks` proved the translator alone (runner/recomp/, findings.md). Now the machine uses it.
+
+- `Machine` takes a CPU engine: the recompiler or the interpreter. `ibara-headless --engine recomp|interpreter`, the
+  interpreter by default, so every existing case stays what it is. RoseGarden uses the recompiler where the system
+  gives it executable memory, and the interpreter, silently, where it does not; settings.toml has
+  `cpu_engine = "auto" | "interpreter"` and About names the one in use. No new menu entry.
+- Every scenario of the three games, in both timings, gives the interpreter's own trace: RAM, picture and sound at
+  every frame. `uv run python runner/recomp/prove.py` plays them on both, side by side (at most 8 at once), and names
+  the first frame that differs. A replay and a save state made with one engine run on with the other.
+- No hitch: the time to translate never makes a frame late in play (the longest frame of each long play, both
+  engines, in findings.md).
+- Linux too, by packaging/linux/build.py's self-test.
+- findings.md: frames a second for both engines, each game, each timing, and where the time goes now. The target is
+  twice the interpreter as `fast-board` left it, unless its profile shows the CPU is no longer most of the time: then
+  say what is.
+
+Self-test steps: `engine-same` (in each game a credit of at least 3,000 frames gives the same RAM, picture and score
+on both engines, and a state saved on one goes on alike on the other) and `engine-fallback` (executable memory
+refused, by a test switch: the game plays on the interpreter and About says so)."""
+allowed_paths = ["runner/**", "app/**", "THIRD_PARTY.md", "docs/notes/findings.md"]

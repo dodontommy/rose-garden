@@ -77,16 +77,16 @@ fast-forwarded self-test, so their speed readout is above 60.
   never count.
 
 **Next**
-- A static recompiler in place of the interpreter (see below).
+- A recompiler in place of the interpreter (see below).
 
 ## How it works
 
 The board has one SH-3 processor, a 2D blitter and a sound chip. Rose Garden is a small reimplementation of that
 one board, written for these games only, with the hardware layer adapted from MAME's BSD-3-Clause CV1000 code.
 
-Today the game's SH-3 program runs on an interpreter inside that layer. The project was designed around
-translating the program to C++ ahead of time; that translator is the next milestone and is not built yet. The
-interpreter already runs the game at close to three times real speed on one core.
+Today the game's SH-3 program runs on an interpreter inside that layer. The next milestone is a recompiler: it will
+turn the program in your own ROM set into machine code on your PC, in memory, as the game starts. It is not built
+yet. The interpreter already runs the game at close to three times real speed on one core.
 
 ### How it is checked
 
