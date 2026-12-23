@@ -23,6 +23,7 @@
 #include "app.h"
 #include "crc32.h"
 #include "ink_log.h"
+#include "selftest_groups.h"
 #include "selftest_state.h"
 #include "selftest_util.h"
 
@@ -1117,5 +1118,32 @@ void App::add_games_gadget_steps() {
     return true;
   });
 }
+
+// Its groups and its starts' steps, registered for run_selftest (selftest_groups.h).
+namespace {
+struct GamesGadgetSteps;
+}  // namespace
+
+template <>
+void App::group_steps<GamesGadgetSteps>() {
+  add_games_gadget_steps();
+}
+
+namespace {
+
+[[maybe_unused]] const bool kGroupSteps = selftest_steps(
+    [](int p) { return p >= kRankGaugeSelftestPhase && p <= kPinkGadgetsSelftestPhase; },
+    &App::group_steps<GamesGadgetSteps>);
+[[maybe_unused]] const bool kRankGaugeGroup = selftest_group("rank-gauge", 150, [](SelftestRun &r) {
+  games_gadget_selftests(r.log, r.options, r.art, kRankGaugeSelftestPhase);
+});
+[[maybe_unused]] const bool kBlkGadgetsGroup = selftest_group("blk-gadgets", 160, [](SelftestRun &r) {
+  games_gadget_selftests(r.log, r.options, r.art, kBlkGadgetsSelftestPhase);
+});
+[[maybe_unused]] const bool kPinkGadgetsGroup = selftest_group("pink-gadgets", 170, [](SelftestRun &r) {
+  games_gadget_selftests(r.log, r.options, r.art, kPinkGadgetsSelftestPhase);
+});
+
+}  // namespace
 
 }  // namespace rg

@@ -26,6 +26,7 @@
 
 #include "app.h"
 #include "ink_log.h"
+#include "selftest_groups.h"
 #include "selftest_state.h"
 #include "selftest_util.h"
 
@@ -701,5 +702,28 @@ void App::add_versus_steps() {
     return true;
   });
 }
+
+// Its groups and its starts' steps, registered for run_selftest (selftest_groups.h).
+namespace {
+struct VersusSteps;
+}  // namespace
+
+template <>
+void App::group_steps<VersusSteps>() {
+  add_versus_steps();
+}
+
+namespace {
+
+[[maybe_unused]] const bool kGroupSteps = selftest_steps(
+    [](int p) { return p == kBossSelftestPhase || p == kPaceSelftestPhase; }, &App::group_steps<VersusSteps>);
+[[maybe_unused]] const bool kBossGroup = selftest_group("boss", 90, [](SelftestRun &r) {
+  versus_selftests(r.log, r.options, r.art, kBossSelftestPhase);
+});
+[[maybe_unused]] const bool kPaceGroup = selftest_group("pace", 100, [](SelftestRun &r) {
+  versus_selftests(r.log, r.options, r.art, kPaceSelftestPhase);
+});
+
+}  // namespace
 
 }  // namespace rg

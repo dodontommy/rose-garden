@@ -1,0 +1,444 @@
+// Input (app.h): SDL's events, the pads coming and going and held, and what the menus ask the program to do.
+#include "app.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#include "app_parts.h"
+#include "ink_log.h"
+#include "log_info.h"
+#include "machine_engine.h"
+#include "power_on_clock.h"
+#include "run_log.h"
+#include "selftest_groups.h"
+#include "selftest_state.h"
+#include "utf8.h"
+
+namespace rg {
+
+namespace {
+
+// The direction a pad is held in: d-pad or left stick past half its travel. -1 none, 0 up, 1 down, 2 left, 3 right.
+int pad_direction(SDL_Gamepad *pad) {
+  if (!pad) return -1;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP)) return 0;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN)) return 1;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT)) return 2;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) return 3;
+  const int x = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX), y = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
+  constexpr int kOn = 16384;
+  if (std::abs(y) >= std::abs(x)) {
+    if (y < -kOn) return 0;
+    if (y > kOn) return 1;
+  } else {
+    if (x < -kOn) return 2;
+    if (x > kOn) return 3;
+  }
+  return -1;
+}
+
+}  // namespace
+
+using namespace app_parts;
+
+bool App::screenshot_key(const SDL_Event &e) const { return input_.presses(e, Sys::kScreenshot); }
+
+void App::show_note(const std::string &text) {
+  note_ = text;
+  note_ns_ = SDL_GetTicksNS();
+  poke();
+}
+
+void App::pad_event(const SDL_Event &e) {
+  // Pads coming and going while the program runs: a note says which player's pad it is; a player's pad pulled out
+  // in play pauses the game, so the player is not left without one.
+  if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
+    const int player = input_.player_of_pad(e.gdevice.which);
+    runlog::line("pad unplugged" + (player >= 0 ? ": player " + std::to_string(player + 1) + "'s" : std::string()));
+    input_.handle(e);
+    if (player < 0) return;
+    const std::string who = std::to_string(player + 1);
+    if (mode_ == Mode::kGame) {
+      pause();
+      show_note(fmt_one(tr(S::kPadLostPaused), who));
+    } else {
+      show_note(fmt_one(tr(S::kPadLost), who));
+    }
+    audio_.ui(UiSound::kBack);
+    return;
+  }
+  input_.handle(e);
+  const int player = input_.player_of_pad(e.gdevice.which);
+  const char *name = SDL_GetGamepadNameForID(e.gdevice.which);
+  const std::string shown = name && *name ? name : tr(S::kGamepad);
+  runlog::line("pad plugged in: " + std::string(name && *name ? name : "a pad with no name") +
+               (player >= 0 ? ", player " + std::to_string(player + 1) + "'s" : std::string(", no player's")));
+  if (player >= 0)
+    show_note(fmt_one(fmt_one(tr(S::kPadJoined), std::to_string(player + 1)).c_str(), shown));
+  else if (input_.waiting_pads() > 0)
+    show_note(fmt_one(tr(S::kPadExtra), shown));
+}
+
+void App::menu_event(const SDL_Event &e) {
+  if (ui_->capturing()) {
+    // The menu waits for a key or a pad input to bind: Esc, a pad's Guide button or a click lets it be (and B, on
+    // the Display page's screenshot row, where it cannot be bound).
+    bool pad = false;
+    const std::string name = input_.pressed_name(e, pad);
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || (!pad && name == "Escape") || (pad && name == "guide") ||
+        (pad && name == "b" && ui_->capture_strict()))
+      ui_->cancel_capture();
+    else if (!name.empty())
+      ui_->capture_input(name, pad);
+    dir_latched_ = true;  // poll_pad_directions: what ended the wait moves nothing while held
+    return;
+  }
+  if (ui_->page() == Page::kPause && machine_ && !replay_done_) {
+    // While paused, frame advance runs the board one frame and keeps it stopped; slow motion lets it go on at half
+    // its rate.
+    const bool step = input_.presses(e, Sys::kFrameAdvance), slow = input_.presses(e, Sys::kSlowMotion);
+    if (step || slow) {
+      mode_ = Mode::kGame;
+      audio_.set_game_level(1);
+      input_.release_keys();
+      if (fullscreen_) SDL_HideCursor();
+      stepping_ = step;
+      steps_ = step ? 1 : 0;
+      slow_ = slow;
+      if (!player_) rec_.casual = true;
+      last_tick_ns_ = SDL_GetTicksNS();
+      frame_credit_ = 0;
+      queued_avg_ = queue_target_;
+      audio_.ui(UiSound::kMove, 0.8f);
+      return;
+    }
+  }
+  switch (e.type) {
+    case SDL_EVENT_KEY_DOWN: {
+      const SDL_Scancode sc = e.key.scancode;
+      Nav n;
+      switch (sc) {
+        case SDL_SCANCODE_UP: case SDL_SCANCODE_W: n = Nav::kUp; break;
+        case SDL_SCANCODE_DOWN: case SDL_SCANCODE_S: n = Nav::kDown; break;
+        case SDL_SCANCODE_LEFT: case SDL_SCANCODE_A: n = Nav::kLeft; break;
+        case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_D: n = Nav::kRight; break;
+        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: case SDL_SCANCODE_Z:
+          if (e.key.repeat) return;
+          n = (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER) && (e.key.mod & SDL_KMOD_SHIFT) ? Nav::kAdd
+                                                                                                       : Nav::kConfirm;
+          break;
+        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_X:
+          if (e.key.repeat) return;
+          n = Nav::kBack;
+          break;
+        case SDL_SCANCODE_Q: case SDL_SCANCODE_PAGEUP: n = Nav::kPrevTab; break;
+        case SDL_SCANCODE_E: case SDL_SCANCODE_PAGEDOWN: n = Nav::kNextTab; break;
+        case SDL_SCANCODE_TAB:
+          if (e.key.repeat) return;
+          n = Nav::kAlt;
+          break;
+        default: return;
+      }
+      ui_->nav(n, Device::kKeyboard);
+      break;
+    }
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
+      Nav n;
+      switch (e.gbutton.button) {
+        case SDL_GAMEPAD_BUTTON_SOUTH: case SDL_GAMEPAD_BUTTON_START: n = Nav::kConfirm; break;
+        case SDL_GAMEPAD_BUTTON_EAST: case SDL_GAMEPAD_BUTTON_GUIDE: n = Nav::kBack; break;
+        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: n = Nav::kPrevTab; break;
+        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: n = Nav::kNextTab; break;
+        case SDL_GAMEPAD_BUTTON_NORTH: n = Nav::kAlt; break;
+        case SDL_GAMEPAD_BUTTON_WEST: n = Nav::kAdd; break;
+        default: return;  // directions are polled (poll_pad_directions), so they repeat when held
+      }
+      ui_->nav(n, Device::kPad);
+      break;
+    }
+    case SDL_EVENT_MOUSE_MOTION: {
+      SDL_Event c = e;
+      SDL_ConvertEventToRenderCoordinates(renderer_, &c);
+      ui_->mouse_move(c.motion.x, c.motion.y);
+      break;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+      SDL_Event c = e;
+      SDL_ConvertEventToRenderCoordinates(renderer_, &c);
+      ui_->mouse_down(c.button.x, c.button.y, c.button.button);
+      break;
+    }
+    case SDL_EVENT_MOUSE_WHEEL: ui_->wheel(e.wheel.y); break;
+    default: break;
+  }
+}
+
+void App::poll_pad_directions() {
+  const float now = ui_now();
+  int dir = -1;
+  for (int p = 0; p < 2 && dir < 0; ++p) dir = pad_direction(input_.pad(p));
+  const Nav n[4] = {Nav::kUp, Nav::kDown, Nav::kLeft, Nav::kRight};
+  // A direction bound on the Controls page is still held when the binding ends: it moves nothing until let go.
+  if (ui_->capturing()) dir_latched_ = true;
+  if (dir_latched_) {
+    if (dir < 0 && !ui_->capturing()) dir_latched_ = false;
+    held_dir_ = dir;
+    return;
+  }
+  if (dir != held_dir_) {
+    held_dir_ = dir;
+    held_next_ = now + 0.38f;
+    if (dir >= 0) {
+      ui_->nav(n[dir], Device::kPad);
+      poke();
+    }
+  } else if (dir >= 0 && now >= held_next_) {
+    // A held direction's repeat comes with no event: it is drawn as a press is.
+    held_next_ = now + 0.075f;
+    ui_->nav(n[dir], Device::kPad);
+    poke();
+  }
+}
+
+bool App::pump_events() {
+  SDL_Event e;
+  bool any = false;
+  // Before the events are read (reading them is when the system's list of screens changes): the screen the window is
+  // on, so a screen pulled out from under it is known even with Automatic.
+  shown_on_ = window_display();
+  while (SDL_PollEvent(&e)) {
+    any = true;
+    switch (e.type) {
+      case SDL_EVENT_QUIT:
+      case SDL_EVENT_WINDOW_CLOSE_REQUESTED: quit_ = true; break;
+      case SDL_EVENT_DROP_FILE:
+        // A dropped ROM set is tried when no game is running.
+        if (mode_ == Mode::kMessage && e.drop.data) open_rom_set(path_from_utf8(e.drop.data));
+        break;
+      default: {
+        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
+            (e.key.scancode == SDL_SCANCODE_F11 ||
+             (e.key.scancode == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT)))) {
+          // On the screen it is kept to, either way (apply_window). The self-test's hidden window goes by what it
+          // was asked to be.
+          const bool full = selftest_mode() ? window_applied_ > static_cast<int>(WindowMode::kWindowed) : fullscreen_;
+          settings_.window = full ? WindowMode::kWindowed : last_full_;
+          apply_window(e.key.scancode == SDL_SCANCODE_F11 ? "F11" : "Alt+Enter");
+          save_settings_now();
+          break;
+        }
+        if (e.type >= SDL_EVENT_DISPLAY_FIRST && e.type <= SDL_EVENT_DISPLAY_LAST) {
+          // A screen came, went or changed: looked at once every event of this loop is read.
+          screens_dirty_ = true;
+          if (e.type == SDL_EVENT_DISPLAY_DESKTOP_MODE_CHANGED || e.type == SDL_EVENT_DISPLAY_CONTENT_SCALE_CHANGED ||
+              e.type == SDL_EVENT_DISPLAY_MOVED)
+            screen_resized_ = e.display.displayID;
+          break;
+        }
+        if (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED) {
+          pad_event(e);
+          break;
+        }
+        // Keys and pads always reach the input (a key let go in a menu is let go in the game), after what reads
+        // what the event newly presses.
+        const bool key_down = e.type == SDL_EVENT_KEY_DOWN;
+        if (mode_ == Mode::kGame) {
+          // The screenshot, and the pause menu: its binding, and always Esc and a pad's Guide button.
+          const bool shot = screenshot_key(e);
+          const bool menu = (key_down && e.key.scancode == SDL_SCANCODE_ESCAPE && !e.key.repeat) ||
+                            (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) ||
+                            input_.presses(e, Sys::kPause);
+          const bool slow = input_.presses(e, Sys::kSlowMotion), step = input_.presses(e, Sys::kFrameAdvance);
+          if (!key_down || !(shot || menu || slow || step)) input_.handle(e);  // a key that does these is not the game's
+          if (shot)
+            shot_wanted_ = true;
+          else if (menu)
+            pause();
+          else if (slow || step)
+            play_speed_key(slow ? Sys::kSlowMotion : Sys::kFrameAdvance);
+          break;
+        }
+        if (mode_ == Mode::kMenu) menu_event(e);
+        if (!key_down) input_.handle(e);
+        if (mode_ == Mode::kMessage && key_down && !e.key.repeat) {
+          if (e.key.scancode == SDL_SCANCODE_ESCAPE) quit_ = true;
+          if (e.key.scancode == SDL_SCANCODE_TAB) {
+            settings_.language = next_language();
+            apply_settings(false);
+            save_settings_now();
+          }
+          // Enter: the system's picker for the set's zip; F: for a folder holding its files.
+          if ((e.key.scancode == SDL_SCANCODE_RETURN || e.key.scancode == SDL_SCANCODE_KP_ENTER) && !pick_)
+            pick(PickFor::kRomZip, -1);
+          if (e.key.scancode == SDL_SCANCODE_F && !pick_) pick(PickFor::kRomFolder, -1);
+        }
+        if (mode_ == Mode::kMessage && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && !pick_) {
+          // A pad: A or Start for the zip, Y for a folder (as the game data panel's Alt).
+          if (e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH || e.gbutton.button == SDL_GAMEPAD_BUTTON_START)
+            pick(PickFor::kRomZip, -1);
+          if (e.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH) pick(PickFor::kRomFolder, -1);
+        }
+        break;
+      }
+    }
+  }
+  if (screens_dirty_) {
+    screens_dirty_ = false;
+    screens_changed();
+    any = true;
+  }
+  if (mode_ == Mode::kMenu) poll_pad_directions();
+  // Player 1's pad Start held for a second opens the pause menu, for a stick with no Guide button.
+  if (input_.start_held(ui_now(), mode_ == Mode::kGame)) {
+    pause();
+    any = true;
+  }
+  return any;
+}
+
+bool App::handle_actions() {
+  bool any = false;
+  if (ui_->settings_changed) {
+    ui_->settings_changed = false;
+    apply_settings(false);
+    save_settings_now();
+    // CPU timing is a board's from power-on. A board with no credit begun (booting or waiting behind the menus)
+    // starts again with the new one, so the next credit has it; a credit under way keeps its own.
+    if (machine_ && !player_ && !rec_.credit && !restart_.on && machine_->cpu_timing() != wanted_timing())
+      restart_machine();
+    any = true;
+  }
+  while (!ui_->actions.empty()) {
+    const Action a = ui_->actions.front();
+    ui_->actions.pop_front();
+    any = true;
+    switch (a) {
+      case Action::kOpenGameData:
+      case Action::kCheckRomSet:
+      case Action::kChooseRomSet:
+      case Action::kChooseRomFolder:
+      case Action::kOpenGameFolder:
+      case Action::kForgetRomSet:
+      case Action::kImportScores:
+      case Action::kImportScoresFolder:
+      case Action::kImportConfirm:
+      case Action::kExportScores: game_data_action(a); break;
+      case Action::kSwitchGame: switch_game(ui_->action_index); break;
+      case Action::kCheckUpdatesNow:
+        if (launcher_ || update_.running()) break;
+        update_manual_ = true;
+        if (selftest_mode()) {
+          update_answer(std::nullopt, true);  // no network under the self-test: as offline
+        } else {
+          update_.start();
+        }
+        break;
+      case Action::kOpenRelease:
+        if (offered_ && !selftest_mode() && !SDL_OpenURL(offered_->url.c_str()))
+          warn(std::string("cannot open the release page: ") + SDL_GetError());
+        break;
+      case Action::kSkipVersion:
+        if (offered_) {
+          settings_.skipped_version = offered_->version;
+          save_settings_now();
+          ui_->toast(format(tr(S::kUpdateSkipped), {offered_->version}));
+        }
+        break;
+      case Action::kSaveState:
+      case Action::kLoadState:
+        if (a == Action::kSaveState)
+          save_state(ui_->action_index);
+        else if (!load_state(ui_->action_index))
+          break;  // the slot stays open, the trouble said
+        [[fallthrough]];
+      case Action::kPlay:
+      case Action::kResume:
+        if (!machine_) break;
+        stepping_ = false;  // a frame advance ends with the menu: the board goes on at its pace
+        steps_ = 0;
+        mode_ = Mode::kGame;
+        audio_.set_game_level(1);
+        input_.release_keys();
+        if (fullscreen_) SDL_HideCursor();
+        last_tick_ns_ = SDL_GetTicksNS();
+        break;
+      case Action::kQuitToMenu:
+        restart_machine();
+        ui_->open(Page::kTitle);
+        break;
+      case Action::kRestartCredit:
+        restart_machine();
+        restart_ = {true, game_->coin_ready_frame, game_->coin_ready_frame + 60, game_->coin_ready_frame + 80};
+        ui_->open(Page::kRestarting);
+        break;
+      case Action::kDeleteState:
+        if (!game_ || ui_->action_index < 0 || ui_->action_index >= kStateSlots) break;
+        collect_save_job(true);
+        delete_state(state_file(opt_.data, game_id(), ui_->action_index));
+        ui_->toast(fmt_one(tr(S::kSlotDeleted), std::to_string(ui_->action_index + 1)));
+        refresh_slots();
+        break;
+      case Action::kListReplays: refresh_replays(); break;
+      case Action::kWatchReplay:
+        if (ui_->action_index >= 0 && ui_->action_index < static_cast<int>(replays_.size()))
+          watch_replay(replays_[static_cast<size_t>(ui_->action_index)].file);
+        break;
+      case Action::kDeleteReplay:
+        if (ui_->action_index >= 0 && ui_->action_index < static_cast<int>(replays_.size())) {
+          delete_replay(replays_[static_cast<size_t>(ui_->action_index)].file);
+          ui_->toast(tr(S::kReplayDeleted));
+          refresh_replays();
+          ui_->set_selection(Page::kReplays, std::clamp(ui_->selection(Page::kReplays), 0,
+                                                        std::max(0, static_cast<int>(replays_.size()) - 1)));
+        }
+        break;
+      case Action::kRestartReplay:
+        if (player_) {
+          const std::filesystem::path file = playing_file_;
+          watch_replay(file);  // if it cannot be read now, the replay shown goes on and the trouble is said
+        }
+        break;
+      case Action::kStopReplay: stop_replay(); break;
+      case Action::kQuit: quit_ = true; break;
+      case Action::kOperatorMenu:
+        if (!machine_) break;
+        mode_ = Mode::kGame;
+        audio_.set_game_level(1);
+        input_.press(ibara::Button::test, true);
+        test_frames_ = 6;
+        if (fullscreen_) SDL_HideCursor();
+        break;
+      case Action::kOpenDataFolder:
+        if (!selftest_mode()) {
+          std::string url = "file:///" + path_to_utf8(opt_.data);
+          std::replace(url.begin(), url.end(), '\\', '/');
+          if (!SDL_OpenURL(url.c_str())) warn(std::string("cannot open the data folder: ") + SDL_GetError());
+        }
+        break;
+      case Action::kSwapPads:
+        // Each pad keeps the place it has now whenever it is plugged in again.
+        input_.swap_players();
+        settings_.controls.pad_guid = {input_.pad_guid(0), input_.pad_guid(1)};
+        input_.set_controls(settings_.controls);
+        save_settings_now();
+        show_note(tr(S::kPadsSwapped));
+        break;
+      case Action::kFirstRunDone:
+        settings_.first_run_done = true;
+        save_settings_now();
+        ui_->open(Page::kTitle);
+        break;
+      case Action::kKeepScreen: keep_screen(true); break;
+      case Action::kRevertScreen: keep_screen(false); break;
+    }
+  }
+  // A screen moved to and not answered for: back to the one before.
+  if (keep_.on && ui_now() >= keep_.until) {
+    keep_screen(false, true);
+    any = true;
+  }
+  return any;
+}
+
+}  // namespace rg

@@ -3,7 +3,7 @@
 // Pads: the first one plugged in is player 1's, the second player 2's (a pad a player chose takes that player's place
 // whenever it is plugged in); a third waits and takes a place that comes free. Pads come and go while the program
 // runs. A player's pad inputs work on that player's pad; the system's (service, test, pause, fast-forward,
-// screenshot) on every pad. Esc on the keyboard and a pad's Guide button always open the menu (app.cpp).
+// screenshot) on every pad. Esc on the keyboard and a pad's Guide button always open the menu (app_events.cpp).
 //
 // Rapid fire: while a rapid button is held its button is pressed for the first half of each 1 / rate seconds and let
 // go for the second, counted in the board's frames from the moment it is pressed. Free play: Start puts a coin in

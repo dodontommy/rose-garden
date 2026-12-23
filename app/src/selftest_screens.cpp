@@ -22,6 +22,7 @@
 #include "ink_log.h"
 #include "png.h"
 #include "run_log.h"
+#include "selftest_groups.h"
 #include "selftest_state.h"
 #include "selftest_util.h"
 
@@ -726,5 +727,26 @@ void App::add_screen_steps() {
     quit_ = true;
   });
 }
+
+// Its groups and its starts' steps, registered for run_selftest (selftest_groups.h).
+namespace {
+struct ScreenSteps;
+}  // namespace
+
+template <>
+void App::group_steps<ScreenSteps>() {
+  add_screen_steps();
+}
+
+namespace {
+
+[[maybe_unused]] const bool kGroupSteps = selftest_steps(
+    [](int p) { return p == kScreenSelftestPhase || p == kScreenMissingSelftestPhase; },
+    &App::group_steps<ScreenSteps>);
+[[maybe_unused]] const bool kScreenPickerGroup = selftest_group("screen-picker", 380, [](SelftestRun &r) {
+  screen_selftests(r.log, r.options, r.art);
+});
+
+}  // namespace
 
 }  // namespace rg

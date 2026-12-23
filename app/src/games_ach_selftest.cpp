@@ -32,6 +32,7 @@
 
 #include "app.h"
 #include "replay.h"
+#include "selftest_groups.h"
 #include "selftest_state.h"
 #include "selftest_util.h"
 
@@ -845,5 +846,38 @@ void App::add_games_ach_steps() {
     return true;
   });
 }
+
+// Its groups and its starts' steps, registered for run_selftest (selftest_groups.h).
+namespace {
+struct GamesAchSteps;
+}  // namespace
+
+template <>
+void App::group_steps<GamesAchSteps>() {
+  add_games_ach_steps();
+}
+
+namespace {
+
+[[maybe_unused]] const bool kGroupSteps = selftest_steps(
+    [](int p) { return p >= kBlkAchPlainSelftestPhase && p <= kPinkAchSixSelftestPhase; },
+    &App::group_steps<GamesAchSteps>);
+[[maybe_unused]] const bool kBlkAchPlainGroup = selftest_group("blk-ach-plain", 180, [](SelftestRun &r) {
+  games_ach_selftests(r.log, r.options, kBlkAchPlainSelftestPhase);
+});
+[[maybe_unused]] const bool kBlkAchGroup = selftest_group("blk-ach", 190, [](SelftestRun &r) {
+  games_ach_selftests(r.log, r.options, kBlkAchSelftestPhase);
+});
+[[maybe_unused]] const bool kPinkAchPlainGroup = selftest_group("pink-ach-plain", 200, [](SelftestRun &r) {
+  games_ach_selftests(r.log, r.options, kPinkAchPlainSelftestPhase);
+});
+[[maybe_unused]] const bool kPinkAchSixGroup = selftest_group("pink-ach-six", 210, [](SelftestRun &r) {
+  games_ach_selftests(r.log, r.options, kPinkAchSixSelftestPhase);
+});
+[[maybe_unused]] const bool kPinkAchGroup = selftest_group("pink-ach", 220, [](SelftestRun &r) {
+  games_ach_selftests(r.log, r.options, kPinkAchSelftestPhase);
+});
+
+}  // namespace
 
 }  // namespace rg

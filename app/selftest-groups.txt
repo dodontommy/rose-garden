@@ -1,4 +1,5 @@
-# The self-test's groups (run_selftest in app/src/app_selftest.cpp): the smoke gate runs them side by side.
+# The self-test's groups (each registered by its own file, app/src/selftest_groups.h; run_selftest in
+# app/src/app_selftest.cpp runs them): the smoke gate runs them side by side.
 # name: the groups that must have run before it. The longest come first, so they start first.
 base:
 engine-same:

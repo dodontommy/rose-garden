@@ -17,6 +17,7 @@
 
 #include "app.h"
 #include "run_log.h"
+#include "selftest_groups.h"
 
 int main(int argc, char *argv[]) {
 #ifdef __APPLE__

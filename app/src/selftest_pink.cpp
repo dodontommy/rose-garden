@@ -22,6 +22,7 @@
 #include "app.h"
 #include "ink_log.h"
 #include "run_log.h"
+#include "selftest_groups.h"
 #include "selftest_state.h"
 #include "selftest_util.h"
 #include "utf8.h"
@@ -907,5 +908,25 @@ void App::add_pink_steps() {
     });
   }
 }
+
+// Its groups and its starts' steps, registered for run_selftest (selftest_groups.h).
+namespace {
+struct PinkSteps;
+}  // namespace
+
+template <>
+void App::group_steps<PinkSteps>() {
+  add_pink_steps();
+}
+
+namespace {
+
+[[maybe_unused]] const bool kGroupSteps = selftest_steps(
+    [](int p) { return p == 10 || p == 11; }, &App::group_steps<PinkSteps>);
+[[maybe_unused]] const bool kPinkGroup = selftest_group("pink", 140, [](SelftestRun &r) {
+  pink_selftests(r.log, r.options, r.art);
+});
+
+}  // namespace
 
 }  // namespace rg

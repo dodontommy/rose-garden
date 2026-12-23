@@ -14,6 +14,7 @@
 #include <memory>
 
 #include "app.h"
+#include "selftest_groups.h"
 #include "selftest_state.h"
 #include "selftest_util.h"
 #include "utf8.h"
@@ -406,5 +407,25 @@ void App::add_loudness_steps() {
     return true;
   });
 }
+
+// Its groups and its starts' steps, registered for run_selftest (selftest_groups.h).
+namespace {
+struct LoudnessSteps;
+}  // namespace
+
+template <>
+void App::group_steps<LoudnessSteps>() {
+  add_loudness_steps();
+}
+
+namespace {
+
+[[maybe_unused]] const bool kGroupSteps = selftest_steps(
+    [](int p) { return p == kLoudnessSelftestPhase; }, &App::group_steps<LoudnessSteps>);
+[[maybe_unused]] const bool kLoudnessGroup = selftest_group("loudness", 270, [](SelftestRun &r) {
+  loudness_selftests(r.log, r.options, r.art);
+});
+
+}  // namespace
 
 }  // namespace rg

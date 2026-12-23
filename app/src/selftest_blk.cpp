@@ -20,6 +20,7 @@
 #include "app.h"
 #include "ink_log.h"
 #include "run_log.h"
+#include "selftest_groups.h"
 #include "selftest_state.h"
 #include "selftest_util.h"
 #include "utf8.h"
@@ -677,5 +678,25 @@ void App::add_blk_steps() {
     });
   }
 }
+
+// Its groups and its starts' steps, registered for run_selftest (selftest_groups.h).
+namespace {
+struct BlkSteps;
+}  // namespace
+
+template <>
+void App::group_steps<BlkSteps>() {
+  add_blk_steps();
+}
+
+namespace {
+
+[[maybe_unused]] const bool kGroupSteps = selftest_steps(
+    [](int p) { return p == 8 || p == 9; }, &App::group_steps<BlkSteps>);
+[[maybe_unused]] const bool kBlkGroup = selftest_group("blk", 130, [](SelftestRun &r) {
+  blk_selftests(r.log, r.options, r.art);
+});
+
+}  // namespace
 
 }  // namespace rg

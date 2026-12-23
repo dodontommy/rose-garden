@@ -296,7 +296,7 @@ class Ui {
   void move(int delta);
   void play(UiSound s, float pitch = 1.0f);
 
-  // Drawing (ui.cpp).
+  // Drawing (each page in a file of its own, ui_title.cpp, ui_settings.cpp...; what they share in ui_draw.cpp).
   void draw_backdrop(float dim);
   void draw_title(const UiState &st);
   void draw_title_tall(const UiState &st);  // its upright layout
@@ -313,7 +313,7 @@ class Ui {
   void draw_page(const UiState &st);
   // The page under the one on top, still and dimmed, with no keys and no targets of its own.
   void draw_under(const UiState &st, float dim);
-  // The game data panel and the dialogs (ui_data.cpp).
+  // The game data panel and the dialogs (ui_game_data.cpp).
   void draw_game_data(const UiState &st);
   void draw_update(const UiState &st);
   // A dialog in the middle of the screen: a title on the band, words, and the entries of page `p` below them.
@@ -326,7 +326,7 @@ class Ui {
   // Entries of page `p` in a box, `w` wide from x, the band under the selected one; `targets`: they take the mouse.
   void draw_box_rows(const std::vector<Item> &list, Page p, float x, float y, float w, float row_h, float a,
                      bool targets);
-  // Save states and replays (at the end of ui.cpp).
+  // Save states and replays (ui_states.cpp, ui_replays.cpp).
   void states_nav(Nav n);
   void replays_nav(Nav n);
   void draw_states(const UiState &st);
@@ -377,7 +377,7 @@ class Ui {
   void draw_keys_tall(const std::vector<std::pair<std::string, std::string>> &keys, float left, float gap, float max_w);
   void draw_header(const std::string &title, float y);
   void draw_controls_table(float x, float y, float w, bool with_pad);
-  // The Controls page (ui_controls in ui.cpp).
+  // The Controls page (ui_controls.cpp).
   struct CtlRow;
   std::vector<CtlRow> ctl_rows() const;
   void ctl_nav(Nav n);

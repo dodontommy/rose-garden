@@ -43,78 +43,12 @@ add_library(rg-miniz STATIC third_party/miniz/miniz.c)
 target_include_directories(rg-miniz PUBLIC third_party/miniz)
 target_compile_definitions(rg-miniz PUBLIC MINIZ_NO_ARCHIVE_WRITING_APIS)
 
+# Every source in src/, found when the build is configured and again whenever a file there comes or goes: a file
+# added needs no line here. Sorted, so the build is the same whatever order the system lists them in.
+file(GLOB rg_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
+list(SORT rg_sources)
 # WIN32: a Windows program with no console. MACOSX_BUNDLE: on a Mac the program is RoseGarden.app (below).
-add_executable(RoseGarden WIN32 MACOSX_BUNDLE
-  src/main.cpp
-  src/ach_list.cpp
-  src/ach_records.cpp
-  src/ach_selftest.cpp
-  src/ach_session_selftest.cpp
-  src/ach_tracker.cpp
-  src/achievements.cpp
-  src/records_page.cpp
-  src/app.cpp
-  src/app_games.cpp
-  src/app_launcher.cpp
-  src/app_records.cpp
-  src/app_screens.cpp
-  src/app_selftest.cpp
-  src/app_start.cpp
-  src/art.cpp
-  src/command_line.cpp
-  src/audio.cpp
-  src/board_type.cpp
-  src/card_art.cpp
-  src/controls.cpp
-  src/cpu_time.cpp
-  src/data_dir.cpp
-  src/displays.cpp
-  src/draw.cpp
-  src/boss_watch.cpp
-  src/gadgets.cpp
-  src/gadgets_page.cpp
-  src/gadgets_play.cpp
-  src/gadgets_play_selftest.cpp
-  src/gadgets_selftest.cpp
-  src/gadgets_versus.cpp
-  src/gadgets_versus_selftest.cpp
-  src/games_ach_selftest.cpp
-  src/games_gadgets_selftest.cpp
-  src/drop_selftest.cpp
-  src/engine_selftest.cpp
-  src/score_pace.cpp
-  src/game_type.cpp
-  src/games.cpp
-  src/hud.cpp
-  src/input.cpp
-  src/json.cpp
-  src/json_schema.cpp
-  src/limiter.cpp
-  src/log_info.cpp
-  src/log_selftest.cpp
-  src/loudness_selftest.cpp
-  src/release_check.cpp
-  src/replay.cpp
-  src/romset.cpp
-  src/run_log.cpp
-  src/screen.cpp
-  src/screens.cpp
-  src/selftest_before_rom.cpp
-  src/selftest_blk.cpp
-  src/selftest_pink.cpp
-  src/selftest_packaging.cpp
-  src/selftest_screens.cpp
-  src/selftest_tall.cpp
-  src/selftest_select.cpp
-  src/selftest_zip.cpp
-  src/settings.cpp
-  src/side_art.cpp
-  src/states.cpp
-  src/strings.cpp
-  src/text.cpp
-  src/ui.cpp
-  src/update.cpp
-)
+add_executable(RoseGarden WIN32 MACOSX_BUNDLE ${rg_sources})
 if(MSVC)
   target_include_directories(RoseGarden PRIVATE src third_party/stb)
 else()

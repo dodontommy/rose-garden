@@ -22,6 +22,7 @@
 
 #include "app.h"
 #include "ink_log.h"
+#include "selftest_groups.h"
 #include "selftest_state.h"
 #include "selftest_util.h"
 
@@ -596,5 +597,34 @@ void App::add_drop_steps() {
     return true;
   });
 }
+
+// Its groups and its starts' steps, registered for run_selftest (selftest_groups.h).
+namespace {
+struct DropSteps;
+}  // namespace
+
+template <>
+void App::group_steps<DropSteps>() {
+  add_drop_steps();
+}
+
+namespace {
+
+[[maybe_unused]] const bool kGroupSteps = selftest_steps(
+    [](int p) { return p >= kDropIbaraSelftestPhase && p <= kDropPinkSelftestPhase; }, &App::group_steps<DropSteps>);
+[[maybe_unused]] const bool kDropIbaraGroup = selftest_group("drop-ibara", 300, [](SelftestRun &r) {
+  drop_selftests(r.log, r.options, r.art, kDropIbaraSelftestPhase);
+});
+[[maybe_unused]] const bool kDropBlkGroup = selftest_group("drop-blk", 310, [](SelftestRun &r) {
+  drop_selftests(r.log, r.options, r.art, kDropBlkSelftestPhase);
+});
+[[maybe_unused]] const bool kDropPinkGroup = selftest_group("drop-pink", 320, [](SelftestRun &r) {
+  drop_selftests(r.log, r.options, r.art, kDropPinkSelftestPhase);
+});
+[[maybe_unused]] const bool kDropReplaysGroup = selftest_group("drop-replays", 330, [](SelftestRun &r) {
+  drop_selftests(r.log, r.options, r.art, kDropReplaySelftestPhase);
+});
+
+}  // namespace
 
 }  // namespace rg

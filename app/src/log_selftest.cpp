@@ -27,6 +27,7 @@
 #include "crc32.h"
 #include "release_check.h"
 #include "run_log.h"
+#include "selftest_groups.h"
 #include "selftest_state.h"
 #include "utf8.h"
 
@@ -504,5 +505,28 @@ void App::add_log_steps() {
     return true;
   });
 }
+
+// Its groups and its starts' steps, registered for run_selftest (selftest_groups.h).
+namespace {
+struct LogSteps;
+}  // namespace
+
+template <>
+void App::group_steps<LogSteps>() {
+  add_log_steps();
+}
+
+namespace {
+
+[[maybe_unused]] const bool kGroupSteps = selftest_steps(
+    [](int p) { return p == kLogSelftestPhase || p == kLogNoFolderSelftestPhase; }, &App::group_steps<LogSteps>);
+[[maybe_unused]] const bool kLogGroup = selftest_group("log", 340, [](SelftestRun &r) {
+  log_selftests(r.log, r.options, false);
+});
+[[maybe_unused]] const bool kLogCrashGroup = selftest_group("log-crash", 350, [](SelftestRun &r) {
+  log_selftests(r.log, r.options, true);
+});
+
+}  // namespace
 
 }  // namespace rg

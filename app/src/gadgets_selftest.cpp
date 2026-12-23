@@ -24,6 +24,7 @@
 
 #include "app.h"
 #include "crc32.h"
+#include "selftest_groups.h"
 #include "selftest_state.h"
 
 namespace rg {
@@ -633,5 +634,14 @@ void App::add_gadget_steps() {
     return true;
   });
 }
+
+// Its groups and its starts' steps, registered for run_selftest (selftest_groups.h).
+namespace {
+
+[[maybe_unused]] const bool kGadgetsGroup = selftest_group("gadgets", 30, [](SelftestRun &r) {
+  r.guided_start(kGadgetSelftestPhase, "selftest-gadgets");
+});
+
+}  // namespace
 
 }  // namespace rg

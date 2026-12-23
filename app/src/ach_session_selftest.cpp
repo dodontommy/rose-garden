@@ -35,6 +35,7 @@
 #include "app.h"
 #include "gadgets.h"
 #include "json.h"
+#include "selftest_groups.h"
 #include "selftest_state.h"
 #include "selftest_util.h"
 #include "utf8.h"
@@ -765,5 +766,34 @@ void App::add_session_steps() {
     return true;
   });
 }
+
+// Its groups and its starts' steps, registered for run_selftest (selftest_groups.h).
+namespace {
+struct SessionSteps;
+}  // namespace
+
+template <>
+void App::group_steps<SessionSteps>() {
+  add_session_steps();
+}
+
+namespace {
+
+[[maybe_unused]] const bool kGroupSteps = selftest_steps(
+    [](int p) { return p >= kSessionSelftestFirst && p <= kSessionSelftestLast; }, &App::group_steps<SessionSteps>);
+[[maybe_unused]] const bool kSessionIbaraGroup = selftest_group("session-ibara", 230, [](SelftestRun &r) {
+  session_selftests(r.log, r.options, r.art, kSessionSelftestFirst);
+});
+[[maybe_unused]] const bool kSessionBlkGroup = selftest_group("session-blk", 240, [](SelftestRun &r) {
+  session_selftests(r.log, r.options, r.art, kSessionSelftestFirst + 1);
+});
+[[maybe_unused]] const bool kSessionPinkGroup = selftest_group("session-pink", 250, [](SelftestRun &r) {
+  session_selftests(r.log, r.options, r.art, kSessionSelftestFirst + 2);
+});
+[[maybe_unused]] const bool kSessionNoneGroup = selftest_group("session-none", 260, [](SelftestRun &r) {
+  session_selftests(r.log, r.options, r.art, kSessionSelftestFirst + 3);
+});
+
+}  // namespace
 
 }  // namespace rg

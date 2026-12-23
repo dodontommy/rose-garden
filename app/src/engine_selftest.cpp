@@ -30,6 +30,7 @@
 #include "ink_log.h"
 #include "machine_engine.h"
 #include "png.h"
+#include "selftest_groups.h"
 #include "selftest_state.h"
 #include "selftest_util.h"
 #include "utf8.h"
@@ -519,5 +520,28 @@ void App::add_engine_steps() {
     return true;
   });
 }
+
+// Its groups and its starts' steps, registered for run_selftest (selftest_groups.h).
+namespace {
+struct EngineSteps;
+}  // namespace
+
+template <>
+void App::group_steps<EngineSteps>() {
+  add_engine_steps();
+}
+
+namespace {
+
+[[maybe_unused]] const bool kGroupSteps = selftest_steps(
+    [](int p) { return p >= 51 && p <= 53; }, &App::group_steps<EngineSteps>);
+[[maybe_unused]] const bool kEngineSameGroup = selftest_group("engine-same", 360, [](SelftestRun &r) {
+  engine_same_selftests(r.log, r.options);
+});
+[[maybe_unused]] const bool kEngineFallbackGroup = selftest_group("engine-fallback", 370, [](SelftestRun &r) {
+  engine_fallback_selftests(r.log, r.options, r.art);
+});
+
+}  // namespace
 
 }  // namespace rg

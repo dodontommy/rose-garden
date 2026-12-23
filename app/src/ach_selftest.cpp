@@ -31,6 +31,7 @@
 #include "json.h"
 #include "replay.h"
 #include "rl_achievements.h"
+#include "selftest_groups.h"
 #include "selftest_state.h"
 #include "selftest_util.h"
 #include "states.h"
@@ -739,5 +740,34 @@ void App::add_ach_steps() {
     return true;
   });
 }
+
+// Its groups and its starts' steps, registered for run_selftest (selftest_groups.h).
+namespace {
+struct AchSteps;
+}  // namespace
+
+template <>
+void App::group_steps<AchSteps>() {
+  add_ach_steps();
+}
+
+namespace {
+
+[[maybe_unused]] const bool kGroupSteps = selftest_steps(
+    [](int p) { return p >= kAchOffSelftestPhase && p <= kAchPlayer2SelftestPhase; }, &App::group_steps<AchSteps>);
+[[maybe_unused]] const bool kAchOffGroup = selftest_group("ach-off", 50, [](SelftestRun &r) {
+  ach_selftests(r.log, r.options, r.art, kAchOffSelftestPhase);
+});
+[[maybe_unused]] const bool kAchPlayGroup = selftest_group("ach-play", 60, [](SelftestRun &r) {
+  ach_selftests(r.log, r.options, r.art, kAchPlaySelftestPhase);
+});
+[[maybe_unused]] const bool kAchRecordsGroup = selftest_group("ach-records", 70, [](SelftestRun &r) {
+  ach_selftests(r.log, r.options, r.art, kAchRecordsSelftestPhase);
+});
+[[maybe_unused]] const bool kAchP2Group = selftest_group("ach-p2", 80, [](SelftestRun &r) {
+  ach_selftests(r.log, r.options, r.art, kAchPlayer2SelftestPhase);
+});
+
+}  // namespace
 
 }  // namespace rg

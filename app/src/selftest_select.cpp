@@ -25,6 +25,7 @@
 #include "app.h"
 #include "ink_log.h"
 #include "release_check.h"
+#include "selftest_groups.h"
 #include "selftest_state.h"
 #include "selftest_util.h"
 #include "utf8.h"
@@ -677,5 +678,32 @@ void App::add_select_steps() {
     return true;
   });
 }
+
+// Its groups and its starts' steps, registered for run_selftest (selftest_groups.h).
+namespace {
+struct SelectSteps;
+}  // namespace
+
+template <>
+void App::group_steps<SelectSteps>() {
+  add_select_steps();
+}
+
+namespace {
+
+[[maybe_unused]] const bool kGroupSteps = selftest_steps(
+    [](int p) { return p >= kStartArgsSelftestPhase && p <= kBadSetSelftestPhase; }, &App::group_steps<SelectSteps>);
+[[maybe_unused]] const bool kSelectGroup = selftest_group("select", 280, [](SelftestRun &r) {
+  SelftestLog &log = r.log;
+  if (log.one_set_note.empty()) {
+    std::ifstream in(r.one_set, std::ios::binary);
+    const std::string t{std::istreambuf_iterator<char>(in), {}};
+    log.one_set_games = !t.empty() && t[0] == '1';
+    log.one_set_note = t.empty() ? "" : t.substr(1);
+  }
+  select_selftests(log, r.options, r.art);
+});
+
+}  // namespace
 
 }  // namespace rg

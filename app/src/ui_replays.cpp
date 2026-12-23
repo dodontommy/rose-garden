@@ -1,0 +1,314 @@
+// The replays (ui.h): the recorded credits, and the end of a replay.
+#include "ui.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <optional>
+
+#include "controls.h"
+#include "gadgets.h"
+#include "ink_log.h"
+#include "replay.h"
+#include "states.h"
+#include "ui_parts.h"
+#include "update.h"
+#include "utf8.h"
+
+namespace rg {
+
+using namespace palette;
+using namespace ui_parts;
+
+void Ui::replays_nav(Nav n) {
+  const int count_ = count(Page::kReplays);
+  // The list may have grown shorter under the selection (a replay deleted): it stays on the last one there is.
+  const int sel = std::clamp(selection(Page::kReplays), 0, std::max(0, count_ - 1));
+  sel_[Page::kReplays] = sel;
+  auto to = [&](int i) {
+    i = std::clamp(i, 0, std::max(0, count_ - 1));
+    if (i == sel) return;
+    sel_[Page::kReplays] = i;
+    armed_ = Armed::kNone;
+    play(UiSound::kMove, 1.0f + 0.02f * static_cast<float>(std::min(i, 12)));
+  };
+  const ReplayView *r = st_ && sel < static_cast<int>(st_->replays.size()) ? &st_->replays[static_cast<size_t>(sel)]
+                                                                            : nullptr;
+  switch (n) {
+    case Nav::kUp: to(sel - 1); return;
+    case Nav::kDown: to(sel + 1); return;
+    case Nav::kPrevTab: case Nav::kLeft: to(sel - 6); return;
+    case Nav::kNextTab: case Nav::kRight: to(sel + 6); return;
+    case Nav::kConfirm:
+      if (!r) {
+        play(UiSound::kLocked);
+        return;
+      }
+      if (!r->problem.empty()) {
+        play(UiSound::kLocked);
+        shake_t0_ = now_;
+        toast(fmt(tr(S::kReplayReadFailed), r->problem));
+        return;
+      }
+      action_index = sel;
+      actions.push_back(Action::kWatchReplay);
+      play(UiSound::kConfirm);
+      return;
+    case Nav::kAlt:
+      if (!r) {
+        play(UiSound::kLocked);
+        return;
+      }
+      if (armed_ == Armed::kDelete && armed_index_ == sel) {
+        armed_ = Armed::kNone;
+        action_index = sel;
+        actions.push_back(Action::kDeleteReplay);
+        play(UiSound::kBack);
+        return;
+      }
+      armed_ = Armed::kDelete;
+      armed_index_ = sel;
+      armed_t0_ = now_;
+      play(UiSound::kAdjust, 0.8f);
+      return;
+    default: return;
+  }
+}
+
+void Ui::draw_replays(const UiState &st) {
+  const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
+  draw_backdrop(0.22f);
+  const float left = edge();
+  draw_header(tr(S::kReplays), 170 * u);
+  const float e = ease((t() - 0.05f) / 0.45f);
+  const int n = static_cast<int>(st.replays.size());
+  const float ty = std::round(250 * u);
+  fill_rect(r_, {left - 18 * u, ty + 30 * u, W - 2 * left + 18 * u, 1}, rgb(kCream, 0.18f));
+  if (n == 0) {
+    // Nothing recorded yet: say what will be here, and how it gets here.
+    const float pw = std::min(1400 * u, W - 2 * left), py = std::round(330 * u), ph = std::round(380 * u);
+    fill_rect(r_, {left, py + (1 - e) * 30 * u, pw, ph}, rgb(kDeepNavy, 0.86f * e));
+    fill_rect(r_, {left, py + (1 - e) * 30 * u, 6 * u, ph}, rgb(kCrimson, e));
+    std::optional<InkLog::Region> in_panel;
+    in_panel.emplace(ink_log(), "the empty list's panel", SDL_FRect{left, py + (1 - e) * 30 * u, pw, ph});
+    float tw = pw - 120 * u;
+    const float k = piece_scale("silhouettes", pw * 0.36f, ph - 80 * u);
+    int aw = 0, ah = 0;
+    const float art_a = art_.ok() ? ease((now_ - art_.appeared_at) / 0.9f) : 0.0f;
+    if (k > 0 && art_.get("silhouettes", &aw, &ah)) {
+      const float dw = static_cast<float>(aw) * k, dh = static_cast<float>(ah) * k;
+      draw_piece("silhouettes", left + pw - 50 * u - dw / 2, py + (ph - dh) / 2, static_cast<int>(k), art_a * e, true);
+      tw = pw - dw - 170 * u;
+    }
+    type_base(tr(S::kReplaysEmptyTitle), left + 60 * u, py + 110 * u, Face::kLarge, 3, Weight::kDisplay, 50 * u,
+              rgb(kCream, e));
+    float y = py + 180 * u;
+    for (const std::string &l : text_.wrap(tr(S::kReplaysEmptyBody), Weight::kRegular, 26 * u, tw)) {
+      text_.draw(l, left + 60 * u, y, Weight::kRegular, 26 * u, rgb(kCream, 0.8f * e));
+      y += 40 * u;
+    }
+    in_panel.reset();
+    draw_keys({{cap(Nav::kBack), tr(S::kBack)}});
+    return;
+  }
+  type_mid(fmt(tr(S::kReplayCount), std::to_string(n)), left, ty, Face::kSmall, 2, Weight::kBold, 20 * u,
+           rgb(kCream, 0.7f * e));
+  const int sel = std::clamp(selection(Page::kReplays), 0, n - 1);
+
+  // The list: each credit by when it was recorded, its length, the stage it reached and its score.
+  // Upright: the list across the page, the picture and its details on a panel under it (the picture at a whole-number
+  // scale near 640 rows at 1920).
+  const float lx = left, ly = std::round(312 * u), row_h = std::round(80 * u);
+  const float lw = std::round(tall_ ? W - 2 * left : std::min(780 * u, W * 0.42f));
+  const float list_pad = std::round(16 * u);
+  const int tall_k = std::max(1, static_cast<int>(std::floor(640 * u / 320.0f)));
+  const float tall_panel = tall_ ? static_cast<float>(320 * tall_k) + 2 * std::round(28 * u) + std::round(40 * u) : 0;
+  const int visible = std::max(1, static_cast<int>((H - (tall_ ? 132 : 150) * u - tall_panel - ly - 2 * list_pad) / row_h));
+  {
+    const float want = std::clamp(static_cast<float>(sel) - static_cast<float>(visible) / 2 + 0.5f, 0.0f,
+                                  static_cast<float>(std::max(0, n - visible)));
+    const float dt = std::clamp(now_ - last_now_, 0.0f, 0.1f);
+    replay_scroll_ += (std::round(want) - replay_scroll_) * (1 - std::exp(-dt * 14));
+  }
+  const float lh = static_cast<float>(std::min(n, visible)) * row_h + 2 * list_pad;
+  fill_rect(r_, {lx, ly, lw, lh}, rgb(kDeepNavy, 0.86f * e));
+  std::optional<InkLog::Region> in_list;
+  in_list.emplace(ink_log(), "the replay list", SDL_FRect{lx, ly, lw, lh});
+  float &anim = sel_anim_.try_emplace(Page::kReplays, static_cast<float>(sel)).first->second;
+  {
+    const float dt = std::clamp(now_ - last_now_, 0.0f, 0.1f);
+    anim += (static_cast<float>(sel) - anim) * (1 - std::exp(-dt * 16));
+  }
+  const SDL_Rect clip{static_cast<int>(lx), static_cast<int>(ly + list_pad), static_cast<int>(lw),
+                      static_cast<int>(lh - 2 * list_pad)};
+  SDL_SetRenderClipRect(r_, &clip);
+  const float shake = now_ - shake_t0_ < 0.3f ? std::sin((now_ - shake_t0_) * 60) * 6 * u * (1 - (now_ - shake_t0_) / 0.3f) : 0;
+  {
+    const float by = std::round(ly + list_pad + (anim - replay_scroll_) * row_h);
+    fill_gradient_v(r_, {lx, by, lw, row_h}, rgb(kTealLight, 0.92f * e), rgb(kTealDark, 0.92f * e));
+    fill_rect(r_, {lx, by, 5 * u, row_h}, rgb(kCrimson, e));
+  }
+  const int first = std::max(0, static_cast<int>(std::floor(replay_scroll_)));
+  for (int i = first; i < n && i <= first + visible; ++i) {
+    const ReplayView &r = st.replays[static_cast<size_t>(i)];
+    const bool on = i == sel;
+    const float ry = std::round(ly + list_pad + (static_cast<float>(i) - replay_scroll_) * row_h);
+    const float er = ease((t() - 0.03f * static_cast<float>(i - first)) / 0.4f);
+    const float x = lx + 40 * u + (on ? shake : 0);
+    if (i > first) fill_rect(r_, {lx + 30 * u, ry, lw - 60 * u, 1}, rgb(kCream, 0.07f));
+    if (ry + row_h > ly + list_pad && ry < ly + lh - list_pad) hits_.push_back({{lx, std::max(ry, ly), lw, row_h}, 0, i});
+    const SDL_FColor ink = on ? SDL_FColor{1, 1, 1, er} : rgb(kCream, 0.9f * er);
+    const SDL_FColor dim = on ? SDL_FColor{1, 1, 1, 0.78f * er} : rgb(kCream, 0.6f * er);
+    if (!r.problem.empty()) {
+      text_mid(text_, r.recorded.empty() ? "—" : r.recorded, x, ry + 28 * u, Weight::kBold, 24 * u, ink);
+      text_mid(text_, fmt(tr(S::kReplayReadFailed), r.problem), x, ry + 56 * u, Weight::kRegular, 18 * u, dim);
+      continue;
+    }
+    float xe = text_mid(text_, r.recorded_date, x, ry + 29 * u, Weight::kBold, 25 * u, ink);
+    text_mid(text_, r.recorded_clock, xe + 14 * u, ry + 29 * u, Weight::kBold, 25 * u,
+             on ? SDL_FColor{1, 1, 1, er} : rgb(kGold, 0.9f * er));
+    // The second line: the stage reached and the score.
+    std::string sub = r.stage;
+    if (r.score >= 0) sub += (sub.empty() ? "" : "   ") + shown_score(r.score);
+    xe = text_mid(text_, sub, x, ry + 58 * u, Weight::kRegular, 19 * u, dim);
+    if (r.casual) {
+      fill_circle(r_, xe + 22 * u, ry + 57 * u, 5 * u, rgb(kCrimson, er));
+      text_mid(text_, tr(S::kBadgeCasual), xe + 34 * u, ry + 58 * u, Weight::kRegular, 19 * u, dim);
+    }
+    // The length at the right, in the game's letters.
+    const float w = type_width(r.length, Face::kSmall, 3, Weight::kBold, 28 * u);
+    type_mid(r.length, lx + lw - 40 * u - w, ry + row_h / 2, Face::kSmall, 3, Weight::kBold, 28 * u, ink);
+  }
+  SDL_SetRenderClipRect(r_, nullptr);
+  in_list.reset();
+  // How far the list goes on, above and below.
+  if (n > visible) {
+    const float track = lh - 2 * list_pad, bar = std::max(30 * u, track * static_cast<float>(visible) / static_cast<float>(n));
+    const float at = (track - bar) * replay_scroll_ / static_cast<float>(n - visible);
+    fill_rect(r_, {lx + lw + 10 * u, ly + list_pad, 3 * u, track}, rgb(kCream, 0.12f * e));
+    fill_rect(r_, {lx + lw + 10 * u, ly + list_pad + at, 3 * u, bar}, rgb(kGold, 0.8f * e));
+  }
+
+  // Beside it: the picture the credit ended on, whole-number scaled, and what the list cannot hold.
+  const ReplayView &r = st.replays[static_cast<size_t>(sel)];
+  const float ex = ease((t() - 0.1f) / 0.5f);
+  const float pm = std::round(28 * u);
+  const float px = tall_ ? lx + pm : std::round(lx + lw + 80 * u),
+              top = tall_ ? std::round(ly + lh + 40 * u + pm) : std::round(306 * u);
+  const float avail_h = H - 132 * u - top;
+  const int k = tall_ ? tall_k : std::max(1, static_cast<int>(std::floor(avail_h / 320.0f)));
+  float pic_w = static_cast<float>(240 * k);
+  if (!tall_ && W - px - pic_w - 120 * u < 300 * u) pic_w = std::round(std::max(120 * u, (W - px - 420 * u)));
+  // The picture and its details on a panel of their own, clear of the backdrop's art.
+  const float pph = std::round(pic_w * 320.0f / 240.0f) + 2 * pm;
+  const SDL_FRect panel{px - pm, top - pm + (1 - ex) * 30 * u, tall_ ? lw : W - (px - pm) - std::round(100 * u), pph};
+  fill_rect(r_, panel, rgb(kDeepNavy, 0.88f * ex));
+  fill_rect(r_, {panel.x, panel.y, panel.w, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.6f * ex));
+  std::optional<InkLog::Region> in_detail;
+  in_detail.emplace(ink_log(), "the replay's panel", panel);
+  draw_picture(st.replay_picture, px, top + (1 - ex) * 30 * u, pic_w, ex, pic_w != static_cast<float>(240 * k));
+  if (!st.replay_picture) {
+    int ew = 0, eh = 0;
+    if (art_.get("emblem", &ew, &eh))
+      draw_piece("emblem", px + pic_w / 2, top + pic_w * 320.0f / 240.0f / 2 - static_cast<float>(eh * 2) / 2, 2,
+                 0.5f * ex, false);
+  }
+  const float ix = std::round(px + pic_w + 56 * u), iw = tall_ ? panel.x + panel.w - pm - ix : W - ix - 110 * u;
+  float y = top + 18 * u;
+  auto label = [&](const std::string &s) {
+    type_mid(s, ix, y, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kGold, 0.95f * ex));
+  };
+  if (iw > 160 * u) {
+    label(tr(S::kReplayRecorded));
+    text_mid(text_, r.recorded_date, ix, y + 38 * u, Weight::kBold, 26 * u, rgb(kCream, ex));
+    text_mid(text_, r.recorded_clock, ix, y + 72 * u, Weight::kBold, 26 * u, rgb(kCream, 0.8f * ex));
+    y += 130 * u;
+    label(tr(S::kReplayLength));
+    type_mid(r.length, ix, y + 40 * u, Face::kSmall, 3, Weight::kBold, 28 * u, rgb(kCream, ex));
+    text_mid(text_, fmt(tr(S::kReplayFrames), std::to_string(r.frames)), ix, y + 76 * u, Weight::kRegular, 18 * u,
+             rgb(kCream, 0.55f * ex));
+    y += 130 * u;
+    if (!r.stage.empty()) {
+      label(tr(S::kReplayStage));
+      int ks = 3;
+      while (ks > 1 && type_width(r.stage, Face::kSmall, ks, Weight::kBold, 28 * u) > iw) --ks;
+      type_mid(r.stage, ix, y + 40 * u, Face::kSmall, ks, Weight::kBold, 28 * u, rgb(kCream, ex));
+      y += 104 * u;
+    }
+    if (r.score >= 0) {
+      label(tr(S::kReplayScore));
+      int ks = 2;
+      const std::string s = std::to_string(r.score);
+      while (ks > 1 && type_width(s, Face::kNumerals, ks, Weight::kBold, 30 * u) > iw) --ks;
+      type_mid(s, ix, y + 40 * u, Face::kNumerals, ks, Weight::kBold, 30 * u, SDL_FColor{1, 1, 1, ex});
+      y += 104 * u;
+    }
+    // At the foot of the column: plain or casual, or the question asked before a delete.
+    const bool asking = armed_ == Armed::kDelete && armed_index_ == sel;
+    const std::string what = asking ? fmt(tr(S::kSlotDeleteConfirm), cap(Nav::kAlt))
+                                    : tr(r.casual ? S::kReplayCasualNote : S::kReplayPlainNote);
+    const std::vector<std::string> lines = text_.wrap(what, Weight::kRegular, 21 * u, iw);
+    float fy = top + pic_w * 320.0f / 240.0f - static_cast<float>(lines.size() - 1) * 31 * u - 6 * u;
+    if (r.casual && !asking) {
+      fill_circle(r_, ix + 6 * u, fy - 44 * u, 6 * u, rgb(kCrimson, ex));
+      type_mid(tr(S::kBadgeCasual), ix + 22 * u, fy - 44 * u, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kCream, ex));
+    }
+    const float pulse = asking ? 0.75f + 0.25f * std::cos((now_ - armed_t0_) * 6.0f) : 1.0f;
+    for (const std::string &l : lines) {
+      text_mid(text_, l, ix, fy, asking ? Weight::kBold : Weight::kRegular, 21 * u,
+               asking ? rgb(kGold, pulse * ex) : rgb(kCream, 0.72f * ex));
+      fy += 31 * u;
+    }
+  }
+  in_detail.reset();
+  draw_keys({{cap(Nav::kConfirm), tr(S::kWatch)}, {cap(Nav::kAlt), tr(S::kDelete)}, {cap(Nav::kBack), tr(S::kBack)}});
+}
+
+void Ui::draw_replay_end(const UiState &st) {
+  const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
+  draw_frozen_game(st, 0.72f);  // the picture the replay ended on, well back behind the card and the keys
+  const float e = ease(t() / 0.45f);
+  const float cw = std::round(900 * u), ch = std::round(430 * u);
+  const float x = std::round((W - cw) / 2), y = std::round((H - ch) / 2 + (1 - e) * 30 * u);
+  fill_rect(r_, {x, y, cw, ch}, rgb(kDeepNavy, 0.95f * e));
+  fill_rect(r_, {x, y, 6 * u, ch}, rgb(kCrimson, e));
+  std::optional<InkLog::Region> in_box;
+  in_box.emplace(ink_log(), "the replay's end box", SDL_FRect{x, y, cw, ch});
+  type_base(tr(S::kReplayEndTitle), x + 60 * u, y + 96 * u, Face::kLarge, 3, Weight::kDisplay, 50 * u, rgb(kCream, e));
+  // Whether the board ended where the recording did: the replay checks itself.
+  const float vy = y + 150 * u;
+  if (st.replay_exact) {
+    check_mark(r_, x + 62 * u, vy, u, rgb(kGold, e));
+  } else {
+    thick_line(r_, x + 62 * u, vy - 8 * u, x + 78 * u, vy + 8 * u, 3.2f * u, rgb(0xe0566e, e));
+    thick_line(r_, x + 78 * u, vy - 8 * u, x + 62 * u, vy + 8 * u, 3.2f * u, rgb(0xe0566e, e));
+  }
+  text_mid(text_, tr(st.replay_exact ? S::kReplayExact : S::kReplayDiffers), x + 100 * u, vy, Weight::kRegular, 25 * u,
+           rgb(kCream, 0.9f * e));
+  if (!st.replay_when.empty())
+    text_mid(text_, std::string(tr(S::kReplayRecorded)) + "  " + st.replay_when, x + 100 * u, vy + 40 * u,
+             Weight::kRegular, 20 * u, rgb(kCream, 0.55f * e));
+  // The two choices, the selected one on the band.
+  const std::vector<Item> list = items(Page::kReplayEnd);
+  const int sel = selection(Page::kReplayEnd);
+  float &anim = sel_anim_.try_emplace(Page::kReplayEnd, static_cast<float>(sel)).first->second;
+  const float dt = std::clamp(now_ - last_now_, 0.0f, 0.1f);
+  anim += (static_cast<float>(sel) - anim) * (1 - std::exp(-dt * 16));
+  const float row_h = row_for(Face::kLarge, 2, 68 * u), ly = y + 250 * u;
+  fill_gradient_v(r_, {x + 6 * u, std::round(ly + anim * row_h), cw - 6 * u, row_h}, rgb(kTealLight, 0.95f * e),
+                  rgb(kTealDark, 0.95f * e));
+  for (size_t i = 0; i < list.size(); ++i) {
+    const bool on = static_cast<int>(i) == sel;
+    const float cy = std::round(ly + static_cast<float>(i) * row_h + row_h / 2);
+    type_mid(tr(list[i].label), x + 60 * u + (on ? 10 * u : 0), cy, Face::kLarge, 2, on ? Weight::kBold : Weight::kRegular,
+             32 * u, on ? SDL_FColor{1, 1, 1, e} : rgb(kCream, 0.75f * e));
+    hits_.push_back({{x, ly + static_cast<float>(i) * row_h, cw, row_h}, 0, static_cast<int>(i)});
+  }
+  in_box.reset();
+  draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kBackToReplays)}});
+}
+
+}  // namespace rg

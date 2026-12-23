@@ -12,6 +12,7 @@
 
 #include "app.h"
 #include "cpu_time.h"
+#include "selftest_groups.h"
 
 namespace rg {
 
