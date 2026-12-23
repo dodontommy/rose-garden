@@ -3603,6 +3603,17 @@ void App::add_launcher_steps() {
   S_.push_back(wait(kSettle));
 }
 
+// Each credit's replay is also written to OUT as replay-<group>-<n>.toml, numbered in the order of the group's credits:
+// the same group on two systems must record the same file but for its `recorded` line (findings.md, "The self-test on
+// a Mac"). Inputs and the EEPROM the board started with, nothing of the ROM set.
+void App::selftest_keep_replay(const Replay &r) {
+  static int kept = 0;
+  const char *group = SDL_getenv("ROSEGARDEN_SELFTEST_GROUP");
+  const std::string name = std::string("replay-") + (group && *group ? group : "all") + "-" + std::to_string(++kept) + ".toml";
+  std::ofstream out(st_->out / name, std::ios::binary);
+  out << replay_text(r, false);
+}
+
 void App::selftest_tick() {
   SelfTest &t = *st_;
   if (opt_.selftest_phase == kGadgetSelftestPhase) gadget_tick();

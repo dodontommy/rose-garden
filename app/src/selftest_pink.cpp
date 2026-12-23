@@ -259,6 +259,10 @@ void App::add_pink_steps() {
   struct Credit {
     uint64_t coin = 0;
   };
+  // Before Play: the board stands where it waits for it (as selftest_blk.cpp's before_play, which says why).
+  auto before_play = [&] {
+    S_.push_back([this] { return (machine_ && machine_->frame() >= boot_hold_frame()) || st_->stage_frames > 3000; });
+  };
   auto credit = [&](uint64_t until) {
     auto c = std::make_shared<Credit>();
     S_.push_back([this] { return mode_ == Mode::kGame || st_->stage_frames > 120; });
@@ -560,6 +564,7 @@ void App::add_pink_steps() {
     select_lr(Page::kGameSelect, pink_index);
     press(SDL_SCANCODE_RETURN);
     S_.push_back(wait(kSettle));
+    before_play();
     select_entry(0);
     press(SDL_SCANCODE_RETURN);
     auto c = credit(1300);
@@ -816,6 +821,7 @@ void App::add_pink_steps() {
       g_pink.pink_mid = listing(game_dir(opt_.data, pink.id));
       return true;
     });
+    before_play();
     select_entry(0);
     press(SDL_SCANCODE_RETURN);
     credit(500);

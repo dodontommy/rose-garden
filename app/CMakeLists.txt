@@ -159,6 +159,8 @@ if(APPLE)
   # SDL draws with Metal through its renderer and plays through CoreAudio; its CMake target brings the frameworks.
   # The update check loads libcurl, macOS's own, at run time (update.cpp); nothing else is linked but the system's.
   set(RG_FILES_DIR $<TARGET_BUNDLE_CONTENT_DIR:RoseGarden>/Resources)
+  # main.cpp sets the program's own preferences (no windows restored after a start that ended badly).
+  target_link_libraries(RoseGarden PRIVATE "-framework CoreFoundation")
   configure_file(${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in ${CMAKE_CURRENT_BINARY_DIR}/Info.plist @ONLY)
   set_target_properties(RoseGarden PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/Info.plist)
   # The icon: the program's own rose (packaging/linux/package.py draws it for the AppImage), as an .icns.

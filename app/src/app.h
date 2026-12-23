@@ -409,6 +409,7 @@ class App {
   bool real_timing_ = false;
   void selftest_tick();  // once a loop, before the frame
   void selftest_after_frame(uint64_t frame);
+  void selftest_keep_replay(const Replay &r);  // a credit's replay, also in the self-test's OUT
   void selftest_finish();
   int selftest_bad_set_exit();
   bool shoot(const std::string &file, std::string &note);  // renders, reads the canvas back, writes OUT/file

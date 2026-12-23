@@ -103,7 +103,12 @@ class Presses {
     for (uint64_t t = 400; t + 60 < kLen; t += 60) {
       hold(2, t, 50);
       const size_t dir = 4 + next(6) % 6;  // left, right, up, down, left, right
-      hold(dir == 8 ? 4 : dir == 9 ? 5 : dir, t + 3 + next(13), 5 + next(31));
+      // The length is drawn before the start, each in a statement of its own. As two arguments of one call they were
+      // drawn in the order the compiler chose (C++ leaves it open): MSVC and GCC this way, Clang the other, so on the
+      // Mac every self-test credit played other presses (findings.md, "The self-test on a Mac").
+      const uint64_t len = 5 + next(31);
+      const uint64_t from = t + 3 + next(13);
+      hold(dir == 8 ? 4 : dir == 9 ? 5 : dir, from, len);
     }
     for (uint64_t t = 900; t + 60 < kLen; t += 240)
       if (next(4) == 0) hold(3, t + 55, 4);

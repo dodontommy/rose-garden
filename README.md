@@ -113,13 +113,16 @@ MAME's, for all three games:
 | The recompiler: work memory, picture and sound | The interpreter, given the same inputs | Identical, every frame of every scenario |
 
 The longest case for each game is a five-minute played session of 18,000 frames. The recompiler has been compared
-with the interpreter over the games themselves on Windows and Linux; on the Mac, only over its own test programs,
-which run every integer instruction form it translates. The program around the machine has its own hidden
-self-test, which drives every screen and saves a picture of each.
+with the interpreter over the games themselves on Windows, Linux and a Mac (Apple Silicon), and on that Mac all three
+games' cases give the same work memory, picture and sound as on the PC, every frame. The program around the machine has
+its own hidden self-test, which drives every screen and plays scripted credits of all three games, saving a picture of
+each screen; it runs with the real games on the PC and on the Mac and passes on both. The credits compared between the
+two press the same, frame by frame; some end a few frames apart, where the script waits on a file written in the
+background.
 
-Not tried yet: Linux has run only in a container, with no display or sound device, not on a Linux desktop or a Steam
-Deck; on a Mac, only GitHub's test machine has run the program, with no ROM set, sound or pad, and the Intel app only
-through Rosetta 2.
+Not tried yet: a person playing on a Mac (sound, a pad, full screen); the Intel Mac app on an Intel Mac (it has run
+only through Rosetta 2); Linux on a desktop or a Steam Deck (it has run only in a container, with no display or sound
+device).
 
 ### How it is made
 

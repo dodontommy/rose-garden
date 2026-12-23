@@ -203,6 +203,7 @@ void App::finish_credit() {
   } else {
     last_replay_ = written;
   }
+  if (st_) selftest_keep_replay(r);  // beside the pictures: a replay of one system's is played on another's
   rec_.credit = false;
 }
 

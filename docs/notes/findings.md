@@ -2446,3 +2446,95 @@ The machine runs its CPU on the recompiler when asked, and computes what the int
   4 of 8 shown, the first in order, the plan saying so), the silhouettes only in a free band, a turned picture,
   2160 x 3840 and 800 x 1280, and resizing across the square with Settings open. `tall-blk` and `tall-pink` do the
   pages and the play for Black Label and Pink Sweets with their own looks.
+## The self-test on a Mac (the `mac-selftest` task, 2026-12-23)
+
+On the owner's Mac (M4, macOS 26.2, Apple Clang; `ibara mac`) the board computes what it computes on the PC: all 20
+runs of `runner/recomp/prove.py` (the 10 scenarios in both timings), 163,800 frames, gave the same work RAM, picture and
+sound. The self-test with the three games' sets passed there but for three steps, in each of which the program was
+right and the step's rule too narrow, because the credit its script played went another way than on Windows and Linux
+(the same way at each run on the Mac).
+
+- **Why the credits went another way: the order of a call's arguments.** The presses most scripted credits use
+  (`ach_play_held`, the `Presses` sequence in `app/src/ach_selftest.cpp`: blk-gadgets', pink-gadgets', the
+  achievements' and six-ship credits, drop-*, the versus groups' second credits) drew each stick press's start and
+  length from one generator as two arguments of one call, `hold(dir, t + 3 + next(13), 5 + next(31))`. C++ leaves the
+  order in which a call's arguments are worked out open; MSVC and GCC drew the length first, Apple Clang the start, so
+  every such credit pressed other directions for other times on the Mac. Each is now drawn in a statement of its own, in
+  MSVC's and GCC's order: the PC's credits are as before (the first run after the change gave the counts recorded above
+  for them: 12 power changes and 23 drops in blk-gadgets, two icons in 796 frames of six in pink-gadgets). With the two
+  lines swapped to Clang's order, this PC played the Mac's credits: pink-ach-six's boss
+  came at 11251 and its core at 11254, the frames the Mac's run reported.
+- **Nothing a player meets.** In play the board is given the keyboard's and pads' state, frame by frame
+  (`Input::apply`), and in a replay its recorded presses (`ReplayPlayer`); neither goes through code like that. Looked
+  for and not found in what feeds the board: another call or expression drawing twice from a generator, unordered
+  containers (the program's only ones hold glyphs and log lines), the window's size or scale (the self-test draws at
+  1920 x 1080 whatever the screen; nothing of the picture reaches the board), frames per turn of the loop (the self-test
+  runs one a turn or a set number fast-forwarded; only `pace-by-clock` goes by the clock, for ten seconds, and the
+  presses go by the board's frame everywhere), the clock and the EEPROM (fixed and fresh).
+- **A thread's timing, in two groups' scripts.** `blk` and `pink` pressed Play while the board still booted behind the
+  menus, which goes a frame a turn of the loop while the cards' art is cut on a thread: their credit's coin came at 1572
+  here and 1500 on the Mac. They now wait, as every other group does, for the board to stand where it waits for Play
+  (`before_play` in `selftest_blk.cpp` and `selftest_pink.cpp`), so the coin is at 1572 on both. Where those credits
+  end still differs by some frames (the script leaves them after a state and a screenshot written on threads); their
+  presses are the same up to the shorter's end.
+- **Replays compared.** The self-test writes each credit's replay beside its pictures, `replay-<group>-<n>.toml`
+  (`App::selftest_keep_replay`; presses and the EEPROM the board began with, nothing of the ROM set), so the two
+  machines' can be held side by side. The same tree on this PC and on the Mac: blk-gadgets' two, pink-gadgets' two and
+  pink-ach-six's are the same file but for the time it was recorded, the work RAM and picture CRCs each machine's own
+  board ended on among them; blk's and pink's four have the same presses up to the shorter's end. A replay is presses
+  by frame from power-on, so one recorded on either system plays on the other to the same end.
+- **The three rules, as the game does it.**
+  - *Shot power (blk-gadgets).* The Mac's frame 6891, level 0 and 0 of 1 to level 1 and 1, is two power items taken in
+    one frame. Each item that left the air in the frame now counts, taken one after another: a power item adds one, or
+    makes the next level when the game's own table (the bytes at 0x0C189BEC, read from work RAM) says the level is full;
+    a level item makes the next level; both kinds at once may come in either order. Scripted so it is tried on every
+    system: in the first credit, the first power item in the air from 600 frames after the coin is copied into a free
+    item slot (its 0x60 bytes, `Machine::poke_work_ram`) and the ship is sent to the two. The game takes both in one
+    frame (frame 2695 here: level 0 and 0 to level 1 and 1). Tried first on the runner: a copy of slot 0 into slot 5
+    before frame 2600 of blk-long-play was taken with it at 2663 (0+0 to 1+1); in that frame the original's flags go to
+    0xC0000000 and the copy's slot to 0.
+  - *The boss's coming (pink-ach-six).* The tracker takes stage 1's boss as come once any part of it (an enemy of its
+    core's kind, the death handler they share) is in the fight inside the field (`watch_boss`); the test's own reading
+    waited for the core itself. The parts lead the core in by 3 frames (11251 and 11254 on the Mac, 11372 and 11375
+    here), and the Mac's ship was hit between them, at 11253: rightly no `boss_no_miss`. The test now reads it by the
+    tracker's rule from the slots itself (`Eyes::look`), and, as the tracker does, a hit in the frame the boss comes
+    counts as before it. Scripted: in the frame after the boss comes, while its core is still on its way, the ship is
+    set hit as the game's hit sets it (state 0xE0, bit 0x10 of the block's byte +0x0F, the byte +0x28E to 0); the game
+    plays the loss from there. The step also wants no other hit from the core's coming to the boss's end (none came,
+    to the end at 11828, on the PC and the Mac): by the core-only rule that fight had no miss and `boss_no_miss` was
+    due, so only the rule of the boss's coming withholds it. Tried first on the runner in pink-long-play: set at 2300,
+    the ship was hit for 180 frames, came back (0xA0) for 60 and was in play at 2540 with one ship fewer, as after its
+    own hit at 2473.
+  - *The ship icons (pink-gadgets).* 453 frames here and 874 on the Mac had fewer icons than ships, "something drawn
+    over them". Looked at, nothing was. (a) After the test sets the stock in memory, the game's display keeps the count
+    it had until its own code next changes the stock (5 set at 2270, 2 drawn until the loss at 2780): 449 of the 453
+    frames here. (b) In the two frames after a continue the board holds the player in play with two ships while the
+    picture still shows the continue's countdown over the stock; the test counted frames as steady across the time out
+    of play. Now steady frames start again after any frame out of play; while a stock the test set stands the icons
+    must be the count before it (908 of 908 frames here), and otherwise exactly as many as ships, every frame looked at:
+    6311 of 6311 here, and 6244 of 6244 and 1445 of 1445 on the Mac's credit (played here in Clang's order).
+- **What ran where.** This PC, on the final code: `ibara smoke --only blk-gadgets pink-gadgets pink-ach-six blk-ach
+  pink-ach` (with the groups they need, 23 steps), all passed. The Mac (`ibara mac smoke --only blk-gadgets pink-gadgets
+  pink-ach-six`, with `base`, `blk` and `pink`): all passed with the press order fixed and the new boss and power rules,
+  the replays above compared from it; the icons' rule as it ended (no enemy reach, steady frames restarted out of play)
+  ran on its credits here only, in both orders. A first whole `ibara mac smoke`: `log-crash`, `log`, `base`,
+  `release`, `engine-same`, `screen-picker`, `ach-p2`, `blk`, `pink`, `packaging` and `first-starts` passed in their
+  usual times, then every group after them (Ibara's `gadgets` and `select` as well, which run none of this task's code)
+  hit the 900 s limit together, and a later `base` alone (7 s before) hit it too. Then the program was made to keep no
+  window state (next point), and the whole `ibara mac smoke` passed: 140 steps, 38 groups, none longer than 246 s
+  (`first-starts`). Its pink-ach-six credit gave the PC's frames (came 11372, hit 11373, core 11375, beaten 11828, no
+  hit between the core's coming and the end) and the same replay file as the PC's; `pink`'s two press the same as the
+  PC's and end 10 and 11 frames sooner.
+- **Windows restored after a start that ended badly.** macOS restores a program's windows at its next start after one
+  that crashed or was killed, and first asks whether to in a dialog the start waits on. `log-crash` crashes three
+  starts on purpose, the self-test kills a group's start at its limit, and a player's game can crash too: the next
+  start waited behind a question about windows the program never keeps. `main` now sets, in the program's own
+  preferences before SDL opens anything (CoreFoundation's `CFPreferencesSetAppValue`), `ApplePersistenceIgnoreState`
+  to yes and `NSQuitAlwaysKeepsWindows` to no. The dialog itself was not seen (no one was at the Mac): the hang above
+  fits it, and with the setting the whole run passed. It does not touch the board.
+- **`pace-by-clock` under load.** In the gate on this PC, all groups side by side, the board ran 601 frames in 10.001 s
+  but the speed gadget read 60.53 at the end, over the step's 60.5: its pace is the last two seconds', and after a
+  stall the board makes the frames up. The step now reads the gadget every turn of the loop over the last eight
+  seconds and wants the middle reading within 59.5 to 60.5 (59.95 of 25,723 readings, 59.85 to 60.30, alone here). Its
+  frame count is as before; one run here while the PC was busy got 76 turns of the loop a second and 517 frames, and
+  failed on that, as it should.

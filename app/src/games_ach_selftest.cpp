@@ -16,6 +16,8 @@
 //           with what both credits earned.
 //   39. pink-ach-six, in a folder of its own: a credit of Pink Sweets that comes to six ships by a real 1UP and loses
 //       some there, which the game does not take. From the first of them it earns nothing a continued one would not.
+//       Its ship is set hit (the game plays the loss) in the frame after stage 1's boss comes, while the boss's core is
+//       still on its way into the field: by the tracker's rule the boss had come, so no boss_no_miss.
 // This file reads the game's memory itself, with addresses and rules of its own (`Eyes`), and says which events are due
 // and at which frame. The events the library was given must be those, once each, and no others.
 #include <algorithm>
@@ -96,6 +98,9 @@ struct Eyes {
   int shields = 0;
   uint32_t core_slot = 0;
   uint64_t boss_at = 0, clear_at = 0, over_at = 0;
+  uint64_t came_at = 0, core_in_at = 0;  // the boss came; its core itself in the fight inside the field
+  uint64_t hit_at = 0;                   // the first hit seen after the boss came
+  uint64_t core_hit_at = 0;  // the first hit after its core came in, before it was beaten: a miss by the core-only rule too
   uint64_t free_at = 0;  // Pink Sweets: the first ship lost that was not taken, back in play with six still in stock
   int free_ships = 0;
   std::set<std::string> done;
@@ -141,23 +146,39 @@ void Eyes::look(const ibara::Machine &m, bool pink) {
                       static_cast<int>(ram.u32(a + 8))};
     }
   }
-  // The first stage's boss: worth 100,000, its health its own, first seen inside the field and in the fight.
+  // The first stage's boss: its core worth 100,000 with health of its own. It has come once any part of it (an enemy of
+  // its core's kind, the death handler they share) is in the fight inside the field: the tracker's rule
+  // (ach_tracker.cpp, watch_boss), read here from the slots by this file's own addresses. Its core comes in some
+  // frames after the parts that lead it.
   const uint32_t slots = pink ? kPinkSlots : kBlkSlots, size = pink ? 0xCC : 0xB4, up = pink ? 0x2C : 0x24, health = pink ? 0x44 : 0x3C;
   auto core = [&](uint32_t i) {
     const uint32_t a = slots + i * size;
     return (ram.u32(a) & 0x80004000u) == 0x80000000u && ram.u32(a + health + 4) == 100000 && ram.whole(a + health) > 0;
   };
+  auto in_fight = [&](uint32_t i) {  // live, in the fight, inside the field
+    const uint32_t a = slots + i * size;
+    const int u = ram.whole(a + up), c = ram.whole(a + up + 4);
+    return (ram.u32(a) & 0x80000100u) == 0x80000100u && u >= 0 && u < 320 && c >= 392 && c < 632;
+  };
   if (n.stage || n.after) {
     if (boss) {
       n.core = core(core_slot);
+      if (!core_in_at && in_fight(core_slot)) core_in_at = f;
     } else if (!boss_at) {
-      for (uint32_t i = 0; i < 192 && !n.core; ++i) {
-        const uint32_t a = slots + i * size;
-        const int u = ram.whole(a + up), c = ram.whole(a + up + 4);
-        if (!core(i) || !(ram.u32(a) & 0x100) || u < 0 || u >= 320 || c < 392 || c >= 632) continue;
+      std::set<uint32_t> kinds;
+      uint32_t first = 192;
+      for (uint32_t i = 0; i < 192; ++i)
+        if (core(i)) {
+          kinds.insert(ram.u32(slots + i * size + 4));
+          first = std::min(first, i);
+        }
+      for (uint32_t i = 0; i < 192 && !kinds.empty() && !n.core; ++i) {
+        if (!in_fight(i) || !kinds.count(ram.u32(slots + i * size + 4))) continue;
         n.core = boss = true;
-        core_slot = i;
+        core_slot = first;
         boss_miss = false;
+        came_at = f;
+        core_in_at = in_fight(first) ? f : 0;
       }
     }
   }
@@ -193,7 +214,11 @@ void Eyes::look(const ibara::Machine &m, bool pink) {
     due.push_back({"leaderboard 1", static_cast<int32_t>(n.score), f});
     return;
   }
-  if (hit) miss = boss_miss = true;
+  // A hit in the frame the boss comes is before it, as the tracker takes the two.
+  if (hit) miss = true;
+  if (hit && came_at != f) boss_miss = true;
+  if (hit && came_at && f > came_at && !hit_at) hit_at = f;
+  if (hit && core_in_at && f > core_in_at && !boss_at && !core_hit_at) core_hit_at = f;
   if (pink && p.state == 0xA0 && n.state == on_state && p.lives == 6 && n.lives == 6 && ++free_ships == 1) {
     free_at = f;
     due.push_back({"leaderboard 1", static_cast<int32_t>(n.score), f});
@@ -310,6 +335,7 @@ struct Probe {
   bool driving = false, scripted = false;
   uint64_t play_from = 0;
   bool boss_poked = false, last_ship = false;
+  uint64_t hit_at = 0;  // pink-ach-six: the frame the script had the ship hit
   // Pink Sweets' credit with six ships.
   std::string six_note, six_problem;
   uint64_t saved_at = 0;  // the frame of the state from before the clear
@@ -433,6 +459,15 @@ void App::games_ach_inputs() {
     // there the game's own count.
     if (six && !done("extend") && n.state == 0xE0 && n.lives > 3) put(lives, 3, 1);
     if (six && !done("extend") && flying && t >= 800 && n.lives <= 3) put(lives, 5, 1);
+    // With six: the ship hit in the frame after the boss came, while its core is still on its way in, as the hit the Mac's
+    // credit took (findings.md, "The self-test on a Mac"). Set as the game's own hit sets it: the state, a flag and the
+    // time in it from 0; the game plays the loss from there.
+    if (six && e.boss && e.came_at && !e.core_in_at && !g.hit_at && flying) {
+      g.hit_at = f;
+      put(kPinkShip, 0xE0, 1);
+      put(kPinkShip + 0x0F, ram.u8(kPinkShip + 0x0F) | 0x10, 1);
+      put(kPinkShip + 0x28E, 0, 1);
+    }
     if (!six && e.boss_at && n.stage && flying && !g.last_ship) {
       g.last_ship = true;
       put(lives, 0, 1);
@@ -648,10 +683,23 @@ void App::add_games_ach_steps() {
              d.what + " was REPORTED");
       }
       want(ones == 1, "its score before the fault was sent " + std::to_string(ones) + " times");
+      // The hit set between the boss's coming and its core's: after the boss came, so no boss_no_miss. It is the only hit
+      // of the fight: none after the core came in and before the boss was beaten, so by the rule that looked for the core
+      // alone the fight had no miss and boss_no_miss was due; only the rule of the boss's coming withholds it.
+      const bool between = g.hit_at && e.came_at && g.hit_at > e.came_at && e.core_in_at > g.hit_at;
+      want(between && e.hit_at == g.hit_at && !e.done.count("boss_no_miss") && e.done.count("boss_1"),
+           "the ship was NOT hit between the boss's coming and its core's, or boss_no_miss was due after it");
+      want(e.core_in_at && e.boss_at > e.core_in_at && !e.core_hit_at,
+           "the ship was hit again after the core came in (frame " + std::to_string(e.core_hit_at) +
+               "), so the rule of the core alone would withhold boss_no_miss too");
       g.six_problem = wrong;
       g.six_note = "a credit with six ships in stock by a 1UP, " + std::to_string(e.free_ships) +
                    " lost there and none taken, gave " + said(sent) + ", so from the first of them (" + std::to_string(e.free_at) +
-                   ") no score, no score mark (it had " + std::to_string(e.was.score) + " at the end) and nothing for one credit";
+                   ") no score, no score mark (it had " + std::to_string(e.was.score) + " at the end) and nothing for one credit; the boss " +
+                   "came at frame " + std::to_string(e.came_at) + " (a part of it in the fight inside the field), its core at " +
+                   std::to_string(e.core_in_at) + ", the ship set hit at " + std::to_string(g.hit_at) + " (seen at " + std::to_string(e.hit_at) +
+                   "), no hit from its core's coming to its end at " + std::to_string(e.boss_at) +
+                   ": no boss_no_miss, which the core-only rule would have given";
       st_->log->steps.push_back({phase_step(opt_.selftest_phase), wrong.empty(), "",
                                  wrong.empty() ? g.six_note : wrong + ". " + g.six_note});
       g.driving = false;

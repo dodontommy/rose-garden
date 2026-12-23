@@ -190,6 +190,12 @@ void App::add_blk_steps() {
   struct Credit {
     uint64_t coin = 0;
   };
+  // Before Play: the board stands where it waits for it. A Play pressed while it still boots would begin the credit
+  // at a frame that depends on how fast the loop turned meanwhile (the cards' art is cut on a thread), so its presses
+  // and its replay would not be the same on every system.
+  auto before_play = [&] {
+    S_.push_back([this] { return (machine_ && machine_->frame() >= boot_hold_frame()) || st_->stage_frames > 3000; });
+  };
   auto credit = [&](uint64_t until) {
     auto c = std::make_shared<Credit>();
     S_.push_back([this] { return mode_ == Mode::kGame || st_->stage_frames > 120; });
@@ -321,6 +327,7 @@ void App::add_blk_steps() {
     select_lr(Page::kGameSelect, blk_index);
     press(SDL_SCANCODE_RETURN);
     S_.push_back(wait(kSettle));
+    before_play();
     select_entry(0);
     press(SDL_SCANCODE_RETURN);
     auto c = credit(1300);
@@ -584,6 +591,7 @@ void App::add_blk_steps() {
       picture("blk-switch-title.png");  // for a person to look at
       return true;
     });
+    before_play();
     select_entry(0);
     press(SDL_SCANCODE_RETURN);
     credit(500);

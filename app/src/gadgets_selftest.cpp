@@ -5,7 +5,8 @@
 //                        where the board's drawing repeats the one before (slowdown), and the speed meter's
 //                        percentage equals the share of new drawings in the last 60 frames, counted from the
 //                        pictures themselves; some slowdown must be seen;
-//   pace-by-clock        ten seconds by the clock with the board paced as for a player: 600 frames, give or take 3;
+//   pace-by-clock        ten seconds by the clock with the board paced as for a player: 600 frames, give or take 3,
+//                        and the speed gadget's pace within half a frame a second of 60 in the middle of its readings;
 //   gadgets-full,        the play screen with the gadgets against the same screen without them: the game's pixels
 //   gadgets-compact      untouched, the panels drawn where planned, the input display's button 1 lit as the game's
 //                        input port says;
@@ -19,6 +20,7 @@
 #include <deque>
 #include <fstream>
 #include <iterator>
+#include <vector>
 
 #include "app.h"
 #include "crc32.h"
@@ -42,6 +44,7 @@ struct GadgetProbe {
   // pace-by-clock
   uint64_t pace_t0 = 0, pace_f0 = 0;
   int pace_q0 = -1;  // sound samples queued as the measure began
+  std::vector<double> paces;  // the speed gadget's pace, read each turn of the loop once it has two seconds behind it
   // cpu-timing-replay
   std::filesystem::path replay[2];
   ibara::Machine::CpuTiming credit_timing[2]{};
@@ -335,18 +338,32 @@ void App::add_gadget_steps() {
       g.pace_q0 = audio_.ok() ? audio_.queued() : -1;
       g.pace_t0 = now;
       g.pace_f0 = machine_->frame();
+      g.paces.clear();
       return false;
     }
-    if (now - g.pace_t0 < 10'000'000'000ull) return false;
+    if (now - g.pace_t0 < 10'000'000'000ull) {
+      const double p = gadgets_.speed().pace(now);
+      if (now - g.pace_t0 >= 2'000'000'000ull && p > 0) g.paces.push_back(p);
+      return false;
+    }
     const uint64_t ran = machine_->frame() - g.pace_f0;
     const double secs = static_cast<double>(now - g.pace_t0) / 1e9, pace = gadgets_.speed().pace(now);
     real_timing_ = false;
     const double want = secs * kFrameRate;
-    const bool ok = std::abs(static_cast<double>(ran) - 600.0) <= 3.0 && pace > 59.5 && pace < 60.5;
+    // The gadget's pace is the last two seconds': after a stall of this PC's (the self-test runs its groups side by
+    // side) the board makes the frames up and one reading lies a little over 60 (60.53 once in the gate, 601 frames in
+    // 10.001 s). What it reads most of the time, the middle of its readings, must be the board's rate.
+    std::vector<double> sorted = g.paces;
+    std::sort(sorted.begin(), sorted.end());
+    const double middle = sorted.empty() ? -1 : sorted[sorted.size() / 2];
+    const bool ok = std::abs(static_cast<double>(ran) - 600.0) <= 3.0 && middle > 59.5 && middle < 60.5 && pace > 0;
     step("pace-by-clock", ok, "",
          "in play with the board paced by the clock as for a player: " + std::to_string(ran) + " frames in " +
              fixed(secs, 3) + " s (the board's 60.024 Hz makes " + fixed(want, 1) +
-             "; 600 +- 3 wanted); the speed gadget's pace reads " + fixed(pace, 2) + " frames a second; sound queued " +
+             "; 600 +- 3 wanted); the speed gadget's pace read " + fixed(middle, 2) + " frames a second in the middle of " +
+             std::to_string(sorted.size()) + " readings over the last eight seconds (" +
+             (sorted.empty() ? std::string("none") : fixed(sorted.front(), 2) + " to " + fixed(sorted.back(), 2)) + "), " +
+             fixed(pace, 2) + " at the end; sound queued " +
              std::to_string(g.pace_q0) + " samples at the start, " + std::to_string(audio_.ok() ? audio_.queued() : -1) +
              " at the end (target " + std::to_string(static_cast<int>(queue_target_)) + ")");
     return true;

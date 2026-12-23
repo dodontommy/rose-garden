@@ -11,6 +11,10 @@
 #include <exception>
 #include <string>
 
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#endif
+
 #include "app.h"
 #include "run_log.h"
 
@@ -20,6 +24,13 @@ int main(int argc, char *argv[]) {
   // line is being written must end that line with an error, not the game: macOS signals a write to a closed socket
   // with SIGPIPE, which would end the program.
   std::signal(SIGPIPE, SIG_IGN);
+  // After a start that ended badly (a crash, or one killed), macOS restores the program's windows at the next start and
+  // first asks whether to, in a dialog the start waits on: a player sees a question about windows the program never
+  // keeps, and the self-test (whose log-crash group crashes three starts on purpose) waits until its limit. The program
+  // keeps no window state, so it asks macOS for none, in its own preferences, before SDL opens anything.
+  CFPreferencesSetAppValue(CFSTR("ApplePersistenceIgnoreState"), kCFBooleanTrue, kCFPreferencesCurrentApplication);
+  CFPreferencesSetAppValue(CFSTR("NSQuitAlwaysKeepsWindows"), kCFBooleanFalse, kCFPreferencesCurrentApplication);
+  CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
 #endif
   // What is printed on stderr (the machine's warnings too) and a crash are written in the log (run_log.h), once one is
   // open.

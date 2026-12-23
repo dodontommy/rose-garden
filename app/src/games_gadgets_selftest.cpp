@@ -5,6 +5,8 @@
 //                             after it has been held, and after a life is lost: fuller, then emptier, each time as long as
 //                             the rank the game holds makes it on the scale from the credit's easiest to the hardest.
 //   33. blk-gadgets           Black Label, a credit continued to stage 1's boss and through it, then a second credit.
+//                             In the first, a power item in the air is copied into a free slot and the ship sent to
+//                             the two: two items taken in one frame, each counted.
 //   34. pink-gadgets          Pink Sweets, the same; and real 1UPs taken with five ships in stock until it holds six, lives
 //                             lost there and further down, the shield charged and let go, the ship flown at each speed.
 //                             Three values an hour's play would reach are set in the game's memory
@@ -56,6 +58,12 @@ constexpr uint32_t kSlotCount = 192;
 // Pink Sweets: the ship's block, its item pool, and the hits toward the 1UP.
 constexpr uint32_t kPinkShip = 0x0C49C5DC, kPinkItems = 0x0C5B68EC, kPinkItemSize = 0x6C, kPinkItemCount = 0x160;
 constexpr uint32_t kPinkLives = kPinkShip + 0x27B, kPinkHits = 0x0C4A3AB6, kPinkHitsLess = 0x0C3AE102;
+// Black Label's ship's block, its item pool, and the power items each shot level needs, a byte a level (findings.md).
+constexpr uint32_t kBlkShip = 0x0C29D1D8, kBlkItems = 0x0C3BC7CC, kBlkItemSize = 0x60, kBlkItemCount = 0x140, kBlkPowerNeeds = 0x0C189BEC;
+constexpr int kBlkTopPower = 6;
+// The credit's scripted pair: from this many frames after the coin, the first power item in the air with the ship in
+// play is copied into a free slot, the ship sent to the two, and both are taken in one frame.
+constexpr uint64_t kPairFrom = 600, kPairGiveUp = 4000;
 
 // A pixel of the board's picture as the player sees it upright, 240 x 320.
 uint32_t upright(const std::vector<uint32_t> &s, int ux, int uy) {
@@ -79,6 +87,8 @@ bool blk_bomb(const std::vector<uint32_t> &s) {
 // Pink Sweets' ships in stock: icons 16 pixels apart at the top left. An icon's look is learned from the first of
 // them: the pixels that stay the same while the scenery moves behind.
 constexpr int kIconStep = 16, kIconY0 = 12, kIconRows = 12, kIconMost = 7;
+// Nothing the game draws in play covers them (findings.md, "The self-test on a Mac"): fewer only while this test's own
+// stock stands (Probe::shown_set) or the continue's countdown is still shown (the steady frames start again after it).
 // And its shield's bar: 64 pixels from x 40, three rows of it that the fill shows in.
 constexpr int kBarX = 40, kBarW = 64, kBarY = 311, kBarRows = 3;
 
@@ -126,7 +136,10 @@ struct Probe {
   Tally counter, medals, lets, drops, upper, bombs, bomb_none, power, power_lost, rank_loss, charge, bar, icons, moves, ships, boss_health, boss_clock;
   std::string events, drop_note, ship_note, boss_note;
   int uses = 0, pickups = 0, faded = 0, most_pieces = 0, steady = 0;
-  int power_up = 0, level_up = 0;
+  int power_up = 0, level_up = 0, power_twice = 0;
+  // Black Label's scripted pair of power items: the slots, the frame they were made and the frame they went.
+  int pair_from = -1, pair_to = -1;
+  uint64_t pair_at = 0, pair_gone = 0;
   double rise_held = 0, rise_free = 0;
   int n_held = 0, n_free = 0;
   int still = 0, repeats = 0;
@@ -144,7 +157,11 @@ struct Probe {
   std::string six_shot;
   std::vector<uint32_t> icon;
   std::vector<uint8_t> icon_same;
-  int icon_seen = 0, icons_covered = 0, shield_full = 0, shield_let_go = 0, shot_up = 0;
+  int icon_seen = 0, shield_full = 0, shield_let_go = 0, shot_up = 0;
+  // The ships in stock as the game's display had them when this test set another number, until the game's own code
+  // changes the stock (-1: none set since).
+  int shown_set = -1;
+  Tally icons_set;
   std::map<int, int> icon_counts;
   std::vector<uint32_t> bar_full, bar_empty;
   int bar_faded = 0;
@@ -288,6 +305,43 @@ void App::games_gadget_inputs() {
     down[B::p1_b1] = down[B::p1_b1] || g.hold;
   } else if (opt_.selftest_phase == kBlkGadgetsSelftestPhase || g.credit == 2) {
     for (const B b : kUsed) down[b] = g.credit == 2 ? long_play_held(b, t) : ach_play_held(b, t);
+    if (opt_.selftest_phase == kBlkGadgetsSelftestPhase && g.credit == 1 && !g.pair_gone) {
+      // Two power items taken in one frame: the first in the air is copied into a free slot (Machine::poke_work_ram),
+      // where it is the same item in the same place, and the ship is sent to the two.
+      const Mem ram(*machine_);
+      const bool flying = ram.u8(kBlkShip) == 0xDC;
+      auto live_power = [&](int i) {
+        const uint32_t a = kBlkItems + static_cast<uint32_t>(i) * kBlkItemSize;
+        return ram.u32(a) >> 28 == 0xD && ram.u32(a + 4) == 0;
+      };
+      if (g.pair_from < 0 && flying && t >= kPairFrom && t < kPairGiveUp) {
+        int from = -1, to = -1;
+        for (int i = 0; i < static_cast<int>(kBlkItemCount); ++i) {
+          if (from < 0 && live_power(i)) from = i;
+          if (to < 0 && ram.u32(kBlkItems + static_cast<uint32_t>(i) * kBlkItemSize) == 0) to = i;
+        }
+        if (from >= 0 && to >= 0) {
+          const uint32_t a = kBlkItems + static_cast<uint32_t>(from) * kBlkItemSize, b = kBlkItems + static_cast<uint32_t>(to) * kBlkItemSize;
+          for (uint32_t k = 0; k < kBlkItemSize; ++k) machine_->poke_work_ram(b + k, static_cast<uint8_t>(ram.u8(a + k)));
+          g.pair_from = from;
+          g.pair_to = to;
+          g.pair_at = f;
+        }
+      }
+      if (g.pair_from >= 0) {
+        if (!live_power(g.pair_from) || !live_power(g.pair_to)) {
+          g.pair_gone = f;
+        } else if (flying) {
+          const uint32_t a = kBlkItems + static_cast<uint32_t>(g.pair_from) * kBlkItemSize;
+          const int up = static_cast<int16_t>(ram.u16(a + 0x28)) - static_cast<int16_t>(ram.u16(kBlkShip + 0x10));
+          const int across = static_cast<int16_t>(ram.u16(a + 0x2C)) - static_cast<int16_t>(ram.u16(kBlkShip + 0x14));
+          down[B::p1_up] = up > 3;
+          down[B::p1_down] = up < -3;
+          down[B::p1_right] = across > 3;
+          down[B::p1_left] = across < -3;
+        }
+      }
+    }
   } else {
     for (const B b : kUsed) down[b] = ach_play_held(b, t);
     if (t >= 400) {
@@ -469,16 +523,36 @@ void App::games_gadget_after_frame() {
         g.power_lost.note(now.power == std::max(0, p.power - 1) && now.power_count == 0, frame,
                           "a life lost at level " + std::to_string(p.power) + ", then level " + std::to_string(now.power));
       } else if (has != have) {
-        const bool item = left.count(0) > 0, level = left.count(4) > 0;
-        const bool full = p.power_count + 1 >= p.power_need;
-        const int want = level && !item ? (p.power + 1) * 100 : full ? (p.power + 1) * 100 : have + 1;
-        g.power.note((item || level) && has == want, frame,
+        // Each item taken in the frame counts, as the game takes them one after another: a power item adds one toward
+        // the next level, or makes it when the level's count (the game's table) is full; a level item makes it. With
+        // both kinds at once either order is the game's.
+        const int items = static_cast<int>(left.count(0)), levels = static_cast<int>(left.count(4));
+        auto take = [&](bool levels_first) {
+          int level = p.power, count = p.power_count;
+          auto power = [&] {
+            if (level >= kBlkTopPower) return;
+            if (count + 1 >= static_cast<int>(ram.u8(kBlkPowerNeeds + static_cast<uint32_t>(level))))
+              ++level, count = 0;
+            else
+              ++count;
+          };
+          auto whole = [&] {
+            if (level < kBlkTopPower) ++level, count = 0;
+          };
+          for (int k = 0; k < (levels_first ? levels : 0); ++k) whole();
+          for (int k = 0; k < items; ++k) power();
+          for (int k = 0; k < (levels_first ? 0 : levels); ++k) whole();
+          return level * 100 + count;
+        };
+        g.power.note(items + levels > 0 && (has == take(true) || (items && levels && has == take(false))), frame,
                      "level " + std::to_string(p.power) + " and " + std::to_string(p.power_count) + " of " + std::to_string(p.power_need) +
-                         " to level " + std::to_string(now.power) + " and " + std::to_string(now.power_count) +
-                         (item || level ? "" : " with no item taken"));
+                         " to level " + std::to_string(now.power) + " and " + std::to_string(now.power_count) + " with " +
+                         std::to_string(items) + " power and " + std::to_string(levels) + " level items taken");
         g.level_up += now.power > p.power;
         g.power_up += now.power == p.power;
-        g.events += at + "power " + std::to_string(now.power) + "+" + std::to_string(now.power_count) + "; ";
+        g.power_twice += items + levels >= 2;
+        g.events += at + "power " + std::to_string(now.power) + "+" + std::to_string(now.power_count) +
+                    (items + levels >= 2 ? " (" + std::to_string(items + levels) + " items at once)" : "") + "; ";
       }
       // --- Bombs, against the game's display.
       if (now.pieces > p.pieces) ++g.pickups;
@@ -523,9 +597,11 @@ void App::games_gadget_after_frame() {
           g.caught = true;
           g.caught_at = frame;
         }
+        if (d) g.shown_set = -1;  // the game's own change: its display shows the stock again
       }
       auto set = [&](uint32_t ships, bool hits) {
         g.set_at = frame;
+        if (ships && ships != now.lives && g.shown_set < 0) g.shown_set = now.lives;
         if (ships) machine_->poke_work_ram(kPinkLives, static_cast<uint8_t>(ships));
         if (hits) machine_->poke_work_ram(kPinkHits, 0x0B), machine_->poke_work_ram(kPinkHits + 1, 0);
       };
@@ -565,11 +641,15 @@ void App::games_gadget_after_frame() {
           if (all < 30 || same * 10 < all * 9) break;
         }
         // The game has a picture for up to five; for six it draws two.
-        if (now.lives == 6) {
+        auto drawn_for = [](int ships) { return ships == 6 ? 2 : ships; };
+        if (g.shown_set >= 0) {
+          // The stock this test set in memory: the display keeps the count it had until the game's own code changes it.
+          g.icons_set.note(n == drawn_for(g.shown_set), frame,
+                           std::to_string(n) + " icons drawn, " + std::to_string(now.lives) + " set and " + std::to_string(g.shown_set) +
+                               " before the set");
+        } else if (now.lives == 6) {
           ++g.six;
           g.six_drawn_two += n == 2;
-        } else if (n < now.lives) {
-          ++g.icons_covered;  // the game draws its enemies and blasts over them
         } else {
           g.icons.note(n == now.lives, frame, std::to_string(n) + " icons drawn, " + std::to_string(now.lives) + " held");
           ++g.icon_counts[now.lives];
@@ -628,6 +708,11 @@ void App::games_gadget_after_frame() {
         set(kShipsSet, true);
       }
     }
+  } else {
+    // Out of play (a game over, the continue's countdown, between stages): the game's display is something else, and
+    // in the frames after a continue it still shows the countdown over the stock. Nothing counts as steady across it.
+    g.steady = 0;
+    if (g.have_prev && now.lives != g.prev.lives && frame != g.set_at + 1) g.shown_set = -1;  // the game's own change
   }
 
   // --- The boss of stage 1, worth 100,000: from the frame it joins the fight to its end.
@@ -987,8 +1072,10 @@ void App::add_games_gadget_steps() {
       }
       const double held = g.n_held ? g.rise_held / g.n_held : 0, free = g.n_free ? g.rise_free / g.n_free : 0;
       const bool rank = held > 0 && free > 0 && g.rank_loss.all >= 2 && !g.rank_loss.wrong;
-      // Never more icons than ships; fewer only where something is drawn over them, a tenth of the time at the most.
-      const bool icons = g.icons.all > 1000 && !g.icons.wrong && g.icons_covered * 10 <= g.icons.all && g.icon_counts.size() >= 3 && g.icon_counts[5] > 100;
+      // As many icons as ships, in every frame looked at; and while a stock this test set stands, the count from before
+      // it, which is what the display shows for hundreds of frames after the credit's first poke.
+      const bool icons = g.icons.all > 1000 && !g.icons.wrong && g.icon_counts.size() >= 3 && g.icon_counts[5] > 100 && g.icons_set.all > 100 &&
+                         !g.icons_set.wrong;
       const bool ships = g.caught && g.extends >= 1 && g.losses >= 3 && g.losses_at_six >= 1 && !g.ships.wrong && icons && g.six > 60 && g.six_drawn_two * 10 >= g.six * 9;
       const bool shield = g.shield_full >= 1 && g.shield_let_go >= 1 && !g.charge.wrong && g.charge.all > 200 && g.bar.all > 100 && !g.bar.wrong;
       own = rank && ships && shield && speed_ok && g.upper.all >= 2 && !g.upper.wrong;
@@ -996,18 +1083,24 @@ void App::add_games_gadget_steps() {
       for (const auto &[n, k] : g.icon_counts) counts += (counts.empty() ? "" : ", ") + std::to_string(n) + " in " + std::to_string(k);
       note = "SHIPS: five set at frame " + std::to_string(g.poked_at) + " with the hits for a 1UP; " + g.ship_note + g.ships.said("changes") +
              " right; with six in stock the game drew two icons in " + std::to_string(g.six_drawn_two) + " of " + std::to_string(g.six) +
-             " frames, otherwise as many as the gadget says in " + g.icons.said("frames") + " (" + counts + "; " + std::to_string(g.icons_covered) +
-             " more with something drawn over them); with the hits there, " + g.upper.said("drops") + " a 1UP from the upper half alone; RANK: it rose " + num(held, 1) +
+             " frames, otherwise as many as the gadget says in " + g.icons.said("frames") + " (" + counts +
+             "), and while a number this test set stood, as many as it had before in " +
+             g.icons_set.said("frames") + "; with the hits there, " + g.upper.said("drops") + " a 1UP from the upper half alone; RANK: it rose " + num(held, 1) +
              " a frame with the shot held and " + num(free, 1) + " without, and fell at " + g.rank_loss.said("lives lost") + "; SHIELD: " +
              g.charge.said("changes") + " as the shot was let go or pressed, full " + std::to_string(g.shield_full) + " times and let go whole " +
              std::to_string(g.shield_let_go) + ", its bar on the game's display as long in " + g.bar.said("frames") + " (" + std::to_string(g.bar_faded) +
              " with the display faded); SPEED: " + speeds + (speed_ok ? "" : " NOT as the table says") + "; ";
     } else {
-      const bool power = g.power.all >= 3 && !g.power.wrong && g.level_up >= 1 && g.power_up >= 1 && g.power_lost.all >= 2 && !g.power_lost.wrong;
+      const bool power = g.power.all >= 3 && !g.power.wrong && g.level_up >= 1 && g.power_up >= 1 && g.power_lost.all >= 2 && !g.power_lost.wrong &&
+                         g.pair_gone && g.power_twice >= 1;
       const bool medal = g.medals.all >= 1 && !g.medals.wrong && g.lets.all >= 1 && !g.lets.wrong;
       const bool bombs = g.uses >= 2 && g.pickups >= 5 && g.bombs.all > 500 && !g.bombs.wrong && g.bomb_none.all > 200 && !g.bomb_none.wrong && g.most_pieces >= 5;
       own = power && medal && bombs;
-      note = "SHOT POWER: " + g.power.said("changes") + " as an item was taken (" + g.events + "), " + g.power_lost.said("lives lost") +
+      note = "SHOT POWER: " + g.power.said("changes") + " as items were taken (" + g.events + "), " +
+             (g.pair_at ? "a power item copied at frame " + std::to_string(g.pair_at) + " (slot " + std::to_string(g.pair_from) + " to " +
+                              std::to_string(g.pair_to) + ") and the two " + (g.pair_gone ? "gone at " + std::to_string(g.pair_gone) : "NOT gone")
+                        : std::string("NO power item to copy")) +
+             (g.power_twice ? ", " : ", NO two items taken in one frame, ") + g.power_lost.said("lives lost") +
              " took a level; MEDAL: " + g.medals.said("steps up") + " as one was taken, " + g.lets.said("ends of the chain") +
              " as the last was let fall; BOMBS: " + std::to_string(g.pickups) + " pickups and " + std::to_string(g.uses) +
              " uses, as the game's display shows them in " + g.bombs.said("frames") + " (up to " + std::to_string(g.most_pieces) + " pieces, " +
