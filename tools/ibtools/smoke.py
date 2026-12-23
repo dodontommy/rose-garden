@@ -46,8 +46,8 @@ def _run(cmd: list[str], seconds: int, group: str = "") -> tuple[int | None, str
     # self-test can run its steps for the other games whose sets are there.
     env = {**os.environ, "ROSEGARDEN_SELFTEST_ROMS": str(home.local().romset.parent),
            "ROSEGARDEN_SELFTEST_GROUP": group}
-    if sys.platform.startswith("linux"):  # no display there, as packaging/linux/build.py runs it
-        env.update(SDL_VIDEO_DRIVER="offscreen", SDL_RENDER_DRIVER="software")
+    if sys.platform.startswith("linux"):
+        env["SDL_VIDEO_DRIVER"] = "offscreen"  # no display there; drawn by its graphics chip, if it has one
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds,
                            creationflags=low, env=env)
