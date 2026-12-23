@@ -140,13 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "mac":
             try:
                 if a.or_here and a.what == "smoke" and os.name == "nt":
-                    if not build.build(tree):
-                        print("FAIL  the Windows program was not built")
-                        return 1
-                    if not mac.fits(tree):
-                        raise home.InfraError("this tree is older than the self-test's Mac rules")
-                    if not mac.has_room():
-                        raise home.InfraError("the Mac has no room")
+                    return mac.shared_smoke(tree, a.args)
                 return mac.run(tree, a.what, a.args)
             except home.InfraError as e:
                 if not a.or_here or a.what not in ("smoke", "check"):
