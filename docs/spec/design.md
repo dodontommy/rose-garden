@@ -24,9 +24,14 @@ conversion has its own slowdown and picture, and would need a PS2 hardware layer
   from the arcade. Reachable later from A by lifting functions one at a time.
 - **C. MAME trimmed to one game.** Fastest, but an emulator in a box.
 
+**Changed 2026-12-22 (the owner's choice).** The program is not translated to C++ ahead of time: a player has no
+compiler, and C++ made from the ROM cannot be shipped. It is turned into machine code in memory, on the player's PC,
+from the player's own set, as it first runs (SLJIT; `runner/recomp/`), with the interpreter as reference and
+fallback. Cycle counts, the hardware layer and the frame-by-frame checks stay as below.
+
 ## Shape
 
-- `recomp/` (Python): the translator. Program ROM in, C++ out into `build/`, never committed.
+- `runner/recomp/` (C++20): the recompiler. Nothing it makes is stored.
 - `runner/` (C++20): the machine (memory, devices, scheduling), the headless runner `ibara-headless`, later the
   SDL3 window, sound, rotation and settings.
 - `tools/ibtools/`, `checks/`, `scenarios/`: the gate (see `trace-format.md`).
