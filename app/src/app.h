@@ -49,6 +49,9 @@ struct SelftestLog {
   };
   std::filesystem::path out;
   std::vector<Step> steps;
+  // Why a start could not begin: no window, no renderer, no SDL (App::init_sdl). The first one is kept; the self-test
+  // then ends non-zero and prints it, so a run that tested nothing never looks well.
+  std::string start_error;
   std::optional<Eeprom> saved_at_exit;  // the EEPROM the first start saved as it ended
   int volume_written = -1;              // the master volume the first start set and wrote
   bool first_start_per_game = false;    // its EEPROM in <data>/ibara/saves and not in <data>/saves
@@ -187,7 +190,8 @@ class App {
   enum class Mode { kMessage, kMenu, kGame };
 
   int run_loop();  // run()'s start and loop, inside the log run() keeps (run_log.h)
-  bool init_sdl();
+  // The window, its renderer, the game's texture, the type and sound. Returns why it could not, or an empty string.
+  std::string init_sdl();
   // The first screen (app_start.cpp): every --rom remembered for its game; the game --play names (or --game's set)
   // at its title menu; with no game named, the game select. Returns false when the set of the game named cannot be
   // played (its message is on screen).

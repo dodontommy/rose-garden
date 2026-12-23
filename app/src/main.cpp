@@ -1,7 +1,8 @@
 // RoseGarden --game PATH [--data DIR] [--selftest OUT]
 // Plays Ibara from the player's ROM set in a window with sound, controls and menus (docs/spec/app.md).
 // Exit 0 when the player quits; 2 for a bad command line (or, under --selftest, a ROM set that cannot be played);
-// under --selftest 1 if a step failed.
+// under --selftest 1 if a step failed, and 3 (or the start's own code) if a start could not open its window, renderer
+// or anything else it needs, with why on stderr.
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 

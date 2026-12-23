@@ -2070,19 +2070,67 @@ macOS's tools is not run); `packaging/macos/icon.py` (plain Python), whose icon 
   Silicon when it is installed; the CI jobs install it) with no ROM set, checks the folder it reports as its own is
   the app's `Contents/Resources`, and starts the native one once more with a fresh `HOME` and no `--data` to see
   `~/Library/Application Support/RoseGarden` made and used. The Windows and Linux steps are unchanged.
-- **Workflows.** `ci.yml`'s `macos` job (macos-15) installs Rosetta 2, runs `build.py --offscreen --selftest`
-  (SDL's offscreen video and software renderer, as the Linux container runs: the steps need no display) and keeps
-  the pictures, `package-apps.txt` (what lipo, otool and codesign say of each zipped app) and the zips.
-  `release.yml`'s `macos` job does the same on a tag, checks the staged manifest with `jsonschema` and each
-  `.sha256` with `shasum -c`; `publish-macos` adds the two zips and their sums to the same draft release, in the
-  publish jobs' concurrency group.
-- **Not run anywhere yet:** the Mac build itself (Apple Clang, SDL3 universal, the bundle, the `.icns` step), any
-  Mac self-test step; the Metal renderer and CoreAudio (the CI run uses SDL's offscreen video and software renderer,
-  and the self-test opens no sound device); the Intel app on a real Intel Mac (CI's runner is Apple Silicon, so the
-  x64 app is started only through Rosetta 2, if at all); the self-test's groups that need a ROM set on a Mac
-  (`build.py --roms DIR` runs them; no runner has the sets); the achievements socket with the launcher on a Mac;
-  the update check's request from a Mac; Gatekeeper's first open of a downloaded (quarantined) app, which the README
-  describes from Apple's support pages; the release workflow's macOS and publish-macos jobs.
+- **Workflows.** `ci.yml`'s `macos` job (macos-15) installs Rosetta 2, builds (`build.py`), runs the recompiler's
+  proof on its own programs (below, the `mac-ci` task), then `build.py --selftest` on the runner's own display, and
+  keeps the pictures, `package-apps.txt` (what lipo, otool and codesign say of each zipped app) and the zips.
+  `release.yml`'s `macos` job builds and runs the self-test the same way on a tag, checks the staged manifest with
+  `jsonschema` and each `.sha256` with `shasum -c`; `publish-macos` adds the two zips and their sums to the same draft
+  release, in the publish jobs' concurrency group. (This task ran them with `--offscreen`, SDL's offscreen video and
+  software renderer as the Linux container runs; that cannot work on macOS, below, and the option is gone.)
+
+### What has run on a Mac (the `mac-ci` task, 2026-12-23)
+
+Still nothing on this PC: the runs below are GitHub's, read from the conductor's report of the first `ci.yml` runs on
+the `macos-15` runner (Apple Silicon, with a display of its own) on 2026-12-23.
+
+- **The build, at the first try.** Apple Clang built the universal program, the bundle and the `.icns`; the release step
+  thinned, signed and zipped an app for arm64 and one for x86_64.
+- **No run with no display.** With `--offscreen` (`SDL_VIDEO_DRIVER=offscreen`) no start could open a window: "cannot
+  open a window: Could not initialize OpenGL / GLES library". SDL3's offscreen video makes its windows through EGL,
+  which macOS does not have, so on a Mac there is no display-less run; `--offscreen` is gone from
+  `packaging/macos/build.py`, and both workflows run the Mac self-test on the runner's own display, the window hidden as
+  on Windows.
+- **Such a start looked well.** A start under `--selftest` that could not open its window (or its renderer, or SDL)
+  returned 1 to `run_selftest`, which did not look: it wrote an empty `selftest.json` and exited 0, so only the steps
+  the CI script asks for by name showed that nothing was tested. Now `App::init_sdl` returns why, the start records it
+  in the self-test's shared log (`SelftestLog::start_error`), and the self-test ends with exit 3 (or the start's own
+  failing code) and prints "the self-test could not start the program: ..." on stderr. `packaging/selftest_noroms.py`
+  keeps what each start prints and fails a start that exits non-zero or reports no step, naming the end of what it
+  printed (the Linux container's run passes it the same).
+- **On the display, all 6 steps that need no ROM set passed**, and both apps started from their unpacked zips: the arm64
+  one natively, the x86_64 one through Rosetta 2.
+- **The recompiler on arm64.** `ci.yml` now runs `ibara-recomp-check --written-over` and `--forms` in both CPU timings
+  after every system's build (`packaging/recomp_check.py`); both programs are made up in the check (no ROM bytes, and
+  with no `--rom-dir` the board holds blank ROMs neither reads). On the Mac the universal `ibara-recomp-check` runs
+  natively (`arch -arm64`: SLJIT's arm64 back end, the `MAP_JIT` mapping switched by `pthread_jit_write_protect_np`,
+  `sys_icache_invalidate`) and its x86_64 half through Rosetta 2 (`arch -x86_64`; `mmap` and `mprotect`), and each run
+  must say it ran on that host (`host: arm64`, `host: x86-64`). `--written-over` alone reaches about 20 instruction
+  forms (moves, adds, a compare, BT, BRA, BSR, RTS and the stores that write code), too few to say anything of the arm64
+  translation, so `--forms` (`runner/recomp/every_form.cpp`) runs every SH-3 integer form the translator makes machine
+  code for (151 forms: 135 it translates and 16 it hands to the interpreter; every branch with other instructions in its
+  delay slot; delay loops that branch to their own start; long pieces of random register-only instructions over all 16
+  registers, for the host-register allocation), each in 4 pieces with other registers, immediates and displacements,
+  cached and uncached addresses, its operands loaded from 16 words a random-number generator fills anew each pass (from
+  full 32-bit values down to 0 and -1). On this PC (x86-64) 8 frames make about 990 passes in the interpreter timing and
+  510 in the cache timing (13.3 M and 6.8 M instructions run in blocks, every block run proven), in about a second each,
+  with no difference; a fault planted in SWAP.B's translation (its high half's mask) was found on the 29th checked run.
+  `--written-over` runs one frame in CI (its default three took 238 s to prove in the cache timing here, one 28 s;
+  `packaging/recomp_check.py`'s four runs together 36 s). Whether the arm64 runs pass is for the first `ci/` push of
+  this task to say.
+- **`MAP_JIT` and a notarized app.** No entitlement is used: the apps are signed ad hoc without the hardened runtime,
+  under which `MAP_JIT` needs none, and the app does not use the recompiler yet (only `ibara-recomp-check` does). A
+  later notarized app must be signed with the hardened runtime (`codesign --options runtime`, a Developer ID
+  certificate, `notarytool`), and for the recompiler it would then need the `com.apple.security.cs.allow-jit`
+  entitlement for the arm64 `MAP_JIT` mapping; the x86_64 half's `mmap` + `mprotect` to executable would need
+  `com.apple.security.cs.allow-unsigned-executable-memory` instead, or `exec_memory.cpp` would map with `MAP_JIT` on
+  x86_64 as well and need only `allow-jit` (from Apple's Hardened Runtime documentation; not tried).
+- **Not run on a Mac yet:** a game with its ROM set (the self-test's groups that need one: `build.py --roms DIR` runs
+  them; no runner has the sets), a real display with sound and pads (the self-test opens no sound device and plays with
+  a virtual pad, and which renderer SDL chose on the runner was not reported: the owner's Mac); the Intel app on a real
+  Intel Mac (only through Rosetta 2); the achievements socket with the launcher on a Mac; the update check's request
+  from a Mac; Gatekeeper's first open of a downloaded (quarantined) app, which the README describes from Apple's support
+  pages; the release workflow's macOS and publish-macos jobs.
+
 ## The recompiler made fast (the `recomp-fast` task, 2026-12-23)
 
 `runner/recomp/` (its README says what a block now promises) computes what it computed before, in less of the CPU's

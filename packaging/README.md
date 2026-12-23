@@ -39,12 +39,17 @@ The release zip and what checks it (docs/spec/launcher.md, "The release").
   and `RoseGarden-<version>-macos-x64.zip`, each with its `.sha256`, in `build/macos/package/`. Two zips, not one
   universal app in both: the launcher picks a release file by the words in its name (`arm64`, `x64`), so one app
   per zip is all it needs, and each zip is half the size. With `--selftest OUT` it runs the steps that need no ROM set
-  through `selftest_noroms.py` (`--offscreen` for a runner with no display); with `--roms DIR` too, the whole
-  self-test. The app is not notarized: `macos/README.txt` tells a player how to open it the first time.
+  through `selftest_noroms.py`, on the Mac's own display with the window hidden (GitHub's macOS runners have one;
+  there is no run with no display: SDL's offscreen video needs EGL, which macOS lacks); with `--roms DIR` too, the
+  whole self-test. The app is not notarized: `macos/README.txt` tells a player how to open it the first time.
   Findings: docs/notes/findings.md, "macOS".
 - `selftest_noroms.py PROGRAM OUT`: the self-test's steps that need no ROM set (the screen asking for one, and the
   group `release`), as the CI workflow runs them on Windows; `linux/build.py` runs the same in its container and
   `macos/build.py` on the Mac.
+- `recomp_check.py PROGRAM [--arch ARCH ...]`: the recompiler's proof on its own made-up programs
+  (`ibara-recomp-check --written-over` and `--forms`, both CPU timings; no ROM set), as the CI workflow runs it after
+  each build: on Windows directly, on Linux in the build container (`linux/build.py --recomp-check`), on the Mac
+  natively (arm64) and the x86_64 half through Rosetta 2 (`--arch arm64 --arch x86_64`).
 - `publish_release.py TAG VERSION FILE...`: attaches release files and their sums to the version's draft release,
   making it if there is none, and writes the notes from every file it holds (the release workflow's publish jobs).
 
@@ -55,7 +60,8 @@ The release zip and what checks it (docs/spec/launcher.md, "The release").
 
 Workflows: `.github/workflows/release.yml` on a version tag builds the three systems and attaches the Windows zip, the
 tarball, the AppImage, the two Mac zips and their sums to one draft release; `.github/workflows/ci.yml` (by hand, or a
-push to a `ci/...` branch) builds all three and runs the steps that need no ROM set, with no release.
+push to a `ci/...` branch) builds all three and runs on each the recompiler's proof on its own programs
+(`recomp_check.py`) and the self-test's steps that need no ROM set, with no release.
 
 The program's version is `app/VERSION`, read by the build (the program reports it and the update check compares it
 with the newest release's tag), by `make_release.cmake` (the zip's name) and by the release workflow (which refuses a

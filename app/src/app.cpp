@@ -100,7 +100,11 @@ App::~App() {
     runlog::close();
 }
 
-bool App::init_sdl() {
+std::string App::init_sdl() {
+  auto fail = [](std::string why) {
+    warn(why);
+    return why;
+  };
   SDL_SetHint(SDL_HINT_APP_NAME, "Rose Garden");
   if (selftest_mode()) {
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");  // no sound device is opened
@@ -112,8 +116,7 @@ bool App::init_sdl() {
     SDL_SetLogOutputFunction(sdl_log, nullptr);
   }
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
-    warn(std::string("SDL could not start: ") + SDL_GetError());
-    return false;
+    return fail(std::string("SDL could not start: ") + SDL_GetError());
   }
   runlog::log_sdl();
   runlog::log_displays();
@@ -128,15 +131,13 @@ bool App::init_sdl() {
   SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
   window_ = SDL_CreateWindow("Rose Garden", w, h, flags);
   if (!window_) {
-    warn(std::string("cannot open a window: ") + SDL_GetError());
-    return false;
+    return fail(std::string("cannot open a window: ") + SDL_GetError());
   }
   runlog::stage("window", "window made, " + std::to_string(w) + " x " + std::to_string(h) +
                               (selftest_mode() ? " (hidden: a self-test)" : ""));
   renderer_ = SDL_CreateRenderer(window_, nullptr);
   if (!renderer_) {
-    warn(std::string("cannot draw in the window: ") + SDL_GetError());
-    return false;
+    return fail(std::string("cannot draw in the window: ") + SDL_GetError());
   }
   runlog::log_renderer(renderer_);
   runlog::stage("renderer", std::string("renderer ready (") + SDL_GetRendererName(renderer_) + ")");
@@ -150,8 +151,7 @@ bool App::init_sdl() {
   game_tex_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, kGameWidth,
                                 kGameHeight);
   if (!game_tex_) {
-    warn(std::string("cannot make the game's texture: ") + SDL_GetError());
-    return false;
+    return fail(std::string("cannot make the game's texture: ") + SDL_GetError());
   }
   SDL_SetTextureScaleMode(game_tex_, SDL_SCALEMODE_NEAREST);
   upright_.assign(static_cast<size_t>(kGameWidth) * kGameHeight, 0);
@@ -167,7 +167,7 @@ bool App::init_sdl() {
   ui_->load_legal(assets / "legal");
   if (!ui_->legal_ok()) warn("the licence texts are missing from " + path_to_utf8(assets / "legal"));
   runlog::stage("menus", std::string("menus ready") + (text_.ok() ? "" : " (in plain type: the fonts are missing)"));
-  return true;
+  return {};
 }
 
 void App::apply_settings(bool first) {
@@ -1267,7 +1267,11 @@ int App::run_loop() {
   if (selftest_mode())
     runlog::line("a self-test start (phase " + std::to_string(opt_.selftest_phase) + ")" +
                  (opt_.selftest_child.empty() ? "" : ", " + opt_.selftest_child));
-  if (!init_sdl()) return 1;
+  if (const std::string why = init_sdl(); !why.empty()) {
+    // The self-test's starts share a log: a start that could not begin is said there, and fails the whole run.
+    if (opt_.log && opt_.log->start_error.empty()) opt_.log->start_error = why;
+    return 1;
+  }
   apply_settings(true);
   // Is a newer release out? Asked once, on a thread of its own: starting does not wait, and offline nothing is said.
   if (settings_.check_updates && !launcher_ && !selftest_mode()) update_.start();

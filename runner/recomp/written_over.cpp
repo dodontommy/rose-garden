@@ -5,92 +5,12 @@
 #include <vector>
 
 #include "sh3_access.h"
+#include "sh3_asm.h"
 
 namespace ibara::recomp {
 namespace {
 
 using A = Sh3Access;
-
-// A few lines of SH-3 assembly: opcodes, labels, branches and a literal pool after the code.
-class Asm {
- public:
-  explicit Asm(uint32_t base) : base_(base) {}
-  int label() {
-    labels_.push_back(-1);
-    return static_cast<int>(labels_.size() - 1);
-  }
-  void bind(int l) { labels_[static_cast<size_t>(l)] = static_cast<int>(code_.size()); }
-  void op(uint16_t o) { code_.push_back(o); }
-  // BRA, BSR (12-bit displacement), BT, BF (8-bit) to a label.
-  void bra(int l) { branch(0xA000, l); }
-  void bsr(int l) { branch(0xB000, l); }
-  void bt(int l) { branch(0x8900, l); }
-  // MOV.L @(disp,PC),Rn of a constant, or of a label's address; MOV.W @(disp,PC),Rn of a constant.
-  void movl(int n, uint32_t value) { lit(n, value, -1, true); }
-  void movl_label(int n, int l) { lit(n, 0, l, true); }
-  void movw(int n, uint16_t value) { lit(n, value, -1, false); }
-  uint32_t address(int l) const { return base_ + 2 * static_cast<uint32_t>(labels_[static_cast<size_t>(l)]); }
-
-  // The program's bytes (big-endian), the literals placed after the code.
-  std::vector<uint8_t> finish() {
-    for (const Fix &f : branches_) {
-      const auto at = static_cast<int32_t>(f.at), to = labels_[static_cast<size_t>(f.label)];
-      const int32_t d = to - at - 2;
-      code_[f.at] = static_cast<uint16_t>(f.kind | (f.kind >= 0xA000 ? (d & 0xfff) : (d & 0xff)));
-    }
-    std::vector<uint32_t> words;  // the pool, as 16-bit units
-    if (code_.size() % 2) op(0x0009);
-    const size_t pool = code_.size();
-    for (const Lit &l : lits_) {
-      const uint32_t v = l.label >= 0 ? address(l.label) : l.value;
-      const uint32_t insn = base_ + 2 * static_cast<uint32_t>(l.at);
-      const uint32_t here = base_ + 2 * static_cast<uint32_t>(code_.size());
-      if (l.longword) {
-        code_.push_back(static_cast<uint16_t>(v >> 16));
-        code_.push_back(static_cast<uint16_t>(v));
-        code_[l.at] = static_cast<uint16_t>(code_[l.at] | ((here - ((insn + 4) & ~3u)) / 4));
-      } else {
-        code_.push_back(static_cast<uint16_t>(v));
-        code_.push_back(0x0009);  // keeps the pool's longwords aligned
-        code_[l.at] = static_cast<uint16_t>(code_[l.at] | ((here - insn - 4) / 2));
-      }
-    }
-    (void)pool;
-    std::vector<uint8_t> bytes;
-    for (uint16_t o : code_) {
-      bytes.push_back(static_cast<uint8_t>(o >> 8));
-      bytes.push_back(static_cast<uint8_t>(o));
-    }
-    return bytes;
-  }
-
- private:
-  struct Fix {
-    size_t at;
-    uint16_t kind;
-    int label;
-  };
-  struct Lit {
-    size_t at;
-    uint32_t value;
-    int label;
-    bool longword;
-  };
-  void branch(uint16_t kind, int l) {
-    branches_.push_back({code_.size(), kind, l});
-    op(kind);
-  }
-  void lit(int n, uint32_t value, int label, bool longword) {
-    lits_.push_back({code_.size(), value, label, longword});
-    op(static_cast<uint16_t>((longword ? 0xD000 : 0x9000) | (n << 8)));
-  }
-
-  uint32_t base_;
-  std::vector<uint16_t> code_;
-  std::vector<int> labels_;
-  std::vector<Fix> branches_;
-  std::vector<Lit> lits_;
-};
 
 constexpr uint32_t kCount = 0xC00, kErrors = 0xC04;  // from each program's base
 

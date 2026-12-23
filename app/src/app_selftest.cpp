@@ -3929,6 +3929,14 @@ int run_selftest(const Options &options) {
     out.close();
     return all && out;
   };
+  // The exit code, from what the run would end with: a start that could not open its window, its renderer or anything
+  // else it needs (App::init_sdl) ends the run non-zero and says why, so a run that tested nothing never looks well.
+  auto finish = [&](int code) {
+    if (log.start_error.empty()) return code;
+    std::fprintf(stderr, "RoseGarden: the self-test could not start the program: %s (%zu steps reported)\n",
+                 log.start_error.c_str(), log.steps.size());
+    return code != 0 ? code : 3;
+  };
   // Each start in a folder of its own inside --data, made fresh, so the run repeats whatever the data folder holds
   // (a saved EEPROM changes what the game does: findings.md) and never touches a player's files.
   auto fresh = [&](const char *name) {
@@ -3949,15 +3957,15 @@ int run_selftest(const Options &options) {
 
   if (!options.selftest_child.empty()) {  // one start the log's self-test made (log_selftest.cpp)
     const int code = log_selftest_child(log, options);
-    return write_json() && code == 0 ? 0 : 1;
+    return finish(write_json() && code == 0 ? 0 : 1);
   }
   if (selftest_release_child()) {  // one start, from the unpacked release (selftest_packaging.cpp)
     start(7, options.data, true);
-    return write_json() ? 0 : 1;
+    return finish(write_json() ? 0 : 1);
   }
   if (selftest_paths_child()) {  // one start, from another working folder (portable-paths, selftest_packaging.cpp)
     start(kPathsSelftestPhase, options.data, false);
-    return write_json() ? 0 : 1;
+    return finish(write_json() ? 0 : 1);
   }
   const char *only = SDL_getenv("ROSEGARDEN_SELFTEST_GROUP");
   const std::string group = only ? only : "";
@@ -3967,7 +3975,7 @@ int run_selftest(const Options &options) {
       release_selftests(log, options);
     else
       start(4, fresh("selftest-noset"), false);
-    return write_json() ? 0 : 1;
+    return finish(write_json() ? 0 : 1);
   }
   // The self-test in groups (app/selftest-groups.txt names each and the groups it needs before it), so the smoke gate
   // runs them side by side, each a process with an OUT of its own, all on one --data: a group makes its own folders
@@ -4081,14 +4089,14 @@ int run_selftest(const Options &options) {
     run();
     if (failed_start != 0) {
       write_json();
-      return failed_start;
+      return finish(failed_start);
     }
   }
   if (!found) {
     std::fprintf(stderr, "RoseGarden: the self-test has no group %s\n", group.c_str());
     return 2;
   }
-  return write_json() ? 0 : 1;
+  return finish(write_json() ? 0 : 1);
 }
 
 }  // namespace rg

@@ -21,6 +21,8 @@ use it yet; only `ibara-recomp-check` does.
 | `sh3_access.h` | How the recompiler reaches the CPU's private state (`sh3.h` names it a friend; nothing else changes there) |
 | `probe_bus.*`, `block_check.*`, `play_machine.*`, `check_main.cpp` | `ibara-recomp-check`, the proof |
 | `written_over.*` | The proof's own small programs that write over translated code (no ROM bytes) |
+| `every_form.*` | The proof's own program that runs every instruction form, with varied operands (no ROM bytes) |
+| `sh3_asm.h` | The few lines of SH-3 assembly those two programs are written in |
 | `profiler.*` | `ibara-recomp-check --profile`: where a play's time goes (Windows only) |
 | `check_blocks.py` | Plays every scenario of the three games, both timings, through the proof |
 
@@ -179,6 +181,17 @@ instructions over a block. Each runs for a few frames through the proof above; e
 instruction just written (a count of errors in RAM, which must stay 0), and its blocks must have been translated
 again at least half as often as it rewrote them.
 
+The scenarios run the forms the games use, and only on the PC they are played on. `--forms` (`every_form.cpp`, no ROM
+bytes) runs every SH-3 integer instruction the translator makes machine code for, and those it hands to the
+interpreter, each in 4 short pieces with other registers, immediates and displacements, its address registers in a
+scratch area (cached and uncached), its operands loaded from 16 words a random-number generator fills anew each pass,
+T from one of them; besides, every branch with other instructions in its delay slot, delay loops that branch to their
+own start, and long pieces of random register-only instructions over all 16 registers. A loop runs the pieces in turn
+through a table (each piece ends with a JMP back to it), 8 frames by default; it must make two whole passes at the
+least. Both programs need no ROM set: with no `--rom-dir` the board holds blank ROMs, which they never read (they run
+from work RAM). So the CI workflow runs them on every system after the build (`packaging/recomp_check.py`): the
+machine code made and proven on x86-64 and, on GitHub's Mac, on arm64 (findings.md, "What has run on a Mac").
+
 The first difference stops the check: it names the timing, the block (address and opcodes, handed ones marked), how
 far it got and what differs, then finds where: the block alone, then with 1, 2, ... links, names the first chain that
 differs (so the last block linked to, or its link, is at fault); within a block alone it translates the block cut
@@ -193,7 +206,8 @@ Run it over everything with
 
     uv run python runner/recomp/check_blocks.py [--only SCENARIO ...] [--timing interpreter|cache] [--frames N]
 
-which plays each scenario of `scenarios/` in both timings, and the programs that write over code in both, at most 8
+which plays each scenario of `scenarios/` in both timings, and the programs that write over code and the one that runs
+every form in both, at most 8
 at once, each holding one of the machine's slots (`tools/ibtools/slots.py`), at low priority. A scenario is proven in
 pieces of 3000 frames side by side (`--check-from`): the piece from frame A plays the frames before A on the
 interpreter's loops alone, still compared with the runner's `Machine` every frame, and proves every block run from A

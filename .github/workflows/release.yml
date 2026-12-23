@@ -7,8 +7,9 @@
 #     them), and check their manifest against the same schema;
 #   - macos: on GitHub's macOS 15 runner (Apple Silicon), build one program for arm64 and x86_64 with Apple Clang
 #     (packaging/macos/build.py); the build makes RoseGarden.app and a zip for each architecture, the app thinned to it
-#     and signed ad hoc; run the self-test's steps that need no ROM set on them, with no display (the release's own
-#     checks among them: codesign, lipo, otool, Info.plist), and check their manifest against the same schema;
+#     and signed ad hoc; run the self-test's steps that need no ROM set on them, on the runner's own display with the
+#     window hidden (macOS has no run with no display: SDL's offscreen video needs EGL, which it lacks; the release's
+#     own checks among them: codesign, lipo, otool, Info.plist), and check their manifest against the same schema;
 #   - publish-windows, publish-linux and publish-macos: attach each job's files and their SHA-256 to the version's
 #     draft release (packaging/publish_release.py), one at a time: whichever comes first makes the draft, the others
 #     add to it, and each writes the notes again from every file the draft holds.
@@ -136,8 +137,8 @@ jobs:
           sudo softwareupdate --install-rosetta --agree-to-license \
             || echo "Rosetta 2 could not be installed: the Intel app is checked but not started"
 
-      - name: Build RoseGarden.app (arm64 and x86_64), sign and zip each, run the self-test's steps that need no ROM set
-        run: python3 packaging/macos/build.py --offscreen --selftest build/macos/selftest-noroms
+      - name: Build RoseGarden.app (arm64 and x86_64), sign and zip each, run the self-test's steps that need no ROM set on the runner's own display
+        run: python3 packaging/macos/build.py --selftest build/macos/selftest-noroms
 
       - name: The manifest packed in both, against RecompLauncher's schema
         run: |

@@ -24,6 +24,10 @@
 // --profile: with --speed, samples where the time goes in each of the two plays (profiler.h) and prints it.
 // --written-over: no scenario (no --inputs); runs the check's own programs that write over translated code
 //   (written_over.h) under the proof, `--frames` frames each (default 3).
+// --forms: no scenario; runs the check's own program that runs every instruction form the translator makes machine
+//   code for, with varied operands (every_form.h), under the proof, `--frames` frames (default 8).
+// With --written-over or --forms, --rom-dir may be left out: the board then holds blank ROMs (zeros), which neither
+//   program reads (they run from work RAM). So both run where there is no ROM set: GitHub's machines, at every push.
 // Prints what it found as `key: value` lines, then the same as one JSON line (`json: {...}`). Exit 0 with no
 // difference, 1 with one, 2 for a bad command line or ROM set.
 #include <algorithm>
@@ -42,6 +46,7 @@
 #include <vector>
 
 #include "block_check.h"
+#include "every_form.h"
 #include "profiler.h"
 #include "game.h"
 #include "machine.h"
@@ -167,13 +172,16 @@ std::string json_escape(const std::string &s) {
 
 int run(int argc, char **argv) {
   std::map<std::string, std::string> opt;
-  bool lockstep = true, speed = false, no_blocks = false, profile = false, written_over = false;
+  bool lockstep = true, speed = false, no_blocks = false, profile = false, written_over = false, forms = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--no-lockstep") {
       lockstep = false;
     } else if (a == "--written-over") {
       written_over = true;
+      lockstep = false;
+    } else if (a == "--forms") {
+      forms = true;
       lockstep = false;
     } else if (a == "--speed") {
       speed = true;
@@ -187,9 +195,12 @@ int run(int argc, char **argv) {
       return fail(2, "unknown argument `" + a + "`");
     }
   }
+  if (written_over && forms) return fail(2, "--written-over and --forms are two runs");
+  const bool own = written_over || forms;  // a program of the check's own: no scenario, no ROM set needed
   if (written_over && !opt.count("--frames")) opt["--frames"] = "3";
+  if (forms && !opt.count("--frames")) opt["--frames"] = "8";
   for (const char *k : {"--rom-dir", "--inputs", "--frames"})
-    if (!opt.count(k) && !(written_over && std::string(k) == "--inputs")) return fail(2, std::string("missing ") + k);
+    if (!opt.count(k) && !(own && std::string(k) != "--frames")) return fail(2, std::string("missing ") + k);
   const auto frames = number(opt["--frames"]);
   if (!frames || *frames == 0) return fail(2, "--frames takes a positive whole number");
   const ibara::Game *game = &ibara::game_ibara();
@@ -204,11 +215,18 @@ int run(int argc, char **argv) {
   if (check_from > *frames) return fail(2, "--check-from is past --frames");
 
   std::vector<InputEvent> events;
-  if (!written_over)
+  if (!own)
     if (std::string e = read_inputs(opt["--inputs"], events); !e.empty()) return fail(2, e);
   ibara::RtcTime clock;
   if (std::string e = ibara::power_on_time(clock); !e.empty()) return fail(2, e);
-  auto load = [&]() { return ibara::Roms::load(std::filesystem::path(opt["--rom-dir"]), *game); };
+  auto load = [&]() {
+    if (!opt.count("--rom-dir")) {  // blank ROMs, of the sizes the board takes (only an own program runs on them)
+      using R = ibara::Roms;
+      return R::from_files(std::vector<uint8_t>(R::kProgramSize), std::vector<uint8_t>(R::kNandSize),
+                           std::vector<uint8_t>(R::kSoundHalf), std::vector<uint8_t>(R::kSoundHalf), *game);
+    }
+    return ibara::Roms::load(std::filesystem::path(opt["--rom-dir"]), *game);
+  };
   std::unique_ptr<PlayMachine> play;
   std::unique_ptr<ibara::Machine> machine;
   try {
@@ -236,13 +254,32 @@ int run(int argc, char **argv) {
   checker.set_timing(time_every);
   std::vector<uint64_t> handed_ops(65536, 0);
   engine.set_handed_count(&handed_ops);
-  if (written_over) {
-    // The check's own programs that write over code (written_over.h), `--frames` frames each.
+  if (own) {
+    // The check's own programs that write over code (written_over.h), `--frames` frames each; or the one that runs
+    // every form (every_form.h).
     engine.set_block_runner(&checker);
     std::string report;
-    const std::string d = ibara::recomp::run_written_over(*play, checker, *frames, report);
+    const std::string d = written_over ? ibara::recomp::run_written_over(*play, checker, *frames, report)
+                                       : ibara::recomp::run_every_form(*play, checker, *frames, report);
     const Engine::Stats &s = engine.stats();
     std::fputs(report.c_str(), stdout);
+    // The machine code's host, for the CI workflow's runs on each (packaging/recomp_check.py).
+#if defined(__aarch64__) || defined(_M_ARM64)
+    const char *host = "arm64";
+#elif defined(__x86_64__) || defined(_M_X64)
+    const char *host = "x86-64";
+#else
+    const char *host = "other";
+#endif
+    std::printf("host: %s\n", host);
+    {
+      std::map<std::string, uint64_t> by_name;
+      for (uint32_t op = 0; op < 65536; ++op)
+        if (handed_ops[op]) by_name[handed_name(static_cast<uint16_t>(op))] += handed_ops[op];
+      std::string list;
+      for (const auto &[name, n] : by_name) list += (list.empty() ? "" : ", ") + name + " " + std::to_string(n);
+      std::printf("handed, by instruction: %s\n", list.empty() ? "none" : list.c_str());
+    }
     std::printf("checked: %llu block runs (%llu instructions, %llu links), %llu blocks translated, %llu flushes\n",
                 static_cast<unsigned long long>(checker.checked()),
                 static_cast<unsigned long long>(checker.checked_instructions()),
@@ -258,10 +295,10 @@ int run(int argc, char **argv) {
       std::printf("result: no difference\n");
     else
       std::printf("result: DIFFERENCE: %s\n", d.c_str());
-    std::printf("json: {\"game\": \"%s\", \"timing\": \"%s\", \"written_over\": true, \"checked\": %llu, "
+    std::printf("json: {\"game\": \"%s\", \"timing\": \"%s\", \"written_over\": %s, \"forms\": %s, \"checked\": %llu, "
                 "\"difference\": \"%s\"}\n",
-                std::string(game->id).c_str(), timing.c_str(), static_cast<unsigned long long>(checker.checked()),
-                json_escape(d).c_str());
+                std::string(game->id).c_str(), timing.c_str(), written_over ? "true" : "false",
+                forms ? "true" : "false", static_cast<unsigned long long>(checker.checked()), json_escape(d).c_str());
     return d.empty() ? 0 : 1;
   }
   // Before --check-from: no blocks (the interpreter's loops alone, still compared with the Machine every frame).

@@ -1,6 +1,6 @@
 """Builds Rose Garden for the Mac, packs its release, and runs its self-test there. Run on a Mac (not on Windows).
 
-    python3 packaging/macos/build.py [--offscreen] [--selftest OUT [--roms DIR]]
+    python3 packaging/macos/build.py [--selftest OUT [--roms DIR]]
 
 Configures and builds into build/macos/ with Apple Clang (Xcode or its command line tools; CMake on the PATH): one
 universal program, arm64 and x86_64, for macOS 13 and newer (CMAKE_OSX_ARCHITECTURES, CMAKE_OSX_DEPLOYMENT_TARGET).
@@ -14,8 +14,10 @@ With --selftest OUT and no --roms, the self-test's steps that need no ROM set (p
 CI workflow runs them): the start that asks for a set, and the group `release`, which checks both zips and starts
 each app it can (the Intel one on Apple Silicon through Rosetta 2). With --roms DIR (the folder holding ibara.zip,
 and ibarablk.zip and pinkswts.zip beside it), the whole self-test in one process, every group one after another.
---offscreen: no display (SDL's offscreen video and its software renderer), as the CI workflow runs it.
-Exits non-zero when the build or a step fails.
+The self-test runs on the Mac's own display, its window hidden (GitHub's macOS runners have one: the CI workflow runs
+it so). There is no way to run it with no display: SDL's offscreen video needs EGL, which macOS lacks, so every start
+ended "cannot open a window" (findings.md, "macOS").
+Exits non-zero when the build or a step fails, or a start reports no step.
 """
 
 from __future__ import annotations
@@ -87,7 +89,6 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--selftest", type=Path, metavar="OUT", help="run the self-test, its report and pictures in OUT")
     ap.add_argument("--roms", type=Path, metavar="DIR", help="the folder holding ibara.zip: the whole self-test")
-    ap.add_argument("--offscreen", action="store_true", help="no display: SDL's offscreen video, software renderer")
     a = ap.parse_args()
     if sys.platform != "darwin":
         print("this builds the Mac program: run it on a Mac", file=sys.stderr)
@@ -101,8 +102,6 @@ def main() -> int:
     if a.selftest is None:
         return 0
     env = dict(os.environ)
-    if a.offscreen:
-        env.update(SDL_VIDEO_DRIVER="offscreen", SDL_RENDER_DRIVER="software")
     out = a.selftest.resolve()
     if a.roms is None:
         return run(sys.executable, str(TREE / "packaging" / "selftest_noroms.py"), str(PROGRAM), str(out), env=env)

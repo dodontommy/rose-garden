@@ -1,7 +1,7 @@
 """Builds Rose Garden for Linux x86_64 in a container, packs its release, and runs its self-test there.
 
-    uv run python packaging/linux/build.py [--compiler gcc|clang] [--package] [--selftest OUT [--roms DIR]
-                                           [--only GROUP...]]
+    uv run python packaging/linux/build.py [--compiler gcc|clang] [--recomp-check] [--package]
+                                           [--selftest OUT [--roms DIR] [--only GROUP...]]
 
 Docker Desktop (Linux containers) runs Ubuntu 22.04 (packaging/linux/Dockerfile), so the program needs no glibc newer
 than 2.35. The tree is mounted read-only; the build goes to build/linux/<compiler>/ (git-ignored), with at most 8
@@ -21,6 +21,9 @@ kept in package-ldd.txt.
 
 With --selftest and no --roms, only the steps that need no ROM set run (as the CI workflow runs them: no game data is
 on GitHub): the start that asks for a set and the group `release` (packaging/selftest_noroms.py).
+
+With --recomp-check, after the build: the recompiler's own made-up programs under its proof, in the container with no
+network (packaging/recomp_check.py; no ROM set), as the CI workflow runs them.
 """
 
 from __future__ import annotations
@@ -124,6 +127,15 @@ def build(tag: str, compiler: str, out: Path) -> bool:
     return r.returncode == 0
 
 
+def recomp_check(tag: str, out: Path) -> bool:
+    """The recompiler's own programs under its proof (packaging/recomp_check.py), in the container, with no network
+    and no ROM set: the build's ibara-recomp-check, as the CI workflow runs it on every system."""
+    script = "nice -n 10 python3 /src/packaging/recomp_check.py /build/ibara-recomp-check"
+    r = docker("run", "--rm", "--network", "none", *bind(TREE, "/src", True), *bind(out, "/build", True), tag,
+               "sh", "-c", script, capture=False)
+    return r.returncode == 0
+
+
 def libraries(tag: str, out: Path) -> bool:
     """What the program needs at start (ldd), and the newest glibc symbol version it asks for."""
     script = ("ldd /build/RoseGarden; echo; echo 'newest glibc symbol:'; "
@@ -204,6 +216,7 @@ def selftest_noroms(tag: str, build_dir: Path, report: Path) -> int:
     shutil.rmtree(report, ignore_errors=True)
     report.mkdir(parents=True)
     codes: dict[str, int | None] = {}
+    printed: dict[str, str] = {}
     for name, group in noroms.STARTS:
         volume = f"rosegarden-selftest-{uuid.uuid4().hex[:12]}"
         docker("volume", "create", volume)
@@ -214,6 +227,7 @@ def selftest_noroms(tag: str, build_dir: Path, report: Path) -> int:
                        "nice", "-n", "10", "/build/RoseGarden", "--data", "/data", "--selftest", f"/out/{name}",
                        timeout=GROUP_SECONDS)
             codes[name] = r.returncode
+            printed[name] = (r.stdout or "") + (r.stderr or "")
             if r.returncode != 0:
                 print((r.stderr or r.stdout)[-2000:])
         except subprocess.TimeoutExpired:
@@ -221,7 +235,7 @@ def selftest_noroms(tag: str, build_dir: Path, report: Path) -> int:
         finally:
             docker("volume", "rm", "-f", volume)
     give_back(tag, report)  # what the container made there, the host's user's to change and remove
-    return noroms.check(report, codes)
+    return noroms.check(report, codes, printed)
 
 
 def selftest(tag: str, build_dir: Path, report: Path, roms: Path, only: list[str]) -> int:
@@ -340,6 +354,9 @@ def main() -> int:
                     "need no ROM set")
     ap.add_argument("--only", nargs="+", default=[], metavar="GROUP",
                     help="run only these groups of the self-test (with the groups they need), as `ibara smoke --only`")
+    ap.add_argument("--recomp-check", action="store_true",
+                    help="after the build, the recompiler's own programs under its proof in the container "
+                    "(packaging/recomp_check.py; no ROM set)")
     a = ap.parse_args()
     info = docker("info", "--format", "{{.OSType}}")
     if info.returncode != 0 or info.stdout.strip() != "linux":
@@ -361,6 +378,9 @@ def main() -> int:
         return 1
     if not libraries(tag, out):
         print("FAIL  the program needs a library that is not there")
+        return 1
+    if a.recomp_check and not recomp_check(tag, out):
+        print("FAIL  the recompiler's proof found a difference or did not run")
         return 1
     if a.package:
         tools = TREE / "build" / "linux" / "tools"

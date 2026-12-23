@@ -37,7 +37,7 @@ endif()
 
 # ibara-recomp-check: plays a scenario on the interpreter and proves every block reached against it (README.md).
 add_executable(ibara-recomp-check check_main.cpp play_machine.cpp probe_bus.cpp block_check.cpp profiler.cpp
-                                  written_over.cpp)
+                                  written_over.cpp every_form.cpp)
 target_link_libraries(ibara-recomp-check PRIVATE ibara-recomp)
 if(MSVC)
   target_compile_options(ibara-recomp-check PRIVATE /W4 /utf-8 /fp:precise)
