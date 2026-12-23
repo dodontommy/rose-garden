@@ -143,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
                     if not build.build(tree):
                         print("FAIL  the Windows program was not built")
                         return 1
+                    if not mac.fits(tree):
+                        raise home.InfraError("this tree is older than the self-test's Mac rules")
                     if not mac.has_room():
                         raise home.InfraError("the Mac has no room")
                 return mac.run(tree, a.what, a.args)

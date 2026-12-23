@@ -34,6 +34,7 @@ from ibtools import home
 BASE = "rose-garden"  # in the Mac's home folder: main/ (config, corpus, slots) and checked/<worktree>/
 COPIES = "checked"  # was trees/, which older worktrees' tools empty down to five: one was taken away under a gate
 TREES = 14  # the worktrees' copies kept there, the last used
+PASSES_SINCE = "3175a45f8053f48f168d9011869a845c5869cf35"
 ROOM = 3  # self-tests of gates there at once
 SSH = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4")
 COMMANDS = {
@@ -104,6 +105,12 @@ def _send(host: str, tree: Path, there: str) -> str:
     if r.returncode != 0:
         raise home.InfraError(f"the tree could not be copied to the Mac: {r.stderr.decode(errors='replace')[-300:]}")
     return r.stdout.decode().strip()
+
+
+def fits(tree: Path) -> bool:
+    """Whether the tree has the commit since which the whole self-test passes on a Mac: an older one fails there."""
+    return subprocess.run(["git", "merge-base", "--is-ancestor", PASSES_SINCE, "HEAD"], cwd=tree,
+                          capture_output=True).returncode == 0
 
 
 def has_room() -> bool:
