@@ -35,6 +35,9 @@ namespace ibara {
 
 class StateWriter;
 class StateReader;
+namespace recomp {
+struct Sh3Access;  // the recompiler (runner/recomp/sh3_access.h): reads and writes the CPU's state, calls its bodies
+}
 
 class Sh3 {
  public:
@@ -135,6 +138,8 @@ class Sh3 {
   void load(StateReader &r);
 
  private:
+  friend struct recomp::Sh3Access;
+
   struct State {
     uint32_t pc = 0, pr = 0, sr = 0, gbr = 0, vbr = 0, mach = 0, macl = 0;
     uint32_t r[16] = {};

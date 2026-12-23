@@ -46,6 +46,17 @@ and cJSON's.
 The achievement list (`packaging/achievements/ibara.json`, its titles, descriptions and choices) is this project's
 own, written for it; it is not taken from RetroAchievements or any other set.
 
+## The recompiler (`runner/recomp/`)
+
+- **SLJIT** (https://github.com/zherczeg/sljit, commit b1729af059a71966d9a40a2d145276ef27919d8c) by Zoltan Herczeg,
+  BSD-2-Clause licence. Makes the SH-3 blocks into x86-64 or arm64 machine code in memory. Not stored in the
+  repository: CMake fetches the commit's archive (SHA-256 pinned in `runner/recomp/CMakeLists.txt`) and builds
+  `sljit_src/sljitLir.c` as a static library. So far only the developer's check `ibara-recomp-check` links it; the
+  machine, and so RoseGarden.exe, do not yet. When the program does, its licence text joins `licences/` in the release.
+- `runner/recomp/drc_ops.cpp`, `stepper.cpp` and `translator.cpp` repeat parts of `runner/sh3.cpp` (the last as
+  machine code), which is adapted from MAME's BSD-3-Clause SH-3 sources; they keep that header and its copyright
+  holders.
+
 ## Used to check the release, not part of it
 
 - **RecompLauncher's schema** for `recomplauncher.json` (https://github.com/elripalda/RecompLauncher,

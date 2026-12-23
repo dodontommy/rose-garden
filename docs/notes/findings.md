@@ -1410,6 +1410,78 @@ sample values; LUFS is ITU-R BS.1770 integrated loudness of the mono signal, res
   ends it quickly and the next points fire `score_1m`, an event all three lists have. Started for Ibara, Black Label's
   and Pink Sweets' credits then put no line at all on the pipe; Ibara's sends `boss_1`, `score_1m` and its score.
 
+## The recompiler's blocks (the `recomp-blocks` task, 2026-12-22)
+
+`runner/recomp/` (its README says what a block promises and how the proof works) makes SH-3 blocks into x86-64
+machine code in memory with SLJIT (BSD-2-Clause, fetched at a pinned commit), from the ROM set the program was given;
+nothing of a ROM or of the generated code is stored. The machine does not use it yet. Measured on the worker's PC
+(16 logical cores, Windows 11, MSVC release build), 2026-12-22.
+
+- **The proof.** `uv run python runner/recomp/check_blocks.py`: every scenario of the three games (`scenarios/`, 10,
+  81,900 frames), in both timings, in pieces of 3000 frames, 8 at a time. Every run of every block reached was checked:
+  the interpreter first on the live board (the accesses recorded), then the translated block from the same state on
+  the recording; every register, the cycle count, the slice, the interrupt state, the cache timing's model and cache,
+  and each access in order (size, address, data, cycle, PC) compared. Beside it the headless runner's own `Machine`
+  played the same inputs, CPU and work RAM compared at the end of every frame. **No difference** in any of the 64
+  pieces: 9,554,186,128 block runs checked, 62,477,629,844 instructions run by blocks (interpreter timing
+  4,815,185,067 runs and 32,679,731,482 instructions; cache timing 4,739,001,061 runs and 29,797,898,362). 9,116 s of
+  pieces (cache timing 6,000 s, interpreter 3,116 s), about 35 minutes on 8 cores.
+- **Blocks** (sums over the pieces; each piece translates afresh from its first frame): interpreter timing 247,201
+  blocks of 2,767,230 instructions, cache timing 192,841 of 2,150,412. 99.9% of them are in work RAM: the games copy
+  their code there and run it from there.
+- **Translated or handed.** Of the instructions in those blocks, 40 in each timing are handed to the interpreter's
+  body, all STC Rm_BANK,Rn and LDC Rm,Rn_BANK; every other one is translated. Run: 80 of the 32.68 G and 80 of the
+  29.80 G instructions blocks ran were handed (0.0000003%). The interpreter's loop ran 5,797,621 (interpreter timing)
+  and 5,630,305 (cache) instructions outside any block, 0.018% of all: RTE, TRAPA, SLEEP, LDC SR, LDC.L SR, branches
+  whose delay slot is one of those, and delay slots a slice's end cut from their branch. A first version handed DIV1,
+  ADDV, SUBV, SHAD and SHLD over too: 7.6% of the instructions run in attract's first 60 frames (interpreter timing),
+  11% in the cache timing; translated, those 60 frames proved in 4.7 s instead of 8.3.
+- **Time to translate**: 38.6 µs a block on average in the interpreter timing, 65.9 µs in the cache timing (2.9-5.9 µs
+  an SH-3 instruction: SLJIT's passes, and two page-protection changes per block). Played whole (the speed runs
+  below), a long play translates 16,489-20,920 blocks (interpreter timing) or 11,708-23,283 (cache), 188,912-261,762
+  instructions, in 0.43-1.0 s over its 5 minutes. In the cache timing the code model's walk is written out after
+  every instruction, so its blocks are larger: Black Label's and Pink Sweets' long plays filled the 64 MB once (every
+  block forgotten, then translated again as reached); no other run did, nor any piece of the proof. Those two were
+  then proven again whole, one piece of 18,000 frames each in the cache timing, the flush included: no difference
+  (824,076,793 and 882,320,726 block runs, 5.94 G and 5.38 G instructions).
+- **Code written over.** A RAM block keeps a copy of its bytes and is compared with it before each run (`memcmp`,
+  14.6 bytes on average in Ibara and Black Label, 11.5 in Pink Sweets; 9.55 G compares in the proof, about one per
+  run); a write from inside a block to the block's own bytes, through a device (a DMA), or by a handed instruction that
+  may write, makes it leave before its next instruction. None of the scenarios wrote over code once translated (0
+  translations made again in every run), so the proof did not exercise that path.
+- **Memory.** Never writable and executable at once: Windows `VirtualAlloc` + `VirtualProtect` (`PAGE_READWRITE` /
+  `PAGE_EXECUTE_READ`) + `FlushInstructionCache`; Linux `mmap` + `mprotect`; macOS arm64 `MAP_JIT` with
+  `pthread_jit_write_protect_np` and `sys_icache_invalidate`. Only Windows was built and run here.
+- **Speed, block only**: one checked run in 64 timed again 4 times on its recording, the interpreter's loop against the
+  machine code, the same instructions on the same replaying bus: interpreter timing 23.3 ns an instruction against
+  8.7 (2.7x), cache timing 37.3 against 14.9 (2.5x); 4.06 G instructions timed. The replaying bus's own work on each
+  access is in both numbers. The machine code reads and writes every SH-3 register in the CPU's state for each
+  instruction, and makes every access as a call into `Sh3::read_*`/`write_*` and the bus (not profiled here).
+- **Speed, whole play** (`check_blocks.py --speed`, one at a time, no other check running; the recompiler's machine is
+  the proof's copy with the recording bus in between, passing through; the headless runner's `Machine` for the
+  interpreter), frames a second:
+
+  | Scenario (frames) | Interpreter timing: recompiler / interpreter | Cache timing: recompiler / interpreter |
+  |---|---|---|
+  | attract (900) | 172.9 / 121.2 | 66.3 / 58.3 |
+  | attract-demo (9000) | 332.4 / 305.4 | 169.5 / 137.0 |
+  | coin-start (3600) | 285.7 / 227.0 | 149.7 / 158.5 |
+  | long-play (18000) | 297.8 / 234.9 | 181.8 / 146.8 |
+  | blk-attract (3600) | 296.8 / 234.0 | 170.3 / 147.6 |
+  | blk-coin-start (3600) | 308.9 / 235.2 | 153.0 / 115.9 |
+  | blk-long-play (18000) | 285.6 / 262.5 | 178.9 / 150.3 |
+  | pink-attract (3600) | 308.7 / 235.9 | 190.5 / 118.9 |
+  | pink-coin-start (3600) | 257.4 / 200.8 | 139.1 / 103.2 |
+  | pink-long-play (18000) | 317.4 / 282.7 | 203.8 / 195.8 |
+
+  1.09-1.43x in the interpreter timing, 0.94-1.60x in the cache timing. The PC's owner may have been using it
+  meanwhile, and single runs vary (coin-start's cache timing ran slower on the recompiler). The CPU is only part of a
+  frame: the blitter, the sound chip and the bus are the machine's own in both (their share was not measured).
+- The check's copies of the machine's loops (`stepper.cpp`, `play_machine.cpp`, the cache timing's opcode table
+  `drc_ops.cpp`) are proven by the lockstep above in every frame of every piece (the frames before a piece's first are
+  played by them alone, blocks off). A first lockstep compared the cache model's bytes, padding included, and differed
+  at the first frame; compared by its saved state they are alike.
+
 ## What takes from the drop order (the `drop-order` task, 2026-12-22)
 
 The owner, after playing Ibara and Pink Sweets: the next-item gadget was "either updating too slow or just wrong".

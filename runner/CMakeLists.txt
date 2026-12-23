@@ -35,3 +35,5 @@ target_link_libraries(ibara-headless PRIVATE ibara-machine)
 if(MSVC)
   target_compile_options(ibara-headless PRIVATE /W4 /utf-8 /fp:precise)
 endif()
+
+add_subdirectory(recomp)  # the recompiler and its proof (recomp/README.md); the machine does not use it yet
