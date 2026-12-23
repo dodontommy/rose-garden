@@ -815,3 +815,59 @@ step checks nothing about the way there.
 Nothing checked today is lost: list in findings.md each step that changed its name or was split, and where each thing
 it checked is checked now. app/selftest-steps.txt has every step's name."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "recomp-map"
+kind = "app"
+depends_on = ["release-0-1-1"]
+goal = """The static recompiler's first half: a map of each game's program code.
+
+docs/spec/design.md: the SH-3 program is translated ahead of time into C++, by a Python translator in `recomp/`, its
+output under `build/`, never committed. Before anything can be translated, every instruction the CPU can execute has
+to be found, for Ibara, Ibara Kuro Black Label and Pink Sweets. This task builds that half only: no C++ is made, and
+nothing under runner/ or app/ changes (another task is changing runner/ now).
+
+- `recomp/` is a Python package run as `uv run python -m recomp map <game>`; the ROM set is found as tools/ibtools
+  finds it. It decodes the SH-3 instruction set (runner/sh3.cpp is the reference for every opcode's meaning),
+  follows the code from the reset and interrupt vectors through branches, delay slots, calls, jump tables and
+  function pointers, and writes `build/recomp/<game>/map.json`: functions, basic blocks, the edges between them, the
+  data (literal pools, tables) between code, and every indirect jump with the targets found and how.
+- The program copies itself from ROM to RAM and runs there (findings.md): the map is by the address the code runs
+  at, with the ROM range it came from. Say whether any game ever writes over its own code after that, with evidence.
+- Truth is what runs. Record every distinct address each game executes over its scenarios (scenarios/*.toml, the
+  long plays included) with an instrumented copy of the runner built under local/ and never committed; `uv run
+  python -m recomp check <game>` compares: every executed address is an instruction the map has as code, inside a
+  block that starts where control really arrives. The target is 100 percent in all three games. An address found
+  only by running is not added by hand to make it pass: find the rule that reaches it. Any that no rule can reach
+  go in a short seed list in `recomp/`, each with its reason (addresses alone, no game data).
+- Handwritten constants are per game and few. No ROM bytes, disassembly listing or map is committed; findings.md gets
+  the counts (functions, blocks, instructions, indirect jumps and how each kind was solved, coverage) and what a
+  translator has to know: how calls and returns are made, code entered in its middle, code that depends on exact
+  cycle counts, and the waiting loops.
+
+`uv run ruff check .` passes. The self-test is not concerned: do not add a step."""
+allowed_paths = ["recomp/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "recomp-translate"
+kind = "app"
+depends_on = ["recomp-map", "fast-board"]
+goal = """The static recompiler's second half: each game's program as C++, matching the interpreter exactly.
+
+`uv run python -m recomp translate <game>` turns the map (`recomp-map`) and the ROM into C++ under
+`build/recomp/<game>/`, one function for each of the program's functions, never committed. A developer build option,
+off by default, links it into a second headless runner, `ibara-headless-recomp`, on the same machine (memory,
+blitter, sound, devices) as now. The interpreter stays, for code the map does not have and as the reference; the
+release and RoseGarden.exe are not changed by this task.
+
+- Cycle counts are kept, so interrupts and frames fall where they do in the interpreter: every scenario of all three
+  games gives the interpreter's own trace, RAM, picture and sound, at every frame. An interrupt due inside a block is
+  taken at the instruction the interpreter takes it. Both timings if the cache model allows it; if not, say in
+  findings.md what it needs, and match the interpreter timing.
+- `uv run python -m recomp prove <game>` translates, builds and plays the game's scenarios on both runners side by
+  side, and names the first frame and address that differ.
+- A save state made by one runs on in the other.
+- findings.md: frames a second against the interpreter for each game and scenario, how much of the running time was in
+  translated code (the target is over 99.9 percent of instructions), the size of the C++ and the time it takes to
+  compile, and what is left before players can have it."""
+allowed_paths = ["recomp/**", "runner/**", "docs/notes/findings.md"]
