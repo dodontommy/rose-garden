@@ -202,6 +202,27 @@ an upright screen, both languages."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
 
 [[task]]
+id = "upright-gadgets"
+kind = "app"
+goal = """The gadgets on an upright screen are larger, and sit evenly.
+
+The owner played on his 1080 x 1920 monitor: the layout is right, the gadgets are "a lil small". In play there they
+take a strip in the middle of each band (at 1080 x 1920, about 125 pixels of the 240 above and below, five across), and
+the upper row stands left of the middle because its right end is kept for the marks of a replay or a casual credit.
+- Use the room: as large as the bands allow, in height and across, with even margins; what matters most in play (rank or
+  power, bombs, the drop order, the boss) larger than what is only looked up. The words are readable at arm's length
+  from a 24 inch screen. Take two rows, or panels of different widths, if the pictures are better for it.
+- Each row is centred on the game. The marks get a place that does not push it aside: shown only while there is one,
+  over a place that is free then, never over a gadget or the game.
+- Whole-number scaling, which leaves more room, uses it too. Compact stays the smaller choice. A gadget still falls
+  away in the present order where it really does not fit.
+- Wide screens do not change by a pixel.
+Touch `app/src/gadgets*.{h,cpp}` and what lays out the bands; keep out of ui.cpp and app_selftest.cpp as far as you can,
+another task is splitting them. The groups `tall`, `tall-blk` and `tall-pink` take the pictures: look at each game's, full
+and compact, with a boss up, at 1080 x 1920, 1440 x 2560 and 800 x 1280, beside the ones from before."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
 id = "gadget-screen"
 kind = "app"
 depends_on = ["split-files"]
