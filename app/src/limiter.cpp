@@ -11,10 +11,12 @@ constexpr double kRelease = 0.1;      // the time constant the gain comes back w
 
 }  // namespace
 
+size_t Limiter::latency(int rate) { return std::max<size_t>(1, static_cast<size_t>(kLookAhead * rate)); }
+
 void Limiter::reset(int channels, int rate) {
   channels_ = channels;
   rate_ = rate;
-  look_ = std::max<size_t>(1, static_cast<size_t>(kLookAhead * rate));
+  look_ = latency(rate);
   at_ = 0;
   delay_.assign((look_ + 1) * static_cast<size_t>(channels), 0.0f);
   need_.assign(look_ + 1, 1.0);

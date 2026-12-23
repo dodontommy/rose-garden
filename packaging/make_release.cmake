@@ -145,6 +145,35 @@ configure_file("${RL_ACH_DIR}/LICENSE" "${STAGE}/licences/RecompAchievements.txt
 configure_file("${RL_ACH_DIR}/sdk/third_party/rcheevos/LICENSE" "${STAGE}/licences/rcheevos.txt" COPYONLY)
 configure_file("${RL_ACH_DIR}/sdk/third_party/cjson/LICENSE" "${STAGE}/licences/cJSON.txt" COPYONLY)
 configure_file("${SLJIT_LICENSE}" "${STAGE}/licences/SLJIT.txt" COPYONLY)
+# The free clip encoder, libvpx and libopus (app/clip_free.cmake), as the build fetched them: in the Linux program
+# always, in a Mac program built for one processor alone; never on Windows (Media Foundation's encoders are Windows').
+set(_vpx "${BUILD_DIR}/libvpx/src/rg-libvpx-build")
+set(_opus "${BUILD_DIR}/_deps/opus-src")
+set(_free_encoder OFF)
+if(SYSTEM STREQUAL "linux")
+  set(_free_encoder ON)
+elseif(SYSTEM STREQUAL "macos")
+  # A program for one processor (app/CMakeLists.txt builds the free encoder into that one alone).
+  execute_process(COMMAND lipo -archs "${BUILD_DIR}/${PROGRAM}/Contents/MacOS/RoseGarden" OUTPUT_VARIABLE _archs
+                  RESULT_VARIABLE _rc OUTPUT_STRIP_TRAILING_WHITESPACE)
+  separate_arguments(_archs UNIX_COMMAND "${_archs}")
+  list(LENGTH _archs _count)
+  if(_rc EQUAL 0 AND _count EQUAL 1)
+    set(_free_encoder ON)
+  endif()
+endif()
+if(_free_encoder)
+  foreach(_f "${_vpx}/LICENSE" "${_vpx}/PATENTS" "${_opus}/COPYING")
+    if(NOT EXISTS "${_f}")
+      message(FATAL_ERROR "the free clip encoder's ${_f} is not there: build the release first")
+    endif()
+  endforeach()
+  file(READ "${_vpx}/LICENSE" _l)
+  file(READ "${_vpx}/PATENTS" _p)
+  file(WRITE "${STAGE}/licences/libvpx.txt"
+       "libvpx 1.17.0 (https://chromium.googlesource.com/webm/libvpx), its LICENSE and then its PATENTS:\n\n${_l}\n${_p}")
+  configure_file("${_opus}/COPYING" "${STAGE}/licences/libopus.txt" COPYONLY)
+endif()
 # stb_truetype keeps its licence at the end of the header.
 file(READ "${ROOT}/app/third_party/stb/stb_truetype.h" _stb)
 string(FIND "${_stb}" "This software is available under 2 licenses" _from)

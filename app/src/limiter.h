@@ -16,6 +16,8 @@ class Limiter {
   // Limits `frames` frames of `channels` interleaved samples in place, at `rate` Hz. A change of rate or channels
   // (another device took over) starts it afresh.
   void process(float *samples, size_t frames, int channels, int rate);
+  // The frames a sound comes out later than it went in, at `rate` (its look ahead).
+  static size_t latency(int rate);
   // The most it has turned a sample down so far, as a gain (1: not at all).
   double least_gain() const { return least_; }
 

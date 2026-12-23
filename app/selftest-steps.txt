@@ -168,3 +168,10 @@ practice-boss
 practice-replay-exact
 practice-casual
 practice-rank-offer
+clip-ibara
+clip-blk
+clip-pink
+clip-small
+clip-pace
+clip-disk-full
+clip-cancel

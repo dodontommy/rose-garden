@@ -28,6 +28,7 @@
 #include <set>
 
 #include "app.h"
+#include "clip_codec.h"
 #include "ink_log.h"
 #include "json.h"
 #include "json_schema.h"
@@ -494,13 +495,14 @@ std::string manifest_note(const std::optional<json::Value> &manifest, const std:
       }();
   }
   std::sort(names.begin(), names.end());
-  const std::set<std::string> want = {"RoseGarden", "recomplauncher.json", "README.txt",
+  std::set<std::string> want = {"RoseGarden", "recomplauncher.json", "README.txt",
                                       "licences/RoseGarden.txt", "licences/THIRD_PARTY.md", "licences/MAME.txt",
                                       "licences/SDL3.txt", "licences/miniz.txt", "licences/stb_truetype.txt",
                                       "licences/Noto-fonts-OFL.txt", "licences/RecompAchievements.txt",
                                       "licences/rcheevos.txt", "licences/cJSON.txt", "licences/AppImage-runtime.txt",
                                       "licences/SLJIT.txt", "assets/achievements/ibara.json", "assets/achievements/ibarablk.json",
                                       "assets/achievements/pinkswts.json"};
+  if (clip::free_encoder_built()) want.insert({"licences/libvpx.txt", "licences/libopus.txt"});
   std::set<std::string> same;  // files the release must hold as the build has them beside the program
   for (const char *dir : {"assets", "lang"})
     for (const auto &[rel, facts] : snapshot(exe_dir / dir))
@@ -731,6 +733,8 @@ bool mac_system_library(const std::string &path) {
                                 app + "Resources/assets/achievements/ibara.json",
                                 app + "Resources/assets/achievements/ibarablk.json",
                                 app + "Resources/assets/achievements/pinkswts.json"};
+  // The free clip encoder's, in a program built for one processor alone (make_release.cmake).
+  if (clip::free_encoder_built()) want.insert({"licences/libvpx.txt", "licences/libopus.txt"});
   // As the build has them: Info.plist, the icon, and what the program reads in Resources.
   std::set<std::string> same = {app + "Info.plist", app + "Resources/RoseGarden.icns"};
   for (const char *dir : {"assets", "lang"})

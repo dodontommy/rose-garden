@@ -2905,3 +2905,171 @@ read.
 - **The tool** (`ibara-blit`, built beside the runner): `prove [--quick]`; `kinds` (where the blitter's time goes in a
   scenario; `--hot` the memory waits, `--plain` the plain path, `--ab` both in turn); `bench` (a stretch of play's
   draws captured once and replayed on both paths from the same video RAM, by kind and width).
+## Clips (the `clip-engine` task, 2026-12-23)
+
+A clip is a stretch of a credit played again from its replay on a machine of its own, on a worker thread at low
+priority, and written out as a video file (`app/src/clip.*`; the encoders behind `clip_codec.h`). Nothing is recorded
+while playing. Written on a Mac (Apple Silicon); what could only be tried elsewhere is said where it comes.
+
+### Choosing the encoder
+
+The file must play in a browser, in Discord and on a phone. H.264 video with AAC sound in MP4 is the only pair every
+one of them plays (iPhone's Photos and Safari included); VP8/VP9/AV1 with Opus in WebM plays in Chrome, Firefox,
+Edge, Android and Discord's desktop and web clients, but on an iPhone only in recent Safari and not in the Photos app
+(from the browsers' own compatibility tables as remembered, not tried on a phone here: GUESS). The candidates, each
+against the task's terms (free to ship in a BSD-3-Clause program, no GPL/LGPL, no patent fee, small, built from
+source on all three systems):
+
+| candidate | licence | patents | verdict |
+|---|---|---|---|
+| x264, x265 | GPL-2.0 | H.264/HEVC pools | out: GPL |
+| FFmpeg (libavcodec) | LGPL-2.1 (GPL with x264) | as its codecs | out: LGPL |
+| LAME (MP3), shine | LGPL / GPL | MP3 patents expired | out: LGPL/GPL |
+| OpenH264 (Cisco) | BSD-2-Clause | H.264 pool: Cisco pays only for *its own binaries*, downloaded at run time | out: built from source, a fee is owed |
+| minih264e | CC0 | H.264 pool, no grant | out: patent fee |
+| fdk-aac | Fraunhofer's own licence (not OSI/FSF free, no patent grant) | AAC pool | out |
+| Kvazaar (HEVC) | BSD-3-Clause | HEVC pools; browsers barely play HEVC | out |
+| libaom, SVT-AV1 | BSD-2-Clause | AOM royalty-free | possible, but large, slow to encode in real time without SIMD and big builds, and AV1 does not play on older phones |
+| rav1e | BSD-2-Clause | AOM royalty-free | out: needs Rust |
+| libtheora + libvorbis | BSD-3-Clause | royalty-free | out: Chrome dropped Theora, Safari never played it |
+| libwebp (VP8 key frames) | BSD-3-Clause | royalty-free | out: intra-only, files far too big |
+| **libvpx (VP8)** | **BSD-3-Clause** | **Google's royalty-free grant (`PATENTS`)** | **chosen where the system has no encoder**; its build is its own configure script and make (needs perl; nasm or yasm for x86 SIMD, else its plain C) |
+| **libopus** | **BSD-3-Clause** | **royalty-free (Xiph, Microsoft, Broadcom IPR statements)** | **chosen**, its own CMake build everywhere |
+| **Media Foundation** (Windows) | part of Windows | Microsoft's licence | **chosen on Windows**: H.264 Encoder MFT + AAC Encoder MFT |
+| **VideoToolbox + AudioToolbox** (macOS) | part of macOS | Apple's licence | **chosen on the Mac**: H.264 + AAC-LC |
+
+So: the system's own H.264 + AAC in MP4 on Windows and macOS (the program writes the MP4 itself, `clip_mp4.cpp`, so
+the boxes, the timing and the edit lists are the same on both); on Linux VP8 + Opus in WebM (`clip_webm.cpp`, the
+program's own WebM writer). libvpx is VP8 alone (`--disable-vp9`): VP9 is slower to encode for a smaller file (not
+measured here), and VP8 already makes a clip at about the board's pace on one thread. A Mac program for one processor
+alone has the free encoder too (the self-test then makes Ibara's clip with both); a universal Mac program does not
+(libvpx's configure builds one architecture at a time). Windows has no free encoder: libvpx's build does not run under MSVC.
+
+**Pins** (`app/clip_free.cmake`): libvpx 1.17.0 as the GitHub mirror's archive of the release's commit
+6df3ec34557879fff673706f4a1d9fbd0f3a6f0e (SHA-256 073bd620...), libopus 1.5.2's release tarball (SHA-256
+65c1d2f7...); their licences in `THIRD_PARTY.md` and, in the Linux release and a one-processor Mac release, in
+`licences/libvpx.txt` (LICENSE then PATENTS) and `licences/libopus.txt`. The Linux build's container has perl and nasm
+for it (`packaging/linux/Dockerfile`; without nasm it builds libvpx's plain C, `generic-gnu`). Opus's CMake prints
+"ERRORRuntime cpu capability detection needed for MAY_HAVE_NEON" on an arm64 Mac: a message only, the build goes on.
+
+### The picture and the sound
+
+- **Size and edges**: the board's upright 240 x 320, every pixel a 3 x 3 block: 720 x 960, both a multiple of 16, so
+  no encoder pads or crops. Turned to 4:2:0 BT.709 limited range by the program (`to_frame420`), each chroma sample the
+  mean of the board pixels under it, and tagged BT.709 in the file (`colr` nclx 1/1/1 in MP4, `Colour` in WebM, and the
+  encoders are told it too); ffprobe reads `bt709/bt709/bt709, tv`.
+- **Rate**: 60.024 frames a second as the fraction 60024/1000: the MP4 video track's timescale is 60024 and each frame
+  lasts 1000; WebM has millisecond timestamps and `DefaultDuration` 16,660,003 ns. How players round it, checked:
+  AVFoundation's `nominalFrameRate` 60.024, ffprobe 8.1.2 `7503/125` (= 60.024 exactly) for both files, the self-test's
+  WebM reader 60.024. Media Foundation's `MF_MT_FRAME_RATE` is read by the self-test on Windows (not tried here).
+- **Bitrate**: 10 Mbit/s for the picture, 128 kbit/s for the sound: about 12.1 MB for ten seconds of H.264 (36-38 MB
+  for thirty), 15.2 MB of VP8 (libvpx's real-time mode overshoots on this busy picture). Measured on Ibara's sea, the
+  busiest stretch of the three games, as the mean difference from the board's picture (0-255 a channel) at seven
+  frames: H.264 at 2.5 Mbit/s up to 11.8 (the sea smeared to mush, sprites' edges soft: seen on the sheets), at 6 up
+  to 9, at 10 up to 7.1; VP8 at 10 up to 8.4. **Discord**: a free account uploads at most 10 MB (Discord's limit as of
+  2024-25, not checked here today: GUESS), which a thirty-second clip at 10 Mbit/s exceeds; at 2.5 Mbit/s it would fit
+  (3.2-3.4 MB for ten seconds) but looks poor. So a clip can be asked to fit in a size (`ClipRequest::max_bytes`;
+  `clip::kShareBytes`, 10,000,000 bytes, is Discord's): the picture's rate is what fills 85% of it after the sound and
+  64 KB for the boxes (`clip::video_bitrate_for`), at most 10 Mbit/s; under 1 Mbit/s the clip is refused at once ("The
+  clip does not fit in N MB"); a file still over the size is made once more at the rate cut by as much and a tenth, and
+  fails if it is still over. VP8 asked for less than the most may go to its coarsest quantizer (63, else 50), so it
+  holds its rate. Measured (`clip-small`, Ibara's sea, ten seconds asked to fit in 3,333,333 bytes, a third of
+  Discord's: 2.09 Mbit/s): Media Foundation 2,958,444 bytes, made once, the picture up to 15.5 from the board's (soft,
+  every ship there); a thirty-second clip at Discord's size gets the same rate. Which size to ask for is the button's
+  to decide.
+- **Sound**: the board's 16 kHz mono through the game's own gain (the amplifier at 100%), three times up to 48 kHz by
+  a windowed-sinc filter (145 taps, Kaiser beta 8, cutoff 8 kHz), the program's limiter (`limiter.h`) and to 16 bits;
+  the filter's and the limiter's delays (72 + 96 samples) are taken off, so sample 0 is the instant the clip's first
+  frame ends. Its length is the frames' to the nearest sample (`audio_samples_for`: 479,808.7 for 600 frames); the
+  machine runs a few frames past the last for the tail.
+- **Frame i** of a clip is the picture after board frame `first + i`, the frame the player saw.
+
+### In step to a frame (AAC's priming)
+
+Every AAC encoder puts silence before the first sample it is given (AudioToolbox 2112 samples, read from
+`kAudioConverterPrimeInfo`; Media Foundation's is measured once, at the first clip, by encoding noise and finding it
+again through Windows' AAC decoder). The MP4's audio edit list starts after it (`elst` media time 2112), the way
+Apple's `afconvert` writes it. Measured with the Ibara clip:
+
+- ffmpeg honours the edit list exactly (the raw stream with `-ignore_editlist` is 2112 samples late, with the edit list
+  0).
+- AVFoundation with only the edit list was 44 ms early: it skipped its own 2112 samples **and** the edit list's. With
+  the edit list at 0 it skipped 2112 itself. What makes it read the edit list alone is what `afconvert` also writes: a
+  sample group `roll` (`sgpd` version 1, one entry, roll distance -1; `sbgp` mapping every sample to it). With it,
+  AVFoundation gives 479,809 samples, 0.00 ms from the board's at both ends; ffmpeg the same.
+- Opus: `CodecDelay` and the OpusHead pre-skip say the encoder's look-ahead (312 samples at 48 kHz), and
+  `DiscardPadding` on the last block cuts the sound to the frames' length.
+
+The self-test finds where the clip's sound is against the board's by cross-correlation at its start and its end;
+every clip is 0.00 ms (correlation 0.99).
+
+### Files, progress, cancel, a full disk
+
+- Written to `{data}/<game id>/clips/<game id>-YYYYMMDD-HHMMSS.mp4` (or `.webm`, `-2`... when the name is taken),
+  through two hidden temporary files beside it (`.<name>.work`, the samples as they come; `.<name>.part`, the finished
+  file), renamed into place at the end; both are removed on failure or cancel. Two clips at once get different names
+  (chosen under a lock, the work file claimed at once): an early version gave the MP4 and the WebM of one moment the
+  same work file and both broke.
+- Before starting, the free space is checked against the clip's bitrate x length x 2.5 + 8 MB (the work file and the
+  finished one side by side, and VP8's overshoot); short of it the clip fails at once with "The disk is full. The clip
+  needs about N MB and M MB are free". A write failing with ENOSPC/EDQUOT/EFBIG (Windows: the same errno from the C
+  runtime) gives the same message.
+- Progress is the board frames run of those needed (catch-up included); cancel stops at the next frame.
+
+### Play at full speed beside it
+
+The worker thread lowers itself: Windows `THREAD_PRIORITY_LOWEST`, macOS QoS class utility (read back with
+`qos_class_self`), Linux nice 15 for that thread alone (`setpriority` with its thread id, read back). Its encoders are
+asked for one thread each where they take the asking (libvpx, Media Foundation's H.264 encoder; VideoToolbox decides
+for itself): the encoders' own threads keep a normal priority, only the clip's is lowered. `clip-pace` plays a
+board on the test's own thread, paced at 60.024 Hz, alone and then beside a clip at the program's low priority, one
+board frame a tick and four (the work a computer four times slower does for one); this Mac, 10 cores, shared with
+other work all along (loads of 20 to 75):
+
+| | alone | beside a clip |
+|---|---|---|
+| 1 frame a tick: late ticks | 0-1 of 180 | 0 of 180 |
+| 4 frames a tick: late ticks, board frames a second | 3-6 of 180, 238-239 of 240.1 | load 20: 169 of 537, 227; load 59: 1686 of 2971, 198; load 75: 1595 of 2361, 157 |
+| CPU a board frame (4 a tick) | 1.7 ms | 3.4 (load 20) to 3.95 ms (load 75) |
+
+So a computer four times slower than this Mac needs 41% of a frame's time for the board alone and 82-95% beside a
+clip on this crowded machine. At the board's own pace nothing is late beside a clip; four frames a tick, the late
+ticks grow with the PC's load, not with the clip: the board's CPU time a frame doubles because a Mac this busy moves
+the thread to its efficiency cores.
+
+The gate's Windows PC (16 cores, two Media Foundation threads then), running every group side by side: one frame a
+tick, alone 21 of 176 ticks late, 58.4 frames a second; beside the clip (at thread priority -2) 34 of 172, 57.3; four a
+tick, alone 220.8 frames a second at 1.34 ms of CPU a frame, beside it 162.9 at 3.63 ms (87% of a frame for a computer
+four times slower). Its board was late a tenth of the time with no clip at all: what the step compares with drifts with
+the other groups. So `clip-pace` measures the board alone both before the clip and at once after it and takes the
+worse; at one frame a tick it holds the board beside the clip to no more late ticks than that, give or take 1% of
+them, or to 95% of its frames a second; at four, to 85% of its frames a second alone, by the clock. (An earlier
+version let the board's CPU time a frame fitting four times in a frame pass instead; it could not fail on a fast PC,
+as a thread's CPU time does not grow while other threads keep it waiting for a core, so it went.) Linux is measured at
+its gate.
+
+Making a ten-second clip on this Mac: from a state five seconds before, 6.0 s (H.264), 14.5 s (VP8, libvpx's plain C
+at about 57 frames a second on arm64: no NEON build); from power-on (2,800 board frames) 12 s. A clip at QoS utility
+on a Mac loaded 7 times over waits: 212 s for the one from a state at a load of 75, and 300 s for one from power-on
+at 59, so the self-test makes only `clip-pace`'s clip at the low priority (`ClipRequest::background`); the others,
+which it only reads back, at a normal one (about 23 s each at a load of 75; the group 60 s on a quieter Mac, 341 s at
+75).
+
+### Not tried here
+
+- **Windows** (`clip_win.cpp`): written against the Windows SDK's documentation on this Mac; built and run only by the
+  gate. Media Foundation is loaded at run time (`mfplat.dll`, `mfreadwrite.dll`), so the program starts on an N
+  edition and a clip there says to add the Media Feature Pack. The H.264 Encoder MFT (synchronous, software) is asked
+  for High profile, unconstrained VBR at 10 Mbit/s, GOP 120, no B-frames, one thread; the AAC Encoder MFT 48 kHz mono
+  128 kbit/s raw frames; the self-test reads back with the Source Reader (NV12, turned to RGB by the test's own BT.709
+  conversion). The gate's run (two encoder threads then): the three clips 11.4-12.0 MB, made in 12.7-15.8 s; read
+  back as 600 frames of 720 x 960, 9.9960 s, 60.024 frames a second as Media Foundation reports it, the picture at
+  most 9.4 from the board's; the sound in step at both ends (0.00 ms). The AAC priming measured through Windows' own
+  decoder was 0 (469 AAC frames out for 479,809 samples in, the first sample of the noise where it went in), so the
+  edit list starts at 0, and the Source Reader gives all 469 frames (480,256 samples: it does not cut the sound's end
+  to the edit list's length, 447 samples, under a frame). How a browser or a phone lines up Media Foundation's AAC
+  is not checked: it takes the frames as the file has them, which Windows' decoder found in step (GUESS: in step
+  there too).
+- **Linux** with GCC and nasm: libvpx's x86-64 build and the WebM path compiled only with Apple Clang on arm64 here.
+- **Discord and phones**: the files were not posted or opened on a phone; the MP4 is the shape iPhones and Discord
+  play (H.264 High, AAC-LC, moov first, BT.709), as AVFoundation reading it shows for Apple's side.

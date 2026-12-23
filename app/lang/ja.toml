@@ -580,3 +580,12 @@ gadget_layout_note_tall = "ゲーム画面の上下に小さなパネルを表�
 gadgets_off_no_room_tall = "この拡大方法ではゲームの上下に余白がないためオフ。"
 gadgets_crowded_tall = "置ききれないガジェットは後のものから省いています。上と下に分けてください。"
 side_panels_note_tall = "ゲーム画面の上下の余白に表示するもの。"
+
+# Clips.
+clip_disk_full = "ディスクがいっぱいです。クリップには約 {1} MB 必要ですが、空きは {2} MB です。空きを作ってから、もう一度お試しください。"
+clip_failed = "クリップを作れませんでした：{1}"
+clip_no_encoder = "このコンピューターには、クリップに使える動画エンコーダーがありません。"
+clip_no_media_foundation = "Windows の動画エンコーダーがありません。N エディションの Windows では、メディア機能パック（設定 > アプリ > オプション機能）を追加してから、もう一度お試しください。"
+clip_bad_range = "その場面は記録にありません。"
+clip_bad_state = "クリップの開始に使う保存状態を使えません：{1}"
+clip_too_big = "クリップが {1} MB に収まりません。短くしてから、もう一度お試しください。"

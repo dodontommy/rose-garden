@@ -47,6 +47,8 @@ target_compile_definitions(rg-miniz PUBLIC MINIZ_NO_ARCHIVE_WRITING_APIS)
 # added needs no line here. Sorted, so the build is the same whatever order the system lists them in.
 file(GLOB rg_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
 list(SORT rg_sources)
+# Each of these is one system's (below).
+list(FILTER rg_sources EXCLUDE REGEX "/clip_(win|apple|webm)\\.cpp$")
 # WIN32: a Windows program with no console. MACOSX_BUNDLE: on a Mac the program is RoseGarden.app (below).
 add_executable(RoseGarden WIN32 MACOSX_BUNDLE ${rg_sources})
 if(MSVC)
@@ -66,6 +68,32 @@ file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/VERSION ROSEGARDEN_VERSION LIMIT_COUNT 
 string(STRIP "${ROSEGARDEN_VERSION}" ROSEGARDEN_VERSION)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/VERSION)
 target_compile_definitions(RoseGarden PRIVATE ROSEGARDEN_VERSION="${ROSEGARDEN_VERSION}")
+# Clips (app/src/clip.h; docs/notes/findings.md, "Clips"): the system's own H.264 and AAC encoders where it has them,
+# written into the program's own MP4. On Windows Media Foundation's, loaded at run time (an N edition of Windows has
+# none until the Media Feature Pack is added, and the program must start there all the same): only its GUIDs are
+# linked (mfuuid, a static library) and COM (ole32). On a Mac VideoToolbox's and AudioToolbox's, and AVFoundation
+# reads a clip back for the self-test: all of them the system's frameworks.
+if(WIN32)
+  target_sources(RoseGarden PRIVATE src/clip_win.cpp)
+  target_link_libraries(RoseGarden PRIVATE mfuuid ole32)
+elseif(APPLE)
+  # The reader is Objective-C++, compiled as C++ by Apple Clang told so (the tree's languages are set at its top).
+  set_source_files_properties(src/clip_apple_read.mm PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++")
+  target_sources(RoseGarden PRIVATE src/clip_apple.cpp src/clip_apple_read.mm)
+  target_link_libraries(RoseGarden PRIVATE "-framework VideoToolbox" "-framework AudioToolbox" "-framework CoreMedia"
+                        "-framework CoreVideo" "-framework AVFoundation" "-framework Foundation")
+endif()
+# Where the system has no encoder of its own (Linux), the free one: libvpx's VP8 and libopus, in a WebM file the program
+# writes (clip_webm.cpp). Both BSD-3-Clause with royalty-free patent grants, fetched at pinned releases and built from
+# source, linked statically. A Mac build for one processor has it too, beside VideoToolbox, so the self-test checks it
+# there as well (a build for both processors would need libvpx built twice; it does without).
+list(LENGTH CMAKE_OSX_ARCHITECTURES rg_osx_archs)
+if(UNIX AND (NOT APPLE OR rg_osx_archs LESS 2))
+  include(${CMAKE_CURRENT_SOURCE_DIR}/clip_free.cmake)
+  target_sources(RoseGarden PRIVATE src/clip_webm.cpp)
+  target_link_libraries(RoseGarden PRIVATE rg-vpx opus)
+  target_compile_definitions(RoseGarden PRIVATE RG_CLIP_WEBM=1)
+endif()
 if(WIN32)
   target_link_libraries(RoseGarden PRIVATE winhttp)  # the update check's one request (a Windows system library)
   target_link_libraries(RoseGarden PRIVATE advapi32)  # the self-test's read-only folder (release_check.cpp)

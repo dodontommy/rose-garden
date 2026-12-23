@@ -111,6 +111,13 @@ namespace rg {
   X(CheckZipDamaged) \
   X(ChooseGame) \
   X(Clear) \
+  X(ClipBadRange) \
+  X(ClipBadState) \
+  X(ClipDiskFull) \
+  X(ClipFailed) \
+  X(ClipNoEncoder) \
+  X(ClipNoMediaFoundation) \
+  X(ClipTooBig) \
   X(Column) \
   X(Confirm) \
   X(ConflictNote) \

@@ -585,3 +585,12 @@ gadget_layout_note_tall = "Small panels above and below the game, in play and in
 gadgets_off_no_room_tall = "Off. No room above or below the game at this scaling."
 gadgets_crowded_tall = "Too many in one place to fit: the last are left out. Move one above or below."
 side_panels_note_tall = "Fills the room above and below the game."
+
+# Clips.
+clip_disk_full = "The disk is full. The clip needs about {1} MB and {2} MB are free: make room, then try again."
+clip_failed = "The clip could not be made: {1}"
+clip_no_encoder = "This computer has no video encoder Rose Garden can use for clips."
+clip_no_media_foundation = "Windows' own video encoders are missing. On an N edition of Windows, add the Media Feature Pack (Settings > Apps > Optional features), then try again."
+clip_bad_range = "Those moments are not in the recording."
+clip_bad_state = "The saved moment the clip would start from cannot be used: {1}"
+clip_too_big = "The clip does not fit in {1} MB. Make it shorter, then try again."

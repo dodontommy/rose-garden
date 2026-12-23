@@ -46,10 +46,115 @@ Rose Garden contains no game data and no code from the game.
   AppKit and GameController); the Mac zips' self-test step checks this with `otool -L`. Nothing of them is in the
   repository or the release.
 
+### The clips' encoders (`app/src/clip*`)
+
+A clip (a stretch of a credit written out as a video file) is encoded by the system's own encoders where it has them,
+and elsewhere by two free libraries built from source (`docs/notes/findings.md`, "Clips", says what else was weighed
+and why each was left):
+
+- **Media Foundation** on Windows: its H.264 Video Encoder and AAC Encoder (and, for the self-test, its Source Reader
+  and AAC decoder). Part of Windows, whose licence covers their patents; nothing of them is in the repository or the
+  program, which loads `mfplat.dll` and `mfreadwrite.dll` at run time (an N edition has them once the Media Feature
+  Pack is added) and links only Microsoft's static GUID library `mfuuid.lib` from the Windows SDK.
+- **VideoToolbox** (H.264) and **AudioToolbox** (AAC) on macOS, and **AVFoundation** for the self-test's reading;
+  macOS's own frameworks, linked like the others above.
+- **libvpx 1.17.0** (https://chromium.googlesource.com/webm/libvpx, GitHub mirror `webmproject/libvpx`, the release's
+  commit 6df3ec34557879fff673706f4a1d9fbd0f3a6f0e), BSD-3-Clause, with Google's royalty-free patent grant in its
+  `PATENTS` (both below). The VP8 encoder, and decoder for the self-test, on Linux and in a Mac program built for one
+  processor alone (a Mac program for both uses VideoToolbox). Not stored in the repository: `app/clip_free.cmake`
+  fetches the commit's archive (SHA-256 `073bd6202e4c55c8cb759abbb123aecd4cc8d99f52ba27af790178cfb1108423`), builds
+  VP8 alone with libvpx's own configure script and links it statically into the program.
+- **libopus 1.5.2** (https://opus-codec.org, `opus-1.5.2.tar.gz` from https://github.com/xiph/opus/releases), BSD-3-Clause,
+  under the royalty-free patent licences its `COPYING` names (below). The Opus encoder and decoder beside libvpx, on
+  the same systems. Not stored in the repository: `app/clip_free.cmake` fetches the release archive (SHA-256
+  `65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1`) and builds it with its own CMake build, linked
+  statically.
+
+The Linux release, and a Mac release built for one processor, carry their texts as `licences/libvpx.txt` (`LICENSE`
+then `PATENTS`) and `licences/libopus.txt` (`COPYING`), copied from the sources the build fetched.
+
+#### libvpx's licence
+
+Copyright (c) 2010, The WebM Project authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met:
+
+  * Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+    disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the
+    following disclaimer in the documentation and/or other materials provided with the distribution.
+
+  * Neither the name of Google, nor the WebM Project, nor the names of its contributors may be used to endorse or
+    promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+#### libvpx's patent grant (`PATENTS`)
+
+Additional IP Rights Grant (Patents)
+
+"These implementations" means the copyrightable works that implement the WebM codecs distributed by Google as part of
+the WebM Project.
+
+Google hereby grants to you a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable (except as
+stated in this section) patent license to make, have made, use, offer to sell, sell, import, transfer, and otherwise
+run, modify and propagate the contents of these implementations of WebM, where such license applies only to those
+patent claims, both currently owned by Google and acquired in the future, licensable by Google that are necessarily
+infringed by these implementations of WebM. This grant does not include claims that would be infringed only as a
+consequence of further modification of these implementations. If you or your agent or exclusive licensee institute or
+order or agree to the institution of patent litigation or any other patent enforcement activity against any entity
+(including a cross-claim or counterclaim in a lawsuit) alleging that any of these implementations of WebM or any code
+incorporated within any of these implementations of WebM constitute direct or contributory patent infringement, or
+inducement of patent infringement, then any patent rights granted to you under this License for these implementations
+of WebM shall terminate as of the date such litigation is filed.
+
+#### libopus's licence (`COPYING`)
+
+Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin, Timothy B. Terriberry, CSIRO, Gregory Maxwell,
+Mark Borgerding, Erik de Castro Lopo, Mozilla, Amazon
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met:
+
+- Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+disclaimer in the documentation and/or other materials provided with the distribution.
+
+- Neither the name of Internet Society, IETF or IETF Trust, nor the names of specific contributors, may be used to
+endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Opus is subject to the royalty-free patent licenses which are specified at:
+
+Xiph.Org Foundation: https://datatracker.ietf.org/ipr/1524/
+
+Microsoft Corporation: https://datatracker.ietf.org/ipr/1914/
+
+Broadcom Corporation: https://datatracker.ietf.org/ipr/1526/
+
+### Licence texts in the releases
+
 The release zip carries each licence text in `licences/`: Rose Garden's, MAME's BSD-3-Clause with the copyright
 holders of each adapted file, SDL's, miniz's, stb_truetype's, the fonts' OFL, and Recomp Achievements', rcheevos'
-and cJSON's. The Linux tarball and AppImage carry the same, and `licences/AppImage-runtime.txt` (below); so do the
-two Mac zips, beside `RoseGarden.app`.
+and cJSON's. The Linux tarball and AppImage carry the same, libvpx's and libopus's, and
+`licences/AppImage-runtime.txt` (below); so do the two Mac zips, beside `RoseGarden.app`.
 
 ## The Mac app's icon
 
