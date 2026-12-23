@@ -1,23 +1,29 @@
 """The comparison gate: every case in checks/*.toml, as JUnit. Gate machinery: locked, changed only by a person.
 
 A case names a scenario and what to compare. The expected values are MAME's reference trace, never written by hand.
+
+The runner plays each scenario once, however many cases read it, and scenarios run side by side (slots.py). A case
+that passed is not run again until something it depends on changes: the runner's source, these tools, the compiler,
+the case, its scenario, or MAME and the ROM set (``_case_key``). A failure is never remembered.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
 import tempfile
 import tomllib
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
 import numpy as np
 
-from ibtools import build, oracle
+from ibtools import build, home, oracle, slots
 
 KINDS = ("runner", "reference-repeats", "detects-corruption")
 FIELDS = ("ram", "fb")
@@ -229,13 +235,66 @@ def runner_trace(tree: Path, sc: oracle.Scenario, out: Path, wav: Path | None = 
     return None
 
 
-def run_case(tree: Path, case: Case, tmp: Path) -> Result:
+def _source_key(tree: Path) -> str:
+    """Everything the runner and its comparison are made of, but the case itself."""
+    h = hashlib.sha256()
+    files = [tree / "CMakeLists.txt"]
+    for d in ("runner", "tools/ibtools"):
+        files += [p for p in (tree / d).rglob("*") if p.is_file() and "__pycache__" not in p.parts]
+    for p in sorted(files):
+        text = p.read_bytes().replace(b"\r\n", b"\n")  # a checkout's line endings are not a change
+        h.update(f"{p.relative_to(tree).as_posix()}\0".encode() + hashlib.sha256(text).digest())
+    env = {k.upper(): v for k, v in build.msvc_environment().items()}
+    h.update(f"{env.get('VCTOOLSVERSION')} {env.get('WINDOWSSDKVERSION')}".encode())
+    return h.hexdigest()
+
+
+def _case_key(source: str, case: Case) -> str:
     sc = oracle.load_scenario(case.scenario)
+    what = [source, oracle.reference_key(sc, case.timing == "cache"), case.kind, str(case.first), str(case.last),
+            "+".join(case.compare), case.timing]
+    return hashlib.sha256("\n".join(what).encode()).hexdigest()[:32]
+
+
+# What one run of the runner needs: the scenario and the timing. Cases that share both share the run.
+Play = tuple[Path, str]
+
+
+def play_all(tree: Path, cases: list[Case], tmp: Path, pool: ThreadPoolExecutor) -> dict[Play, str | None]:
+    """Make the references and run the runner once for each scenario the cases read, side by side. The runs' errors."""
+    scenarios = {(c.scenario, c.timing): oracle.load_scenario(c.scenario) for c in cases}
+    for game in sorted({sc.game for sc in scenarios.values()}):
+        oracle.unpack_roms(game)
+    sound = {(c.scenario, c.timing) for c in cases if "audio" in c.compare}
+    played = {(c.scenario, c.timing) for c in cases if c.kind == "runner"}
+
+    def reference(play: Play) -> None:
+        with slots.slot():
+            if play in sound:
+                oracle.reference_wav(scenarios[play])  # writes the trace too
+            oracle.reference(scenarios[play], drc=play[1] == "cache")
+
+    def runner(play: Play) -> str | None:
+        out = trace_path(tmp, play)
+        with slots.slot():
+            return runner_trace(tree, scenarios[play], out, out.with_suffix(".wav") if play in sound else None, play[1])
+
+    list(pool.map(reference, scenarios))
+    order = sorted(played, key=lambda p: -scenarios[p].frames)
+    return dict(zip(order, pool.map(runner, order), strict=True))
+
+
+def trace_path(tmp: Path, play: Play) -> Path:
+    return tmp / f"{play[0].stem}-{play[1]}.trace"
+
+
+def run_case(case: Case, tmp: Path, errors: dict[Play, str | None]) -> Result:
+    sc = oracle.load_scenario(case.scenario)
+    play = (case.scenario, case.timing)
+    out, error = trace_path(tmp, play), errors.get(play)
     n = case.last - case.first + 1
     what = f"{n} frames ({case.first}-{case.last}), {'+'.join(case.compare)}"
     if case.timing == "cache":
-        out = tmp / f"{case.id}.trace"
-        error = runner_trace(tree, sc, out, None, case.timing)
         if error is not None:
             return Result(case, False, error)
         try:
@@ -246,9 +305,7 @@ def run_case(tree: Path, case: Case, tmp: Path) -> Result:
                       f"({case.first}-{case.last}), within {PACE_SLACK} frames", n)
     ref = read_trace(oracle.reference(sc))
     if case.kind == "runner":
-        out = tmp / f"{case.id}.trace"
-        wav = tmp / f"{case.id}.wav" if "audio" in case.compare else None
-        error = runner_trace(tree, sc, out, wav)
+        wav = out.with_suffix(".wav") if "audio" in case.compare else None
         if error is not None:
             return Result(case, False, error)
         try:
@@ -261,8 +318,9 @@ def run_case(tree: Path, case: Case, tmp: Path) -> Result:
             return Result(case, False, str(e))
         return Result(case, diff is None, diff or f"matches the reference over {what}", n)
     if case.kind == "reference-repeats":
-        again = tmp / f"{case.id}.trace"
-        oracle.run_mame(sc, again)
+        again = tmp / f"{case.id}-again.trace"
+        with slots.slot():
+            oracle.run_mame(sc, again)
         diff = first_difference(ref, read_trace(again), case)
         return Result(case, diff is None, diff or f"a second MAME run matches over {what}", n)
     # detects-corruption: the comparer must name the exact frame of a planted difference
@@ -296,14 +354,32 @@ def run(tree: Path, junit: Path | None, counterexample: Path | None, only: list[
     if only:
         names = {Path(o).name for o in only if Path(o).parent.name == "checks"}
         cases = [c for c in cases if f"{c.file}.toml" in names]
-    if any(c.kind == "runner" for c in cases):
+    source, kept = _source_key(tree), home.main_tree() / "corpus" / "passed"
+    kept.mkdir(parents=True, exist_ok=True)
+    keys = {c.id: kept / f"{_case_key(source, c)}.json" for c in cases}
+    todo = [c for c in cases if not keys[c.id].is_file()]
+    if any(c.kind == "runner" for c in todo):
         build.build(tree)  # a failed build leaves no runner: each runner case then fails with "was not built"
+    new: dict[str, Result] = {}
+    with tempfile.TemporaryDirectory(prefix="ibara-check-") as tmp, ThreadPoolExecutor(slots.SLOTS) as pool:
+        errors = play_all(tree, todo, Path(tmp), pool)
+
+        def judge(c: Case) -> Result:
+            return run_case(c, Path(tmp), errors)
+
+        for r in pool.map(judge, todo):
+            new[r.case.id] = r
+            if r.ok:
+                keys[r.case.id].write_text(json.dumps({"detail": r.detail, "frames": r.frames}), encoding="utf-8")
     results: list[Result] = []
-    with tempfile.TemporaryDirectory(prefix="ibara-check-") as tmp:
-        for case in cases:
-            results.append(run_case(tree, case, Path(tmp)))
-            r = results[-1]
-            print(f"{'PASS' if r.ok else 'FAIL'}  {case.file}/{case.id}: {r.detail}")
+    for case in cases:
+        if case.id in new:
+            r, note = new[case.id], ""
+        else:
+            saved = json.loads(keys[case.id].read_text(encoding="utf-8"))
+            r, note = Result(case, True, saved["detail"], saved["frames"]), " (nothing it depends on has changed)"
+        results.append(r)
+        print(f"{'PASS' if r.ok else 'FAIL'}  {case.file}/{case.id}: {r.detail}{note}")
     if junit is not None:
         write_junit(junit, results)
     evidence = tree / "local" / "evidence.json"

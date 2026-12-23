@@ -187,7 +187,7 @@ def run_mame(sc: Scenario, out: Path, snaps: dict[int, Path] | None = None,
             os.replace(part, wav)
 
 
-def _key(sc: Scenario, drc: bool = False) -> str:
+def reference_key(sc: Scenario, drc: bool = False) -> str:
     cfg = home.local()
     lua = "".join((Path(__file__).parent / n).read_text(encoding="utf-8") for n in ("record.lua", "trace.lua"))
     return hashlib.sha256("\n".join(
@@ -199,15 +199,15 @@ def _key(sc: Scenario, drc: bool = False) -> str:
 
 def reference_wav(sc: Scenario) -> Path:
     """The cached reference sound of the scenario (WAV_RATE, 16-bit mono), made on first use."""
-    path = home.cache_dir() / f"{_key(sc)}.wav"
+    path = home.cache_dir() / f"{reference_key(sc)}.wav"
     if not path.is_file():
-        run_mame(sc, home.cache_dir() / f"{_key(sc)}.trace", wav=path)
+        run_mame(sc, home.cache_dir() / f"{reference_key(sc)}.trace", wav=path)
     return path
 
 
 def reference(sc: Scenario, drc: bool = False) -> Path:
     """The cached reference trace of the scenario, made on first use (``drc``: MAME's recompiler's)."""
-    key = _key(sc, drc)
+    key = reference_key(sc, drc)
     path = home.cache_dir() / f"{key}.trace"
     if not path.is_file():
         run_mame(sc, path, drc=drc)

@@ -153,6 +153,7 @@ void versus_selftests(SelftestLog &log, const Options &options, const std::files
     app.run();
   }
   for (const char *s : kSteps) {
+    if (only && (only == kBossSelftestPhase) != (s == kSteps[0])) continue;
     bool seen = false;
     for (size_t i = before; i < log.steps.size(); ++i) seen = seen || log.steps[i].name == s;
     if (!seen) log.steps.push_back({s, false, "", "its start ended before this step"});

@@ -100,7 +100,9 @@ def main() -> int:
     ms = sub.add_parser("mame-source", help="fetch a BSD-3-Clause file of MAME 0.289 into local/mame")
     ms.add_argument("path", help="for example src/mame/cave/cv1k_v.cpp")
     sub.add_parser("build", help="build the C++ tree")
-    sub.add_parser("smoke", help="build the program and run its hidden self-test")
+    sm = sub.add_parser("smoke", help="build the program and run its hidden self-test")
+    sm.add_argument("--only", nargs="+", metavar="GROUP",
+                    help="only these groups of app/selftest-groups.txt and what they need: a quick look, not the gate")
     sub.add_parser("nodata", help="refuse game data in the repository")
     sub.add_parser("review-context", help="print the reviewer's input")
     a = p.parse_args()
@@ -130,7 +132,7 @@ def main() -> int:
         if a.cmd == "build":
             return 0 if build.build(tree) else 1
         if a.cmd == "smoke":
-            return smoke.run(tree)
+            return smoke.run(tree, a.only)
         if a.cmd == "nodata":
             return nodata(tree)
         if os.environ.get("FOREMAN_WORKTREE"):

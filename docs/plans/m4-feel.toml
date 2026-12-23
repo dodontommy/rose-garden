@@ -600,10 +600,19 @@ Japanese, every glyph drawn)."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
 
 [[task]]
-id = "next-drop-true"
+id = "drop-order"
 kind = "app"
 depends_on = ["release-0-1-1"]
 goal = """The Next Drop gadget is right for every item a player sees.
+
+This work is nearly done. An earlier session's whole change is the patch C:/fw/ibara/_logs/next-drop-true-wip.patch
+(outside the repository; made against commit e1fb995): its evidence is in the findings.md part, its panel
+("DROP ORDER") and its self-test in the rest. Read it and put it in, by hand where it no longer applies (the
+self-test now runs in groups: `run_selftest` in app/src/app_selftest.cpp and app/selftest-groups.txt). Do not
+repeat its investigation. It failed one thing only: its self-test step took so long that the whole self-test timed
+out. Give each game's credit, and the owner's replays, a group of its own (`drop-ibara`, `drop-blk`,
+`drop-pink`, `drop-replays`), each under about two minutes alone, and a step each in place of the one step
+(`next-drop-ibara`, `next-drop-blk`, `next-drop-pink`, `next-drop-replays`).
 
 The owner, after playing Ibara and Pink Sweets: "I don't think the next item is working right ... Its either
 updating too slow or just wrong, I can't tell which." The gadget was checked only against drops of item
@@ -628,7 +637,7 @@ Find out which it is, from the games' code and from real play, and make the gadg
   then depends on where it dies: say both).
 - Black Label gets the same check and the same fix.
 
-Self-test step: `next-drop-true` (in each game, over a credit to the first boss and over the owner's replay
+Self-test steps, the four named above (in each game, over a credit to the first boss and over the owner's replay
 when the file is there (skipped with a note when it is not): for every item that came into the air from a
 source the panel claims to predict, the panel showed it the frame before, 100 percent; for every other item,
 the panel did not change because of it; pictures of the panel before a carrier's drop and before another
@@ -638,7 +647,7 @@ allowed_paths = ["app/**", "docs/notes/findings.md"]
 [[task]]
 id = "linux-build"
 kind = "app"
-depends_on = ["next-drop-true"]
+depends_on = ["release-0-1-1"]
 goal = """Rose Garden builds and passes its self-test on Linux.
 
 The owner: "Mac and Linux support would be huge". Today the program builds with MSVC only. It is already on
@@ -665,7 +674,8 @@ task: write nothing that only a Linux has where POSIX or SDL has it, so the Mac 
   uses Docker Desktop (Linux containers; if `docker info` fails, stop and say so in blocked.json, do not work
   blind), mounts the tree read-only and a build folder under `build/linux/` (git-ignored), builds with at most
   8 jobs at low priority, and with `--selftest OUT --roms DIR` runs the program's own hidden self-test in the
-  container with no display (SDL's offscreen or dummy video and its software renderer; the pictures must be
+  container, its groups (app/selftest-groups.txt) side by side as `ibara smoke` runs them, at most 8 at once,
+  with no display (SDL's offscreen or dummy video and its software renderer; the pictures must be
   the real frames) and the ROM set folder mounted read-only (on this PC `C:/Tools/mame/roms`). No ROM, dump or
   generated game data is ever written into the tree or an image layer. The script exits non-zero when the
   build or any step fails.
@@ -757,3 +767,50 @@ The conductor pushes the merged work to a `ci/` branch to run ci.yml on the macO
 comes back as a reopen note."""
 allowed_paths = ["app/**", "runner/**", "packaging/**", ".github/workflows/**", "recomplauncher.json",
                  "README.md", "THIRD_PARTY.md", "docs/notes/findings.md"]
+
+[[task]]
+id = "fast-board"
+kind = "app"
+depends_on = ["release-0-1-1"]
+goal = """The emulated board runs at least twice as fast, computing exactly the same thing.
+
+Every check and every self-test step waits on the machine in runner/: `ibara-headless` plays scenarios/long-play.toml
+at about 167 frames a second (18,000 frames in 108 s on this PC, one thread, interpreter timing; 126 with
+`--cpu-timing cache`), and the program's play uses the same code on a Steam Deck's battery. Make it faster without
+changing one computed value: the RAM, the picture, the sound, the frame each thing happens at, the save states and
+replays all stay bit for bit what they are.
+
+- Measure first (a sampling profile or counters under local/, thrown away): where the time goes, by part (fetch
+  and decode, memory access, the blitter, the sound, the trace's own CRCs, waiting). Record it in findings.md.
+- Then the largest parts first. Likely ones: the game's own waiting loops (the CPU polling memory until the next
+  interrupt; skip whole turns of such a loop when nothing can change before the next event, charging exactly the
+  cycles they would have taken, in both timings), dispatch through predecoded instructions, direct pointers for RAM
+  and ROM reads, the blitter's inner loops, and build settings (link-time code generation). The sound decoder's
+  double arithmetic keeps its order (runner/CMakeLists.txt says why). No generated code: this stays an interpreter
+  that builds on any system.
+- Every case of `uv run ibara check` passes, with no case or tolerance changed. Say in findings.md, for each game
+  and each timing, frames a second before and after, measured with the PC otherwise quiet or the two taken in turn.
+
+The target is 2x on all three long-play scenarios in both timings; more is better. If a part gives less than 5
+percent, leave it out."""
+allowed_paths = ["runner/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "short-groups"
+kind = "app"
+depends_on = ["drop-order"]
+goal = """No group of the self-test takes more than about two minutes.
+
+The self-test's groups (app/selftest-groups.txt, `run_selftest` in app/src/app_selftest.cpp) run side by side, so the
+whole takes as long as its longest chain. With eight at once: `ach` 425 s, `session` 310 s, `pink-ach` 244 s,
+`blk-ach` 163 s, and `base`, which every other waits for, 67 s.
+
+Split them so that each group takes under about two minutes with eight running, and `base` under 30 s: `session` by the
+game the launcher started (each start already stands alone; its one step becomes one a start), `ach` by its starts,
+`pink-ach` and `blk-ach` by theirs, `base` down to what the others read. Where two steps play the same credit, play
+it once; where a credit is played only to reach an event, start from a state saved near it by a group before, when the
+step checks nothing about the way there.
+
+Nothing checked today is lost: list in findings.md each step that changed its name or was split, and where each thing
+it checked is checked now. app/selftest-steps.txt has every step's name."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]

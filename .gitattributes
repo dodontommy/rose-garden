@@ -1,1 +1,5 @@
 * text=auto eol=lf
+# Lists and notes that every task adds to: two tasks' additions are both kept, in place of a conflict.
+docs/notes/findings.md merge=union
+app/selftest-steps.txt merge=union
+app/selftest-groups.txt merge=union

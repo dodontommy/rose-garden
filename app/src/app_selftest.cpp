@@ -26,6 +26,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
+#include <iterator>
 #include <iterator>
 #include <set>
 #include <string_view>
@@ -3779,90 +3781,98 @@ int run_selftest(const Options &options) {
     start(4, fresh("selftest-noset"), false);
     return write_json() ? 0 : 1;
   }
-  // While working on the game select, or on the boss, score pace, each game's own gadgets and achievements: their
-  // starts alone, on the art an earlier run left in --data. The gate asks for every step, so a run like this can never pass it.
-  if (const char *only = SDL_getenv("ROSEGARDEN_SELFTEST_ONLY"); only && std::string(only) == "select") {
-    select_selftests(log, options, options.data / "selftest-run");
-    return write_json() ? 0 : 1;
-  } else if (only && (std::string(only) == "boss" || std::string(only) == "pace")) {
-    versus_selftests(log, options, options.data / "selftest-run",
-                     std::string(only) == "boss" ? kBossSelftestPhase : kPaceSelftestPhase);
-    return write_json() ? 0 : 1;
-  } else if (only && (std::string(only) == "rank-gauge" || std::string(only) == "blk" || std::string(only) == "pink")) {
-    games_gadget_selftests(log, options, options.data / "selftest-run",
-                           std::string(only) == "blk"    ? kBlkGadgetsSelftestPhase
-                           : std::string(only) == "pink" ? kPinkGadgetsSelftestPhase
-                                                         : kRankGaugeSelftestPhase);
-    return write_json() ? 0 : 1;
-  } else if (only && std::string(only) == "session") {
-    session_selftests(log, options, options.data / "selftest-run");
-    return write_json() ? 0 : 1;
-  } else if (only && std::string(only) == "zip") {
-    zip_selftests(log, options, options.data / "selftest-run");
-    return write_json() ? 0 : 1;
-  } else if (only && (std::string(only) == "blk-ach" || std::string(only) == "pink-ach")) {
-    games_ach_selftests(log, options,
-                        std::string(only) == "blk-ach" ? kBlkAchSelftestPhase : kPinkAchSelftestPhase);
-    return write_json() ? 0 : 1;
-  }
-  const std::filesystem::path first = fresh("selftest-run");
-  if (const int code = start(1, first, true); code != 0) {
-    write_json();
-    return code;
-  }
-  start(2, first, true);
-  {
-    // A data folder as the first versions left it: the EEPROM in saves/, nothing else but what this start needs to
-    // skip the guide, and the art the first start cut (so it does not cut it again).
-    const std::filesystem::path legacy = fresh("selftest-legacy");
-    std::filesystem::create_directories(legacy / "saves", ec);
-    std::filesystem::copy_file(eeprom_path(first, "ibara"), legacy_eeprom_path(legacy), ec);
-    std::filesystem::create_directories(game_dir(legacy, "ibara") / "cache", ec);
+  // The self-test in groups (app/selftest-groups.txt names each and the groups it needs before it), so the smoke gate
+  // runs them side by side, each a process with an OUT of its own, all on one --data: a group makes its own folders
+  // there and only reads those of the groups before it. ROSEGARDEN_SELFTEST_GROUP names the one to run; without it
+  // every group runs, one after another.
+  const std::filesystem::path first = options.data / "selftest-run";
+  const std::filesystem::path one_set = options.data / "selftest-one-set.txt";
+  Settings guided;
+  guided.first_run_done = true;
+  // A data folder of its own with the art the first start cut, so it is not cut again.
+  auto with_art = [&](const char *name) {
+    const std::filesystem::path d = fresh(name);
+    std::filesystem::create_directories(game_dir(d, "ibara") / "cache", ec);
     for (const auto &f : std::filesystem::directory_iterator(game_dir(first, "ibara") / "cache", ec))
-      std::filesystem::copy_file(f.path(), game_dir(legacy, "ibara") / "cache" / f.path().filename(), ec);
-    Settings s;
-    s.first_run_done = true;
-    save_settings(legacy, s);
-    // The first start kept its EEPROM under ibara/saves, never in saves/.
-    const bool per_game = std::filesystem::is_regular_file(eeprom_path(first, "ibara")) &&
-                          !std::filesystem::exists(legacy_eeprom_path(first));
-    log.first_start_per_game = per_game;
-    start(3, legacy, true);
-    // The gadgets' start: a factory-fresh EEPROM (as the scenarios' runs), the guide done, the art at hand.
-    const std::filesystem::path gadgets = fresh("selftest-gadgets");
-    std::filesystem::create_directories(game_dir(gadgets, "ibara") / "cache", ec);
-    for (const auto &f : std::filesystem::directory_iterator(game_dir(first, "ibara") / "cache", ec))
-      std::filesystem::copy_file(f.path(), game_dir(gadgets, "ibara") / "cache" / f.path().filename(), ec);
-    save_settings(gadgets, s);
-    start(kGadgetSelftestPhase, gadgets, true);
-    // The play gadgets' start: the same, a folder of its own.
-    const std::filesystem::path play = fresh("selftest-play-gadgets");
-    std::filesystem::create_directories(game_dir(play, "ibara") / "cache", ec);
-    for (const auto &f : std::filesystem::directory_iterator(game_dir(first, "ibara") / "cache", ec))
-      std::filesystem::copy_file(f.path(), game_dir(play, "ibara") / "cache" / f.path().filename(), ec);
-    save_settings(play, s);
-    start(kPlayGadgetSelftestPhase, play, true);
-    ach_selftests(log, options, first);  // the achievements' starts (ach_selftest.cpp)
-    versus_selftests(log, options, first);  // the boss and score pace gadgets' (gadgets_versus_selftest.cpp)
-  }
-  {
-    // No set given, and Ibara's to choose on the screen that asks for one; the art the first start cut is at hand.
-    const std::filesystem::path noset = fresh("selftest-noset");
-    std::filesystem::create_directories(game_dir(noset, "ibara") / "cache", ec);
-    for (const auto &f : std::filesystem::directory_iterator(game_dir(first, "ibara") / "cache", ec))
-      std::filesystem::copy_file(f.path(), game_dir(noset, "ibara") / "cache" / f.path().filename(), ec);
+      std::filesystem::copy_file(f.path(), game_dir(d, "ibara") / "cache" / f.path().filename(), ec);
+    return d;
+  };
+  int failed_start = 0;
+  auto base = [&] {
+    fresh("selftest-run");
+    if (failed_start = start(1, first, true); failed_start != 0) return;
+    // What title-games-entry (the group `select`) needs of this start.
+    std::ofstream(one_set, std::ios::binary) << (log.one_set_games ? "1" : "0") << log.one_set_note;
+    start(2, first, true);
+    {
+      // A data folder as the first versions left it: the EEPROM in saves/, nothing else but what this start needs to
+      // skip the guide, and the art.
+      const std::filesystem::path legacy = with_art("selftest-legacy");
+      std::filesystem::create_directories(legacy / "saves", ec);
+      std::filesystem::copy_file(eeprom_path(first, "ibara"), legacy_eeprom_path(legacy), ec);
+      save_settings(legacy, guided);
+      // The first start kept its EEPROM under ibara/saves, never in saves/.
+      log.first_start_per_game = std::filesystem::is_regular_file(eeprom_path(first, "ibara")) &&
+                                 !std::filesystem::exists(legacy_eeprom_path(first));
+      start(3, legacy, true);
+    }
+    // No set given, and Ibara's to choose on the screen that asks for one.
+    const std::filesystem::path noset = with_art("selftest-noset");
     log.pick_set = *options.game;
     start(4, noset, false);
+    log.pick_set.clear();
+  };
+  // A start with a factory-fresh EEPROM (as the scenarios' runs), the guide done, the art at hand.
+  auto guided_start = [&](int phase, const char *name) {
+    const std::filesystem::path d = with_art(name);
+    save_settings(d, guided);
+    start(phase, d, true);
+  };
+  auto select = [&] {
+    if (log.one_set_note.empty()) {
+      std::ifstream in(one_set, std::ios::binary);
+      const std::string t{std::istreambuf_iterator<char>(in), {}};
+      log.one_set_games = !t.empty() && t[0] == '1';
+      log.one_set_note = t.empty() ? "" : t.substr(1);
+    }
+    select_selftests(log, options, first);
+  };
+  const std::pair<const char *, std::function<void()>> groups[] = {
+      {"base", base},
+      {"gadgets", [&] { guided_start(kGadgetSelftestPhase, "selftest-gadgets"); }},
+      {"play-gadgets", [&] { guided_start(kPlayGadgetSelftestPhase, "selftest-play-gadgets"); }},
+      {"ach", [&] { ach_selftests(log, options, first); }},
+      {"boss", [&] { versus_selftests(log, options, first, kBossSelftestPhase); }},
+      {"pace", [&] { versus_selftests(log, options, first, kPaceSelftestPhase); }},
+      {"packaging", [&] { packaging_selftests(log, options, first); }},
+      {"blk", [&] { blk_selftests(log, options, first); }},
+      {"pink", [&] { pink_selftests(log, options, first); }},
+      {"rank-gauge", [&] { games_gadget_selftests(log, options, first, kRankGaugeSelftestPhase); }},
+      {"blk-gadgets", [&] { games_gadget_selftests(log, options, first, kBlkGadgetsSelftestPhase); }},
+      {"pink-gadgets", [&] { games_gadget_selftests(log, options, first, kPinkGadgetsSelftestPhase); }},
+      {"blk-ach", [&] { games_ach_selftests(log, options, kBlkAchSelftestPhase); }},
+      {"pink-ach", [&] { games_ach_selftests(log, options, kPinkAchSelftestPhase); }},
+      {"session", [&] { session_selftests(log, options, first); }},
+      {"loudness", [&] { loudness_selftests(log, options, first); }},
+      {"select", select},
+      {"zip", [&] { zip_selftests(log, options, first); }},
+  };
+  const char *only = SDL_getenv("ROSEGARDEN_SELFTEST_GROUP");
+  const std::string group = only ? only : "";
+  bool found = group.empty();
+  for (const auto &[name, run] : groups) {
+    if (!group.empty() && group != name) continue;
+    found = true;
+    run();
+    if (failed_start != 0) {
+      write_json();
+      return failed_start;
+    }
   }
-  packaging_selftests(log, options, first);
-  blk_selftests(log, options, first);
-  pink_selftests(log, options, first);
-  games_gadget_selftests(log, options, first);  // each game's own gadgets (games_gadgets_selftest.cpp)
-  games_ach_selftests(log, options);            // and their achievements (games_ach_selftest.cpp)
-  session_selftests(log, options, first);       // the launcher's session game (ach_session_selftest.cpp)
-  loudness_selftests(log, options, first);
-  select_selftests(log, options, first);
-  zip_selftests(log, options, first);
+  if (!found) {
+    std::fprintf(stderr, "RoseGarden: the self-test has no group %s\n", group.c_str());
+    return 2;
+  }
   return write_json() ? 0 : 1;
 }
 
