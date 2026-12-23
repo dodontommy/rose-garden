@@ -45,17 +45,22 @@ def msvc_environment() -> dict[str, str]:
 CHECK_EXE = "RoseGardenCheck.exe"  # the copy of RoseGarden.exe the checks and the workers run
 
 
-def build_mac(tree: Path) -> bool:
-    """Both processors in one program, as packaging/macos/build.py makes the release (the `release` steps check it)."""
+def build_mac(tree: Path, universal: bool) -> bool:
+    """For this Mac's processor, or both in one program, as packaging/macos/build.py makes the release (the self-test's
+    group `release` checks that). ccache, where it is there, keeps what other worktrees built."""
+    archs = "arm64;x86_64" if universal else os.uname().machine
+    kept = shutil.which("ccache") is not None
+    cache = [f"-DCMAKE_{language}_COMPILER_LAUNCHER=ccache" for language in ("C", "CXX") if kept]
+    env = {**os.environ, "CCACHE_BASEDIR": str(tree), "CCACHE_NOHASHDIR": "1"}
     out = tree / "build" / "release"
     steps = (
         ["cmake", "-S", str(tree), "-B", str(out), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
-         "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0",
+         f"-DCMAKE_OSX_ARCHITECTURES={archs}", "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0", *cache,
          f"-DIBARA_ROM_DIR={home.rom_dir().as_posix()}"],
-        ["cmake", "--build", str(out), "-j", str(os.cpu_count() or 2)],
+        ["cmake", "--build", str(out), "-j", str(JOBS)],
     )
     for step in steps:
-        r = subprocess.run(step, capture_output=True, text=True)
+        r = subprocess.run(["nice", "-n", "10", *step], capture_output=True, text=True, env=env)
         if r.returncode != 0:
             print((r.stdout + r.stderr)[-4000:])
             return False
@@ -68,17 +73,18 @@ def build_mac(tree: Path) -> bool:
     return True
 
 
-def build(tree: Path) -> bool:
-    """Configure and build. True when the build succeeded. Raises InfraError when the toolchain is missing."""
+def build(tree: Path, universal: bool = False) -> bool:
+    """Configure and build (``universal``: a Mac's program for both processors). True when the build succeeded.
+    Raises InfraError when the toolchain is missing."""
     if sys.platform == "darwin":
-        return build_mac(tree)
+        return build_mac(tree, universal)
     env = msvc_environment()
     path = next((v for k, v in env.items() if k.lower() == "path"), "")
     cmake = shutil.which("cmake.exe", path=path)
     if cmake is None or shutil.which("ninja.exe", path=path) is None or shutil.which("cl.exe", path=path) is None:
         raise home.InfraError("cmake, ninja or cl is not on the MSVC environment's PATH")
     out = tree / "build" / "release"
-    low = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+    low = home.priority()
     steps = (
         [cmake, "-S", str(tree), "-B", str(out), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
          f"-DIBARA_ROM_DIR={home.rom_dir().as_posix()}"],

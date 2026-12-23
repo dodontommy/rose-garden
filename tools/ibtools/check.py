@@ -227,7 +227,7 @@ def runner_trace(tree: Path, sc: oracle.Scenario, out: Path, wav: Path | None = 
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=300 + sc.frames,
                            env={**os.environ, "IBARA_CLOCK": oracle.clock_text()},
-                           creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
+                           creationflags=home.priority())
     except subprocess.TimeoutExpired:
         return "the runner timed out"
     if r.returncode != 0:

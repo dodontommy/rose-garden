@@ -15,6 +15,13 @@ class InfraError(Exception):
     pass
 
 
+def priority() -> int:
+    """The Windows priority of the checks' processes: a gate's go before a worker's own, so that eight workers at once
+    do not make a gate's timed steps late. Both stay under the owner's programs."""
+    gate = "FOREMAN_GATE_CONTEXT" in os.environ or "FOREMAN_BASE_MERGE" in os.environ  # only foreman sets these
+    return getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS" if gate else "IDLE_PRIORITY_CLASS", 0)
+
+
 def tree() -> Path:
     """The checkout the command runs in (a foreman worktree, or the main working tree)."""
     here = Path.cwd().resolve()

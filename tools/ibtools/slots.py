@@ -7,7 +7,6 @@ A slot is a file in the main working tree that a process holds locked; the syste
 from __future__ import annotations
 
 import os
-import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -15,8 +14,7 @@ from typing import IO
 
 from ibtools import home
 
-# A Mac that runs nothing else (ibtools.mac) gives all but two of its cores.
-SLOTS = max(2, (os.cpu_count() or 4) - 2 if sys.platform == "darwin" else (os.cpu_count() or 4) // 2)
+SLOTS = max(2, (os.cpu_count() or 4) // 2)
 
 
 def _take(f: IO[bytes]) -> bool:
