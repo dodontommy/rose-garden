@@ -3,6 +3,38 @@
 # standing upright (1080 x 1920), where an upright shooter belongs.
 
 [[task]]
+id = "mac-selftest"
+kind = "app"
+goal = """The whole self-test passes on a Mac with the real games.
+
+On the owner's Mac (M4, macOS 26.2) the board computes exactly what it does on the PC: all 20 scenario runs, 163,800
+frames, have the same work RAM, picture and sound. The self-test passes there but for three steps, and in all three the
+program was right and the test's rule too narrow, because the credit its script plays went another way than on Windows
+and Linux (the same way each time on the Mac):
+
+- `blk-gadgets`: two power items taken in one frame (6891: level 0 and 0 of 1 to level 1 and 1). The rule knows one.
+- `pink-ach-six`: the ship was hit at frame 11253, after the boss had come (the program: 11251) and before the test
+  saw it (11254), so the program rightly gave no `boss_no_miss` and the test wanted it.
+- `pink-gadgets`: every count right, but something was drawn over the ship icons in 874 frames against 7,050 seen, more
+  than the tenth the rule allows.
+
+1. Find out why the scripted credit differs on the Mac although the clock is fixed in a self-test and the board is the
+   same: what feeds the script or the board there that is not the same everywhere (the window's size or scale, frames
+   run per turn of the loop, a thread's result, the order of a container, an uninitialised value)? Something the player
+   could notice, or that would make a replay from one system play differently on another, is a fault: fix it. A
+   replay made on one system must play the same on every other: check it with the replays the two machines record.
+2. Make those three rules say what the game does, no looser than that: two items in a frame counted as two; the boss's
+   coming judged as the program's documented rule has it, the test still finding it by itself; the icons' limit
+   measured against a reason instead of a tenth.
+3. If after 1 the credit is the same on every system, keep the cases that failed covered some other way (a scripted
+   event), so the rules in 2 are tried.
+
+Also README.md's "Not tried yet" paragraph: the games have now been compared on a Mac too (Apple Silicon, as above) and
+all three play in the self-test there; what is still untried is a person playing on it (sound, pad, full screen), the
+Intel app on an Intel Mac, and Linux on a desktop or a Steam Deck. Update "How it is checked" and findings.md to match."""
+allowed_paths = ["app/**", "runner/**", "README.md", "docs/notes/findings.md"]
+
+[[task]]
 id = "fast-blitter"
 kind = "app"
 goal = """The blitter draws at least twice as fast, computing exactly the same thing.

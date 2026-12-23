@@ -1,10 +1,12 @@
-"""Build the C++ tree with MSVC and Ninja. Gate machinery: locked, changed only by a person."""
+"""Build the C++ tree with MSVC and Ninja (on a Mac: Apple Clang). Gate machinery: locked, changed only by a
+person."""
 
 from __future__ import annotations
 
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from ibtools import home
@@ -13,10 +15,12 @@ JOBS = max(1, (os.cpu_count() or 2) // 2)  # half the cores: three tasks may bui
 
 
 def runner_exe(tree: Path) -> Path:
-    return tree / "build" / "release" / "ibara-headless.exe"
+    return tree / "build" / "release" / ("ibara-headless.exe" if os.name == "nt" else "ibara-headless")
 
 
 def msvc_environment() -> dict[str, str]:
+    if sys.platform == "darwin":
+        return dict(os.environ)
     program_files = os.environ.get("PROGRAMFILES(X86)", "C:\\Program Files (x86)")
     vswhere = Path(program_files) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
     if not vswhere.is_file():
@@ -41,8 +45,33 @@ def msvc_environment() -> dict[str, str]:
 CHECK_EXE = "RoseGardenCheck.exe"  # the copy of RoseGarden.exe the checks and the workers run
 
 
+def build_mac(tree: Path) -> bool:
+    """Both processors in one program, as packaging/macos/build.py makes the release (the `release` steps check it)."""
+    out = tree / "build" / "release"
+    steps = (
+        ["cmake", "-S", str(tree), "-B", str(out), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+         "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0",
+         f"-DIBARA_ROM_DIR={home.rom_dir().as_posix()}"],
+        ["cmake", "--build", str(out), "-j", str(os.cpu_count() or 2)],
+    )
+    for step in steps:
+        r = subprocess.run(step, capture_output=True, text=True)
+        if r.returncode != 0:
+            print((r.stdout + r.stderr)[-4000:])
+            return False
+    # The names the workers are allowed to run and are told of, for one that works here.
+    app = out / "RoseGarden.app" / "Contents" / "MacOS" / "RoseGarden"
+    for name, target in ((CHECK_EXE, app), ("ibara-headless.exe", out / "ibara-headless")):
+        script = out / name
+        script.write_text(f'#!/bin/sh\nexec "{target}" "$@"\n', encoding="utf-8")
+        script.chmod(0o755)
+    return True
+
+
 def build(tree: Path) -> bool:
     """Configure and build. True when the build succeeded. Raises InfraError when the toolchain is missing."""
+    if sys.platform == "darwin":
+        return build_mac(tree)
     env = msvc_environment()
     path = next((v for k, v in env.items() if k.lower() == "path"), "")
     cmake = shutil.which("cmake.exe", path=path)

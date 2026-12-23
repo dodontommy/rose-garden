@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ibtools import build, check, home, oracle, smoke
+from ibtools import build, check, home, mac, oracle, smoke
 
 MAX_BYTES = 400_000  # nothing this repository should hold is larger; ROMs and generated code are
 FONT_BYTES = 12_000_000  # a Japanese font under app/assets/fonts, with its licence beside it
@@ -103,6 +103,9 @@ def main() -> int:
     sm = sub.add_parser("smoke", help="build the program and run its hidden self-test")
     sm.add_argument("--only", nargs="+", metavar="GROUP",
                     help="only these groups of app/selftest-groups.txt and what they need: a quick look, not the gate")
+    mc = sub.add_parser("mac", help="run a check of this tree on the Mac (ibtools/mac.py)")
+    mc.add_argument("what", choices=sorted(mac.COMMANDS))
+    mc.add_argument("args", nargs=argparse.REMAINDER, help="the check's own arguments")
     sub.add_parser("nodata", help="refuse game data in the repository")
     sub.add_parser("review-context", help="print the reviewer's input")
     a = p.parse_args()
@@ -133,6 +136,8 @@ def main() -> int:
             return 0 if build.build(tree) else 1
         if a.cmd == "smoke":
             return smoke.run(tree, a.only)
+        if a.cmd == "mac":
+            return mac.run(tree, a.what, a.args)
         if a.cmd == "nodata":
             return nodata(tree)
         if os.environ.get("FOREMAN_WORKTREE"):

@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -28,12 +29,14 @@ GROUP_SECONDS = 900  # the longest group takes about a quarter of this with ever
 
 
 def exe(tree: Path) -> Path:
+    if sys.platform == "darwin":
+        return tree / "build" / "release" / "RoseGarden.app" / "Contents" / "MacOS" / "RoseGarden"
     return tree / "build" / "release" / "RoseGarden.exe"
 
 
 def check_exe(tree: Path) -> Path:
     """The copy the self-test runs from (build.CHECK_EXE), so no process is named RoseGarden.exe for long."""
-    return tree / "build" / "release" / build.CHECK_EXE
+    return exe(tree) if sys.platform == "darwin" else tree / "build" / "release" / build.CHECK_EXE
 
 
 def _run(cmd: list[str], seconds: int, group: str = "") -> tuple[int | None, str]:

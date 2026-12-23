@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -58,7 +59,7 @@ def main() -> int:
     if args.build and not build.build(tree):
         print("build failed")
         return 2
-    exe = tree / "build" / "release" / "ibara-recomp-check.exe"
+    exe = tree / "build" / "release" / ("ibara-recomp-check.exe" if os.name == "nt" else "ibara-recomp-check")
     work = tree / "build" / "recomp-check"
     work.mkdir(parents=True, exist_ok=True)
     timings = [args.timing] if args.timing else ["interpreter", "cache"]
