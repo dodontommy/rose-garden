@@ -98,6 +98,8 @@ GadgetDrop gadget_drop(uint8_t code, int medal_step) {
   return d;
 }
 
+uint32_t gadget_item_colour(int kind) { return item_colour(kind); }
+
 const char *gadget_item_name(int kind) {
   // What each kind does when taken (the pickup handlers from 0x0C06D0B0, findings.md).
   static const char *const names[8] = {"POWER", "OPTION", "PIECE", "MEDAL", "LEVEL", "BOMB", "1UP", "BONUS"};
@@ -278,7 +280,18 @@ void Gadgets::draw_rank(const SDL_FRect &box, bool full) {
   std::snprintf(t, sizeof t, "%d:%02d", secs / 60, secs % 60);
   type(pts.empty() ? "-:--" : t, left, ly + gh - th, 0, 2, dim);
   const float hx = left + type_w("DDDDDD", 0, 2) + std::round((full ? 20 : 14) * u);
-  const SDL_FRect h{hx, ly, right - hx, gh};
+  rank_graph({hx, ly, right - hx, gh});
+}
+
+void Gadgets::rank_graph(const SDL_FRect &h) {
+  const PlayReading &p = play_;
+  const float line = std::max(1.0f, std::round(u_));
+  const auto &pts = history_.points();
+  auto mix = [](uint32_t a, uint32_t b, float t) {
+    const SDL_FColor x = rgb(a), y = rgb(b);
+    return SDL_FColor{x.r + (y.r - x.r) * t, x.g + (y.g - x.g) * t, x.b + (y.b - x.b) * t, 1.0f};
+  };
+  auto colour = [&](float t) { return t < 0.5f ? mix(kTealLight, kGold, t * 2) : mix(kGold, kCrimson, t * 2 - 1); };
   fill_rect(r_, h, rgb(0x000000, 0.38f));
   fill_rect(r_, {h.x, h.y + h.h - line, h.w, line}, rgb(kCream, 0.22f));
   if (pts.empty() || p.rank_top == 0) return;

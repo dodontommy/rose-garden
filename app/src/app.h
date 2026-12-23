@@ -341,6 +341,10 @@ class App {
   std::string note_;
   uint64_t note_ns_ = 0;
   void show_note(const std::string &text);
+  // Whether a mark over play (a replay, the speed, a casual credit) or a note shows now: on an upright screen the
+  // gadgets then leave them a place (plan_gadgets' `marks`). `marks_held_`: the self-test's, as if one did.
+  bool marks_shown() const;
+  bool marks_held_ = false;
   // A pad plugged in or pulled out: the input takes it, a note says whose it is, and play pauses for a player's
   // pad pulled out.
   void pad_event(const SDL_Event &e);

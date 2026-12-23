@@ -28,8 +28,8 @@ void Ui::draw_play_marks(const UiState &st, int width, int height, float now) {
   H_ = height;
   s_ = std::min(static_cast<float>(width) / 1920.0f, static_cast<float>(height) / 1080.0f);
   now_ = now;
-  // On an upright screen: in the strip the gadgets keep clear at the right end of the band above the game.
-  const MarksPlace place = marks_place(set_, width, height);
+  // On an upright screen: in the strip beside the gadgets above or below the game.
+  const MarksPlace place = marks_place(set_, width, height, st.game ? gadget_set(st.game->id) : 0);
   if (place.bands) s_ = place.u;
   const float u = s_;
   if (!text_.ok()) return;

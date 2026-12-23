@@ -138,8 +138,9 @@ struct GadgetDrop {
   bool sub_known = true;
 };
 GadgetDrop gadget_drop(uint8_t code, int medal_step);
-// Its name as the gadget shows it, in capitals.
+// Its name as the gadget shows it, in capitals; and its colour there.
 const char *gadget_item_name(int kind);
+uint32_t gadget_item_colour(int kind);
 
 // What the play gadgets read after a board frame.
 struct PlayReading {
@@ -224,10 +225,22 @@ struct GadgetPlan {
   SDL_FRect speed{}, inputs{};  // empty (w 0) when not shown
   SDL_FRect rank{}, power{}, medal{}, lives{}, items{}, bombs{}, shield{}, boss{}, pace{};
   SDL_FRect column[2]{};        // the room beside the game, left and right (in `bands`: above and below)
-  // An upright screen (ScreenLayout::bands): the left column's gadgets in rows in the band above the game, the right
-  // column's in the band below, at the scale `u` (1080p pixels to the screen's).
+  // An upright screen (ScreenLayout::bands): the left column's gadgets in a row (or two) across the band above the game,
+  // the right column's in the band below, each row centred on the game. Each band has its own scale (1080p pixels to
+  // the screen's), as large as it holds them. With Full they are tiles there, made for the bands' height: those that
+  // matter most in play (rank, shot power, the drop order, bombs, shield, the boss) wider than those only looked up.
   bool bands = false;
-  float u = 0;  // the scale they are drawn at; 0: the screen's height over 1080
+  bool tiles = false;
+  float u = 0;          // the scale they are drawn at (in `bands`, the smaller band's); 0: the screen's height over 1080
+  float band_u[2]{};    // in `bands`: each band's
+  // In `bands`: where the marks over play stand while there are any (marks_place), clear of every gadget and the game.
+  SDL_FRect marks{};
+  float marks_u = 0;
+  // The scale the panel `b` is drawn at.
+  float scale_of(const SDL_FRect &b) const {
+    if (!bands) return u;
+    return b.y >= column[1].y && column[1].h > 0 ? band_u[1] : band_u[0];
+  }
   bool shown() const {
     for (const SDL_FRect &b : boxes())
       if (b.w > 0) return true;
@@ -239,18 +252,24 @@ struct GadgetPlan {
   }
 };
 // `inputs_rows`: player rows the input display holds (1, or 2 when two play). `has`: the play gadgets the game has
-// (gadget_set); no other is placed.
-GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows = 1, uint32_t has = kIbaraGadgets);
+// (gadget_set); no other is placed. `marks`: a mark over play (or a note) shows now: on an upright screen it is given a
+// place (GadgetPlan::marks) clear of every gadget, a row laid narrower, still centred, where no band has room beside
+// its row; without one the gadgets keep nothing for it.
+GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows = 1, uint32_t has = kIbaraGadgets,
+                        bool marks = false);
 
 // Where the marks over play (Ui::draw_play_marks: a replay, the speed, a casual credit) and the program's notes in
-// play stand on an upright screen: a strip at the right end of the band above the game, which the gadgets there keep
-// clear of, and the scale they are set at. Beside the game (`bands` false) they keep the screen's top left.
+// play stand on an upright screen, and the scale they are set at: a strip in a band, beside the row of gadgets there
+// (the band above's right end where it has room), over the side art alone. Nothing is kept for them while none shows;
+// while one does (plan_gadgets with `marks`), where no band has room beside its gadgets, one band's row is laid
+// narrower, still centred, so that one has. `has`: the play gadgets the game has (gadget_set). Beside the game
+// (`bands` false) they keep the screen's top left.
 struct MarksPlace {
   bool bands = false;
   SDL_FRect strip{};
   float u = 1;
 };
-MarksPlace marks_place(const Settings &s, int w, int h);
+MarksPlace marks_place(const Settings &s, int w, int h, uint32_t has);
 
 class Gadgets {
  public:
@@ -270,6 +289,8 @@ class Gadgets {
   GadgetPlan draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Settings &s, int w, int h, uint64_t now_ns);
   // Where the next draw will put them (before the screen under them is drawn).
   GadgetPlan plan(const Settings &s, int w, int h) const;
+  // Whether a mark over play or a note shows with the next draw (plan_gadgets' `marks`).
+  void set_marks(bool on) { marks_ = on; }
 
   const SpeedMeter &speed() const { return speed_; }
   bool reads_memory() const { return mem_ != nullptr; }
@@ -307,6 +328,32 @@ class Gadgets {
   // gadgets_versus.cpp
   void draw_boss(const SDL_FRect &box, bool full);
   void draw_pace(const SDL_FRect &box, bool full);
+  // gadgets_tile.cpp: the same as tiles, above and below the game (GadgetPlan::tiles).
+  void tile_speed(const SDL_FRect &box, uint64_t now_ns);
+  void tile_inputs(const SDL_FRect &box);
+  void tile_rank(const SDL_FRect &box);
+  void tile_power(const SDL_FRect &box);
+  void tile_medal(const SDL_FRect &box);
+  void tile_lives(const SDL_FRect &box);
+  void tile_items(const SDL_FRect &box);
+  void tile_bombs(const SDL_FRect &box);
+  void tile_shield(const SDL_FRect &box);
+  void tile_boss(const SDL_FRect &box);
+  void tile_pace(const SDL_FRect &box);
+  // A tile's line: `label` dim at the left, `value` at the right, both small, their cells' top at `top`. Where the
+  // label and `widest` (the widest value the line ever holds; the value when empty) do not fit side by side, the label
+  // stands on a line of its own above the value, so a label never comes and goes with the value. Returns the foot;
+  // tile_line_h the height it takes.
+  float tile_line(const SDL_FRect &box, float top, std::string_view label, std::string_view value, SDL_FColor c,
+                  std::string_view widest = {});
+  float tile_line_h(const SDL_FRect &box, std::string_view label, std::string_view widest) const;
+  // Where a tile of the input display at scale `u`, with `rows` players, has player `p`'s button `b`: its centre and
+  // radius.
+  static void tile_button(const SDL_FRect &box, float u, int rows, int p, int b, float &x, float &y, float &radius);
+  // Shared by the panels and the tiles: the speed's history, the credit's rank and its score against the best.
+  void speed_graph(const SDL_FRect &g);
+  void rank_graph(const SDL_FRect &h);
+  void pace_graph(const SDL_FRect &g, bool live);
   // A small word at the right end of the title band, on the title's foot.
   void band_right(const SDL_FRect &box, std::string_view s, bool full, SDL_FColor c);
   // The largest whole-number scale up to `k` at which `s` is no wider than `room`.
@@ -337,6 +384,7 @@ class Gadgets {
   SDL_FRect boss_bar_{}, rank_gauge_{};
   ScorePace pace_;
   bool was_in_play_ = false;
+  bool marks_ = false;
   GadgetPlan last_;
 };
 

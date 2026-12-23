@@ -109,7 +109,6 @@ void Gadgets::draw_pace(const SDL_FRect &box, bool full) {
 
   const int nk = full ? 3 : 2;
   const float y0 = box.y + std::round((full ? 60 : 54) * u), nh = type_h(2, nk);
-  const float line = std::max(1.0f, std::round(u));
   if (live) {
     // The numerals have no signs: a plus or a minus drawn before them, gold ahead and crimson behind.
     const int64_t d = pace_.difference();
@@ -118,13 +117,15 @@ void Gadgets::draw_pace(const SDL_FRect &box, bool full) {
     // The numerals stand on one foot whatever size they fit at; the sign at their middle.
     const std::string num = std::to_string(d < 0 ? -d : d);
     const float sign = d ? sw + std::round((full ? 12 : 8) * u) : 0;
-    const int k = fit_k(num, 2, nk, right - left - sign);
-    const float cy = std::round(y0 + nh - type_h(2, k) / 2);
+    // In the letters, which are narrower, where even the smallest numerals are too wide (a panel set small).
+    const int face = type_w(num, 2, 1) > right - left - sign ? 0 : 2;
+    const int k = fit_k(num, face, nk, right - left - sign);
+    const float cy = std::round(y0 + nh - type_h(face, k) / 2);
     if (d != 0) {
       fill_rect(r_, {left, cy - std::round(sh / 2), sw, sh}, c);
       if (d > 0) fill_rect(r_, {left + std::round((sw - sh) / 2), cy - std::round(sw / 2), sh, sw}, c);
     }
-    type(num, left + sign, y0 + nh - type_h(2, k), 2, k, d < 0 ? rgb(0xffb0bc) : rgb(0xffffff));
+    type(num, left + sign, y0 + nh - type_h(face, k), face, k, d < 0 ? rgb(0xffb0bc) : rgb(0xffffff));
   } else if (!pace_.best().known()) {
     // Nothing to measure against yet: the first plain credit makes it.
     const float ty = y0 + std::round((nh - type_h(0, 2)) / 2);
@@ -134,7 +135,11 @@ void Gadgets::draw_pace(const SDL_FRect &box, bool full) {
   }
 
   // The difference over the credit, about a line where the two are even; the stages' starts marked.
-  const SDL_FRect g{left, y0 + nh + std::round((full ? 12 : 8) * u), right - left, std::round((full ? 54 : 28) * u)};
+  pace_graph({left, y0 + nh + std::round((full ? 12 : 8) * u), right - left, std::round((full ? 54 : 28) * u)}, live);
+}
+
+void Gadgets::pace_graph(const SDL_FRect &g, bool live) {
+  const float line = std::max(1.0f, std::round(u_));
   fill_rect(r_, g, rgb(0x000000, 0.38f));
   const std::vector<RankHistory::Point> &pts = pace_.history().points();
   if (!live || pts.empty()) {

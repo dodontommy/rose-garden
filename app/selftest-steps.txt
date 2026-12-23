@@ -149,11 +149,13 @@ first-run-screen-two
 first-run-screen-once
 tall-pages
 tall-play
+tall-gadget-sizes
 tall-rotated
 tall-sizes
 tall-resize
 tall-blk-pages
 tall-blk-play
+tall-blk-gadget-sizes
 tall-pink-pages
 tall-pink-play
 museum-ibara
@@ -175,3 +177,4 @@ clip-small
 clip-pace
 clip-disk-full
 clip-cancel
+tall-pink-gadget-sizes

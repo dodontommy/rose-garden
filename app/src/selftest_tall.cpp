@@ -10,11 +10,15 @@
 //                  room; every gadget the game has asked for in one band of a display with room for one row (1080 x
 //                  1800): the first in order shown, the plan saying the rest are left out; the sisters' silhouettes in
 //                  the band below only while no gadget stands there.
+//   tall-gadget-sizes  the gadgets at their fullest with a boss up, Full and Compact, at 1080 x 1920, 1440 x 2560 and
+//                  800 x 1280, and with whole-number scaling: placed, centred, sized and kept apart as they should be.
+//                  Pictures tall-gadgets-*.png.
 //   tall-rotated   (Ibara's start) the picture turned a quarter: across the screen's width, turned right, no gadget.
 //   tall-sizes     (Ibara's start) the main pages and the game at 2160 x 3840 and at 800 x 1280, measured the same way.
 //   tall-resize    (Ibara's start) a wide display made upright and back, in a menu and in play, across the square: laid
 //                  out again at once, the page, its tab and its entry kept.
-// The other games' groups run tall-pages and tall-play in their looks (their steps named tall-blk-* and tall-pink-*).
+// The other games' groups run tall-pages, tall-play and tall-gadget-sizes in their looks (their steps named tall-blk-*
+// and tall-pink-*).
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -81,7 +85,7 @@ void tall_selftests(SelftestLog &log, const Options &options, const std::filesys
   const bool ibara = phase == kTallSelftestPhase;
   const char *id = phase == kTallBlkSelftestPhase ? "ibarablk" : phase == kTallPinkSelftestPhase ? "pinkswts" : "ibara";
   const std::string pre = prefix(phase);
-  std::vector<std::string> steps = {pre + "pages", pre + "play"};
+  std::vector<std::string> steps = {pre + "pages", pre + "play", pre + "gadget-sizes"};
   if (ibara) steps.insert(steps.end(), {"tall-rotated", "tall-sizes", "tall-resize"});
   Options o = options;
   if (!ibara) {
@@ -279,7 +283,7 @@ void App::add_tall_steps() {
     rec_.casual = keep_casual;
     const ScreenLayout l = layout_screen(settings_, canvas_w_, canvas_h_);
     const GadgetPlan plan = gadgets_.last_plan();
-    const MarksPlace m = marks_place(settings_, canvas_w_, canvas_h_);
+    const MarksPlace m = marks_place(settings_, canvas_w_, canvas_h_, game_ ? gadget_set(game_->id) : 0);
     std::vector<std::string> wrong;
     int marks = 0;
     for (const InkBox &b : boxes) {
@@ -308,8 +312,9 @@ void App::add_tall_steps() {
     const std::string keep_lang = language();
     const bool keep_fast = fast_, keep_casual = rec_.casual, keep_slow = slow_, keep_step = stepping_;
     fast_ = slow_ = stepping_ = rec_.casual = false;
+    marks_held_ = true;  // the gadgets laid out as while the marks drawn by hand below show
     const ScreenLayout l = layout_screen(settings_, canvas_w_, canvas_h_);
-    const MarksPlace m = marks_place(settings_, canvas_w_, canvas_h_);
+    const MarksPlace m = marks_place(settings_, canvas_w_, canvas_h_, game_ ? gadget_set(game_->id) : 0);
     const SDL_FRect screen{0, 0, static_cast<float>(canvas_w_), static_cast<float>(canvas_h_)};
     std::vector<std::string> wrong;
     int marks = 0;
@@ -361,6 +366,7 @@ void App::add_tall_steps() {
               write_png(st_->out / (pre + "play-replay-mark-" + lang + ".png"), rgb, w, h);
     }
     set_language(keep_lang);
+    marks_held_ = false;
     fast_ = keep_fast;
     rec_.casual = keep_casual;
     slow_ = keep_slow;
@@ -511,6 +517,181 @@ void App::add_tall_steps() {
                         : ", (no silhouettes in this set's art)");
     if (!rgb.empty()) write_png(st_->out / (pre + "play-figures.png"), rgb, w, h);
     step(pre + "play", p.play_ok, pre + "play-full.png", p.play_note);
+    return true;
+  });
+  // tall-gadget-sizes: the gadgets as the settings have them first (every one the game has, the speed meter and the
+  // rank or its stand-in above, the rest below), each at its fullest and a boss up, Full and Compact, on upright
+  // displays of three sizes and with whole-number scaling: all shown, inside their bands, clear of the game and of
+  // each other, their words inside them; each row centred on the game; the marks' place clear of every gadget and the
+  // game; Full as tiles where the room allows, those that matter most in play wider, every word at twice the game's
+  // letters at the least; Compact smaller than Full; whole-number scaling, which leaves more room, larger than fit.
+  S_.push_back([=, this] {
+    const Settings keep = settings_;
+    const PlayReading real = gadgets_.play();
+    const bool pink = game_ && std::string_view(game_->id) == "pinkswts";
+    const uint32_t has = game_ ? gadget_set(game_->id) : 0;
+    PlayReading r = real;
+    r.in_play = true;
+    r.power = 5, r.power_count = 5, r.power_need = 6;
+    r.medal_step = 18, r.medal_value = 10000, r.medals_out = 12;
+    r.bombs = 4, r.pieces = 39;
+    r.lives = 6, r.hits = 0, r.extend_next = pink;
+    r.charge = 127, r.ship_speed = 3;
+    r.rank_raw = 0x10, r.rank_top = 0xE00000;
+    r.drop_place = 24;
+    r.next_codes = pink ? std::vector<uint8_t>{6, 1, 3, 0, 3, 0} : std::vector<uint8_t>{3, 13, 4, 0, 3, 0};
+    std::vector<BossWatch::Part> parts;
+    for (int i = 0; i < 6; ++i) parts.push_back({i, 1, 0x2d, 10000, 25 - 3 * i, 25});
+    gadgets_.boss().show_for_test(BossWatch::State::kHere, {20, 1, 0x2d, 100000, 320, 500}, parts, 84 * 60 + 37);
+    gadgets_.pace().show_for_test(-1234560, 98765430);
+    int asked = 2;
+    for (uint32_t b = has; b; b &= b - 1) ++asked;
+    // The game's letters' capitals at their own size: every word of a gadget in Full stands at twice it at the least.
+    const GameType &gt = art_.type();
+    const float cap = gt.ok(Face::kSmall) ? static_cast<float>(gt.baseline(Face::kSmall) - gt.cap_top(Face::kSmall)) : 0;
+    struct Size {
+      SDL_Point px;
+      Scaling scaling;
+      const char *tag;
+    };
+    const Size sizes[] = {{{1080, 1920}, Scaling::kFit, "1080x1920"},
+                          {{1440, 2560}, Scaling::kFit, "1440x2560"},
+                          {{800, 1280}, Scaling::kFit, "800x1280"},
+                          {{1080, 1920}, Scaling::kInteger, "1080x1920-whole"}};
+    std::vector<std::string> wrong;
+    std::string note;
+    float fit_u[2] = {0, 0}, fit_area = 0;
+    for (const Size &sz : sizes) {
+      float area[2] = {0, 0};
+      for (const GadgetLayout lay : {GadgetLayout::kFull, GadgetLayout::kCompact}) {
+        const bool full = lay == GadgetLayout::kFull;
+        const std::string tag = std::string(sz.tag) + (full ? " Full" : " Compact");
+        settings_ = keep;
+        settings_.scaling = sz.scaling;
+        settings_.gadget_layout = lay;
+        test_canvas_ = sz.px;
+        gadgets_.show_for_test(r);
+        std::vector<uint8_t> rgb;
+        int w = 0, h = 0;
+        const std::vector<InkBox> boxes = measured(rgb, w, h);
+        const GadgetPlan plan = gadgets_.last_plan();
+        const ScreenLayout l = layout_screen(settings_, w, h);
+        const auto all = plan.boxes();
+        int shown = 0;
+        for (size_t i = 0; i < all.size(); ++i) {
+          const SDL_FRect &b = all[i];
+          if (b.w <= 0) continue;
+          ++shown;
+          area[full ? 0 : 1] += b.w * b.h;
+          if (overlaps(b, l.footprint)) wrong.push_back(tag + ": a gadget " + rect_text(b) + " OVER the game");
+          if (!inside(b, l.band[0]) && !inside(b, l.band[1])) wrong.push_back(tag + ": a gadget " + rect_text(b) + " NOT inside a band");
+          for (size_t j = 0; j < i; ++j)
+            if (all[j].w > 0 && overlaps(b, all[j])) wrong.push_back(tag + ": two gadgets overlap at " + rect_text(b));
+          // Its row: those beside it at its height. The row's ends as far from the game's middle on either side.
+          float x0 = b.x, x1 = b.x + b.w;
+          for (const SDL_FRect &o : all)
+            if (o.w > 0 && std::abs(o.y - b.y) < 0.5f) x0 = std::min(x0, o.x), x1 = std::max(x1, o.x + o.w);
+          const float mid = l.footprint.x + l.footprint.w / 2;
+          if (std::abs((x0 + x1) / 2 - mid) > 1.5f)
+            wrong.push_back(tag + ": a row " + std::to_string(static_cast<int>(x0)) + " to " + std::to_string(static_cast<int>(x1)) +
+                            " NOT centred on the game");
+        }
+        if (shown != asked || plan.crowded) wrong.push_back(tag + ": " + std::to_string(shown) + " of " + std::to_string(asked) + " shown");
+        if (!plan.bands) wrong.push_back(tag + ": NOT laid out above and below");
+        // While a mark shows: the same look, every gadget whole, the marks' place clear of all and of the game, no
+        // band larger than without it; without one, nothing kept for it (no band smaller than with it).
+        const GadgetPlan with = plan_gadgets(settings_, w, h, 1, has, true);
+        if (with.marks.w <= 0 || overlaps(with.marks, l.footprint) || (!inside(with.marks, l.band[0]) && !inside(with.marks, l.band[1])))
+          wrong.push_back(tag + ": the marks' place " + rect_text(with.marks) + " NOT inside a band");
+        if (with.tiles != plan.tiles || with.layout != plan.layout || with.crowded != plan.crowded)
+          wrong.push_back(tag + ": a mark CHANGES the gadgets' look");
+        int with_shown = 0;
+        for (const SDL_FRect &b : with.boxes()) {
+          if (b.w <= 0) continue;
+          ++with_shown;
+          if (overlaps(b, with.marks)) wrong.push_back(tag + ": a gadget " + rect_text(b) + " in the marks' place");
+          if (overlaps(b, l.footprint) || (!inside(b, l.band[0]) && !inside(b, l.band[1])))
+            wrong.push_back(tag + ": with a mark, a gadget " + rect_text(b) + " NOT inside a band");
+        }
+        if (with_shown != shown) wrong.push_back(tag + ": with a mark " + std::to_string(with_shown) + " shown");
+        for (int side = 0; side < 2; ++side)
+          if (with.band_u[side] > plan.band_u[side] + 1e-3f) wrong.push_back(tag + ": a band SMALLER without a mark than with one");
+        for (const std::string &q : ink_problems(boxes, w, h)) wrong.push_back(tag + ": " + q);
+        // Full where the bands are deep enough for tiles: they are, the wider those that matter most, and their words
+        // large; whole-number scaling as large as fit's at the least.
+        const bool roomy = sz.px.x >= 1080;
+        if (full && roomy) {
+          if (!plan.tiles) wrong.push_back(tag + ": NOT as tiles");
+          const SDL_FRect *most[] = {&plan.rank, &plan.power, &plan.items, &plan.bombs, &plan.shield, &plan.boss};
+          const SDL_FRect *less[] = {&plan.speed, &plan.inputs, &plan.medal, &plan.lives, &plan.pace};
+          // In the same band (each band has its own scale: with whole-number scaling the one with room across grows).
+          for (const SDL_FRect *a : most)
+            for (const SDL_FRect *b : less)
+              if (a->w > 0 && b->w > 0 && inside(*a, l.band[0]) == inside(*b, l.band[0]) && a->w <= b->w)
+                wrong.push_back(tag + ": a gadget that matters most NOT wider than one looked up beside it");
+          int small = 0;
+          std::string first;
+          for (const InkBox &b : boxes) {
+            if (b.region.size() < 7 || b.region.compare(b.region.size() - 7, 7, " gadget") != 0) continue;
+            if (std::none_of(b.text.begin(), b.text.end(), [](char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); }))
+              continue;
+            if (cap > 0 && b.ink.h < 2 * cap - 0.5f && !small++) first = "\"" + b.text + "\" in " + b.region;
+          }
+          if (small) wrong.push_back(tag + ": " + std::to_string(small) + " words smaller than twice the letters, " + first);
+          bool larger = false;
+          for (int side = 0; side < 2; ++side) {
+            if (sz.scaling == Scaling::kFit && sz.px.x == 1080) fit_u[side] = plan.band_u[side];
+            if (sz.scaling == Scaling::kInteger && plan.band_u[side] + 1e-3f < fit_u[side])
+              wrong.push_back(tag + ": a band SMALLER with whole-number scaling than fitted");
+            larger = larger || plan.band_u[side] > fit_u[side] * 1.1f;
+          }
+          // Its bands a third deeper: the row with room across (the one above, three wide) larger, not only taller.
+          if (sz.scaling == Scaling::kInteger && !larger) wrong.push_back(tag + ": NO band larger with whole-number scaling than fitted");
+          if (sz.scaling == Scaling::kFit && sz.px.x == 1080) fit_area = area[0];
+          if (sz.scaling == Scaling::kInteger && area[0] <= fit_area * 1.05f)
+            wrong.push_back(tag + ": the gadgets take NO more room with whole-number scaling than fitted");
+        }
+        if (!full && area[1] >= area[0]) wrong.push_back(tag + ": NOT smaller than Full");
+        char scales[64];
+        std::snprintf(scales, sizeof scales, " %.2f above, %.2f below", plan.band_u[0], plan.band_u[1]);
+        note += tag + ": " + std::to_string(shown) + (plan.tiles ? " tiles" : full && !plan.fell_back ? " panels" : " compact") + scales +
+                ", " + std::to_string(boxes.size()) + " lines; ";
+        const std::string file = pre + "gadgets-" + sz.tag + (full ? "-full.png" : "-compact.png");
+        if (rgb.empty() || !write_png(st_->out / file, rgb, w, h)) wrong.push_back(tag + ": its picture NOT written");
+      }
+    }
+    // Four above and four below on 1080 x 1920, Full: tiles still, and with a mark too (one row narrower).
+    {
+      Settings four = keep;
+      four.gadget_layout = GadgetLayout::kFull;
+      four.scaling = Scaling::kFit;
+      four.gadget_speed = four.gadget_inputs = true;
+      four.gadget_speed_side = four.gadget_inputs_side = 0;
+      const auto at = places(four);
+      int above = 2;
+      for (size_t i = 0; i < at.size(); ++i) {
+        if (!(has & kOrder[i])) continue;
+        *at[i] = above < 4 ? GadgetPlace::kLeft : GadgetPlace::kRight;
+        ++above;
+      }
+      for (const bool mark : {false, true}) {
+        const GadgetPlan q = plan_gadgets(four, 1080, 1920, 1, has, mark);
+        int n = 0;
+        for (const SDL_FRect &b : q.boxes()) n += b.w > 0;
+        const std::string tag = std::string("four above, four below") + (mark ? ", a mark showing" : "");
+        if (!q.tiles || q.fell_back || q.crowded || n != asked) wrong.push_back(tag + ": NOT all as tiles");
+        if (mark && q.marks.w <= 0) wrong.push_back(tag + ": the marks given NO place");
+        char scales[96];
+        std::snprintf(scales, sizeof scales, "%s: %d tiles %.2f above, %.2f below; ", tag.c_str(), n, q.band_u[0], q.band_u[1]);
+        note += scales;
+      }
+    }
+    gadgets_.show_for_test(real);
+    gadgets_.boss().reset();
+    settings_ = keep;
+    test_canvas_ = {1080, 1920};
+    for (size_t i = 0; i < wrong.size() && i < 8; ++i) note += (i ? "; " : "PROBLEMS: ") + wrong[i];
+    step(pre + "gadget-sizes", wrong.empty(), pre + "gadgets-1080x1920-full.png", note);
     return true;
   });
 

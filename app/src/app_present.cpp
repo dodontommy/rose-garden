@@ -152,6 +152,11 @@ UiState App::ui_state() const {
   return s;
 }
 
+bool App::marks_shown() const {
+  const bool note = !note_.empty() && SDL_GetTicksNS() - note_ns_ < 2'800'000'000ull;
+  return player_ || fast_ || slow_ || stepping_ || rec_.casual || note || marks_held_;
+}
+
 // Upright, the sisters' silhouettes stand in the band below only while no gadget does.
 static void place_band_figures(GameScreen &screen, const Gadgets &gadgets, const Settings &s, int w, int h) {
   const ScreenLayout l = layout_screen(s, w, h);
@@ -171,6 +176,7 @@ void App::make_screen_preview() {
   };
   if (!make(preview_, canvas_w_, canvas_h_) || !make(preview_half_, canvas_w_ / 2, canvas_h_ / 2)) return;
   SDL_SetRenderTarget(renderer_, preview_);
+  gadgets_.set_marks(false);  // the preview shows play as it is without a mark
   place_band_figures(screen_, gadgets_, settings_, canvas_w_, canvas_h_);
   screen_.draw(renderer_, game_tex_, settings_, canvas_w_, canvas_h_);
   {
@@ -197,6 +203,7 @@ void App::render() {
   game_rect_ = layout_.view;
   if (mode_ == Mode::kGame) {
     SDL_SetRenderTarget(renderer_, canvas_);
+    gadgets_.set_marks(marks_shown());
     place_band_figures(screen_, gadgets_, settings_, canvas_w_, canvas_h_);
     screen_.draw(renderer_, game_tex_, settings_, canvas_w_, canvas_h_);
     // The gadgets beside the playfield, over the screen as shown (never into the board's own picture).
@@ -243,7 +250,7 @@ void App::present() {
   } else if (!note_.empty() && age < 2.8f && text_.ok()) {
     using namespace palette;
     const bool play = mode_ == Mode::kGame;
-    const MarksPlace place = marks_place(settings_, w, h);
+    const MarksPlace place = marks_place(settings_, w, h, game_ ? gadget_set(game_->id) : 0);
     const float a = std::clamp(age / 0.12f, 0.0f, 1.0f) * std::clamp((2.8f - age) / 0.5f, 0.0f, 1.0f);
     if (play && place.bands) {
       // An upright screen in play: at the foot of the marks' strip above the game, clear of the game and the gadgets,
