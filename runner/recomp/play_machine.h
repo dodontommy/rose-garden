@@ -19,7 +19,9 @@ namespace ibara::recomp {
 
 class PlayMachine {
  public:
-  PlayMachine(Roms roms, const RtcTime &clock, bool cache_timing);
+  // `probe` false: the CPU on the board's bus itself, with its plain memory reached directly as the Machine's is, and
+  // the picture drawn at each frame's end as the Machine draws it (the speed runs); true: on the ProbeBus (the proof).
+  PlayMachine(Roms roms, const RtcTime &clock, bool cache_timing, bool probe = true);
   void set_button(Button b, bool down) { buttons_[static_cast<size_t>(b)] = down; }
   // Machine::run_frame.
   void run_frame();
@@ -41,6 +43,8 @@ class PlayMachine {
   std::array<bool, static_cast<size_t>(Button::count)> buttons_{};
   uint64_t frame_ = 0;
   uint64_t rtc_ticks_ = 0;
+  bool probed_ = true;
+  std::vector<uint32_t> picture_;
 };
 
 }  // namespace ibara::recomp

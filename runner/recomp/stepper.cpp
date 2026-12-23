@@ -75,6 +75,16 @@ void Stepper::complete_validate() {
   if (!valid) at_ = nocode();
 }
 
+bool Stepper::try_jump(uint32_t pc, uint32_t &at) {
+  Fetching f(fetching_);
+  return A::code(cpu_).find(pc, at) && A::code(cpu_).valid(at, A::bus(cpu_));
+}
+
+bool Stepper::valid_at(uint32_t at) {
+  Fetching f(fetching_);
+  return A::code(cpu_).valid(at, A::bus(cpu_));
+}
+
 // run_until_cache before its loop.
 void Stepper::begin_cache() {
   auto &s = A::s(cpu_);

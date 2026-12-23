@@ -2083,3 +2083,112 @@ macOS's tools is not run); `packaging/macos/icon.py` (plain Python), whose icon 
   (`build.py --roms DIR` runs them; no runner has the sets); the achievements socket with the launcher on a Mac;
   the update check's request from a Mac; Gatekeeper's first open of a downloaded (quarantined) app, which the README
   describes from Apple's support pages; the release workflow's macOS and publish-macos jobs.
+## The recompiler made fast (the `recomp-fast` task, 2026-12-23)
+
+`runner/recomp/` (its README says what a block now promises) computes what it computed before, in less of the CPU's
+time. Measured with `ibara-recomp-check --speed --profile` on the three long plays (18,000 frames each), **cache
+timing**: the recompiler on the check's copy of the machine loop (`play_machine.cpp`; the recording bus out of the way,
+the picture made at vblank as `Machine` makes it, no trace hashing), then fast-board's interpreter (the headless
+runner's own `Machine`) in the same process. A temporary sampling profiler (`profiler.cpp`, kept as `--profile`) read
+the play thread's instruction pointer every millisecond and weighed each sample by the cycles the thread ran since the
+one before; the parts are named from debug symbols (`ibara-machine` was compiled with `/Z7` for these runs only). **The
+CPU's share** is everything but the blitter, the sound chip, the bus and devices, and the frame loop, as a share of
+the thread's own CPU time (`GetThreadTimes`). Worker's PC, 16 logical cores, Windows 11, MSVC release; the owner was
+using it throughout, and the same build's figures moved by up to 25% from run to run.
+
+- **Before** (the merged tree; the three plays run side by side, one slot each):
+
+  | Game | Recompiler: fps, CPU s | Interpreter: fps, CPU s | Whole | CPU |
+  | --- | --- | --- | ---: | ---: |
+  | Ibara | 356.7, 37.4 (74% of 50.5 s) | 292.1, 50.4 (82% of 61.6 s) | 1.22x | 1.35x |
+  | Black Label | 343.1, 38.8 | 287.0, 50.9 | 1.20x | 1.31x |
+  | Pink Sweets | 382.0, 33.7 | 339.1, 41.5 | 1.13x | 1.23x |
+
+  Where Ibara's recompiler frame went (% of the thread's time): the engine between blocks 18 (looking up the block,
+  9; starting it, 7), comparing each RAM block's bytes before its run 5 (889 M `memcmp`s, 15.6 GB, one per run), the
+  blocks' own machine code 16, called from blocks: the interpreter's accessors 12, the recompiler's helpers 8 (the
+  icache update 4.6), the cache model 6, the code model's checks 4 and jumps 4; the blitter 18, devices 4, the frame
+  loop 3, sound 1. 890 M runs of 7.7 instructions, 6.84 G instructions. Every register went to and from `Sh3`'s
+  fields in each instruction, and every access was a call.
+
+- **What was done, largest first.** Gains are Ibara's within-run CPU ratio unless named; single runs on the busy PC
+  (±5% or more), so the small ones are within the noise:
+  - *The rewrite of the block and the engine*, measured together (1.35x to about 2.65x): SH-3 registers held in host
+    registers across a block, written back at exits, links and handed instructions, and held across device accesses
+    (a device reads none of them; the proof poisons them on every recorded access); work RAM read and written by the
+    machine code itself, its page flags set as the bus sets them, a write over code found through a byte per 128
+    bytes; the cache model's hit on the line used last and the icache's tick inline (the model's layout checked at
+    start, `cache_layout.cpp`); links: a block jumps into the next through a cell of its own, checked in machine code
+    (target, generation, the target's RAM epoch), the engine asked only when the cell fails; RAM blocks compared only
+    when an epoch says RAM may have changed unseen, instead of before every run. The figure then was understated: see
+    the measurement's own fix below.
+  - *The epoch moves only where RAM can change unseen*: a write to the DMA controller's registers (not every device
+    write: the proof checks on every recorded access that no other device access wrote RAM), and of the instructions
+    handed over or run outside blocks, those that may write (`may_write`, decoded exactly; was every instruction).
+    Links not through the hash table keep their cell while the code model grows (their target does not depend on it).
+    RAM compares in the long play 31.7 M to 6.2 M; 2.65x to 2.72x.
+  - *Delay loops looped in place*: a small block that branches back to its own start and reaches nothing outside the
+    CPU is emitted a second time as a loop with its registers held, the link checks made once on entry. Ibara's six
+    copies of `NOP; DT R9; BF/S; NOP` alone ran 23% of all instructions. 2.78x to 3.01x.
+  - *The jump cache, in the machine code*: Pink Sweets' long play took 32 M engine lookups, 26 M of them to a
+    register's target (RTS, JSR @Rn), whose cell holds one target. The engine keeps its answers by target (the same
+    terms as a cell), and the machine code reads that table itself and refills its cell before asking the engine. In
+    `Engine::link` alone it gave little (Pink Sweets 2.82x to about 2.85x); read by the machine code, 2.85x to 3.16 and
+    3.23x (both normalised by board cycles, below).
+  - *Small ones*: a cache hit on a line not used last inline as well (its LRU bytes moved as `cache_access` moves
+    them; 2.72x to 2.76x); before an icache update, no line lookup when nothing since the last one in the block could
+    have touched the model (2.76x to 2.78x); the links counted from the budget instead of a count per link.
+  - *The measurement's own fix*: with `--speed` the check still made its checker, which bounds a chain to 16 links
+    for the proof, so the timed recompiler went back to the engine every 16 links (68.3 M engine runs in Ibara's long
+    play; 18.6 M after). Play has no bound. Black Label 2.72x to 3.08x on that alone. Figures before it understate the
+    recompiler.
+- **Tried and dropped**: the epoch moved by every device write and every instruction run outside a block (31.7 M RAM
+  compares; replaced by the rule above); link cells emptied by any compile into the code model (replaced by the two
+  generations); a first jump cache read by the machine code that did not refill the cell (163 M links in 1,500 frames
+  of Pink Sweets then took the slower path; fixed). **Left out**: running a delay loop's passes in one step (exact
+  would need each pass's icache tick: precharge and write-back counts); the cache model's misses in machine code
+  (they are MAME's model, 9-11% of the recompiler's time now; the machine code would copy it, so they stay calls).
+- **After** (the final build; each play twice, the two runs of a pair one after the other in one process):
+
+  | Game | Recompiler fps | Interpreter fps | Recompiler CPU s | Interpreter CPU s | Whole | CPU | CPU per board cycle |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Ibara | 576.0 / 557.1 | 258.9 / 248.6 | 17.6 / 17.9 | 55.7 / 57.7 | 2.24x / 2.24x | 3.16x / 3.23x | 3.29x / 3.47x |
+  | Black Label | 565.4 / 641.9 | 210.4 / 286.6 | 17.3 / 15.7 | 67.2 / 49.8 | 2.69x / 2.25x | 3.88x / 3.17x | 3.42x / 3.19x |
+  | Pink Sweets | 582.1 / 701.2 | 262.7 / 240.4 | 16.3 / 13.5 | 52.1 / 54.6 | 2.21x / 2.80x | 3.20x / 4.03x | 3.12x / 3.02x |
+
+  "CPU per board cycle" divides each play's CPU cycles by its blitter, sound and bus cycles, the same work in both,
+  so that a run slowed by the PC's other work counts less: Black Label's first interpreter run and Pink Sweets'
+  second ran on a slower machine (board 71 G cycles against the recompiler's 63 and 53), and their plain ratios
+  flatter the recompiler. **The CPU's share is at least 3x as fast as fast-board's interpreter in all three long
+  plays, cache timing: 3.16-3.88x in plain ratio, 3.02-3.47x per board cycle; Pink Sweets' 3.02 is the thinnest.**
+  The whole frame is 2.2-2.8x as fast: the blitter (now a third of the recompiler's time) is the machine's own.
+- **Where Ibara's recompiler frame goes now** (% of 31.4 s): the blocks' machine code 37 (6.84 G instructions, about
+  1.7 ns each, every access's cache model check and every icache tick inline), the cache model's misses 11, the
+  helpers 3 (the miss's call), the engine 2 (18.6 M runs, 9.2 M lookups, 4.1 M jump cache answers), the code
+  model's checks and the stepper under 1; the blitter 33, devices 7, sound 1, the frame loop 1.5. 853 M links;
+  6.2 M RAM compares (121 MB) instead of 889 M (15.6 GB).
+- **The proof** (`check_blocks.py`, now at most 8 runs at once, each holding a slot, at low priority): what it
+  compares is unchanged, plus: a run goes on through links (16 at most) and the interpreter follows the same blocks;
+  only device accesses are recorded and compared (plain RAM is live), and every 4 KB page of RAM either run wrote is
+  compared byte for byte; around each recorded device access the registers a block holds are poisoned and checked;
+  a device access other than to the DMA controller that writes RAM is a difference; a difference is located by link
+  count first, then by cutting the block. Its own programs (`written_over.cpp`, no ROM bytes) write over translated
+  code from inside the block, from another block and by a DMA, in both timings. On the final code, every scenario in
+  both timings in pieces of 3000 frames, and the three programs in both timings: **66 of 66 runs without a
+  difference**. Interpreter timing 385,666,318 checked runs (a run now follows up to 16 links: 4.43 G links), 32.68 G
+  instructions; cache timing 363,793,392 runs, 4.50 G links, 32.26 G instructions; 37.5 M and 41.4 M links answered by
+  the jump cache; 11,054 s of pieces, a little over an hour on the machine's slots. The programs that write over
+  code: 912,401 and 620,742 runs checked. Four deliberate faults put in while working, and taken out, were all found:
+  an ADDI off by one (the linked block named), a code write not reported, a device write not reported (the DMA's), an
+  extra cycle on a loop's back edge.
+- `uv run ibara check` passes (19 of 19) on the final code: the machine is untouched.
+- **Proven on Linux too**: the same files build with GCC (`packaging/linux/build.py`), and `ibara-recomp-check` there
+  finds no difference over 2,500 frames of each of the three long plays, in both timings.
+- **The proof no longer moves the epoch itself** (review): it used to call `ram_changed()` after every 64th checked
+  run (the block-only timing, on by default) and after every run the machine code stopped early, so every RAM block
+  was compared again within a few dozen runs and play's long trust in an unchanged epoch was never tested. Now the
+  timing is opt-in (`--time-every`, default 0), and after an early stop the checker marks only the blocks over the
+  bytes the interpreter's instructions past the stop changed, and those its runs translated (`Engine::ram_written`).
+  The proof reports its own epoch moves (`checker_epoch_moves`): 0 in every run. After the change, 600 frames of
+  attract, blk-long-play and pink-long-play in both timings, and the written-over programs: 8 of 8 without a
+  difference. With the code map's marking taken out on purpose, the written-over programs fail in both timings.

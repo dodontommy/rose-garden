@@ -25,6 +25,7 @@ add_library(ibara-recomp STATIC
   drc_ops.cpp
   exec_memory.cpp
   stepper.cpp
+  cache_layout.cpp
   translator.cpp
   engine.cpp
 )
@@ -35,8 +36,19 @@ if(MSVC)
 endif()
 
 # ibara-recomp-check: plays a scenario on the interpreter and proves every block reached against it (README.md).
-add_executable(ibara-recomp-check check_main.cpp play_machine.cpp probe_bus.cpp block_check.cpp)
+add_executable(ibara-recomp-check check_main.cpp play_machine.cpp probe_bus.cpp block_check.cpp profiler.cpp
+                                  written_over.cpp)
 target_link_libraries(ibara-recomp-check PRIVATE ibara-recomp)
 if(MSVC)
   target_compile_options(ibara-recomp-check PRIVATE /W4 /utf-8 /fp:precise)
+  # --profile names functions from the debug symbols: a PDB beside the program, the code as optimised as without.
+  # The machine's own functions (blitter, sound, bus) are named only when ibara-machine is compiled with /Z7 too
+  # (runner/CMakeLists.txt, for a measurement); otherwise their time shows as "other".
+  target_compile_options(ibara-recomp-check PRIVATE /Z7)
+  target_compile_options(ibara-recomp PRIVATE /Z7)
+  target_compile_options(ibara-sljit PRIVATE /Z7)
+  target_link_options(ibara-recomp-check PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+endif()
+if(WIN32)
+  target_link_libraries(ibara-recomp-check PRIVATE dbghelp winmm)
 endif()

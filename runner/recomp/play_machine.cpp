@@ -21,16 +21,22 @@ When frame_end(uint64_t n) {
 
 }  // namespace
 
-PlayMachine::PlayMachine(Roms roms, const RtcTime &clock, bool cache_timing)
-    : roms_(std::move(roms)), work_ram_(Machine::kWorkRamSize, 0) {
+PlayMachine::PlayMachine(Roms roms, const RtcTime &clock, bool cache_timing, bool probe)
+    : roms_(std::move(roms)), work_ram_(Machine::kWorkRamSize, 0), probed_(probe) {
   bus_ = std::make_unique<Cv1kBus>(*roms_.game, roms_.program, work_ram_, roms_.nand, roms_.sound, clock);
   const uint32_t idle_ram = Cv1kBus::kRamBase + roms_.game->idle_ram_offset;
   probe_ = std::make_unique<ProbeBus>(*bus_, roms_.program, work_ram_, idle_ram);
-  cpu_ = std::make_unique<Sh3>(*probe_);
-  probe_->attach(*cpu_);
+  if (probe) {
+    cpu_ = std::make_unique<Sh3>(*probe_);
+    probe_->attach(*cpu_);
+  } else {
+    cpu_ = std::make_unique<Sh3>(*bus_);
+    picture_.assign(static_cast<size_t>(Machine::kScreenWidth) * Machine::kScreenHeight, 0);
+  }
   code_ = std::make_unique<Cv1kCodeMemory>(roms_.program, work_ram_, idle_ram);
-  engine_ = std::make_unique<Engine>(*cpu_, *code_);
-  engine_->stepper().set_fetch_flag(probe_->fetch_flag());
+  // The machine code reaches the board's RAM itself in both: in the proof, the ProbeBus sees only what it does not.
+  engine_ = std::make_unique<Engine>(*cpu_, *code_, bus_->direct);
+  if (probe) engine_->stepper().set_fetch_flag(probe_->fetch_flag());
   bus_->attach(*cpu_);
   bus_->reset();
   cpu_->reset();
@@ -58,39 +64,21 @@ void PlayMachine::run_frame() {
   Sh7709sOnChip &onchip = bus_->onchip();
   Cv1kBlitter &blitter = bus_->blitter();
   enum Event { kVblank, kRtc, kBlitter, kSpinEnd, kOnChip0, kNone = kOnChip0 + Sh7709sOnChip::kTimerCount };
-  auto event_time = [&](int e, When &when) {
-    switch (e) {
-      case kVblank: when = end; return true;
-      case kRtc: when = {(rtc_ticks_ + 1) * kCyclesPerSecond, 0}; return true;
-      case kBlitter: {
-        const std::optional<When> t = blitter.timer_expiry();
-        if (!t) return false;
-        when = *t;
-        return true;
-      }
-      case kSpinEnd: {
-        const std::optional<When> t = cpu_->spin_end();
-        if (!t) return false;
-        when = *t;
-        return true;
-      }
-      default: {
-        const std::optional<uint64_t> t = onchip.timer_expiry(e - kOnChip0);
-        if (!t) return false;
-        when = {*t, 0};
-        return true;
-      }
-    }
-  };
+  // The earliest event and its time; of events due at the same time, the first in Event's order.
   auto earliest = [&](When &when) {
-    int found = kNone;
-    for (int e = kVblank; e < kNone; ++e) {
-      When t;
-      if (event_time(e, t) && (found == kNone || t < when)) {
+    int found = kVblank;
+    when = end;
+    auto consider = [&](int e, const When &t) {
+      if (t < when) {
         found = e;
         when = t;
       }
-    }
+    };
+    consider(kRtc, When{(rtc_ticks_ + 1) * kCyclesPerSecond, 0});
+    if (const std::optional<When> &t = blitter.timer_expiry()) consider(kBlitter, *t);
+    if (const std::optional<When> t = cpu_->spin_end()) consider(kSpinEnd, *t);
+    for (int i = 0; i < Sh7709sOnChip::kTimerCount; ++i)
+      if (const std::optional<uint64_t> t = onchip.timer_expiry(i)) consider(kOnChip0 + i, When{*t, 0});
     return found;
   };
 
@@ -112,7 +100,8 @@ void PlayMachine::run_frame() {
       if (!(when <= base)) break;
       switch (e) {
         case kVblank:
-          // The picture is not drawn here (Cv1kBlitter::render changes nothing); the rest is Machine's.
+          // The picture is drawn only in a speed run (Cv1kBlitter::render changes nothing); the rest is Machine's.
+          if (!probed_) blitter.render(picture_, Machine::kScreenWidth, Machine::kScreenHeight);
           bus_->read_work_ram_outside_cpu(end);
           cpu_->hold_irq_line(2);
           return;

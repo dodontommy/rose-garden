@@ -37,6 +37,11 @@ class Stepper {
   // the code for the PC (hashjmp), and the check that the code at the sequence head `at` is still what was compiled.
   void complete_jump() { at_ = jump(); }
   void complete_validate();
+  // The same two without compiling, for a block that goes straight on to the next (Engine::link): the code for `pc`
+  // through the hash table, if it is there and its head still holds what was compiled; whether the head at `at` does.
+  // False where the interpreter's loop would compile (the block leaves and the engine finishes the pass).
+  bool try_jump(uint32_t pc, uint32_t &at);
+  bool valid_at(uint32_t at);
 
   // Where the generated code is (run_until_cache's `at`): the instruction about to run, outside a delay slot.
   uint32_t at() const { return at_; }

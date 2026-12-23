@@ -7,6 +7,7 @@
 
 #include "sh3_access.h"
 #include "state.h"
+#include "translator.h"
 
 namespace ibara::recomp {
 namespace {
@@ -19,6 +20,10 @@ std::string hex(uint64_t v, int digits = 8) {
   std::snprintf(b, sizeof b, "%0*" PRIX64, digits, v);
   return b;
 }
+
+// What the poisoning flips around a device access: every register a block may hold in a host register across one
+// (translator.cpp), and SR's bits the block changes (T, S, Q, M; never BL or the interrupt mask, which a device reads).
+constexpr uint32_t kPoison = 0x5A3C96E1u, kPoisonSr = 0x00000303u;
 
 }  // namespace
 
@@ -92,8 +97,10 @@ void ProbeBus::record() {
   log_.clear();
   sides_.clear();
   caches_.clear();
+  ram_writes_.clear();
   position_ = 0;
   difference_.clear();
+  poisoned_.clear();
   mode_ = Mode::record;
 }
 
@@ -103,19 +110,23 @@ void ProbeBus::replay() {
   mode_ = Mode::replay;
 }
 
-bool ProbeBus::plain(uint32_t a) const {
+bool ProbeBus::in_ram(uint32_t a, int size) const {
+  const uint32_t off = a - kRamBase;
+  return off < kRamSize && kRamSize - off >= static_cast<uint32_t>(size);
+}
+
+bool ProbeBus::plain(uint32_t a, bool write) const {
+  if (write) return in_ram(a, 1);
   if ((a & ~7u) == idle_ram_) return false;  // speedup_r spins the CPU
   return a - kRamBase < kRamSize || a < kRomRegion;
 }
 
-uint32_t ProbeBus::plain_read(int size, uint32_t a) const {
-  uint32_t v = 0;
-  for (int i = 0; i < size; ++i) {
-    const uint32_t b = a + static_cast<uint32_t>(i);
-    const uint8_t x = b - kRamBase < kRamSize ? ram_[b - kRamBase] : rom_[b % rom_.size()];
-    v = (v << 8) | x;
-  }
-  return v;
+void ProbeBus::note_ram_write(int size, uint32_t a, uint32_t data) {
+  RamWrite w{};
+  w.offset = a - kRamBase;
+  w.size = static_cast<uint8_t>(size);
+  for (int i = 0; i < size; ++i) w.after[i] = static_cast<uint8_t>(data >> (8 * (size - 1 - i)));
+  ram_writes_.push_back(w);
 }
 
 uint32_t ProbeBus::forward(bool write, int size, uint32_t a, uint32_t data) {
@@ -139,28 +150,51 @@ void ProbeBus::fail(const std::string &what) {
 }
 
 uint32_t ProbeBus::access(bool write, int size, uint32_t a, uint32_t data) {
-  if (depth_ > 0 || mode_ == Mode::pass || !cpu_) return forward(write, size, a, data);
-  if (fetching_) {
-    // An instruction fetch or the code model's read: not the program's access, so not compared. In a replay it must
-    // not reach a device a second time.
-    if (mode_ == Mode::replay && !write && plain(a)) return plain_read(size, a);
+  if (mode_ == Mode::pass || !cpu_) return forward(write, size, a, data);
+  if (depth_ > 0) {
+    // A device's own access while it handles the CPU's (the DMA): its writes into RAM are part of the recording.
+    if (mode_ == Mode::record && write && in_ram(a, size)) note_ram_write(size, a, data);
     return forward(write, size, a, data);
   }
+  // An instruction fetch or the code model's read is not the program's access, so not compared; plain memory is
+  // compared in RAM after the run, not access by access (the blocks reach RAM themselves).
+  if (fetching_ || plain(a, write)) return forward(write, size, a, data);
   if (mode_ == Mode::record) {
     Access e{write, static_cast<uint8_t>(size), a, data, cpu_->now(), cpu_->pc()};
-    const bool device = !plain(a);
     const bool cache = write && a >= 0xf0000000u && A::cache_timing(*cpu_);
-    if (device) {
-      e.side = static_cast<int32_t>(sides_.size());
-      sides_.emplace_back().take(*cpu_);
-    }
+    e.side = static_cast<int32_t>(sides_.size());
+    sides_.emplace_back().take(*cpu_);
     if (cache) {
       e.cache = static_cast<int32_t>(caches_.size());
       caches_.push_back(A::cache(*cpu_));
     }
+    // The registers a block keeps in host registers across this access are poisoned while the device runs: one that
+    // read them would act otherwise, and the play part from the runner's Machine at the frame's end.
+    auto &s = A::s(*cpu_);
+    uint32_t *const regs[] = {&s.r[0], &s.r[1], &s.r[2],  &s.r[3],  &s.r[4],  &s.r[5], &s.r[6], &s.r[7],
+                              &s.r[8], &s.r[9], &s.r[10], &s.r[11], &s.r[12], &s.r[13], &s.r[14], &s.r[15],
+                              &s.pr,   &s.gbr, &s.mach,   &s.macl};
+    for (uint32_t *r : regs) *r ^= kPoison;
+    s.sr ^= kPoisonSr;
+    const uint32_t sr = s.sr;
+    uint32_t poisoned[20];
+    for (size_t i = 0; i < 20; ++i) poisoned[i] = *regs[i];
+    e.posts_begin = static_cast<uint32_t>(ram_writes_.size());
     const uint32_t v = forward(write, size, a, data);
+    e.posts_end = static_cast<uint32_t>(ram_writes_.size());
+    for (size_t i = 0; i < 20 && poisoned_.empty(); ++i)
+      if (*regs[i] != poisoned[i]) poisoned_ = "register " + std::to_string(i) + " (R0-R15, PR, GBR, MACH, MACL)";
+    if (poisoned_.empty() && ((s.sr ^ sr) & kPoisonSr)) poisoned_ = "SR's T, S, Q or M";
+    if (!poisoned_.empty())
+      poisoned_ = "a device changed " + poisoned_ + " during " + (write ? "a write to " : "a read of ") + hex(a);
+    // The machine code notices RAM written during a device access only after a write to the DMAC (may_reach_ram).
+    if (poisoned_.empty() && e.posts_end > e.posts_begin && !(write && may_reach_ram(a)))
+      poisoned_ = std::string("a device wrote work RAM during ") + (write ? "a write to " : "a read of ") + hex(a) +
+                  ", which the recompiler takes to leave RAM alone (translator.h, may_reach_ram)";
+    for (uint32_t *r : regs) *r ^= kPoison;
+    s.sr ^= kPoisonSr;
     if (!write) e.data = v;
-    if (device) sides_.emplace_back().take(*cpu_);
+    sides_.emplace_back().take(*cpu_);
     if (cache) caches_.push_back(A::cache(*cpu_));
     log_.push_back(e);
     return v;
@@ -174,34 +208,42 @@ uint32_t ProbeBus::access(bool write, int size, uint32_t a, uint32_t data) {
   const uint32_t pc = cpu_->pc();
   if (!difference_.empty()) return 0;
   if (position_ >= log_.size()) {
-    fail("an access the interpreter did not make: " + describe(write, size, a, data, now, pc));
+    fail("a device access the interpreter did not make: " + describe(write, size, a, data, now, pc));
     return 0;
   }
   const Access &e = log_[position_];
   auto want = [&] { return describe(e.write, e.size, e.address, e.data, e.now, e.pc); };
   if (e.write != write || e.size != size || e.address != a || (write && e.data != data) || e.now != now ||
       e.pc != pc) {
-    fail("access " + std::to_string(position_ + 1) + ": the interpreter made " + want() + ", the block " +
+    fail("device access " + std::to_string(position_ + 1) + ": the interpreter made " + want() + ", the block " +
          describe(write, size, a, write ? data : e.data, now, pc));
     return 0;
   }
   ++position_;
-  if (e.side >= 0) {
-    DeviceSide here;
-    here.take(*cpu_);
-    const std::string d = here.differs(sides_[static_cast<size_t>(e.side)]);
-    if (!d.empty()) {
-      fail("access " + std::to_string(position_) + " (" + want() + "): the CPU's " + d + " differs before it");
-      return 0;
-    }
-    sides_[static_cast<size_t>(e.side) + 1].give(*cpu_);
+  DeviceSide here;
+  here.take(*cpu_);
+  const std::string d = here.differs(sides_[static_cast<size_t>(e.side)]);
+  if (!d.empty()) {
+    fail("device access " + std::to_string(position_) + " (" + want() + "): the CPU's " + d + " differs before it");
+    return 0;
   }
+  sides_[static_cast<size_t>(e.side) + 1].give(*cpu_);
   if (e.cache >= 0) {
     if (!same_cache(A::cache(*cpu_), caches_[static_cast<size_t>(e.cache)])) {
-      fail("access " + std::to_string(position_) + " (" + want() + "): the cache model differs before it");
+      fail("device access " + std::to_string(position_) + " (" + want() + "): the cache model differs before it");
       return 0;
     }
     A::cache(*cpu_) = caches_[static_cast<size_t>(e.cache) + 1];
+  }
+  // What the device wrote into RAM meanwhile, again.
+  uint8_t *const flags = board_.direct.ram_written;
+  for (uint32_t k = e.posts_begin; k < e.posts_end; ++k) {
+    const RamWrite &w = ram_writes_[k];
+    std::memcpy(ram_.data() + w.offset, w.after, w.size);
+    if (flags) {
+      flags[w.offset >> kRamPageShift] = 1;
+      flags[(w.offset + w.size - 1) >> kRamPageShift] = 1;
+    }
   }
   return write ? 0 : e.data;
 }

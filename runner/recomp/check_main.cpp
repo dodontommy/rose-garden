@@ -1,6 +1,6 @@
 // ibara-recomp-check --rom-dir DIR --inputs FILE --frames N [--game SET] [--cpu-timing interpreter|cache]
 //                    [--check-from N] [--first N] [--every N] [--time-every N] [--no-lockstep] [--no-blocks]
-//                    [--speed]
+//                    [--speed] [--profile]
 //
 // The recompiler's proof (README.md). Plays a scenario (the inputs file of ibara-headless) on the interpreter; for
 // every block reached it runs the interpreter and the translated block from the same state, the second on the bus
@@ -11,13 +11,19 @@
 //
 // --first N --every N: check every run of a block for its first N runs, then one in N (default: every run).
 // --time-every N: time one checked run in N again on its recording, the interpreter's loop against the machine code
-//   (the block-only speed; default 64, 0 for none).
+//   (the block-only speed; default 0, none). A timed run leaves blocks translated from RAM as neither run ends with,
+//   so after each the checker moves the engine's epoch on (every RAM block compared again): the proof leaves it off,
+//   to test the engine's long trust in an unchanged epoch as play does.
 // --check-from N: blocks and their proof from frame N on; the frames before run the interpreter's loops alone (still
 //   compared with the Machine), so a long scenario can be proven in pieces side by side.
 // --no-lockstep: no Machine beside it.
 // --no-blocks: no blocks, every instruction through the proof's copy of the interpreter's loops (the lockstep then
 //   proves that copy alone).
-// --speed: no proof; plays the scenario on the recompiler and then on a Machine and gives both speeds.
+// --speed: no proof; plays the scenario on the recompiler (its CPU on the board's bus, no ProbeBus between) and then on
+//   a Machine and gives both speeds.
+// --profile: with --speed, samples where the time goes in each of the two plays (profiler.h) and prints it.
+// --written-over: no scenario (no --inputs); runs the check's own programs that write over translated code
+//   (written_over.h) under the proof, `--frames` frames each (default 3).
 // Prints what it found as `key: value` lines, then the same as one JSON line (`json: {...}`). Exit 0 with no
 // difference, 1 with one, 2 for a bad command line or ROM set.
 #include <algorithm>
@@ -36,11 +42,13 @@
 #include <vector>
 
 #include "block_check.h"
+#include "profiler.h"
 #include "game.h"
 #include "machine.h"
 #include "play_machine.h"
 #include "power_on_clock.h"
 #include "roms.h"
+#include "written_over.h"
 
 // The Machine's CPU, to compare the two at the end of each frame. Machine keeps it private and has no reason to show
 // it; this reads it the one way C++ allows from outside (an explicit instantiation may name a private member).
@@ -159,13 +167,18 @@ std::string json_escape(const std::string &s) {
 
 int run(int argc, char **argv) {
   std::map<std::string, std::string> opt;
-  bool lockstep = true, speed = false, no_blocks = false;
+  bool lockstep = true, speed = false, no_blocks = false, profile = false, written_over = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--no-lockstep") {
       lockstep = false;
+    } else if (a == "--written-over") {
+      written_over = true;
+      lockstep = false;
     } else if (a == "--speed") {
       speed = true;
+    } else if (a == "--profile") {
+      profile = true;
     } else if (a == "--no-blocks") {
       no_blocks = true;
     } else if (a.rfind("--", 0) == 0 && i + 1 < argc) {
@@ -174,8 +187,9 @@ int run(int argc, char **argv) {
       return fail(2, "unknown argument `" + a + "`");
     }
   }
+  if (written_over && !opt.count("--frames")) opt["--frames"] = "3";
   for (const char *k : {"--rom-dir", "--inputs", "--frames"})
-    if (!opt.count(k)) return fail(2, std::string("missing ") + k);
+    if (!opt.count(k) && !(written_over && std::string(k) == "--inputs")) return fail(2, std::string("missing ") + k);
   const auto frames = number(opt["--frames"]);
   if (!frames || *frames == 0) return fail(2, "--frames takes a positive whole number");
   const ibara::Game *game = &ibara::game_ibara();
@@ -185,19 +199,20 @@ int run(int argc, char **argv) {
   const bool cache = timing == "cache";
   const uint64_t first = opt.count("--first") ? number(opt["--first"]).value_or(1) : 1;
   const uint64_t every = opt.count("--every") ? number(opt["--every"]).value_or(1) : 1;
-  const uint64_t time_every = opt.count("--time-every") ? number(opt["--time-every"]).value_or(64) : 64;
+  const uint64_t time_every = opt.count("--time-every") ? number(opt["--time-every"]).value_or(0) : 0;
   const uint64_t check_from = opt.count("--check-from") ? number(opt["--check-from"]).value_or(1) : 1;
   if (check_from > *frames) return fail(2, "--check-from is past --frames");
 
   std::vector<InputEvent> events;
-  if (std::string e = read_inputs(opt["--inputs"], events); !e.empty()) return fail(2, e);
+  if (!written_over)
+    if (std::string e = read_inputs(opt["--inputs"], events); !e.empty()) return fail(2, e);
   ibara::RtcTime clock;
   if (std::string e = ibara::power_on_time(clock); !e.empty()) return fail(2, e);
   auto load = [&]() { return ibara::Roms::load(std::filesystem::path(opt["--rom-dir"]), *game); };
   std::unique_ptr<PlayMachine> play;
   std::unique_ptr<ibara::Machine> machine;
   try {
-    play = std::make_unique<PlayMachine>(load(), clock, cache);
+    play = std::make_unique<PlayMachine>(load(), clock, cache, !speed);
     if (lockstep || speed) {
       machine = std::make_unique<ibara::Machine>(load(), clock);
       machine->set_cpu_timing(cache ? ibara::Machine::CpuTiming::cache : ibara::Machine::CpuTiming::interpreter);
@@ -215,10 +230,40 @@ int run(int argc, char **argv) {
   double play_seconds = 0, machine_seconds = 0;
 
   BlockChecker checker(engine, play->probe());
+  // The speed figure is play's: chains as long as they go (the checker, which bounds them, does not run).
+  if (speed) engine.set_link_budget(Engine::kNoLinkBudget);
   checker.set_sampling(first, every);
   checker.set_timing(time_every);
   std::vector<uint64_t> handed_ops(65536, 0);
   engine.set_handed_count(&handed_ops);
+  if (written_over) {
+    // The check's own programs that write over code (written_over.h), `--frames` frames each.
+    engine.set_block_runner(&checker);
+    std::string report;
+    const std::string d = ibara::recomp::run_written_over(*play, checker, *frames, report);
+    const Engine::Stats &s = engine.stats();
+    std::fputs(report.c_str(), stdout);
+    std::printf("checked: %llu block runs (%llu instructions, %llu links), %llu blocks translated, %llu flushes\n",
+                static_cast<unsigned long long>(checker.checked()),
+                static_cast<unsigned long long>(checker.checked_instructions()),
+                static_cast<unsigned long long>(checker.checked_links()),
+                static_cast<unsigned long long>(s.blocks), static_cast<unsigned long long>(s.flushes));
+    std::printf("checker: %llu epoch moves, %llu ranges marked after an early stop; %llu code writes, "
+                "%llu RAM checks before a run, %llu retranslated\n",
+                static_cast<unsigned long long>(checker.epoch_moves()),
+                static_cast<unsigned long long>(checker.unseen_marks()),
+                static_cast<unsigned long long>(s.code_writes), static_cast<unsigned long long>(s.ram_checks),
+                static_cast<unsigned long long>(s.retranslated));
+    if (d.empty())
+      std::printf("result: no difference\n");
+    else
+      std::printf("result: DIFFERENCE: %s\n", d.c_str());
+    std::printf("json: {\"game\": \"%s\", \"timing\": \"%s\", \"written_over\": true, \"checked\": %llu, "
+                "\"difference\": \"%s\"}\n",
+                std::string(game->id).c_str(), timing.c_str(), static_cast<unsigned long long>(checker.checked()),
+                json_escape(d).c_str());
+    return d.empty() ? 0 : 1;
+  }
   // Before --check-from: no blocks (the interpreter's loops alone, still compared with the Machine every frame).
   auto begin_checking = [&] {
     if (!speed) engine.set_block_runner(&checker);
@@ -231,6 +276,9 @@ int run(int argc, char **argv) {
     engine.set_blocks(false);
   }
 
+  ibara::recomp::Profiler profiler;
+  std::string profiles;
+  if (profile && speed) profiler.start();
   size_t next = 0;
   auto start = std::chrono::steady_clock::now();
   for (uint64_t frame = 1; frame <= *frames; ++frame) {
@@ -267,8 +315,13 @@ int run(int argc, char **argv) {
     if (frame % 1000 == 0) std::fprintf(stderr, "frame %llu\n", static_cast<unsigned long long>(frame));
   }
   play_seconds = seconds_since(start);
+  if (profile && speed) {
+    profiler.stop();
+    profiles += profiler.report("recompiler");
+  }
   if (speed && machine) {
     // The same inputs on the interpreter alone.
+    if (profile) profiler.start();
     const auto t = std::chrono::steady_clock::now();
     next = 0;
     for (uint64_t frame = 1; frame <= *frames; ++frame) {
@@ -277,7 +330,12 @@ int run(int argc, char **argv) {
       machine->run_frame();
     }
     machine_seconds = seconds_since(t);
+    if (profile) {
+      profiler.stop();
+      profiles += profiler.report("interpreter");
+    }
   }
+  std::fputs(profiles.c_str(), stdout);
 
   const Engine::Stats &s = engine.stats();
   const double handed_share = s.block_instructions ? 100.0 * static_cast<double>(s.block_handed) /
@@ -297,6 +355,11 @@ int run(int argc, char **argv) {
   std::printf("from RAM: %llu blocks, %llu checks before a run (%llu bytes compared)\n",
               static_cast<unsigned long long>(s.ram_blocks), static_cast<unsigned long long>(s.ram_checks),
               static_cast<unsigned long long>(s.ram_check_bytes));
+  std::printf("links: %llu blocks entered by a link, %llu links looked up by the engine (%llu to a register's target), "
+              "%llu found in the jump cache (%llu engine runs); %llu code writes\n",
+              static_cast<unsigned long long>(s.links), static_cast<unsigned long long>(s.link_lookups),
+              static_cast<unsigned long long>(s.link_dynamic), static_cast<unsigned long long>(s.link_jump_cache),
+              static_cast<unsigned long long>(s.runs), static_cast<unsigned long long>(s.code_writes));
   std::printf("run: %llu translated, %llu handed from blocks, %llu stepped (%.2f%% by the interpreter)\n",
               static_cast<unsigned long long>(s.run_translated), static_cast<unsigned long long>(s.run_handed),
               static_cast<unsigned long long>(s.stepped), interp_share);
@@ -311,10 +374,15 @@ int run(int argc, char **argv) {
     handed_list += (handed_list.empty() ? "" : ", ") + name + " " + std::to_string(n);
   std::printf("handed, by instruction: %s\n", handed_list.c_str());
   if (!speed)
-    std::printf("checked: %llu block runs (%llu instructions), %llu unchecked\n",
+    std::printf("checked: %llu block runs (%llu instructions, %llu links), %llu unchecked\n",
                 static_cast<unsigned long long>(checker.checked()),
                 static_cast<unsigned long long>(checker.checked_instructions()),
+                static_cast<unsigned long long>(checker.checked_links()),
                 static_cast<unsigned long long>(checker.unchecked()));
+  if (!speed)
+    std::printf("checker: %llu epoch moves, %llu ranges marked after an early stop\n",
+                static_cast<unsigned long long>(checker.epoch_moves()),
+                static_cast<unsigned long long>(checker.unseen_marks()));
   double interp_ns = 0, block_ns = 0;
   if (checker.timed_instructions()) {
     interp_ns = static_cast<double>(checker.interpreter_ns()) / static_cast<double>(checker.timed_instructions());
@@ -339,6 +407,8 @@ int run(int argc, char **argv) {
       "\"checked_instructions\": %llu, \"unchecked\": %llu, \"timed_instructions\": %llu, \"interpreter_ns\": %llu, "
       "\"block_ns\": %llu, \"seconds\": %.3f, \"machine_seconds\": %.3f, \"difference_frame\": %llu, "
       "\"check_from\": %llu, \"ram_blocks\": %llu, \"ram_checks\": %llu, \"ram_check_bytes\": %llu, "
+      "\"links\": %llu, \"link_lookups\": %llu, \"jump_cache\": %llu, \"code_writes\": %llu, \"checked_links\": %llu, "
+      "\"checker_epoch_moves\": %llu, \"checker_unseen_marks\": %llu, "
       "\"handed_by_instruction\": \"%s\", \"difference\": \"%s\"}\n",
       std::string(game->id).c_str(), timing.c_str(), static_cast<unsigned long long>(*frames),
       static_cast<unsigned long long>(s.blocks), static_cast<unsigned long long>(s.block_instructions),
@@ -352,7 +422,12 @@ int run(int argc, char **argv) {
       play_seconds, machine_seconds, static_cast<unsigned long long>(difference_frame),
       static_cast<unsigned long long>(check_from), static_cast<unsigned long long>(s.ram_blocks),
       static_cast<unsigned long long>(s.ram_checks),
-      static_cast<unsigned long long>(s.ram_check_bytes), handed_list.c_str(),
+      static_cast<unsigned long long>(s.ram_check_bytes), static_cast<unsigned long long>(s.links),
+      static_cast<unsigned long long>(s.link_lookups), static_cast<unsigned long long>(s.link_jump_cache),
+      static_cast<unsigned long long>(s.code_writes),
+      static_cast<unsigned long long>(checker.checked_links()),
+      static_cast<unsigned long long>(checker.epoch_moves()), static_cast<unsigned long long>(checker.unseen_marks()),
+      handed_list.c_str(),
       json_escape(difference).c_str());
   return difference.empty() ? 0 : 1;
 }

@@ -14,11 +14,14 @@ use it yet; only `ibara-recomp-check` does.
 | `sljit_config/` | SLJIT's configuration: no allocator of its own (ours, below), no verbose or debug output |
 | `exec_memory.*` | The memory machine code lives in, never writable and executable at once |
 | `translator.*` | One block: SH-3 instructions to SLJIT, one function per block |
-| `engine.*` | `Sh3::run_until` with blocks where they can run and the interpreter for the rest; the table of blocks |
+| `engine.*` | `Sh3::run_until` with blocks where they can run and the interpreter for the rest; the table of blocks; links |
 | `stepper.*` | The interpreter's two loops (both timings), one instruction at a time |
 | `drc_ops.*` | The cache timing's per-opcode table (cycles, kind), repeated from `sh3.cpp` |
+| `cache_layout.*` | Where the cache model keeps what the machine code reads inline, checked against the model at start |
 | `sh3_access.h` | How the recompiler reaches the CPU's private state (`sh3.h` names it a friend; nothing else changes there) |
 | `probe_bus.*`, `block_check.*`, `play_machine.*`, `check_main.cpp` | `ibara-recomp-check`, the proof |
+| `written_over.*` | The proof's own small programs that write over translated code (no ROM bytes) |
+| `profiler.*` | `ibara-recomp-check --profile`: where a play's time goes (Windows only) |
 | `check_blocks.py` | Plays every scenario of the three games, both timings, through the proof |
 
 ## What a block promises
@@ -39,11 +42,28 @@ cycle and penalty rules there are the interpreter body's own. DIV1, ADDV, SUBV, 
 only registers and charge nothing extra, so they are translated in both timings (in the cache timing with the opcode
 left in `arg0_`, as the loop leaves it).
 
-**Registers live in the CPU's state.** Every SH-3 register is read from and written to `Sh3`'s own fields as each
-instruction runs. Only the cycle count (`icount`), and in the cache timing the recompiler model's gathered cycles and
-code position, are held in host registers, and they are stored before every call out of the block (every bus access,
-every handed instruction) and at every exit. A device that looks at the CPU during an access, an interrupt taken at
-the block's end, and a slice that ends there all see the state the interpreter would have.
+**Registers in host registers.** R0-R15, SR, PR, GBR, MACH and MACL that a block uses at least twice are held in host
+registers (as many as SLJIT leaves to spare on the host; the most used first), loaded when first read and written back to `Sh3`'s
+fields at every exit, before every link and before every handed instruction; the others are read and written in
+`Sh3`'s fields as each instruction runs. The cycle count (`icount`), and in the cache timing the recompiler model's
+gathered cycles, are held too. Around a call into the bus they stay where they are, except the cycle count and the PC,
+which are stored first (and the host's scratch registers, saved and loaded again around the call): a device reads
+neither the general registers nor SR's T, S, Q and M (the rest of SR changes only by instructions that end a block or
+are handed over, so memory holds it). The proof checks that promise on every device access (below). An interrupt taken
+at a block's end and a slice that ends there see the state the interpreter would have.
+
+**Work RAM is reached directly.** A read or write of work RAM (aligned; for a read, not the 8 bytes the idle-loop
+speedup watches) is made by the machine code itself, big-endian as `Sh3Bus::Direct` makes it; every other address goes
+through `Sh3::read_*`/`write_*` and the bus as before. A direct write flags its 4 KB page as the bus does
+(`Sh3Bus::Direct::ram_written`), and looks up a byte per 128 bytes of RAM (the code map, one where some block's code
+lies) to tell the engine when it wrote over code (below). In the cache timing the cache model's commonest cases run
+inline too: the access penalty of a hit (on the line used last: nothing moves but a write's dirty bit; on another line:
+its LRU bytes moved as `cache_access` moves them) and the icache's tick (the write-back or precharge in progress); a
+miss, and a write-back in progress, call the model. Before an icache update the machine code skips the line lookup
+when nothing since the last update in the block could have touched the model and `drc_pc_` is unchanged: the line is
+then the one used last and the access is a hit that changes nothing. The inline cases read the model's bytes where
+`Sh7709sCache` keeps them; `cache_layout.cpp` checks that layout against the model itself once at start (a changed
+layout leaves every case to calls).
 
 **Cycles are the interpreter's, in both timings.**
 
@@ -65,21 +85,43 @@ So at every bus access and at every block end the cycle count equals the interpr
 instruction, and an interrupt is taken at the same instruction. Where the block cannot promise that, it leaves before
 the point and the interpreter carries on.
 
+## Links
+
+Where a block ends and the next could follow at once (its last instruction's successor, a branch's target, the cache
+timing's next sequence or its jump through the code model's hash table), the block jumps straight into the next
+block's code through a **link cell** of its own instead of returning to the engine. The cell holds the target block
+and is trusted only while three things hold, tested in the machine code before the jump: the target is the same (for a
+register's target: RTS, JSR @Rn, JMP), the generation is the same (the engine's table of blocks unchanged since the
+cell was filled, and for a jump through the hash table the code model's size too: no code compiled into it), and the
+target's RAM is as translated (its check epoch, below). Otherwise the block asks the engine (`Engine::link`), which
+does what the interpreter's loop would do on its way to that block without compiling (the code model's checks), fills
+the cell, or says no and the block leaves. The engine also keeps its answers for targets found by their PC alone (a
+jump through the hash table; in the interpreter timing a register's target) in a table by target, the **jump cache**,
+trusted on a cell's terms: a register's target changes often and a cell holds one. The machine code reads the jump
+cache itself when its cell fails, and fills the cell from it, before it asks the engine. Each link does on its way
+what the engine would do between the two runs (the counts, the cycles gathered).
+
+A small block that branches back to its own start and reaches nothing outside the CPU (no access but the cache
+model's, nothing handed over: a delay loop) is emitted a second time as a loop, its registers held from one pass to the
+next: the link to itself is a jump back, after the engine's link checks made once on entry (nothing in such a loop can
+change their answer).
+
 ## Code written over
 
-A block translated from work RAM keeps a copy of the bytes it was made from. Two things notice a write over it:
+A block translated from work RAM keeps a copy of the bytes it was made from. The engine compares the copy with RAM
+before a block runs (or a link enters it) unless nothing could have changed RAM unseen since the last compare: each
+block remembers the **epoch** it was last found the same in, and the epoch moves on whenever RAM may have changed
+where the machine code does not look:
 
-1. **At entry**, the engine compares the block's bytes in RAM with its copy (`memcmp` of 2 bytes an instruction,
-   11.5 to 14.7 bytes on average over the scenarios). Different bytes: the block is dropped and translated again from what RAM holds now.
-2. **While it runs**, every write the block makes goes through a helper that, after the bus has done the write,
-   checks whether the address falls inside the block's own bytes (one subtraction and compare); a write that reached
-   a device (which may have started a DMA into RAM) compares the bytes again; a handed instruction that may write
-   does the same. Then the block leaves before its next instruction, and the interpreter fetches what is there.
+- a write to the DMA controller's registers (only a DMA moves RAM behind the CPU on this board, and only a write
+  there starts one; the proof checks that no other device access writes RAM);
+- an instruction handed over, or run by the interpreter's loop outside a block, that may write memory;
+- RAM changed from outside (a state load, a poke): `Engine::ram_changed`.
 
-Blocks from ROM are never checked. The games copy most of their code into work RAM and run it there, so the check is
-paid on nearly every block run: one `memcmp` of about 14 bytes before the run (a run is 6.5 instructions on average,
-about 60 ns of machine code in the interpreter timing and 95 in the cache timing; the compare was not timed apart), and a subtraction and compare per write.
-`docs/notes/findings.md` has the counts.
+A write the machine code makes itself, or makes through the bus to RAM, finds in the code map whether some block's code
+lies there; the engine then marks those blocks to be compared again, and if the running block was among them, it
+leaves before its next instruction and the interpreter fetches what is there. Different bytes at a compare: the block
+is dropped and translated again from what RAM holds now. Blocks from ROM are never compared.
 
 ## Memory: never writable and executable at once
 
@@ -104,26 +146,45 @@ Without executable memory (`Engine::available()` false) nothing is translated.
 `play_machine.cpp`, through the recompiler's engine). Every time the engine reaches a block:
 
 1. The CPU's whole state is saved and the **interpreter** runs the block's instructions one at a time (the stepper)
-   on the live board, while a recording bus (`probe_bus.cpp`) notes each access the program makes (size, address,
-   data, the cycle count and PC at that moment) and, for an access that reaches a device, what the device did to the
-   CPU (interrupt requests, an aborted slice, a spin, the exception registers; in the cache timing the cache model a
-   write to its address array changes).
-2. The state is put back and the **translated block** runs from it, the bus replaying the recording: each access must
-   be the same, in the same order, at the same cycle and PC; reads get the recorded values and devices' effects are
-   applied again, so nothing reaches the board twice. Instruction fetches and the code model's reads are not the
-   program's and are served from plain memory.
+   on the live board, and on through the blocks a link would reach after it (16 links at most; the translated run is
+   held to as many), while a recording bus (`probe_bus.cpp`) notes each access that reaches a device (size, address,
+   data, the cycle count and PC at that moment) and what the device did to the CPU (interrupt requests, an aborted
+   slice, a spin, the exception registers; in the cache timing the cache model a write to its address array changes;
+   the RAM a DMA it started wrote). Around each such access the recording bus fills R0-R15, PR, GBR, MACH, MACL and
+   SR's T, S, Q and M with a pattern and puts them back after: a device that read one would act differently from the
+   runner's `Machine` beside the check (below), and one that wrote one is caught there and then. So is a device access
+   other than to the DMA controller that writes RAM. Plain RAM and ROM are read and written live.
+2. The CPU and the RAM the interpreter's run wrote are put back and the **translated block** runs from the same state,
+   the bus replaying the recording: each device access must be the same, in the same order, at the same cycle and PC;
+   reads get the recorded values and devices' effects (a DMA's writes included) are applied again, so nothing reaches
+   the board twice. Instruction fetches and the code model's reads are not the program's and are served from plain
+   memory.
 3. Every register (R0-R15, the banks, SR, PR, GBR, VBR, MACH, MACL, SSR, SPC, SGR, DBR, the delay slot), the cycle
    count, the slice, the interrupt state, and in the cache timing the recompiler model's state (`pending_`, `drc_pc_`,
-   the code position) and the cache model are compared, as are the number of accesses and whether the slice ended.
-   A block that stopped early (an interrupt pending, a written instruction) is compared with the interpreter run
-   again on the same recording for as many instructions.
+   the code position) and the cache model are compared, as are the number of device accesses, whether the slice ended,
+   and every 4 KB page of work RAM either run wrote, byte for byte. A run that stopped early (an interrupt pending, a
+   written instruction, a link the engine refused) is compared with the interpreter run again on the same recording
+   for as many instructions.
 4. Play goes on from the interpreter's state. A cache-timing run that compiled the code model compares both runs
-   against the model as it was before.
+   against the model as it was before. The checker does not move the engine's epoch itself (but after a difference,
+   or a run timed with `--time-every`): after a full run the machine code's own writes left the engine's marks as in
+   play; after a run that stopped early it marks only the blocks over the bytes the interpreter's instructions past
+   the stop changed, and those the interpreter's runs translated. So a write over code the engine failed to see is
+   trusted as long as play would trust it, and caught when that block next runs.
+
+The scenarios never write over code they have run, so the check also plays its own small SH-3 programs that do
+(`written_over.cpp`, assembled there, no ROM bytes): one whose block writes over its own next instruction, one whose
+subroutine writes over the code of the block that called it, and one that has the DMA controller copy new
+instructions over a block. Each runs for a few frames through the proof above; each pass checks that it ran the
+instruction just written (a count of errors in RAM, which must stay 0), and its blocks must have been translated
+again at least half as often as it rewrote them.
 
 The first difference stops the check: it names the timing, the block (address and opcodes, handed ones marked), how
-far it got and what differs, then finds the first instruction that differs by translating the block cut shorter and
-comparing again: the shortest cut that differs ends at it; when every shorter cut agrees, it is the block's last
-instruction, or its closing branch and delay slot (named together, as no cut separates them). Beside it the headless
+far it got and what differs, then finds where: the block alone, then with 1, 2, ... links, names the first chain that
+differs (so the last block linked to, or its link, is at fault); within a block alone it translates the block cut
+shorter and compares again: the shortest cut that differs ends at the first instruction that differs; when every
+shorter cut agrees, it is the block's last instruction, or its closing branch and delay slot (named together, as no
+cut separates them). Beside it the headless
 runner's own `Machine` plays the same inputs, and the CPU and work RAM of the two must be alike at the end of every
 frame: that proves the check's copies of the machine's loops (`stepper.cpp`, `play_machine.cpp`, `drc_ops.cpp`) are
 the machine's.
@@ -132,11 +193,15 @@ Run it over everything with
 
     uv run python runner/recomp/check_blocks.py [--only SCENARIO ...] [--timing interpreter|cache] [--frames N]
 
-which plays each scenario of `scenarios/` in both timings, at most half the cores at once and at low priority. A
-scenario is proven in pieces of 3000 frames side by side (`--check-from`): the piece from frame A plays the frames
-before A on the interpreter's loops alone, still compared with the runner's `Machine` every frame, and proves every
-block run from A on.
+which plays each scenario of `scenarios/` in both timings, and the programs that write over code in both, at most 8
+at once, each holding one of the machine's slots (`tools/ibtools/slots.py`), at low priority. A scenario is proven in
+pieces of 3000 frames side by side (`--check-from`): the piece from frame A plays the frames before A on the
+interpreter's loops alone, still compared with the runner's `Machine` every frame, and proves every block run from A
+on.
 
-`ibara-recomp-check --speed` plays a scenario on the recompiler and on the plain interpreter and gives both speeds; one
-run in 64 checked is also timed again on its recording, interpreter against machine code (the block-only measure).
-Results are in `docs/notes/findings.md`, "The recompiler's blocks".
+`ibara-recomp-check --speed` plays a scenario on the recompiler (with links as long as they go, as play has them) and
+on the plain interpreter and gives both speeds; `--profile` adds where each play's CPU time went (the thread's
+instruction pointer sampled every millisecond, each sample weighed by the cycles the thread ran since the last). With
+`--time-every 64` one checked run in 64 is also timed again on its recording, interpreter against machine code (the
+block-only measure); the proof leaves it off, as each timed run moves the epoch on.
+Results are in `docs/notes/findings.md`, "The recompiler's blocks" and "The recompiler made fast".
