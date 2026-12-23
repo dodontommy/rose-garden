@@ -667,7 +667,8 @@ std::vector<std::string> selftest::ink_problems(const std::vector<InkBox> &boxes
 
 using selftest::ink_problems;
 
-bool App::copy_fits(const std::string &file, std::string &note) {
+bool App::copy_fits(const std::string &file, std::string &note, const std::string &dir,
+                    const std::vector<std::string> &only) {
   // What the pages need that this start may not have: two replays (one plain, one casual) and a used save-state
   // slot, an update offered. Put back at the end.
   const std::vector<ReplayEntry> keep_replays = replays_;
@@ -846,14 +847,18 @@ bool App::copy_fits(const std::string &file, std::string &note) {
                                                 {RomMark::kOk, RomMark::kReading, RomMark::kUnread, RomMark::kUnread});
                    }});
 
+  if (!only.empty())
+    shots.erase(std::remove_if(shots.begin(), shots.end(),
+                               [&](const Shot &s) { return std::find(only.begin(), only.end(), s.name) == only.end(); }),
+                shots.end());
   std::error_code ec;
-  std::filesystem::create_directories(st_->out / "copy-fits", ec);
+  std::filesystem::create_directories(st_->out / dir, ec);
   InkLog &log = ink_log();
   std::vector<std::string> problems;
   size_t pictures = 0, measured = 0, lines = 0, thin = 0, written = 0;
   std::string thin_pages;
   // A contact sheet: each page's two pictures at a quarter size, two pages a row.
-  const int cw = 480, ch = 270, per_row = 2;
+  const int cw = canvas_w_ / 4, ch = canvas_h_ / 4, per_row = 2;
   const int sheet_rows = static_cast<int>((shots.size() + per_row - 1) / per_row);
   std::vector<uint8_t> sheet(static_cast<size_t>(cw * 2 * per_row) * ch * sheet_rows * 3, 20);
   const int sheet_w = cw * 2 * per_row;
@@ -909,7 +914,7 @@ bool App::copy_fits(const std::string &file, std::string &note) {
       for (int li = 0; li < 2; ++li)
         std::copy_n(&pics[li][static_cast<size_t>(y) * pw * 3], static_cast<size_t>(pw) * 3,
                     &both[(static_cast<size_t>(y) * pw * 2 + static_cast<size_t>(li) * pw) * 3]);
-    written += write_png(st_->out / "copy-fits" / (shot.name + ".png"), both, pw * 2, ph);
+    written += write_png(st_->out / dir / (shot.name + ".png"), both, pw * 2, ph);
     // Into the sheet: each picture averaged down by 4.
     const int ox = static_cast<int>(si % per_row) * cw * 2, oy = static_cast<int>(si / per_row) * ch;
     for (int li = 0; li < 2; ++li)
@@ -926,7 +931,7 @@ bool App::copy_fits(const std::string &file, std::string &note) {
   }
   const bool sheet_ok = write_png(st_->out / file, sheet, sheet_w, ch * sheet_rows);
   {
-    std::ofstream list(st_->out / "copy-fits" / "problems.txt", std::ios::binary);
+    std::ofstream list(st_->out / dir / "problems.txt", std::ios::binary);
     for (const std::string &p : problems) list << p << "\n";
   }
   present();
@@ -948,7 +953,7 @@ bool App::copy_fits(const std::string &file, std::string &note) {
   const size_t want = shots.size() * 2;
   note = std::to_string(shots.size()) + " pages, dialogs, message screens and first-run steps in English and Japanese (" +
          std::to_string(pictures) + " of " + std::to_string(want) + " pictured, " + std::to_string(written) +
-         " side-by-side pictures in copy-fits/); " + std::to_string(measured) + " drawings with each entry selected, " +
+         " side-by-side pictures in " + dir + "/); " + std::to_string(measured) + " drawings with each entry selected, " +
          std::to_string(lines) + " lines of text measured; ";
   if (problems.empty()) {
     note += "none runs off the screen, out of its list or panel, or into another";
@@ -1578,6 +1583,8 @@ void App::selftest_begin() {
   if (opt_.selftest_phase >= 51 && opt_.selftest_phase <= 53) add_engine_steps();  // engine_selftest.cpp
   if (opt_.selftest_phase == kScreenSelftestPhase || opt_.selftest_phase == kScreenMissingSelftestPhase)
     add_screen_steps();  // selftest_screens.cpp
+  if (opt_.selftest_phase >= kTallSelftestPhase && opt_.selftest_phase <= kTallPinkSelftestPhase)
+    add_tall_steps();  // selftest_tall.cpp
 }
 
 void App::add_display_steps() {
@@ -4089,6 +4096,9 @@ int run_selftest(const Options &options) {
       {"engine-same", [&] { engine_same_selftests(log, options); }},
       {"engine-fallback", [&] { engine_fallback_selftests(log, options, art); }},
       {"screen-picker", [&] { screen_selftests(log, options, art); }},
+      {"tall", [&] { tall_selftests(log, options, art, kTallSelftestPhase); }},
+      {"tall-blk", [&] { tall_selftests(log, options, art, kTallBlkSelftestPhase); }},
+      {"tall-pink", [&] { tall_selftests(log, options, art, kTallPinkSelftestPhase); }},
   };
   bool found = group.empty();
   for (const auto &[name, run] : groups) {

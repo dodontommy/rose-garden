@@ -11,12 +11,23 @@ namespace rg {
 
 using namespace palette;
 
-void Ui::draw_gadgets_side(const UiState &st, float x, float y, float w, S label, S note) {
+void Ui::draw_gadgets_side(const UiState &st, float x, float y, float w, S label, S note, float h) {
   const float u = s_, e = ease_out_cubic(std::clamp((t() - 0.1f) / 0.5f, 0.0f, 1.0f));
   const float sw = static_cast<float>(std::max(1, st.screen_w)), sh = static_cast<float>(std::max(1, st.screen_h));
-  // The whole screen in a thin dark bezel, as the Display page shows it: the gadgets as play will show them.
-  const float mw = std::round(w), mh = std::round(w * sh / sw), bz = std::round(12 * u);
-  const SDL_FRect mon{std::round(x), std::round(y), mw, mh};
+  // The whole screen in a thin dark bezel, as the Display page shows it: the gadgets as play will show them. Given a
+  // height (an upright screen's page, the room under the rows), it stands at the left as high as that room, the words
+  // at its right.
+  const float bz = std::round(12 * u);
+  float mw = std::round(w), mh = std::round(w * sh / sw);
+  if (h > 0) {
+    mh = std::round(h - 2 * bz);
+    mw = std::round(mh * sw / sh);
+    if (mw > w * 0.5f) {
+      mw = std::round(w * 0.5f);
+      mh = std::round(mw * sh / sw);
+    }
+  }
+  const SDL_FRect mon{std::round(h > 0 ? x + bz : x), std::round(h > 0 ? y + bz : y), mw, mh};
   const SDL_FRect bezel{mon.x - bz, mon.y - bz, mw + 2 * bz, mh + 2 * bz};
   fill_rect(r_, {bezel.x + 8 * u, bezel.y + 18 * u, bezel.w, bezel.h}, rgb(0x000000, 0.35f * e));
   fill_rect(r_, bezel, rgb(kPlate, 0.97f * e));
@@ -44,14 +55,16 @@ void Ui::draw_gadgets_side(const UiState &st, float x, float y, float w, S label
     fill_rect(r_, {m.x + m.w - line, m.y, line, m.h}, rgb(kGold, 0.9f * e));
   }
 
-  // Under it: the selected row, what it does, and whether the gadgets show.
-  float ty = bezel.y + bezel.h + 56 * u;
-  type_mid(tr(label), x, ty, Face::kLarge, 2, Weight::kBold, 30 * u, rgb(kCream, e));
+  // Under it (or at its right): the selected row, what it does, and whether the gadgets show.
+  const float tx = h > 0 ? bezel.x + bezel.w + 44 * u : x, tw = h > 0 ? x + w - tx : w;
+  float ty = h > 0 ? y + 26 * u : bezel.y + bezel.h + 56 * u;
+  type_mid(tr(label), tx, ty, Face::kLarge, h > 0 ? fit_scale({tr(label)}, Face::kLarge, 2, tw) : 2, Weight::kBold,
+           30 * u, rgb(kCream, e));
   ty += 30 * u;
-  fill_rect(r_, {x, ty, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * e));
+  fill_rect(r_, {tx, ty, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * e));
   ty += 44 * u;
-  for (const std::string &l : text_.wrap(tr(note), Weight::kRegular, 22 * u, w)) {
-    text_.draw(l, x, ty, Weight::kRegular, 22 * u, rgb(kCream, 0.8f * e));
+  for (const std::string &l : text_.wrap(tr(note), Weight::kRegular, 22 * u, tw)) {
+    text_.draw(l, tx, ty, Weight::kRegular, 22 * u, rgb(kCream, 0.8f * e));
     ty += 33 * u;
   }
   ty += 18 * u;
@@ -62,15 +75,17 @@ void Ui::draw_gadgets_side(const UiState &st, float x, float y, float w, S label
     case Off::kLayout: status = S::kGadgetsOffLayout; break;
     case Off::kAllOff: status = S::kGadgetsOffNone; break;
     case Off::kRotated: status = S::kGadgetsOffRotated; break;
-    case Off::kNoRoom: status = S::kGadgetsOffNoRoom; break;
+    case Off::kNoRoom: status = gadget_bands() ? S::kGadgetsOffNoRoomTall : S::kGadgetsOffNoRoom; break;
     case Off::kNone:
-      status = plan.crowded ? S::kGadgetsCrowded : plan.fell_back ? S::kGadgetsCompactOnly : S::kGadgetsShown;
+      status = plan.crowded ? (plan.bands ? S::kGadgetsCrowdedTall : S::kGadgetsCrowded)
+               : plan.fell_back ? S::kGadgetsCompactOnly
+                                : S::kGadgetsShown;
       break;
   }
   // A plate: gold mark when they show, crimson when they are off.
-  const std::vector<std::string> lines = text_.wrap(tr(status), Weight::kBold, 22 * u, w - 70 * u);
+  const std::vector<std::string> lines = text_.wrap(tr(status), Weight::kBold, 22 * u, tw - 70 * u);
   const float ph = std::round(30 * u + 33 * u * static_cast<float>(lines.size()));
-  const SDL_FRect plate{std::round(x), std::round(ty), std::round(w), ph};
+  const SDL_FRect plate{std::round(tx), std::round(ty), std::round(tw), ph};
   fill_rect(r_, plate, rgb(kDeepNavy, 0.86f * e));
   fill_rect(r_, {plate.x, plate.y, std::round(5 * u), plate.h}, rgb(shown ? kGold : kCrimson, e));
   const InkLog::Region in_plate(ink_log(), "the gadgets' status", plate);

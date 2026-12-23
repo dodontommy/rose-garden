@@ -138,3 +138,12 @@ log-no-folder
 engine-same
 engine-fallback
 screen-picker
+tall-pages
+tall-play
+tall-rotated
+tall-sizes
+tall-resize
+tall-blk-pages
+tall-blk-play
+tall-pink-pages
+tall-pink-play

@@ -23,6 +23,10 @@ struct ScreenLayout {
   SDL_FRect footprint{};
   int vw = 0, vh = 0;
   bool side = false;  // turned a quarter: the picture lies on its side
+  // The room left over lies above and below the picture rather than beside it (an upright screen, a narrow window):
+  // the side panels' art and the gadgets go in those two bands. Never on a screen wider than tall.
+  bool bands = false;
+  SDL_FRect band[2]{};  // with `bands`: the room above the picture and below it (the footprint's edges excluded)
 };
 
 // Where the picture goes on a `w` x `h` target with these settings.
@@ -51,11 +55,16 @@ class GameScreen {
   void finish_art(SDL_Renderer *r);
   // How the art the last draw showed was made (its pixels left out), or null if it showed none.
   const SidePanelArt *shown_art() const;
+  // On an upright screen: whether the sisters' silhouettes stand in the band below (not while gadgets fill it), and
+  // whether the last draw showed them.
+  void set_band_figures(bool on) { band_figures_ = on; }
+  bool figures_shown() const { return figures_shown_; }
 
  private:
   SDL_Texture *target(SDL_Renderer *r, SDL_Texture *&tex, int w, int h, SDL_ScaleMode mode);
   void make_mask(SDL_Renderer *r, const Settings &s, int vw, int vh);
   void draw_panels(SDL_Renderer *r, const Settings &s, const ScreenLayout &l, int w, int h);
+  void draw_bands(SDL_Renderer *r, const Settings &s, const ScreenLayout &l, int w, int h);  // the same, above and below
   void collect_art(SDL_Renderer *r, bool wait);  // takes finished art, and starts the art wanted
 
   SDL_Texture *view_ = nullptr;  // the picture, scaled and filtered, before it is turned
@@ -68,12 +77,15 @@ class GameScreen {
   struct Art {
     SidePanelArt info;  // its pixels are in the texture
     SDL_Texture *tex;
+    SDL_Texture *fig = nullptr;  // the silhouettes in the bands (SidePanelArt::fig_px)
   };
-  const Art *art_for(int lw, int rw, int h) const;
+  const Art *art_for(int lw, int rw, int h, bool bands) const;
   std::shared_ptr<const ArtSet> set_;
   std::vector<Art> art_;
   int want_l_ = 0, want_r_ = 0, want_h_ = 0;
+  bool want_bands_ = false;  // the art wanted is for the bands above and below (SidePanelArt::bands)
   bool shown_ = false;  // the last draw showed art
+  bool band_figures_ = true, figures_shown_ = false;
   std::future<SidePanelArt> job_;
 };
 

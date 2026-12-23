@@ -201,7 +201,8 @@ std::vector<Ui::Item> Ui::items(Page p) const {
                                     {kIdFilter, S::kScanlines, S::kScanlinesNote, K::kChoice},
                                     {kIdStrength, S::kFilterStrength, S::kFilterStrengthNote, K::kSlider},
                                     {kIdBrightness, S::kBrightness, S::kBrightnessNote, K::kSlider},
-                                    {kIdSide, S::kSidePanels, S::kSidePanelsNote, K::kChoice}};
+                                    {kIdSide, S::kSidePanels,
+                                     gadget_bands() ? S::kSidePanelsNoteTall : S::kSidePanelsNote, K::kChoice}};
           // The screen the game is on, above the window mode: absent with one screen and none remembered.
           if (screen_row()) rows.push_back({kIdScreen, S::kScreenPick, S::kScreenPickNote, K::kChoice});
           rows.push_back({kIdWindow, S::kWindowMode, on_this_system(S::kWindowModeNote, S::kWindowModeNoteMac), K::kChoice});
@@ -225,11 +226,16 @@ std::vector<Ui::Item> Ui::items(Page p) const {
                   {kIdResetScores, S::kResetScores, S::kResetScoresNote, K::kLocked}};
         case 5: {
           // Then a row for each play gadget this game has, in the order they stack; one it has not is not here.
-          std::vector<Item> rows = {{kIdGadgetLayout, S::kGadgetLayout, S::kGadgetLayoutNote, K::kChoice},
-                  {kIdGadgetSpeed, S::kGadgetSpeed, S::kGadgetSpeedNote, K::kToggle},
-                  {kIdGadgetSpeedSide, S::kGadgetSpeedSide, S::kGadgetSideNote, K::kChoice},
-                  {kIdGadgetInputs, S::kGadgetInputs, S::kGadgetInputsNote, K::kToggle},
-                  {kIdGadgetInputsSide, S::kGadgetInputsSide, S::kGadgetSideNote, K::kChoice}};
+          // On a screen standing upright they sit above and below the game, and the rows say so.
+          const bool bands = gadget_bands();
+          std::vector<Item> rows = {
+              {kIdGadgetLayout, S::kGadgetLayout, bands ? S::kGadgetLayoutNoteTall : S::kGadgetLayoutNote, K::kChoice},
+              {kIdGadgetSpeed, S::kGadgetSpeed, S::kGadgetSpeedNote, K::kToggle},
+              {kIdGadgetSpeedSide, bands ? S::kGadgetSpeedPlace : S::kGadgetSpeedSide,
+               bands ? S::kGadgetPlaceNote : S::kGadgetSideNote, K::kChoice},
+              {kIdGadgetInputs, S::kGadgetInputs, S::kGadgetInputsNote, K::kToggle},
+              {kIdGadgetInputsSide, bands ? S::kGadgetInputsPlace : S::kGadgetInputsSide,
+               bands ? S::kGadgetPlaceNote : S::kGadgetSideNote, K::kChoice}};
           const uint32_t has = st_ && st_->game ? gadget_set(st_->game->id) : 0;
           struct Row {
             uint32_t gadget;
@@ -474,6 +480,16 @@ void Ui::move(int delta) {
   play(UiSound::kMove, 1.0f + 0.03f * static_cast<float>(i));
 }
 
+bool Ui::gadget_bands() const {
+  return st_ && st_->screen_w > 0 && st_->screen_h > 0 && layout_screen(set_, st_->screen_w, st_->screen_h).bands;
+}
+
+S Ui::place_name(int place) const {
+  static const S kTall[3] = {S::kOff, S::kSideAbove, S::kSideBelow};
+  const int i = std::clamp(place, 0, 2);
+  return gadget_bands() ? kTall[i] : kGadgetPlaceNames[i];
+}
+
 std::string Ui::row_value(S label) const {
   for (const Item &it : items(Page::kSettings)) {
     if (it.label != label) continue;
@@ -487,17 +503,17 @@ std::string Ui::row_value(S label) const {
       case kIdScreen: return screen_value(0);
       case kIdSide: return tr(kPanelNames[static_cast<int>(set_.side_panels)]);
       case kIdGadgetLayout: return tr(kGadgetLayoutNames[static_cast<int>(set_.gadget_layout)]);
-      case kIdGadgetSpeedSide: return tr(set_.gadget_speed_side ? S::kSideRight : S::kSideLeft);
-      case kIdGadgetInputsSide: return tr(set_.gadget_inputs_side ? S::kSideRight : S::kSideLeft);
-      case kIdGadgetRank: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_rank)]);
-      case kIdGadgetPower: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_power)]);
-      case kIdGadgetShield: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_shield)]);
-      case kIdGadgetLives: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_lives)]);
-      case kIdGadgetMedal: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_medal)]);
-      case kIdGadgetItems: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_items)]);
-      case kIdGadgetBombs: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_bombs)]);
-      case kIdGadgetBoss: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_boss)]);
-      case kIdGadgetPace: return tr(kGadgetPlaceNames[static_cast<int>(set_.gadget_pace)]);
+      case kIdGadgetSpeedSide: return tr(place_name(set_.gadget_speed_side ? 2 : 1));
+      case kIdGadgetInputsSide: return tr(place_name(set_.gadget_inputs_side ? 2 : 1));
+      case kIdGadgetRank: return tr(place_name(static_cast<int>(set_.gadget_rank)));
+      case kIdGadgetPower: return tr(place_name(static_cast<int>(set_.gadget_power)));
+      case kIdGadgetShield: return tr(place_name(static_cast<int>(set_.gadget_shield)));
+      case kIdGadgetLives: return tr(place_name(static_cast<int>(set_.gadget_lives)));
+      case kIdGadgetMedal: return tr(place_name(static_cast<int>(set_.gadget_medal)));
+      case kIdGadgetItems: return tr(place_name(static_cast<int>(set_.gadget_items)));
+      case kIdGadgetBombs: return tr(place_name(static_cast<int>(set_.gadget_bombs)));
+      case kIdGadgetBoss: return tr(place_name(static_cast<int>(set_.gadget_boss)));
+      case kIdGadgetPace: return tr(place_name(static_cast<int>(set_.gadget_pace)));
       case kIdShotKey: {
         const Binding &b = set_.controls.bind[bind_index(Sys::kScreenshot)];
         std::string v;
@@ -1333,6 +1349,32 @@ void Ui::draw_backdrop(float dim) {
   // Until the game's art is there, plain night, flat: nothing the program draws stands in for the art.
   if (art_a < 1) fill_rect(r_, {0, 0, W, H}, rgb(kBackNight));
   if (!st_ || !st_->game) return;
+  if (tall_) {
+    // Upright: the sky across the top at a whole-number scale wider than the screen, the rose high and in the middle,
+    // its foot fading into night, where the words are; it settles into place from above as it appears.
+    if (SDL_Texture *sky = art_.sky_soft(); sky && art_a > 0) {
+      const int k = std::max(1, static_cast<int>(std::ceil(W * 1.25f / 240.0f)));
+      const float side = 240.0f * static_cast<float>(k);
+      const float drift = std::round((1 - ease((now_ - art_.appeared_at) / 2.4f)) * 28 * u);
+      const float x0 = std::round((W - side) / 2), y0 = -std::round(side * 0.10f) - drift;
+      const float foot = y0 + side;
+      if (foot < H) fill_rect(r_, {0, foot - 1, W, H - foot + 1}, rgb(kBackNight, art_a));
+      SDL_SetTextureAlphaModFloat(sky, art_a);
+      const SDL_FRect dst{x0, y0, side, side};
+      SDL_RenderTexture(r_, sky, nullptr, &dst);
+      SDL_SetTextureAlphaModFloat(sky, 1);
+      fill_gradient_v(r_, {0, foot - 360 * u, W, 360 * u}, rgb(kBackNight, 0), rgb(kBackNight, art_a));
+    }
+    // Night over all of it, as over the words' side of a wide screen: upright the words go across the whole width
+    // from the top, so the rose shows through a veil there (the heading and first lines read against it) and the
+    // night closes in below it.
+    fill_gradient_v(r_, {0, 0, W, std::round(H * 0.48f)}, rgb(kNight, 0.70f), rgb(kNight, 0.80f));
+    fill_rect(r_, {0, std::round(H * 0.48f), W, H - std::round(H * 0.48f)}, rgb(kNight, 0.80f));
+    fill_gradient_v(r_, {0, H * 0.78f, W, H * 0.22f}, rgb(kDusk, 0), rgb(kDusk, 0.70f));
+    fill_gradient_v(r_, {0, 0, W, H * 0.08f}, rgb(kShade, 0.40f), rgb(kShade, 0));
+    if (dim > 0) fill_rect(r_, {0, 0, W, H}, rgb(kDeepNavy, dim));
+    return;
+  }
   if (SDL_Texture *sky = art_.sky_soft(); sky && art_a > 0) {
     // The title screen's sky, as the poster has it: the huge pale rose in the crimson sky with its dark cloud, at a
     // whole-number scale that fills the height, standing at the right; smoothed, not blurred, so it stays a picture.
@@ -1359,7 +1401,7 @@ void Ui::draw_backdrop(float dim) {
 }
 
 void Ui::draw_header(const std::string &title, float y) {
-  const float u = s_, left = std::round(140 * u);
+  const float u = s_, left = edge();
   const float e = ease(t() / 0.5f);
   // The program's name small, with a gold rule; the page's title large, in the game's chrome letters.
   fill_rect(r_, {left, y - 86 * u, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * e));
@@ -1388,6 +1430,10 @@ std::string Ui::cap(Nav n) const {
 void Ui::draw_keys(const std::vector<std::pair<std::string, std::string>> &keys, float left_px, float gap_px,
                    float max_w) {
   if (under_) return;  // a page under a dialog: the dialog's keys are the ones
+  if (tall_) {
+    draw_keys_tall(keys, left_px == 140 ? edge() / s_ : left_px, gap_px, max_w);
+    return;
+  }
   const float u = s_, left = std::round(left_px * u), ky = std::round(static_cast<float>(H_) - 64 * u);
   const float e = ease((t() - 0.15f) / 0.5f);
   // The key's name in gold and what it does in cream, both in the play screen's own small letters: at three times
@@ -1427,6 +1473,66 @@ void Ui::draw_keys(const std::vector<std::pair<std::string, std::string>> &keys,
                     rgb(kDeepNavy, 0), rgb(kDeepNavy, 0.9f * a));
     padlock(r_, x - 30 * u, ky - 5 * u, u, rgb(kGold, a));
     text_mid(text_, toast_, x, ky, Weight::kRegular, px, rgb(kCream, 0.92f * a));
+  }
+}
+
+void Ui::draw_keys_tall(const std::vector<std::pair<std::string, std::string>> &keys, float left_px, float gap_px,
+                        float max_w) {
+  // As along a wide screen's foot, but where the line is longer than the room it goes on in a second row above it,
+  // rather than off the screen.
+  const float u = s_, left = std::round(left_px * u), foot = std::round(static_cast<float>(H_) - 64 * u);
+  const float e = ease((t() - 0.15f) / 0.5f);
+  const float room = max_w > 0 ? max_w : static_cast<float>(W_) - left - edge();
+  auto width_of = [&](const std::pair<std::string, std::string> &kw, int k) {
+    const auto &[key, what] = kw;
+    const float kwid = key == "↑↓" ? 36 * u : key == "←→" ? 22 * u : type_width(key, Face::kSmall, k, Weight::kBold, 22 * u);
+    return kwid + 14 * u + type_width(what, Face::kSmall, k, Weight::kRegular, 24 * u);
+  };
+  int k = 3;
+  float all = 0;
+  for (const auto &kw : keys) all += width_of(kw, 3) + gap_px * u;
+  if (all - gap_px * u > room) k = 2;
+  // The rows, filled in order.
+  std::vector<std::vector<size_t>> rows(1);
+  float x = 0;
+  for (size_t i = 0; i < keys.size(); ++i) {
+    const float wk = width_of(keys[i], k);
+    if (!rows.back().empty() && x + wk > room) {
+      rows.emplace_back();
+      x = 0;
+    }
+    rows.back().push_back(i);
+    x += wk + gap_px * u;
+  }
+  const float pitch = std::round(48 * u);
+  for (size_t r = 0; r < rows.size(); ++r) {
+    const float ky = foot - pitch * static_cast<float>(rows.size() - 1 - r);
+    float kx = left;
+    for (const size_t i : rows[r]) {
+      const auto &[key, what] = keys[i];
+      const bool arrows = key == "↑↓" || key == "←→";
+      float end = arrows ? draw_arrows(kx, ky, key == "↑↓", rgb(kGold, e))
+                         : type_mid(key, kx, ky, Face::kSmall, k, Weight::kBold, 22 * u, rgb(kGold, e));
+      end = type_mid(what, end + 14 * u, ky, Face::kSmall, k, Weight::kRegular, 24 * u, rgb(kCream, 0.9f * e));
+      Nav which = Nav::kConfirm;
+      for (const Nav n : {Nav::kConfirm, Nav::kBack, Nav::kPrevTab, Nav::kNextTab, Nav::kAlt, Nav::kAdd})
+        if (cap(n) == key) which = n;
+      if (!arrows) hits_.push_back({{kx, ky - 22 * u, end - kx, 44 * u}, 4, static_cast<int>(which)});
+      kx = end + gap_px * u;
+    }
+  }
+  // A short note (a locked entry chosen), fading after a few seconds, over the keys at the right.
+  const float age = now_ - toast_t0_;
+  if (!toast_.empty() && age < 3.2f) {
+    const float a = clamp01(age / 0.15f) * clamp01((3.2f - age) / 0.5f);
+    const float px = 24 * u, ky = foot - pitch * static_cast<float>(rows.size());
+    const float tw = std::min(text_.width(toast_, Weight::kRegular, px), static_cast<float>(W_) - 2 * edge() - 40 * u);
+    const float tx = static_cast<float>(W_) - edge() - tw;
+    fill_gradient_h(r_, {tx - 160 * u, ky - 30 * u, static_cast<float>(W_) - tx + 160 * u, 60 * u}, rgb(kDeepNavy, 0),
+                    rgb(kDeepNavy, 0.9f * a));
+    padlock(r_, tx - 30 * u, ky - 5 * u, u, rgb(kGold, a));
+    text_mid(text_, elide_end(text_, toast_, Weight::kRegular, px, tw + 1), tx, ky, Weight::kRegular, px,
+             rgb(kCream, 0.92f * a));
   }
 }
 
@@ -1481,6 +1587,10 @@ void Ui::draw_list(const std::vector<Item> &list, Page p, float x, float y, floa
 }
 
 void Ui::draw_title(const UiState &st) {
+  if (tall_) {
+    draw_title_tall(st);
+    return;
+  }
   const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
   draw_backdrop(0);
   const float art_a = art_.ok() ? ease((now_ - art_.appeared_at) / 0.9f) : 0.0f;
@@ -1553,6 +1663,90 @@ void Ui::draw_title(const UiState &st) {
   draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kGamesKey)}});
 }
 
+void Ui::draw_title_tall(const UiState &st) {
+  // The poster upright: the sky across the top with the logo over it, the sisters standing in the middle, and the
+  // entries under them on night, above the keys.
+  const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
+  draw_backdrop(0);
+  const float art_a = art_.ok() ? ease((now_ - art_.appeared_at) / 0.9f) : 0.0f;
+  const float e = ease(t() / 0.7f);
+  const float left = std::round(90 * u);
+  const std::vector<Item> list = items(Page::kTitle);
+  const float row_h = kTitleRow * u;
+  const float list_y = std::round(H - 156 * u - row_h * static_cast<float>(list.size()));
+  title_list_y_ = list_y;
+
+  // The logo, or the title in type until the art is there; the program, the maker and the year under it.
+  float y = std::round(130 * u);
+  {
+    const float k = piece_scale("logo", W - 2 * left, 250 * u);
+    int w = 0, h = 0;
+    if (k > 0 && art_.get("logo", &w, &h)) {
+      draw_piece("logo", left - 6 * u + static_cast<float>(w) * k / 2, y, static_cast<int>(k), art_a * e, true);
+      y += static_cast<float>(h) * k + 10 * u;
+    } else {
+      const float px = 120 * u;
+      text_.draw(st.game ? st.game->title_ja : "鋳薔薇", left, y + px * 0.9f, Weight::kDisplay, px, rgb(kCream, e));
+      y += px * 1.15f;
+    }
+  }
+  {
+    const float ly = std::round(y + 20 * u);
+    fill_rect(r_, {left, ly - 1 * u, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * e));
+    float x = type_mid("ROSE GARDEN", left + 60 * u, ly, Face::kSmall, 2, Weight::kBold, 19 * u, rgb(kCream, 0.85f * e));
+    if (st.game) {
+      const std::string sub = japanese() ? st.game->subtitle_ja : st.game->subtitle_en;
+      size_t at = 0;
+      while (at <= sub.size()) {
+        size_t dot = sub.find("·", at);
+        if (dot == std::string::npos) dot = sub.size();
+        std::string part = sub.substr(at, dot - at);
+        while (!part.empty() && part.back() == ' ') part.pop_back();
+        while (!part.empty() && part.front() == ' ') part.erase(0, 1);
+        if (!part.empty()) {
+          fill_rect(r_, {std::round(x + 14 * u), ly - 2 * u, std::round(4 * u), std::round(4 * u)}, rgb(kGold, e));
+          x = type_mid(upper(part), x + 32 * u, ly, Face::kSmall, 2, Weight::kBold, 19 * u, rgb(kCream, 0.85f * e));
+        }
+        at = dot + std::string("·").size();
+      }
+    }
+    y = ly + 40 * u;
+  }
+
+  // The sisters at a whole-number scale on the right, between the logo and the entries, their feet going into the
+  // night the entries stand on; the gold light behind them.
+  {
+    const float room_h = list_y + 40 * u - y;
+    const float k = piece_scale("sisters", W * 0.80f, room_h);
+    int w = 0, h = 0;
+    if (k > 0 && art_.get("sisters", &w, &h)) {
+      const float dw = static_cast<float>(w) * k, dh = static_cast<float>(h) * k;
+      const float cx = std::round(W - 60 * u - dw / 2 + (1 - e) * 70 * u);
+      const float top = std::round(list_y + 40 * u - dh);
+      fill_glow(r_, cx, top + dh * 0.75f, dw * 0.8f, rgb(kGold, 0.26f * art_a));
+      draw_piece("sisters", cx, top, static_cast<int>(k), art_a * e, true);
+    } else {
+      const float px = std::round(W * 0.42f);
+      const InkLog::Mute picture(ink_log());  // a picture, not words
+      text_.draw("薔", W - 90 * u - px, y + px, Weight::kDisplay, px, rgb(kPaleRose, 0.14f * e));
+      text_.draw("薇", W - 90 * u - px, y + 2 * px, Weight::kDisplay, px, rgb(kPaleRose, 0.14f * e));
+    }
+    // Night rising behind the entries, over the sisters' feet.
+    fill_gradient_v(r_, {0, list_y - 150 * u, W, 150 * u}, rgb(kNight, 0), rgb(kNight, 0.82f));
+    fill_rect(r_, {0, list_y, W, H - list_y}, rgb(kNight, 0.82f));
+    if (k > 0 && art_.get("sisters", &w, &h)) {
+      // The piece's foot is a straight cut: night whole there, so no edge shows through.
+      const float dw = static_cast<float>(w) * k, foot = std::round(list_y + 40 * u);
+      const float cx = std::round(W - 60 * u - dw / 2 + (1 - e) * 70 * u);
+      fill_gradient_v(r_, {cx - dw / 2, foot - 36 * u, dw, 36 * u}, rgb(kNight, 0), rgb(kNight, 0.9f));
+      fill_rect(r_, {cx - dw / 2, foot, dw, std::round(2 * u)}, rgb(kNight, 0.9f));
+    }
+  }
+  draw_list(list, Page::kTitle, left + 44 * u, list_y, row_h, left + 560 * u, 3, 42 * u, true, 460 * u);
+  draw_session_note(st);
+  draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kGamesKey)}});
+}
+
 void Ui::session_note(const GameDesc *session, const GameDesc *other) {
   note_session_ = session;
   note_other_ = other;
@@ -1577,7 +1771,8 @@ void Ui::draw_session_note(const UiState &st) {
   const bool ja = japanese();
   const std::string session = ja ? note_session_->title_ja : note_session_->title_en;
   const std::string other = ja ? note_other_->title_ja : note_other_->title_en;
-  const float pw = std::round(std::min(760 * u, W * 0.42f)), pad = std::round(40 * u), tw = pw - pad - 34 * u;
+  const float pw = std::round(tall_ ? W - 2 * edge() : std::min(760 * u, W * 0.42f)), pad = std::round(40 * u),
+              tw = pw - pad - 34 * u;
   const float head_px = 26 * u, body_px = 21 * u, head_lh = std::round(36 * u), body_lh = std::round(31 * u);
   const std::vector<std::string> head =
       text_.wrap(format(tr(S::kSessionOnlyFor), {session}), Weight::kBold, head_px, tw);
@@ -1587,7 +1782,9 @@ void Ui::draw_session_note(const UiState &st) {
   const float ph = std::round(30 * u + label_h + static_cast<float>(head.size()) * head_lh + 10 * u +
                               static_cast<float>(body.size()) * body_lh + 26 * u);
   const float slide = (1 - ease(clamp01(note_seen_ / 0.45f))) * 60 * u;
-  const SDL_FRect panel{std::round(W - 140 * u - pw + slide), std::round(H - 118 * u - ph), pw, ph};
+  // Upright: over the sisters, above the entries.
+  const SDL_FRect panel = tall_ ? SDL_FRect{std::round(W - edge() - pw + slide), std::round(title_list_y_ - 40 * u - ph), pw, ph}
+                                : SDL_FRect{std::round(W - 140 * u - pw + slide), std::round(H - 118 * u - ph), pw, ph};
   note_rect_ = panel;
   // A soft dark around it, so the art behind recedes, then the panel itself.
   fill_glow(r_, panel.x + pw / 2, panel.y + ph / 2, pw * 0.75f, rgb(kShade, 0.55f * a));
@@ -1653,7 +1850,87 @@ void Ui::draw_frozen_game(const UiState &st, float dim) {
   fill_rect(r_, st.game_rect, rgb(kDeepNavy, dim));
 }
 
+void Ui::draw_pause_tall(const UiState &st) {
+  // Upright: the stopped game where it stands, the logo and the stage and score as the game shows them over its top,
+  // and the entries on a sheet rising from the foot.
+  const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
+  const float e = ease(t() / 0.4f);
+  draw_frozen_game(st, 0.25f + 0.2f * e);
+  const std::vector<Item> list = items(Page::kPause);
+  const float left = std::round(72 * u), row_h = 84 * u, band_h = 104 * u;
+  const float sheet_full = std::round(band_h + 50 * u + row_h * static_cast<float>(list.size()) + 40 * u + 170 * u);
+  const float top = std::round(H - sheet_full * (0.6f + 0.4f * e));
+  fill_gradient_v(r_, {0, top, W, H - top}, rgb(kNavy, 0.92f), rgb(kDeepNavy, 0.96f));
+  fill_rect(r_, {0, top, W, std::round(3 * u)}, rgb(kCrimson, 0.9f * e));
+  fill_gradient_v(r_, {0, top - 60 * u, W, 60 * u}, rgb(0x000000, 0), rgb(0x000000, 0.35f * e));
+  {
+    const float by = top + 3 * u;
+    fill_gradient_v(r_, {0, by, W * e, band_h}, rgb(kTealLight, 0.95f), rgb(kTealDark, 0.95f));
+    fill_rect(r_, {0, by, W * e, std::max(1.0f, 1.5f * u)}, rgb(kTealRule, 0.55f));
+    const float te = type_mid(tr(S::kPaused), left - (1 - e) * 40 * u, std::round(by + band_h / 2), Face::kLarge, 4,
+                              Weight::kDisplay, 60 * u, rgb(kCream, e));
+    // The program's name small at the band's right.
+    const float nw = type_width("ROSE GARDEN", Face::kSmall, 2, Weight::kBold, 19 * u);
+    if (te + 120 * u < W - left - nw) {
+      fill_rect(r_, {W - left - nw - 60 * u, std::round(by + band_h / 2), 44 * u, std::max(1.0f, std::round(2 * u))},
+                rgb(kGold, 0.95f * e));
+      type_mid("ROSE GARDEN", W - left - nw, std::round(by + band_h / 2), Face::kSmall, 2, Weight::kBold, 19 * u,
+               rgb(kCream, 0.8f * e));
+    }
+  }
+  const float ly = top + 3 * u + band_h + 40 * u;
+  draw_list(list, Page::kPause, left, ly, row_h, std::round(W * 0.62f), 3, 42 * u, false, W * 0.62f - left - 26 * u);
+  // Above the sheet, over the stopped game: the logo, then the stage, the score and the top score side by side.
+  {
+    const float k = piece_scale("logo", W * 0.62f, 150 * u);
+    int w = 0, h = 0;
+    float y = 70 * u;
+    if (k > 0 && art_.get("logo", &w, &h)) {
+      draw_piece("logo", W / 2, y, static_cast<int>(k), 0.9f * e, true);
+      y += static_cast<float>(h) * k + 50 * u;
+    }
+    std::vector<std::pair<std::string, std::pair<std::string, Face>>> cells;
+    if (!st.stage.empty()) cells.push_back({tr(S::kHudStage), {st.stage, Face::kSmall}});
+    if (st.score >= 0) cells.push_back({tr(S::kHudScore), {std::to_string(st.score), Face::kNumerals}});
+    if (st.top >= 0) cells.push_back({tr(S::kHudTop), {std::to_string(st.top), Face::kNumerals}});
+    if (!cells.empty()) {
+      const float cw = std::floor((W - 2 * left) / static_cast<float>(cells.size()));
+      const float ph = std::round(120 * u);
+      fill_rect(r_, {left - 20 * u, y - 20 * u, W - 2 * left + 40 * u, ph}, rgb(kDeepNavy, 0.72f * e));
+      for (size_t i = 0; i < cells.size(); ++i) {
+        const float cx = std::round(left + cw * (static_cast<float>(i) + 0.5f));
+        const auto &[label, value] = cells[i];
+        int kl = 3;
+        while (kl > 1 && type_width(label, Face::kSmall, kl, Weight::kBold, 30 * u) > cw - 30 * u) --kl;
+        type_mid(label, cx - type_width(label, Face::kSmall, kl, Weight::kBold, 30 * u) / 2, y + 16 * u, Face::kSmall, kl,
+                 Weight::kBold, 30 * u, rgb(kGold, e));
+        int kv = value.second == Face::kSmall ? 4 : 3;
+        while (kv > 1 && type_width(value.first, value.second, kv, Weight::kBold, 30 * u) > cw - 30 * u) --kv;
+        type_mid(value.first, cx - type_width(value.first, value.second, kv, Weight::kBold, 30 * u) / 2, y + 62 * u,
+                 value.second, kv, Weight::kBold, 30 * u,
+                 value.second == Face::kSmall ? rgb(kCream, e) : SDL_FColor{1, 1, 1, e});
+      }
+    }
+  }
+  // At the sheet's foot, over the keys: the replay being watched, or the casual mark.
+  if (st.replay || st.casual) {
+    const float my = std::round(H - 150 * u);
+    if (st.replay) {
+      const float x = type_mid(tr(S::kBadgeReplay), left, my, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kGold, e));
+      text_mid(text_, st.replay_when, x + 16 * u, my, Weight::kRegular, 20 * u, rgb(kCream, 0.75f * e));
+    } else {
+      fill_circle(r_, left + 6 * u, my, 6 * u, rgb(kCrimson, e));
+      type_mid(tr(S::kBadgeCasual), left + 22 * u, my, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kCream, 0.85f * e));
+    }
+  }
+  draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kResume)}}, left / u, 36);
+}
+
 void Ui::draw_pause(const UiState &st) {
+  if (tall_) {
+    draw_pause_tall(st);
+    return;
+  }
   const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
   const float e = ease(t() / 0.4f);
   draw_frozen_game(st, 0.25f + 0.2f * e);
@@ -1912,16 +2189,16 @@ int Ui::rows_in_use() const {
   return n;
 }
 
-void Ui::draw_gadgets_preview(const UiState &st, float x, float y, float w) {
+void Ui::draw_gadgets_preview(const UiState &st, float x, float y, float w, float h) {
   const std::vector<Item> list = items(Page::kSettings);
   const int sel = std::clamp(selection(Page::kSettings), 0, static_cast<int>(list.size()) - 1);
-  draw_gadgets_side(st, x, y, w, list[static_cast<size_t>(sel)].label, list[static_cast<size_t>(sel)].note);
+  draw_gadgets_side(st, x, y, w, list[static_cast<size_t>(sel)].label, list[static_cast<size_t>(sel)].note, h);
 }
 
-void Ui::draw_row_note(float x, float y, float w) {
+float Ui::draw_row_note(float x, float y, float w) {
   const std::vector<Item> list = items(Page::kSettings);
   const int sel = selection(Page::kSettings);
-  if (sel < 0 || sel >= static_cast<int>(list.size())) return;
+  if (sel < 0 || sel >= static_cast<int>(list.size())) return y;
   const float u = s_, e = ease((t() - 0.1f) / 0.5f);
   fill_rect(r_, {x, y, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * e));
   float ty = y + 44 * u;
@@ -1932,11 +2209,16 @@ void Ui::draw_row_note(float x, float y, float w) {
     text_.draw(l, x, ty, Weight::kRegular, 22 * u, rgb(kCream, 0.8f * e));
     ty += 33 * u;
   }
+  return ty;
 }
 
-void Ui::draw_display_preview(const UiState &st, float x, float y, float w) {
+void Ui::draw_display_preview(const UiState &st, float x, float y, float w, float h) {
   const float u = s_, e = ease((t() - 0.1f) / 0.5f);
   const float sw = static_cast<float>(std::max(1, st.screen_w)), sh = static_cast<float>(std::max(1, st.screen_h));
+  if (h > 0) {
+    draw_display_preview_tall(st, x, y, w, h);
+    return;
+  }
   // The whole screen as the game will show it, in a thin dark bezel: every setting shows here as it changes.
   const float mw = std::round(w), mh = std::round(w * sh / sw), bz = std::round(12 * u);
   const SDL_FRect mon{std::round(x), std::round(y), mw, mh};
@@ -1984,6 +2266,69 @@ void Ui::draw_display_preview(const UiState &st, float x, float y, float w) {
   const float tx = loupe.x + box + 40 * u, tw = mon.x + mw - tx;
   float ty = loupe.y + 26 * u;
   type_mid(tr(it.label), tx, ty, Face::kLarge, 2, Weight::kBold, 30 * u, rgb(kCream, e));
+  ty += 30 * u;
+  fill_rect(r_, {tx, ty, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * e));
+  ty += 44 * u;
+  for (const std::string &l : text_.wrap(tr(it.note), Weight::kRegular, 22 * u, tw)) {
+    text_.draw(l, tx, ty, Weight::kRegular, 22 * u, rgb(kCream, 0.8f * e));
+    ty += 33 * u;
+  }
+}
+
+void Ui::draw_display_preview_tall(const UiState &st, float x, float y, float w, float h) {
+  // The whole screen as the game will show it, as high as the room, in its bezel at the left; at its right the part
+  // up close, then what the selected row does.
+  const float u = s_, e = ease((t() - 0.1f) / 0.5f);
+  const float sw = static_cast<float>(std::max(1, st.screen_w)), sh = static_cast<float>(std::max(1, st.screen_h));
+  const float bz = std::round(12 * u);
+  float mh = std::round(h - 2 * bz), mw = std::round(mh * sw / sh);
+  if (mw > w * 0.5f) {
+    mw = std::round(w * 0.5f);
+    mh = std::round(mw * sh / sw);
+  }
+  const SDL_FRect mon{std::round(x + bz), std::round(y + bz), mw, mh};
+  const SDL_FRect bezel{mon.x - bz, mon.y - bz, mw + 2 * bz, mh + 2 * bz};
+  fill_rect(r_, {bezel.x + 8 * u, bezel.y + 18 * u, bezel.w, bezel.h}, rgb(0x000000, 0.35f * e));
+  fill_rect(r_, bezel, rgb(kPlate, 0.97f * e));
+  stroke_rect(r_, bezel, std::max(1.0f, std::round(1.5f * u)), rgb(kCream, 0.22f * e));
+  if (st.screen_preview) {
+    SDL_SetTextureAlphaModFloat(st.screen_preview, e);
+    SDL_RenderTexture(r_, st.screen_preview, nullptr, &mon);
+    SDL_SetTextureAlphaModFloat(st.screen_preview, 1);
+  }
+  const float tx = bezel.x + bezel.w + 44 * u, tw = x + w - tx;
+  const float box = std::round(std::min(236 * u, tw)), crop = std::round(box / 2);
+  const SDL_FRect &fp = st.footprint;
+  const float fcx = std::clamp(fp.x + fp.w * 0.5f, crop / 2, sw - crop / 2);
+  const float fcy = std::clamp(fp.y + fp.h * 0.42f, crop / 2, sh - crop / 2);
+  const SDL_FRect src{std::round(fcx - crop / 2), std::round(fcy - crop / 2), crop, crop};
+  const SDL_FRect loupe{std::round(tx), std::round(y), box, box};
+  fill_rect(r_, {loupe.x + 8 * u, loupe.y + 18 * u, box, box}, rgb(0x000000, 0.35f * e));
+  fill_rect(r_, loupe, rgb(0x000000, e));
+  if (st.screen_full) {
+    SDL_SetTextureScaleMode(st.screen_full, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureAlphaModFloat(st.screen_full, e);
+    SDL_RenderTexture(r_, st.screen_full, &src, &loupe);
+    SDL_SetTextureAlphaModFloat(st.screen_full, 1);
+  }
+  const float line = std::max(1.0f, std::round(2 * u));
+  stroke_rect(r_, loupe, line, rgb(kGold, 0.9f * e));
+  stroke_rect(r_, {std::round(mon.x + src.x * mw / sw) - line, std::round(mon.y + src.y * mh / sh) - line,
+                   std::round(src.w * mw / sw) + 2 * line, std::round(src.h * mh / sh) + 2 * line},
+              line, rgb(kGold, 0.9f * e));
+  {
+    const std::string cap_text = tr(S::kPreviewDetail);
+    const float cw = type_width(cap_text, Face::kSmall, 2, Weight::kBold, 18 * u);
+    fill_rect(r_, {loupe.x, loupe.y, std::round(cw + 28 * u), std::round(34 * u)}, rgb(kPlate, 0.9f * e));
+    type_mid(cap_text, loupe.x + 14 * u, loupe.y + 17 * u, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kGold, e));
+  }
+  const std::vector<Item> list = items(Page::kSettings);
+  const int sel = selection(Page::kSettings);
+  if (sel < 0 || sel >= static_cast<int>(list.size())) return;
+  const Item &it = list[static_cast<size_t>(sel)];
+  float ty = loupe.y + box + 56 * u;
+  const int k = fit_scale({tr(it.label)}, Face::kLarge, 2, tw);
+  type_mid(tr(it.label), tx, ty, Face::kLarge, k, Weight::kBold, 30 * u, rgb(kCream, e));
   ty += 30 * u;
   fill_rect(r_, {tx, ty, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * e));
   ty += 44 * u;
@@ -2180,6 +2525,55 @@ void Ui::draw_tabs(const std::vector<std::string> &names, int current, float ty,
   const float u = s_, left = std::round(140 * u);
   float tx = left;
   const std::string lb = cap(Nav::kPrevTab), rb = cap(Nav::kNextTab);
+  tabs_bottom_ = ty + 30 * u;
+  if (tall_) {
+    // Upright: the key before the tabs inside the margin, and the tabs in as many rows as they need, each on its rule.
+    const float m = edge(), pitch = std::round(70 * u), px = 30 * u;
+    const float lw = type_width(lb, Face::kSmall, 3, Weight::kBold, 20 * u), rw = type_width(rb, Face::kSmall, 3, Weight::kBold, 20 * u);
+    const float x0 = m + lw + 36 * u, room = static_cast<float>(W_) - m - rw - 26 * u - x0;
+    std::vector<int> row_of(names.size(), 0);
+    std::vector<float> at(names.size(), 0);
+    {
+      float x = x0;
+      int row = 0;
+      for (size_t i = 0; i < names.size(); ++i) {
+        const float tw = type_width(names[i], Face::kLarge, 2, static_cast<int>(i) == current ? Weight::kBold : Weight::kRegular, px);
+        if (x > x0 && x + tw > x0 + room) {
+          ++row;
+          x = x0;
+        }
+        row_of[i] = row;
+        at[i] = x;
+        x += tw + 62 * u;
+      }
+    }
+    const int rows = row_of.empty() ? 1 : row_of.back() + 1;
+    for (int r = 0; r < rows; ++r)
+      fill_rect(r_, {m, ty + 30 * u + pitch * static_cast<float>(r), static_cast<float>(W_) - 2 * m, 1}, rgb(kCream, 0.18f));
+    type_mid(lb, m, ty, Face::kSmall, 3, Weight::kBold, 20 * u, rgb(kGold, 0.9f));
+    hits_.push_back({{m - 8 * u, ty - 20 * u, lw + 16 * u, 40 * u}, 4, static_cast<int>(Nav::kPrevTab)});
+    float end = x0;
+    for (size_t i = 0; i < names.size(); ++i) {
+      const bool on = static_cast<int>(i) == current;
+      const float y = ty + pitch * static_cast<float>(row_of[i]);
+      const float tw = type_width(names[i], Face::kLarge, 2, on ? Weight::kBold : Weight::kRegular, px);
+      if (on) {
+        const float half = std::max(28 * u, std::ceil(type_depth(Face::kLarge, 2) / 2 + 3 * u));
+        fill_gradient_v(r_, {at[i] - 18 * u, y - half, tw + 36 * u, 2 * half + 2 * u}, rgb(kTealLight, 0.95f),
+                        rgb(kTealDark, 0.95f));
+        fill_rect(r_, {at[i] - 18 * u, y + half + 2 * u - 3 * u, tw + 36 * u, 3 * u}, rgb(kCrimson));
+      }
+      type_mid(names[i], at[i], y, Face::kLarge, 2, on ? Weight::kBold : Weight::kRegular, px,
+               on ? SDL_FColor{1, 1, 1, 1} : rgb(kCream, 0.62f));
+      hits_.push_back({{at[i] - 18 * u, y - 28 * u, tw + 36 * u, 58 * u}, kind, static_cast<int>(i)});
+      if (row_of[i] == rows - 1) end = at[i] + tw + 62 * u;
+    }
+    const float ry = ty + pitch * static_cast<float>(rows - 1);
+    type_mid(rb, end - 26 * u, ry, Face::kSmall, 3, Weight::kBold, 20 * u, rgb(kGold, 0.9f));
+    hits_.push_back({{end - 34 * u, ry - 20 * u, rw + 16 * u, 40 * u}, 4, static_cast<int>(Nav::kNextTab)});
+    tabs_bottom_ = ry + 30 * u;
+    return;
+  }
   fill_rect(r_, {left - 18 * u, ty + 30 * u, static_cast<float>(W_) - 2 * left + 18 * u, 1}, rgb(kCream, 0.18f));
   // Which keys change the page: one before the tabs, one after, in gold.
   {
@@ -2227,6 +2621,38 @@ void Ui::draw_settings(const UiState &st) {
   const float pw = std::min(940 * u, W * 0.52f), py = 330 * u,
               row_h = row_for(Face::kLarge, 2,
                               (tab_ == 5 || (tab_ == 0 && list.size() > 10) ? 54 : tab_ == 0 ? 60 : 70) * u);
+  if (tall_) {
+    // Upright: the rows across the page under the tabs, and under them the tab's picture, the controls or the screen
+    // as it will look.
+    const float m = edge(), tw = W - 2 * m, ty = std::round(tabs_bottom_ + 46 * u);
+    draw_rows(list, m, ty, tw, row_h);
+    float below = ty + row_h * static_cast<float>(list.size()) + 40 * u + 50 * u;
+    if (tab_ == 1 || tab_ == 3) below = draw_row_note(m + 40 * u, below, tw - 80 * u) + 40 * u;
+    const float rh = H - below - 190 * u;
+    const float e = ease((t() - 0.1f) / 0.6f);
+    const float art_a = art_.ok() ? ease((now_ - art_.appeared_at) / 0.9f) : 0.0f;
+    if (tab_ == 0) {
+      draw_display_preview(st, m + 12 * u, below + 12 * u, tw - 24 * u, rh - 24 * u);
+    } else if (tab_ == 5) {
+      draw_gadgets_preview(st, m + 12 * u, below + 12 * u, tw - 24 * u, rh - 24 * u);
+    } else if (tab_ == 2) {
+      draw_controls_table(m, below - 20 * u, tw, false);
+    } else {
+      const char *piece = tab_ == 1 ? "metal_rose" : tab_ == 3 ? "card" : art_.get("silhouettes") ? "silhouettes" : "emblem";
+      int w = 0, h = 0;
+      float k = piece_scale(piece, tw, rh);
+      if (k > 0 && art_.get(piece, &w, &h))
+        k = std::min(k, std::max(1.0f, std::floor(480 * u / std::max(120.0f, static_cast<float>(std::max(w, h))))));
+      if (k > 0 && art_.get(piece, &w, &h) && static_cast<float>(h) * k <= rh) {
+        const float dh = static_cast<float>(h) * k;
+        const float top = below + (rh - dh) / 2;
+        if (tab_ == 4) fill_glow(r_, W / 2, top + dh / 2, tw * 0.6f, rgb(kPaleRose, 0.18f * art_a));
+        draw_piece(piece, W / 2 + (1 - e) * 40 * u, top, static_cast<int>(k), art_a * e, true, tab_ != 4);
+      }
+    }
+    draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kLeft), tr(S::kChange)}, {cap(Nav::kBack), tr(S::kBack)}});
+    return;
+  }
   draw_rows(list, left, py, pw, row_h);
   // The Sound and Game pages' rows say what they do under them (their pictures stand where the other pages' notes are).
   if (tab_ == 1 || tab_ == 3)
@@ -2269,11 +2695,11 @@ void Ui::draw_about(const UiState &st) {
     draw_frozen_game(st, 1.0f), fill_rect(r_, {0, 0, W, H}, rgb(kDeepNavy, 0.4f));
   else
     draw_backdrop(0.25f);
-  const float left = std::round(140 * u);
+  const float left = edge();
   draw_header(tr(S::kAboutTitle), 170 * u);
   const float e = ease((t() - 0.05f) / 0.5f);
-  // Left: what the program is.
-  const float lw = std::min(640 * u, W * 0.34f);
+  // Left: what the program is. Upright, across the page above the licences.
+  const float lw = tall_ ? W - 2 * left : std::min(640 * u, W * 0.34f);
   float y = 270 * u;
   // The version, which the update check compares with the newest release's.
   text_.draw(format(tr(S::kAboutVersion), {program_version()}), left, y - 4 * u, Weight::kBold, 22 * u,
@@ -2303,13 +2729,22 @@ void Ui::draw_about(const UiState &st) {
     const float k = piece_scale(piece, lw, H - y - 140 * u);
     int w = 0, h = 0;
     const float art_a = art_.ok() ? ease((now_ - art_.appeared_at) / 0.9f) : 0.0f;
-    if (k > 0 && art_.get(piece, &w, &h) && y + static_cast<float>(h) * std::min(k, 2.0f) < H - 110 * u)
+    if (tall_) {
+      // Upright: at the right of the keys' row under the licences, as large as that row lets them be.
+      const float kt = piece_scale(piece, W * 0.4f, 84 * u);
+      if (kt > 0 && art_.get(piece, &w, &h))
+        draw_piece(piece, W - left - static_cast<float>(w) * std::min(kt, 2.0f) / 2,
+                   H - 30 * u - static_cast<float>(h) * std::min(kt, 2.0f), static_cast<int>(std::min(kt, 2.0f)),
+                   art_a * e, true);
+    } else if (k > 0 && art_.get(piece, &w, &h) && y + static_cast<float>(h) * std::min(k, 2.0f) < H - 110 * u)
       draw_piece(piece, left + static_cast<float>(w) * std::min(k, 2.0f) / 2, H - 110 * u - static_cast<float>(h) * std::min(k, 2.0f),
                  static_cast<int>(std::min(k, 2.0f)), art_a * e, true);
   }
-  // Right: the licences, scrolled.
-  const float px = std::round(left + lw + 90 * u), pw = std::round(W - px - 120 * u), py = std::round(230 * u),
-              ph = std::round(H - py - 120 * u);
+  // Right: the licences, scrolled. Upright: under the words, across the page.
+  const float px = tall_ ? left : std::round(left + lw + 90 * u),
+              pw = tall_ ? W - 2 * left : std::round(W - px - 120 * u),
+              py = tall_ ? std::round(y + 10 * u) : std::round(230 * u),
+              ph = std::round(H - py - (tall_ ? 130 : 120) * u);
   fill_rect(r_, {px, py, pw, ph}, rgb(kDeepNavy, 0.86f * e));
   fill_rect(r_, {px, py, pw, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.6f * e));
   type_base(tr(S::kAboutLicences), px + 40 * u, py + 58 * u, Face::kLarge, 2, Weight::kBold, 28 * u, rgb(kCream, e));
@@ -2411,13 +2846,19 @@ void Ui::draw_game_select(const UiState &st) {
   // Every card is one size, its picture one frame at one place in it (games.h, CardLayer: twice its size at 1080 rows)
   // and its lines on the same heights, so nothing about one game moves another's words. Whole pixels throughout, so
   // the three stay equal at every screen's size.
-  const float cw = std::round(520 * u), ch = std::round(720 * u), gap = std::round(40 * u), pad = std::round(30 * u);
+  // On an upright screen the cards lie one under another across the page, the picture at the left, the words at its
+  // right.
+  const bool stack = tall_;
+  const float pad = std::round(30 * u);
   const float art_w = std::round(static_cast<float>(2 * kCardPictureW) * u);
   const float art_h = std::round(static_cast<float>(2 * kCardPictureH) * u);
+  const float cw = stack ? std::round(std::min(W - 2 * edge(), 1100 * u)) : std::round(520 * u);
+  const float ch = stack ? art_h + 2 * pad : std::round(720 * u), gap = std::round((stack ? 20 : 40) * u);
   const float total = cw * static_cast<float>(list.size()) + gap * static_cast<float>(list.size() - 1);
-  const float x0 = std::round((W - total) / 2), y0 = std::round(222 * u);
+  const float x0 = std::round((W - (stack ? cw : total)) / 2), y0 = std::round(222 * u);
   const float art_a = art_.ok() ? ease((now_ - art_.appeared_at) / 0.9f) : 0.0f;
-  const float room = art_w;
+  const float text_dx = stack ? art_w + std::round(36 * u) : 0;  // the words' left, from the picture's
+  const float room = stack ? cw - 2 * pad - text_dx : art_w;
   // The titles, each on one line or two, all at one size: the chrome letters where they can set every title, else the
   // shipped face at the largest size at which every title fits.
   const bool ja = japanese();
@@ -2480,9 +2921,10 @@ void Ui::draw_game_select(const UiState &st) {
     const bool running = g.playable && st.game == &g && st.machine_running;
     const auto kept_set = set_.rom_set.find(g.id);
     const bool ready = running || (g.playable && kept_set != set_.rom_set.end() && !kept_set->second.empty());
-    const float x = x0 + static_cast<float>(i) * (cw + gap);
+    const float x = stack ? x0 : x0 + static_cast<float>(i) * (cw + gap);
+    const float y = stack ? y0 + static_cast<float>(i) * (ch + gap) : y0;
     const float shake = on && now_ - shake_t0_ < 0.3f ? std::sin((now_ - shake_t0_) * 60) * 6 * u * (1 - (now_ - shake_t0_) / 0.3f) : 0;
-    const SDL_FRect card{std::round(x + shake), std::round(y0 + (1 - e) * 60 * u), cw, ch};
+    const SDL_FRect card{std::round(x + shake), std::round(y + (1 - e) * 60 * u), cw, ch};
     // Shadow, body, and the game's accent round the selected card.
     fill_rect(r_, {card.x + std::round(8 * u), card.y + std::round(16 * u), cw, ch}, rgb(0x000000, 0.35f * e));
     if (near > 0.01f) {
@@ -2541,25 +2983,28 @@ void Ui::draw_game_select(const UiState &st) {
       text_mid(text_, elide_mid(text_, name, Weight::kRegular, 19 * u, across), band.x + in + 34 * u, band.y + 62 * u,
                Weight::kRegular, 19 * u, rgb(kCream, 0.78f * e));
     }
-    // The band the menus carry the selected item on, behind the selected card's title, as deep as its lines.
-    const float foot = art.y + art.h;
+    // The band the menus carry the selected item on, behind the selected card's title, as deep as its lines. Upright,
+    // the lines start at the picture's head, right of it.
+    const float foot = stack ? std::round(art.y - 6 * u) : art.y + art.h;
+    const float tx = art.x + text_dx;
     if (near > 0.01f) {
       const float top = std::round(foot + 10 * u), bottom = std::round(foot + (titles[i].size() > 1 ? line2 : line1) + 14 * u);
-      fill_gradient_v(r_, {card.x, top, cw, bottom - top}, rgb(kTealLight, 0.95f * near * e), rgb(kTealDark, 0.95f * near * e));
-      fill_rect(r_, {card.x, top, cw, std::max(1.0f, std::round(1.5f * u))}, rgb(kTealRule, 0.6f * near * e));
+      const float bx = stack ? std::round(tx - 18 * u) : card.x, bw = stack ? card.x + cw - bx : cw;
+      fill_gradient_v(r_, {bx, top, bw, bottom - top}, rgb(kTealLight, 0.95f * near * e), rgb(kTealDark, 0.95f * near * e));
+      fill_rect(r_, {bx, top, bw, std::max(1.0f, std::round(1.5f * u))}, rgb(kTealRule, 0.6f * near * e));
     }
     // Words: the title, then the other language's, the maker and the year.
     const SDL_FColor tc = on ? SDL_FColor{1, 1, 1, e} : rgb(kCream, (g.playable ? 0.9f : 0.6f) * e);
     for (size_t l = 0; l < titles[i].size(); ++l) {
       const float base = foot + (l ? line2 : line1);
       if (chrome)
-        type_base(titles[i][l], art.x, base, Face::kLarge, title_k, Weight::kDisplay, title_px, tc);
+        type_base(titles[i][l], tx, base, Face::kLarge, title_k, Weight::kDisplay, title_px, tc);
       else
-        text_.draw(titles[i][l], art.x, base, Weight::kDisplay, title_px, tc);
+        text_.draw(titles[i][l], tx, base, Weight::kDisplay, title_px, tc);
     }
-    text_.draw(elide_end(text_, ja ? g.title_en : g.title_ja, Weight::kRegular, 20 * u, room), art.x, foot + other_line,
+    text_.draw(elide_end(text_, ja ? g.title_en : g.title_ja, Weight::kRegular, 20 * u, room), tx, foot + other_line,
                Weight::kRegular, 20 * u, rgb(kCream, 0.68f * e));
-    text_.draw(ja ? g.subtitle_ja : g.subtitle_en, art.x, foot + maker_line, Weight::kRegular, 20 * u,
+    text_.draw(ja ? g.subtitle_ja : g.subtitle_en, tx, foot + maker_line, Weight::kRegular, 20 * u,
                rgb(kCream, 0.52f * e));
     // Its state: a check, a cross or a lock, and a word, level with the Game data button.
     const float ty = std::round(card.y + ch - 38 * u);
@@ -2569,12 +3014,12 @@ void Ui::draw_game_select(const UiState &st) {
                                 : g.playable ? S::kCardNoSet
                                              : S::kCardLater);
     if (ready)
-      check_mark(r_, art.x + 2 * u, ty - 2 * u, 0.85f * u, rgb(kGold, e));
+      check_mark(r_, tx + 2 * u, ty - 2 * u, 0.85f * u, rgb(kGold, e));
     else if (bad)
-      cross_mark(r_, art.x + 2 * u, ty - u, u, rgb(kPaleRose, e));
+      cross_mark(r_, tx + 2 * u, ty - u, u, rgb(kPaleRose, e));
     else
-      padlock(r_, art.x + 2 * u, ty - 7 * u, u, rgb(kCream, 0.5f * e));
-    type_mid(chip, art.x + 32 * u, ty, Face::kSmall, 3, Weight::kBold, 20 * u,
+      padlock(r_, tx + 2 * u, ty - 7 * u, u, rgb(kCream, 0.5f * e));
+    type_mid(chip, tx + 32 * u, ty, Face::kSmall, 3, Weight::kBold, 20 * u,
              ready ? rgb(kGold, e) : bad ? rgb(kPaleRose, e) : rgb(kCream, 0.6f * e));
     // The Game data button on a card that can be played; a card with no set has none (chosen, it opens the panel to
     // choose one), so its longer "No ROM set" keeps the row.
@@ -2595,7 +3040,7 @@ void Ui::draw_first_run(const UiState &st) {
   const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
   const Page p = page();
   draw_backdrop(p == Page::kWelcome ? 0.12f : 0.22f);
-  const float left = std::round(140 * u), e = ease(t() / 0.5f);
+  const float left = edge(), e = ease(t() / 0.5f);
   const float art_a = art_.ok() ? ease((now_ - art_.appeared_at) / 0.9f) : 0.0f;
   // The steps, along the top: a gold numeral and the step's name, the one now bright; night across the top of the
   // sky behind them so the dim ones read over the rose.
@@ -2605,25 +3050,37 @@ void Ui::draw_first_run(const UiState &st) {
     const S names[4] = {S::kStepWelcome, S::kStepRomSet, S::kStepScreen, S::kStepControls};
     const int at = p == Page::kWelcome ? 0 : p == Page::kRomCheck ? 1 : p == Page::kOrientation ? 2 : 3;
     const bool with_set = guide_shows_set() || p == Page::kRomCheck;
-    float x = left;
     const float cy = std::round(84 * u);
-    for (int i = 0; i < 4; ++i) {
-      if (i == 1 && !with_set) continue;
-      const bool done = i < at, now = i == at;
-      const float a = now ? 1.0f : done ? 0.78f : 0.66f;
-      const std::string n = std::to_string(i + 1 - (!with_set && i > 1 ? 1 : 0));
-      float end = type_mid(n, x, cy, Face::kNumerals, 2, Weight::kBold, 26 * u, SDL_FColor{1, 1, 1, a});
-      end = type_mid(tr(names[i]), end + 14 * u, cy, Face::kSmall, 3, now ? Weight::kBold : Weight::kRegular, 23 * u,
-                     rgb(kCream, a));
-      if (done) check_mark(r_, end + 12 * u, cy, 0.7f * u, rgb(kGold, 0.9f));
-      x = end + (done ? 44 : 22) * u;
-      if (i < 3) {
-        fill_rect(r_, {x, cy, 50 * u, std::max(1.0f, std::round(1.5f * u))}, rgb(kCream, 0.25f));
-        x += 72 * u;
+    // At three times the letters with long rules between; on a narrow page, where that runs past its edge, at two
+    // with short ones.
+    auto steps = [&](bool draw, int k, float rule, float after) {
+      float x = left;
+      for (int i = 0; i < 4; ++i) {
+        if (i == 1 && !with_set) continue;
+        const bool done = i < at, now = i == at;
+        const float a = now ? 1.0f : done ? 0.78f : 0.66f;
+        const std::string n = std::to_string(i + 1 - (!with_set && i > 1 ? 1 : 0));
+        const Weight wt = now ? Weight::kBold : Weight::kRegular;
+        float end = draw ? type_mid(n, x, cy, Face::kNumerals, 2, Weight::kBold, 26 * u, SDL_FColor{1, 1, 1, a})
+                         : x + type_width(n, Face::kNumerals, 2, Weight::kBold, 26 * u);
+        end = draw ? type_mid(tr(names[i]), end + 14 * u, cy, Face::kSmall, k, wt, 23 * u, rgb(kCream, a))
+                   : end + 14 * u + type_width(tr(names[i]), Face::kSmall, k, wt, 23 * u);
+        if (done && draw) check_mark(r_, end + 12 * u, cy, 0.7f * u, rgb(kGold, 0.9f));
+        x = end + (done ? 44 : 22) * u;
+        if (i < 3) {
+          if (draw) fill_rect(r_, {x, cy, rule, std::max(1.0f, std::round(1.5f * u))}, rgb(kCream, 0.25f));
+          x += after;
+        }
       }
-    }
+      return x;
+    };
+    if (!tall_ || steps(false, 3, 50 * u, 72 * u) <= W - left)
+      steps(true, 3, 50 * u, 72 * u);
+    else
+      steps(true, 2, 24 * u, 40 * u);
   }
-  const float cw = std::min(820 * u, W * 0.46f);
+  // Upright: the words across the page, each step's picture under them.
+  const float cw = tall_ ? W - 2 * left : std::min(820 * u, W * 0.46f);
   // The game being set up, by name in the leads.
   const GameDesc &named = st.game ? *st.game : default_game();
   const std::string game_title = japanese() ? named.title_ja : named.title_en;
@@ -2651,7 +3108,7 @@ void Ui::draw_first_run(const UiState &st) {
   if (p == Page::kWelcome) {
     // The poster: the sky framed on the right with the sisters' silhouettes standing over its foot; the logo and the
     // words on the left.
-    const float k = piece_scale("sky", W * 0.40f, H * 0.66f);
+    const float k = tall_ ? 0.0f : piece_scale("sky", W * 0.40f, H * 0.66f);
     int w = 0, h = 0;
     if (k > 0 && art_.get("sky", &w, &h)) {
       const float dw = static_cast<float>(w) * k, cx = W - 150 * u - dw / 2 + (1 - e) * 50 * u, top = 170 * u;
@@ -2683,6 +3140,24 @@ void Ui::draw_first_run(const UiState &st) {
       text_.draw(tr(S::kWelcomeNoArt), left, y, Weight::kRegular, 22 * u, rgb(kGold, 0.85f));
       fill_rect(r_, {left, y + 22 * u, 360 * u, std::round(4 * u)}, rgb(kCream, 0.15f));
       fill_rect(r_, {left, y + 22 * u, std::round(360 * u * st.art_progress), std::round(4 * u)}, rgb(kGold));
+      y += 30 * u;
+    }
+    if (tall_) {
+      // Upright: the sky framed under the words, as large as the room down to the keys holds, the silhouettes over
+      // its foot.
+      const float top = std::round(y + 70 * u), room = H - 190 * u - top;
+      const float ks = piece_scale("sky", W * 0.78f, room);
+      int sw = 0, sh = 0;
+      if (ks > 0 && art_.get("sky", &sw, &sh)) {
+        const float dh = static_cast<float>(sh) * ks, cx = W / 2 + (1 - e) * 50 * u, sy = top + (room - dh) / 2;
+        fill_glow(r_, cx, sy + dh * 0.55f, static_cast<float>(sw) * ks * 0.95f, rgb(kCrimson, 0.35f * art_a));
+        draw_piece("sky", cx, sy, static_cast<int>(ks), art_a * e, true, true);
+        const float kk = std::max(1.0f, ks - 1);
+        int lw2 = 0, lh2 = 0;
+        if (art_.get("silhouettes", &lw2, &lh2))
+          draw_piece("silhouettes", cx, sy + dh - static_cast<float>(lh2) * kk * 0.7f, static_cast<int>(kk),
+                     art_a * ease((t() - 0.3f) / 0.6f), true);
+      }
     }
   } else if (p == Page::kRomCheck && st.game) {
     float y = title_block(tr(S::kRomCheckTitle), tr(S::kRomCheckLead), 260 * u);
@@ -2719,11 +3194,21 @@ void Ui::draw_first_run(const UiState &st) {
     if (!st.set_inner.empty())
       text_.draw(elide_mid(text_, format(tr(S::kCheckInner), {st.set_inner}), Weight::kRegular, 22 * u, cw), left,
                  y + 72 * u, Weight::kRegular, 22 * u, rgb(kCream, 0.55f * e));
-    const float k = piece_scale("card", W - left - cw - 260 * u, H * 0.66f);
-    int cw_px = 0;
-    if (k > 0 && art_.get("card", &cw_px, nullptr))
-      draw_piece("card", W - 150 * u - static_cast<float>(cw_px) * k / 2 + (1 - e) * 50 * u, 200 * u,
-                 static_cast<int>(k), art_a * e, true, true);
+    if (tall_) {
+      // Upright: the card under the set's name, in the middle of the room down to the keys.
+      const float top = std::round(y + (st.set_inner.empty() ? 110 : 140) * u), room = H - 190 * u - top;
+      const float k = piece_scale("card", W * 0.8f, room);
+      int cw_px = 0, ch_px = 0;
+      if (k > 0 && art_.get("card", &cw_px, &ch_px))
+        draw_piece("card", W / 2 + (1 - e) * 50 * u, top + (room - static_cast<float>(ch_px) * k) / 2,
+                   static_cast<int>(k), art_a * e, true, true);
+    } else {
+      const float k = piece_scale("card", W - left - cw - 260 * u, H * 0.66f);
+      int cw_px = 0;
+      if (k > 0 && art_.get("card", &cw_px, nullptr))
+        draw_piece("card", W - 150 * u - static_cast<float>(cw_px) * k / 2 + (1 - e) * 50 * u, 200 * u,
+                   static_cast<int>(k), art_a * e, true, true);
+    }
   } else if (p == Page::kOrientation) {
     float y = title_block(tr(S::kScreenTitle), format(tr(S::kScreenLead), {game_title}), 260 * u);
     y += 30 * u;
@@ -2759,8 +3244,16 @@ void Ui::draw_first_run(const UiState &st) {
       hits_.push_back({{0, cy - rh / 2, left + cw, rh}, 0, i});
     }
     // The live preview: a monitor with the picture as it will stand on it.
-    const float mx = std::round(left + cw + 120 * u), mwid = std::round(W - mx - 140 * u);
-    const float sw = mwid, sh = std::round(sw * 9 / 16), top = std::round(250 * u);
+    // Upright: under the list, a monitor of this screen's own shape.
+    const float list_end = y + rh * 4;
+    float mx = std::round(left + cw + 120 * u), sw = std::round(W - mx - 140 * u), sh = std::round(sw * 9 / 16),
+          top = std::round(250 * u);
+    if (tall_) {
+      top = std::round(list_end + 70 * u);
+      sh = std::round(std::max(120 * u, H - 190 * u - 116 * u - 22 * u - top));
+      sw = std::round(sh * W / H);
+      mx = std::round((W - sw) / 2);
+    }
     fill_rect(r_, {mx - 18 * u, top - 18 * u, sw + 36 * u, sh + 36 * u}, rgb(kPlate, 0.96f));
     stroke_rect(r_, {mx - 18 * u, top - 18 * u, sw + 36 * u, sh + 36 * u}, std::round(2 * u), rgb(kCream, 0.2f));
     fill_rect(r_, {mx + sw / 2 - 40 * u, top + sh + 18 * u, 80 * u, 50 * u}, rgb(kPlate, 0.96f));
@@ -2818,9 +3311,15 @@ void Ui::draw_first_run(const UiState &st) {
       sy += 40 * u;
     }
     // The pad under the words, the table of buttons beside them.
-    draw_pad(left + std::min(cw, 760 * u) / 2, std::max(sy + 170 * u, 640 * u), ease((t() - 0.1f) / 0.5f));
-    const float tx = left + cw + 110 * u, tw = std::min(W - tx - 140 * u, 720 * u);
-    draw_controls_table(tx, 200 * u, tw, false);
+    if (tall_) {
+      // Upright: the pad under the words, the table of buttons under it across the page.
+      draw_pad(W / 2, sy + 190 * u, ease((t() - 0.1f) / 0.5f));
+      draw_controls_table(left, sy + 380 * u, cw, false);
+    } else {
+      draw_pad(left + std::min(cw, 760 * u) / 2, std::max(sy + 170 * u, 640 * u), ease((t() - 0.1f) / 0.5f));
+      const float tx = left + cw + 110 * u, tw = std::min(W - tx - 140 * u, 720 * u);
+      draw_controls_table(tx, 200 * u, tw, false);
+    }
     keys[0].second = tr(S::kFinish);
   }
   draw_keys(keys);
@@ -2831,7 +3330,11 @@ void Ui::draw(const UiState &st, int width, int height, float now) {
   st_ = &last_state_;
   W_ = width;
   H_ = height;
-  s_ = std::min(static_cast<float>(width) / 1920.0f, static_cast<float>(height) / 1080.0f);
+  // A screen taller than wide: the pages laid out for the upright shape, in 1080p pixels on a 1080 x 1920 page (the
+  // room beyond it, across or down, shared out), so words are as large as on a wide screen as high as this is wide.
+  tall_ = height > width;
+  s_ = tall_ ? std::min(static_cast<float>(width) / 1080.0f, static_cast<float>(height) / 1920.0f)
+             : std::min(static_cast<float>(width) / 1920.0f, static_cast<float>(height) / 1080.0f);
   now_ = now;
   hits_.clear();
   SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
@@ -3171,7 +3674,7 @@ void Ui::draw_controls(const UiState &st) {
   else
     draw_backdrop(0.18f);
   if (capture_ && !capture_strict_ && now_ - capture_t0_ > kCaptureSeconds) cancel_capture();
-  const float left = std::round(140 * u);
+  const float left = edge();
   draw_header(tr(S::kControls), 170 * u);
   draw_tabs({tr(S::kCtlPlayer1), tr(S::kCtlPlayer2), tr(S::kCtlSystem)}, ctl_tab_, std::round(250 * u), 1);
 
@@ -3185,12 +3688,17 @@ void Ui::draw_controls(const UiState &st) {
   const float dt = std::clamp(now_ - last_now_, 0.0f, 0.1f);
 
   // The table: the actions' names, then the keyboard's column, then the pad's.
-  const float x = left, y = std::round(320 * u), w = std::round(std::min(1150 * u, W * 0.60f));
+  // Upright: the table across the page, the pads and the selected row's note side by side under it.
+  const float x = left, y = std::round(tall_ ? std::max(320 * u, tabs_bottom_ + 40 * u) : 320 * u),
+              w = std::round(tall_ ? W - 2 * left : std::min(1150 * u, W * 0.60f));
+  const float below_h = tall_ ? std::round(380 * u) : 0, below_gap = tall_ ? std::round(36 * u) : 0;
   // Rows deep enough for the action's name in the chrome letters, tails below the line included, at any size.
   const float head_h = std::round(58 * u), row_h = row_for(Face::kLarge, 2, std::round(54 * u)), pad = 12 * u;
   const float list_top = y + head_h;
-  const int shown = std::min(n, std::max(4, static_cast<int>((H - 140 * u - list_top - pad) / row_h)));
-  const float c_key = std::round(x + w * 0.41f), c_pad = std::round(x + w * 0.69f), c_end = x + w - 24 * u;
+  const int shown = std::min(
+      n, std::max(4, static_cast<int>((H - (tall_ ? 200 : 140) * u - below_h - below_gap - list_top - pad) / row_h)));
+  const float c_key = std::round(x + w * (tall_ ? 0.47f : 0.41f)), c_pad = std::round(x + w * (tall_ ? 0.73f : 0.69f)),
+              c_end = x + w - 24 * u;
   const float e = ease(t() / 0.45f);
   const SDL_FRect table{x, y, w, head_h + row_h * static_cast<float>(shown) + pad};
   fill_rect(r_, table, rgb(kDeepNavy, 0.82f));
@@ -3333,13 +3841,15 @@ void Ui::draw_controls(const UiState &st) {
   }
 
   // Right: the pads connected, then what the selected row does.
-  const float px0 = x + w + 60 * u, pw = W - px0 - 120 * u;
-  const float panel_bottom = list_top + row_h * static_cast<float>(shown) + pad;
+  const float table_bottom = list_top + row_h * static_cast<float>(shown) + pad;
+  const float px0 = tall_ ? x : x + w + 60 * u, pw = tall_ ? std::round((w - 24 * u) / 2) : W - px0 - 120 * u;
+  const float panel_bottom = tall_ ? std::round(table_bottom + below_gap + below_h) : table_bottom;
   const float er = ease((t() - 0.1f) / 0.5f);
-  float py = y;
+  float py = tall_ ? std::round(table_bottom + below_gap) : y;
+  float note_x = px0;
   {
     const float lines = 2 + (st.pads_waiting > 0 ? 0.8f : 0.0f);
-    const float ph = std::round(74 * u + 52 * u * lines + 14 * u);
+    const float ph = tall_ ? below_h : std::round(74 * u + 52 * u * lines + 14 * u);
     fill_rect(r_, {px0, py, pw, ph}, rgb(kDeepNavy, 0.82f * er));
     const InkLog::Region in_pads(ink_log(), "the pads panel", {px0, py, pw, ph});
     type_mid(tr(S::kPadsTitle), px0 + 30 * u, py + 36 * u, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kGold, er));
@@ -3359,13 +3869,17 @@ void Ui::draw_controls(const UiState &st) {
     if (st.pads_waiting > 0)
       text_mid(text_, fmt(tr(S::kPadWaiting), std::to_string(st.pads_waiting)), px0 + 30 * u, ly - 8 * u,
                Weight::kRegular, 20 * u, rgb(kCream, 0.6f * er));
-    py += ph + 24 * u;
+    if (tall_)
+      note_x = px0 + pw + 24 * u;
+    else
+      py += ph + 24 * u;
   }
   {
     const CtlRow &row = rows[static_cast<size_t>(sel)];
-    fill_rect(r_, {px0, py, pw, panel_bottom - py}, rgb(kDeepNavy, 0.82f * er));
-    const InkLog::Region in_note(ink_log(), "the note panel", {px0, py, pw, panel_bottom - py});
-    const float tx = px0 + 30 * u, tw = pw - 60 * u;
+    const float nw = tall_ ? x + w - note_x : pw;
+    fill_rect(r_, {note_x, py, nw, panel_bottom - py}, rgb(kDeepNavy, 0.82f * er));
+    const InkLog::Region in_note(ink_log(), "the note panel", {note_x, py, nw, panel_bottom - py});
+    const float tx = note_x + 30 * u, tw = nw - 60 * u;
     float ty = py + 44 * u;
     type_mid(tr(row.label), tx, ty, Face::kLarge, 2, Weight::kBold, 30 * u, rgb(kCream, er));
     ty += 30 * u;
@@ -3584,16 +4098,21 @@ void Ui::draw_states(const UiState &st) {
   const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
   draw_frozen_game(st, 1.0f);
   fill_rect(r_, {0, 0, W, H}, rgb(kDeepNavy, 0.35f));
-  const float left = std::round(140 * u);
+  const float left = edge();
   draw_header(tr(S::kStatesTitle), 170 * u);
   draw_tabs({tr(S::kSaveState), tr(S::kLoadState)}, states_save_ ? 0 : 1, std::round(250 * u), 1);
   const int sel = selection(Page::kStates);
   const float e = ease((t() - 0.05f) / 0.45f);
 
   // The grid: two rows of five, each slot's picture with when it was saved under it.
-  const float pad = std::round(12 * u), pic_w = std::round(156 * u), pic_h = std::round(208 * u);
-  const float card_w = pic_w + 2 * pad, card_h = pic_h + pad + std::round(72 * u), gap = std::round(24 * u);
-  const float gx = left, gy = std::round(332 * u);
+  // Upright: the grid as wide as the page, the selected slot's panel under it.
+  const float pad = std::round(12 * u), gap = std::round(24 * u);
+  const float pic_w = tall_ ? std::floor((W - 2 * left - static_cast<float>(kSlotCols - 1) * gap) /
+                                         static_cast<float>(kSlotCols)) - 2 * pad
+                            : std::round(156 * u),
+              pic_h = tall_ ? std::round(pic_w * 4 / 3) : std::round(208 * u);
+  const float card_w = pic_w + 2 * pad, card_h = pic_h + pad + std::round(72 * u);
+  const float gx = left, gy = std::round((tall_ ? std::max(332 * u, tabs_bottom_ + 50 * u) : 332 * u));
   auto card_at = [&](float col, float row) {
     return SDL_FRect{std::round(gx + col * (card_w + gap)), std::round(gy + row * (card_h + gap)), card_w, card_h};
   };
@@ -3686,15 +4205,42 @@ void Ui::draw_states(const UiState &st) {
 
   // Beside the grid: the selected slot, what Enter does to it, and what it costs.
   const float gw = static_cast<float>(kSlotCols) * card_w + static_cast<float>(kSlotCols - 1) * gap;
-  const float px = std::round(gx + gw + 64 * u), pw = std::round(W - px - 120 * u), py = gy - std::round(5 * u);
-  const float ph = std::round(2 * card_h + gap + 10 * u);
+  const float px = tall_ ? gx : std::round(gx + gw + 64 * u), pw = std::round(tall_ ? gw : W - px - 120 * u);
+  const float py = tall_ ? std::round(gy + 2 * card_h + gap + 40 * u) : gy - std::round(5 * u);
+  const float ph = std::round(tall_ ? H - 150 * u - py : 2 * card_h + gap + 10 * u);
   const float ep = ease((t() - 0.1f) / 0.5f);
   if (pw > 200 * u) {
     const SlotView sv = sel < static_cast<int>(st.slots.size()) ? st.slots[static_cast<size_t>(sel)] : SlotView{};
     fill_rect(r_, {px, py, pw, ph}, rgb(kDeepNavy, 0.88f * ep));
     const InkLog::Region in_detail(ink_log(), "the slot panel", {px, py, pw, ph});
     fill_rect(r_, {px, py, pw, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.6f * ep));
-    const float ix = px + 40 * u, iw = pw - 80 * u;
+    // Upright, the panel has room for the slot's picture large, at its right.
+    float big_w = 0;
+    if (tall_) {
+      const float bh = std::round(std::min(ph - 80 * u, 560 * u)), bw = std::round(bh * 3 / 4);
+      const SDL_FRect d{std::round(px + pw - 40 * u - bw), std::round(py + 40 * u), bw, bh};
+      if (bw < pw * 0.5f) {
+        big_w = bw + 40 * u;
+        if (sv.used && sv.picture) {
+          SDL_SetTextureScaleMode(sv.picture, SDL_SCALEMODE_LINEAR);
+          SDL_SetTextureAlphaModFloat(sv.picture, ep);
+          SDL_RenderTexture(r_, sv.picture, nullptr, &d);
+          SDL_SetTextureAlphaModFloat(sv.picture, 1);
+        } else {
+          // No picture: the slot's number large in its frame, as on its card.
+          fill_rect(r_, d, rgb(kPlate, 0.92f * ep));
+          const std::string num = std::to_string(sel + 1);
+          int k = 12;
+          while (k > 2 && type_width(num, Face::kLarge, k, Weight::kDisplay, 200 * u) > bw * 0.6f) --k;
+          const float nw = type_width(num, Face::kLarge, k, Weight::kDisplay, 200 * u);
+          const InkLog::Mute drawn(ink_log());  // a picture, not words
+          type_mid(num, d.x + (bw - nw) / 2, d.y + bh / 2, Face::kLarge, k, Weight::kDisplay, 200 * u,
+                   rgb(kCream, 0.16f * ep));
+        }
+        stroke_rect(r_, d, std::max(1.0f, std::round(1.5f * u)), rgb(kCream, 0.14f * ep));
+      }
+    }
+    const float ix = px + 40 * u, iw = pw - 80 * u - big_w;
     float y = py + 70 * u;
     type_mid(fmt(tr(S::kSlotN), std::to_string(sel + 1)), ix, y, Face::kLarge, 3, Weight::kDisplay, 44 * u,
              rgb(kCream, ep));
@@ -3778,7 +4324,7 @@ void Ui::draw_states(const UiState &st) {
 void Ui::draw_replays(const UiState &st) {
   const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
   draw_backdrop(0.22f);
-  const float left = std::round(140 * u);
+  const float left = edge();
   draw_header(tr(S::kReplays), 170 * u);
   const float e = ease((t() - 0.05f) / 0.45f);
   const int n = static_cast<int>(st.replays.size());
@@ -3816,9 +4362,14 @@ void Ui::draw_replays(const UiState &st) {
   const int sel = std::clamp(selection(Page::kReplays), 0, n - 1);
 
   // The list: each credit by when it was recorded, its length, the stage it reached and its score.
-  const float lx = left, ly = std::round(312 * u), lw = std::round(std::min(780 * u, W * 0.42f)), row_h = std::round(80 * u);
+  // Upright: the list across the page, the picture and its details on a panel under it (the picture at a whole-number
+  // scale near 640 rows at 1920).
+  const float lx = left, ly = std::round(312 * u), row_h = std::round(80 * u);
+  const float lw = std::round(tall_ ? W - 2 * left : std::min(780 * u, W * 0.42f));
   const float list_pad = std::round(16 * u);
-  const int visible = std::max(1, static_cast<int>((H - 150 * u - ly - 2 * list_pad) / row_h));
+  const int tall_k = std::max(1, static_cast<int>(std::floor(640 * u / 320.0f)));
+  const float tall_panel = tall_ ? static_cast<float>(320 * tall_k) + 2 * std::round(28 * u) + std::round(40 * u) : 0;
+  const int visible = std::max(1, static_cast<int>((H - (tall_ ? 132 : 150) * u - tall_panel - ly - 2 * list_pad) / row_h));
   {
     const float want = std::clamp(static_cast<float>(sel) - static_cast<float>(visible) / 2 + 0.5f, 0.0f,
                                   static_cast<float>(std::max(0, n - visible)));
@@ -3887,14 +4438,16 @@ void Ui::draw_replays(const UiState &st) {
   // Beside it: the picture the credit ended on, whole-number scaled, and what the list cannot hold.
   const ReplayView &r = st.replays[static_cast<size_t>(sel)];
   const float ex = ease((t() - 0.1f) / 0.5f);
-  const float px = std::round(lx + lw + 80 * u), top = std::round(306 * u);
+  const float pm = std::round(28 * u);
+  const float px = tall_ ? lx + pm : std::round(lx + lw + 80 * u),
+              top = tall_ ? std::round(ly + lh + 40 * u + pm) : std::round(306 * u);
   const float avail_h = H - 132 * u - top;
-  const int k = std::max(1, static_cast<int>(std::floor(avail_h / 320.0f)));
+  const int k = tall_ ? tall_k : std::max(1, static_cast<int>(std::floor(avail_h / 320.0f)));
   float pic_w = static_cast<float>(240 * k);
-  if (W - px - pic_w - 120 * u < 300 * u) pic_w = std::round(std::max(120 * u, (W - px - 420 * u)));
+  if (!tall_ && W - px - pic_w - 120 * u < 300 * u) pic_w = std::round(std::max(120 * u, (W - px - 420 * u)));
   // The picture and its details on a panel of their own, clear of the backdrop's art.
-  const float pm = std::round(28 * u), pph = std::round(pic_w * 320.0f / 240.0f) + 2 * pm;
-  const SDL_FRect panel{px - pm, top - pm + (1 - ex) * 30 * u, W - (px - pm) - std::round(100 * u), pph};
+  const float pph = std::round(pic_w * 320.0f / 240.0f) + 2 * pm;
+  const SDL_FRect panel{px - pm, top - pm + (1 - ex) * 30 * u, tall_ ? lw : W - (px - pm) - std::round(100 * u), pph};
   fill_rect(r_, panel, rgb(kDeepNavy, 0.88f * ex));
   fill_rect(r_, {panel.x, panel.y, panel.w, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.6f * ex));
   std::optional<InkLog::Region> in_detail;
@@ -3906,7 +4459,7 @@ void Ui::draw_replays(const UiState &st) {
       draw_piece("emblem", px + pic_w / 2, top + pic_w * 320.0f / 240.0f / 2 - static_cast<float>(eh * 2) / 2, 2,
                  0.5f * ex, false);
   }
-  const float ix = std::round(px + pic_w + 56 * u), iw = W - ix - 110 * u;
+  const float ix = std::round(px + pic_w + 56 * u), iw = tall_ ? panel.x + panel.w - pm - ix : W - ix - 110 * u;
   float y = top + 18 * u;
   auto label = [&](const std::string &s) {
     type_mid(s, ix, y, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kGold, 0.95f * ex));
@@ -4006,28 +4559,61 @@ void Ui::draw_play_marks(const UiState &st, int width, int height, float now) {
   H_ = height;
   s_ = std::min(static_cast<float>(width) / 1920.0f, static_cast<float>(height) / 1080.0f);
   now_ = now;
+  // On an upright screen: in the strip the gadgets keep clear at the right end of the band above the game.
+  const MarksPlace place = marks_place(set_, width, height);
+  if (place.bands) s_ = place.u;
   const float u = s_;
   if (!text_.ok()) return;
   SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
+  std::optional<InkLog::Region> in_strip;  // the self-test's measure: their words stay in the strip
+  if (place.bands) in_strip.emplace(ink_log(), "the marks' strip", place.strip);
   // At the top left of the screen, beside the game where there is room: a plate for each, one under another.
-  float y = std::round(36 * u);
-  const float x = std::round(36 * u);
-  auto plate = [&](const std::string &title, const std::string &hint, SDL_FColor accent, float progress) {
-    const float tw = type_width(title, Face::kSmall, 2, Weight::kBold, 18 * u);
+  float y = std::round(place.bands ? place.strip.y : 36 * u);
+  float x = std::round(36 * u);
+  auto plate = [&](std::string title, const std::string &hint, SDL_FColor accent, float progress) {
+    float tw = type_width(title, Face::kSmall, 2, Weight::kBold, 18 * u);
     const float hw = hint.empty() ? 0 : text_.width(hint, Weight::kRegular, 17 * u);
-    const float w = std::round(std::max({tw + 48 * u, hw + 48 * u, progress >= 0 ? 260 * u : 0.0f}));
-    const float h = std::round((hint.empty() ? 44 : 74) * u + (progress >= 0 ? 14 * u : 0));
+    float w = std::round(std::max({tw + 48 * u, hw + 48 * u, progress >= 0 ? 260 * u : 0.0f}));
+    // Upright, in the strip: as wide as it at most, set against its right end; a title too long for it gives what
+    // follows its first wide gap (the replay's date) a line of its own, and the hint goes over as many as it needs.
+    std::string after;
+    std::vector<std::string> hints;
+    if (!hint.empty()) hints.push_back(hint);
+    if (place.bands) {
+      w = std::min(w, place.strip.w);
+      x = place.strip.x + place.strip.w - w;
+      if (tw + 48 * u > w) {
+        if (const size_t gap = title.find("  "); gap != std::string::npos) {
+          after = title.substr(gap + 2);
+          while (!after.empty() && after.front() == ' ') after.erase(0, 1);
+          title.erase(gap);
+          tw = type_width(title, Face::kSmall, 2, Weight::kBold, 18 * u);
+        }
+      }
+      if (!hint.empty()) hints = text_.wrap(hint, Weight::kRegular, 17 * u, w - 48 * u);
+    }
+    const float lines = static_cast<float>(hints.size()) + (after.empty() ? 0.0f : 1.0f);
+    const float h = place.bands ? std::round(44 * u + (lines > 0 ? 30 * u + 26 * u * (lines - 1) : 0) +
+                                             (progress >= 0 ? 14 * u : 0))
+                                : std::round((hint.empty() ? 44 : 74) * u + (progress >= 0 ? 14 * u : 0));
     fill_rect(r_, {x, y, w, h}, rgb(kDeepNavy, 0.86f));
     fill_rect(r_, {x, y, std::round(4 * u), h}, accent);
     type_mid(title, x + 24 * u, y + 22 * u, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kCream, 0.95f));
     float yy = y + 44 * u;
+    if (!after.empty()) {
+      text_mid(text_, after, x + 24 * u, yy + 4 * u, Weight::kRegular, 17 * u, rgb(kCream, 0.85f));
+      yy += 26 * u;
+    }
     if (progress >= 0) {
       fill_rect(r_, {x + 24 * u, yy, w - 48 * u, std::round(4 * u)}, rgb(kCream, 0.18f));
       fill_rect(r_, {x + 24 * u, yy, std::round((w - 48 * u) * std::clamp(progress, 0.0f, 1.0f)), std::round(4 * u)},
                 rgb(kGold, 0.95f));
       yy += 14 * u;
     }
-    if (!hint.empty()) text_mid(text_, hint, x + 24 * u, yy + 12 * u, Weight::kRegular, 17 * u, rgb(kCream, 0.7f));
+    for (const std::string &l : hints) {
+      text_mid(text_, l, x + 24 * u, yy + 12 * u, Weight::kRegular, 17 * u, rgb(kCream, 0.7f));
+      yy += 26 * u;
+    }
     y += h + 12 * u;
   };
   if (st.replay)
@@ -4044,7 +4630,13 @@ void Ui::draw_play_marks(const UiState &st, int width, int height, float now) {
     // The casual mark: small and quiet, at the foot of the same side.
     const std::string c = tr(S::kBadgeCasual);
     const float tw = type_width(c, Face::kSmall, 2, Weight::kBold, 17 * u);
-    const float h = std::round(36 * u), w = std::round(tw + 56 * u), by = std::round(static_cast<float>(H_) - 36 * u - h);
+    const float h = std::round(36 * u), w = std::round(tw + 56 * u);
+    float by = std::round(static_cast<float>(H_) - 36 * u - h);
+    if (place.bands) {
+      // Under the plates in the strip, at its right end.
+      x = place.strip.x + place.strip.w - w;
+      by = y;
+    }
     fill_rect(r_, {x, by, w, h}, rgb(kDeepNavy, 0.72f));
     fill_circle(r_, x + 20 * u, by + h / 2, 6 * u, rgb(kCrimson, 0.95f));
     type_mid(c, x + 36 * u, by + h / 2, Face::kSmall, 2, Weight::kBold, 17 * u, rgb(kCream, 0.8f));
@@ -4115,7 +4707,7 @@ SDL_FRect Ui::draw_dialog(const std::string &title, const std::vector<std::strin
   const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
   const float e = ease((now_ - (p == Page::kGameData ? ask_t0_ : page_t0_)) / 0.35f);
   const std::vector<Item> list = items(p);
-  const float bw = std::round(width), pad = std::round(56 * u);
+  const float bw = std::round(tall_ ? std::min(width, W - 80 * u) : width), pad = std::round(56 * u);
   std::vector<std::string> lines;
   for (const std::string &para : body)
     for (const std::string &l : text_.wrap(para, Weight::kRegular, 25 * u, bw - 2 * pad)) lines.push_back(l);
@@ -4155,7 +4747,9 @@ void Ui::draw_game_data(const UiState &st) {
   // The panel: under the game select's heading (left in view), the game's accent along its left edge, its title on
   // the grey-teal band. It covers the row of cards whole (draw_game_select: 1640 wide, and the selected one's border),
   // and is solid, so nothing of one shows beside it or through it.
-  const float pw = std::round(std::min(1660 * u, W - 160 * u)), ph = std::round(772 * u);
+  // Upright: across the page and down past the column of cards (draw_game_select), the rows over the facts.
+  const float pw = std::round(tall_ ? W - 80 * u : std::min(1660 * u, W - 160 * u)),
+              ph = std::round((tall_ ? 1602 : 772) * u);
   const SDL_FRect box{std::round((W - pw) / 2), std::round(198 * u + (1 - e) * 30 * u), pw, ph};
   fill_rect(r_, {box.x + 12 * u, box.y + 28 * u, pw, ph}, rgb(0x000000, 0.4f * e));
   fill_rect(r_, box, rgb(kDeepNavy, e));
@@ -4185,7 +4779,8 @@ void Ui::draw_game_data(const UiState &st) {
 
   // Left: what can be done, and the selected entry's note under them.
   const float top = box.y + band_h + 40 * u;
-  const float lw = std::round(560 * u), lx = box.x + pad - 28 * u;
+  const float lw = std::round(tall_ ? pw - 2 * pad : 560 * u), lx = box.x + pad - 28 * u;
+  float note_end = top;
   const std::vector<Item> rows = gd_rows();
   const float row_h = row_for(Face::kLarge, 2, 64 * u);
   {
@@ -4208,13 +4803,19 @@ void Ui::draw_game_data(const UiState &st) {
       text_.draw(l, box.x + pad, ny, Weight::kRegular, 22 * u, rgb(kCream, 0.72f * e));
       ny += 34 * u;
     }
+    note_end = ny;
   }
 
   // Right: where the set is, how big, the scores kept; then what the last check found, and the last outcome.
-  const float rx = std::round(box.x + pad + lw + 60 * u), rw = std::round(box.x + pw - pad - rx);
-  fill_rect(r_, {rx - 30 * u, top, std::max(1.0f, std::round(1.5f * u)), ph - (top - box.y) - 40 * u},
-            rgb(kCream, 0.10f * e));
-  float y = top + 18 * u;
+  // Upright: under the rows and their note, after a rule across.
+  const float rx = std::round(tall_ ? box.x + pad : box.x + pad + lw + 60 * u), rw = std::round(box.x + pw - pad - rx);
+  const float info_top = tall_ ? std::round(note_end + 20 * u) : top;
+  if (tall_)
+    fill_rect(r_, {rx, info_top, rw, std::max(1.0f, std::round(1.5f * u))}, rgb(kCream, 0.10f * e));
+  else
+    fill_rect(r_, {rx - 30 * u, top, std::max(1.0f, std::round(1.5f * u)), ph - (top - box.y) - 40 * u},
+              rgb(kCream, 0.10f * e));
+  float y = info_top + (tall_ ? 48 : 18) * u;
   auto label = [&](S s) {
     type_mid(upper(tr(s)), rx, y, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kGold, e));
     y += 40 * u;
@@ -4313,6 +4914,42 @@ void Ui::draw_game_data(const UiState &st) {
         wy += 30 * u;
       }
       y = wy + 16 * u;
+    }
+  }
+  if (tall_) {
+    // Upright, the room left between the facts and the last outcome holds the game's own picture, as its card on the
+    // game select has it, at a whole-number scale where it fits.
+    const float msg_h = d.message.empty() ? 0.0f
+                                          : 32 * u * static_cast<float>(text_.wrap(d.message, Weight::kRegular, 22 * u,
+                                                                                   rw - 30 * u).size()) + 40 * u;
+    const float room_top = y + 10 * u, room_bot = box.y + ph - 50 * u - msg_h;
+    const size_t gi = static_cast<size_t>(d.game);
+    const bool running = g.playable && st.game == &g && st.machine_running;
+    SDL_Texture *picture = running ? art_.card() : gi < st.card_art.size() ? st.card_art[gi] : nullptr;
+    const float kw = static_cast<float>(kCardPictureW), kh = static_cast<float>(kCardPictureH);
+    float k = std::min(rw / kw, (room_bot - room_top) / kh);
+    if (k >= 1) k = std::floor(k);
+    if (k >= 1) {
+      const SDL_FRect art{std::round(rx + (rw - kw * k) / 2), std::round(room_top + (room_bot - room_top - kh * k) / 2),
+                          kw * k, kh * k};
+      if (picture) {
+        fill_rect(r_, art, rgb(g.ground, e));
+        SDL_SetTextureScaleMode(picture, SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureAlphaModFloat(picture, e);
+        SDL_RenderTexture(r_, picture, nullptr, &art);
+        SDL_SetTextureAlphaModFloat(picture, 1);
+      } else {
+        // No picture yet (no set): its ground and its mark in type, as on its card.
+        fill_gradient_v(r_, art, rgb(g.ground, e), rgb(kDeepNavy, e));
+        const char *mark = g.id == std::string("ibarablk") ? "黒" : g.id == std::string("pinkswts") ? "桃" : "薔";
+        const float px = std::min(250 * u, art.h * 0.6f), mw = text_.width(mark, Weight::kDisplay, px);
+        const InkLog::Mute drawn(ink_log());  // a picture, not words
+        text_mid(text_, mark, art.x + (art.w - mw) / 2, art.y + art.h / 2, Weight::kDisplay, px,
+                 rgb(g.accent, 0.35f * e));
+      }
+      const float m = std::round(6 * u);
+      stroke_rect(r_, {art.x - m, art.y - m, art.w + 2 * m, art.h + 2 * m}, std::max(1.0f, std::round(1.5f * u)),
+                  rgb(g.accent, 0.7f * e));
     }
   }
   if (!d.message.empty()) {

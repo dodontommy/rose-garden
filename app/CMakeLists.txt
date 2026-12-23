@@ -104,6 +104,7 @@ add_executable(RoseGarden WIN32 MACOSX_BUNDLE
   src/selftest_pink.cpp
   src/selftest_packaging.cpp
   src/selftest_screens.cpp
+  src/selftest_tall.cpp
   src/selftest_select.cpp
   src/selftest_zip.cpp
   src/settings.cpp

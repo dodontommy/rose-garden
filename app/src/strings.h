@@ -95,7 +95,9 @@ namespace rg {
   X(HoldStart) X(HoldStartNote) \
   X(WindowModeNoteMac) X(UpdateFileMac) \
   X(ScreenPick) X(ScreenPickNote) X(ScreenAuto) X(ScreenLabel) X(ScreenMissing) X(ScreenUnnamed) \
-  X(ScreenKeepTitle) X(ScreenKeepBody) X(ScreenKeep) X(ScreenRevert) X(ScreenGone) X(ScreenGonePaused) X(ScreenBack)
+  X(ScreenKeepTitle) X(ScreenKeepBody) X(ScreenKeep) X(ScreenRevert) X(ScreenGone) X(ScreenGonePaused) X(ScreenBack) \
+  X(SideAbove) X(SideBelow) X(GadgetSpeedPlace) X(GadgetInputsPlace) X(GadgetPlaceNote) X(GadgetLayoutNoteTall) \
+  X(GadgetsOffNoRoomTall) X(GadgetsCrowdedTall) X(SidePanelsNoteTall)
 
 enum class S {
 #define RG_ENUM(name) k##name,

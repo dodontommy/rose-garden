@@ -6,6 +6,7 @@
 #include <SDL3/SDL.h>
 
 #include <array>
+#include <cmath>
 #include <deque>
 #include <filesystem>
 #include <map>
@@ -298,8 +299,10 @@ class Ui {
   // Drawing (ui.cpp).
   void draw_backdrop(float dim);
   void draw_title(const UiState &st);
+  void draw_title_tall(const UiState &st);  // its upright layout
   void draw_session_note(const UiState &st);  // over the title menu (session_note)
   void draw_pause(const UiState &st);
+  void draw_pause_tall(const UiState &st);
   void draw_settings(const UiState &st);
   void draw_about(const UiState &st);
   void draw_game_select(const UiState &st);
@@ -341,15 +344,17 @@ class Ui {
                  float px, bool emblem, float label_w);
   void draw_rows(const std::vector<Item> &list, float x, float y, float w, float row_h);
   // The Display page's right side: the screen as it will look, a part of it up close, and the selected row's note.
-  void draw_display_preview(const UiState &st, float x, float y, float w);
+  // `h` > 0: an upright page's room, `w` x `h`: the screen as high as it allows, the close-up and the note beside it.
+  void draw_display_preview(const UiState &st, float x, float y, float w, float h = 0);
+  void draw_display_preview_tall(const UiState &st, float x, float y, float w, float h);
   // The Gadgets page's right side (gadgets_page.cpp): the screen with the gadgets as they will show, the selected
   // row's note, and whether they show (or why not). `label` and `note`: the selected row's.
-  void draw_gadgets_preview(const UiState &st, float x, float y, float w);
-  void draw_gadgets_side(const UiState &st, float x, float y, float w, S label, S note);
+  void draw_gadgets_preview(const UiState &st, float x, float y, float w, float h = 0);
+  void draw_gadgets_side(const UiState &st, float x, float y, float w, S label, S note, float h = 0);
   // A Gadgets row that does nothing as things are (the gadgets are off, or the gadget it places is): dimmed.
   bool gadget_row_idle(int id) const;
   // Under the Game page's rows: the selected row's note.
-  void draw_row_note(float x, float y, float w);
+  float draw_row_note(float x, float y, float w);  // returns the y under it
   // The Screen row's value: the screen chosen, its name shortened to fit `max_w` when it must (0: whole).
   std::string screen_value(float max_w) const;
   // The question after a move to another screen (ask_screen), over the page.
@@ -369,6 +374,7 @@ class Ui {
   // `max_w`: the room they have (0: the screen's); they are set smaller where they would not fit.
   void draw_keys(const std::vector<std::pair<std::string, std::string>> &keys, float left = 140, float gap = 46,
                  float max_w = 0);
+  void draw_keys_tall(const std::vector<std::pair<std::string, std::string>> &keys, float left, float gap, float max_w);
   void draw_header(const std::string &title, float y);
   void draw_controls_table(float x, float y, float w, bool with_pad);
   // The Controls page (ui_controls in ui.cpp).
@@ -416,6 +422,13 @@ class Ui {
   std::string cap(Nav n) const;  // the key cap for an action on the device in use
   float t() const { return now_ - page_t0_; }
   float s() const { return s_; }
+  // The pages' left and right margin, in the screen's pixels: narrower on an upright screen.
+  float edge() const { return std::round((tall_ ? 64.0f : 140.0f) * s_); }
+  // Whether the Gadgets page speaks of above and below (the screen shown puts them there) rather than left and right.
+  bool gadget_bands() const;
+  S place_name(int place) const;  // a gadget's place (0 off, 1 left or above, 2 right or below)
+  // On an upright screen the line after the tabs (draw_tabs) and the title list's top, for what stands near them.
+  float tabs_bottom_ = 0, title_list_y_ = 0;
 
   SDL_Renderer *r_;
   Text &text_;
@@ -428,6 +441,7 @@ class Ui {
   int tab_ = 1;
   float now_ = 0, last_now_ = 0, page_t0_ = 0, s_ = 1;
   int W_ = 1920, H_ = 1080;
+  bool tall_ = false;  // the screen is taller than wide: the pages' upright layouts
   Device device_ = Device::kKeyboard;
   std::vector<Hit> hits_;
   std::string toast_;

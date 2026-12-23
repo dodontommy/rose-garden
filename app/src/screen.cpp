@@ -44,6 +44,12 @@ ScreenLayout layout_screen(const Settings &s, int w, int h) {
   const float cx = fx + static_cast<float>(fw / 2), cy = fy + static_cast<float>(fh / 2);
   l.view = {cx - static_cast<float>(l.vw / 2), cy - static_cast<float>(l.vh / 2), static_cast<float>(l.vw),
             static_cast<float>(l.vh)};
+  // On a screen taller than wide, where more room is left above and below the picture than beside it.
+  l.bands = h > w && h - fh > w - fw;
+  if (l.bands) {
+    l.band[0] = {0, 0, static_cast<float>(w), fy};
+    l.band[1] = {0, fy + static_cast<float>(fh), static_cast<float>(w), static_cast<float>(h) - (fy + static_cast<float>(fh))};
+  }
   return l;
 }
 
@@ -53,11 +59,13 @@ void GameScreen::release() {
     *t = nullptr;
   }
   for (const Art &a : art_)
-    if (a.tex) SDL_DestroyTexture(a.tex);
+    for (SDL_Texture *t : {a.tex, a.fig})
+      if (t) SDL_DestroyTexture(t);
   art_.clear();
   if (job_.valid()) job_.wait();
   job_ = {};
   mask_w_ = mask_h_ = want_l_ = want_r_ = want_h_ = 0;
+  want_bands_ = false;
   shown_ = false;
   mask_strength_ = -1;
 }
@@ -67,48 +75,61 @@ void GameScreen::set_art(std::shared_ptr<const ArtSet> set) {
   if (job_.valid()) job_.wait();
   job_ = {};
   for (const Art &a : art_)
-    if (a.tex) SDL_DestroyTexture(a.tex);
+    for (SDL_Texture *t : {a.tex, a.fig})
+      if (t) SDL_DestroyTexture(t);
   art_.clear();
   set_ = std::move(set);
 }
 
-const GameScreen::Art *GameScreen::art_for(int lw, int rw, int h) const {
+const GameScreen::Art *GameScreen::art_for(int lw, int rw, int h, bool bands) const {
   for (const Art &a : art_)
-    if (a.info.left_w == lw && a.info.right_w == rw && a.info.h == h) return &a;
+    if (a.info.left_w == lw && a.info.right_w == rw && a.info.h == h && a.info.bands == bands) return &a;
   return nullptr;
 }
 
-bool GameScreen::art_pending() const { return set_ && want_h_ > 0 && !art_for(want_l_, want_r_, want_h_); }
+bool GameScreen::art_pending() const { return set_ && want_h_ > 0 && !art_for(want_l_, want_r_, want_h_, want_bands_); }
 
 const SidePanelArt *GameScreen::shown_art() const {
-  const Art *a = shown_ ? art_for(want_l_, want_r_, want_h_) : nullptr;
+  const Art *a = shown_ ? art_for(want_l_, want_r_, want_h_, want_bands_) : nullptr;
   return a && a->tex ? &a->info : nullptr;
 }
 
 void GameScreen::collect_art(SDL_Renderer *r, bool wait) {
   if (job_.valid() && (wait || job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
     Art a{job_.get(), nullptr};
-    const int w = a.info.left_w + a.info.right_w;
+    // Beside the playfield the panels side by side; above and below it the bands stacked.
+    const int w = a.info.bands ? a.info.h : a.info.left_w + a.info.right_w;
+    const int th = a.info.bands ? a.info.left_w + a.info.right_w : a.info.h;
     // A set without the pictures gives no art: kept as such (plain panels), so it is not asked for again.
     if (a.info.ok()) {
-      a.tex = SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STATIC, w, a.info.h);
+      a.tex = SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STATIC, w, th);
       if (a.tex) {
         SDL_UpdateTexture(a.tex, nullptr, a.info.px.data(), w * 4);
         SDL_SetTextureScaleMode(a.tex, SDL_SCALEMODE_NEAREST);
         SDL_SetTextureBlendMode(a.tex, SDL_BLENDMODE_NONE);
       }
+      if (a.info.fig_w > 0 && a.info.fig_h > 0) {
+        a.fig = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, a.info.fig_w, a.info.fig_h);
+        if (a.fig) {
+          SDL_UpdateTexture(a.fig, nullptr, a.info.fig_px.data(), a.info.fig_w * 4);
+          SDL_SetTextureScaleMode(a.fig, SDL_SCALEMODE_NEAREST);
+          SDL_SetTextureBlendMode(a.fig, SDL_BLENDMODE_BLEND);
+        }
+      }
     }
     a.info.px = {};
+    a.info.fig_px = {};
     // The sizes a player moves between (orientation, scaling, a window and full screen) stay at hand.
     if (art_.size() >= 4) {
-      if (art_.front().tex) SDL_DestroyTexture(art_.front().tex);
+      for (SDL_Texture *t : {art_.front().tex, art_.front().fig})
+        if (t) SDL_DestroyTexture(t);
       art_.erase(art_.begin());
     }
     art_.push_back(std::move(a));
   }
   if (!job_.valid() && art_pending()) {
-    job_ = std::async(std::launch::async, [set = set_, l = want_l_, rr = want_r_, h = want_h_] {
-      return compose_side_panels(*set, l, rr, h);
+    job_ = std::async(std::launch::async, [set = set_, l = want_l_, rr = want_r_, h = want_h_, b = want_bands_] {
+      return b ? compose_band_panels(*set, l, rr, h) : compose_side_panels(*set, l, rr, h);
     });
   }
 }
@@ -179,7 +200,11 @@ void GameScreen::draw_panels(SDL_Renderer *r, const Settings &s, const ScreenLay
   using namespace palette;
   const float left = l.footprint.x, right = static_cast<float>(w) - (l.footprint.x + l.footprint.w);
   const float H = static_cast<float>(h), u = H / 1080.0f;
-  shown_ = false;
+  shown_ = figures_shown_ = false;
+  if (l.bands) {
+    draw_bands(r, s, l, w, h);
+    return;
+  }
   if (s.side_panels == SidePanels::kOff || std::max(left, right) < 8) return;
   const float x1 = l.footprint.x + l.footprint.w;
   SDL_Texture *art = nullptr;
@@ -188,8 +213,9 @@ void GameScreen::draw_panels(SDL_Renderer *r, const Settings &s, const ScreenLay
     want_l_ = lw;
     want_r_ = rw;
     want_h_ = h;
+    want_bands_ = false;
     collect_art(r, false);
-    if (const Art *a = art_for(lw, rw, h)) art = a->tex;
+    if (const Art *a = art_for(lw, rw, h, false)) art = a->tex;
   }
   shown_ = art != nullptr;
   if (art) {
@@ -212,6 +238,53 @@ void GameScreen::draw_panels(SDL_Renderer *r, const Settings &s, const ScreenLay
   if (right >= 1) {
     fill_gradient_h(r, {x1, 0, shadow, H}, rgb(0x000000, 0.45f), rgb(0x000000, 0));
     fill_rect(r, {x1, 0, rule, H}, rgb(kCrimson, 0.9f));
+  }
+}
+
+void GameScreen::draw_bands(SDL_Renderer *r, const Settings &s, const ScreenLayout &l, int w, int h) {
+  using namespace palette;
+  const float W = static_cast<float>(w), top = l.band[0].h, bottom = l.band[1].h, y1 = l.band[1].y;
+  const float u = std::min(W / 1080.0f, static_cast<float>(h) / 1920.0f);
+  if (s.side_panels == SidePanels::kOff || std::max(top, bottom) < 8) return;
+  SDL_Texture *art = nullptr;
+  const Art *made = nullptr;
+  const int th = std::max(0, static_cast<int>(std::lround(top))), bh = std::max(0, static_cast<int>(std::lround(bottom)));
+  if (s.side_panels == SidePanels::kArt && set_) {
+    want_l_ = th;
+    want_r_ = bh;
+    want_h_ = w;
+    want_bands_ = true;
+    collect_art(r, false);
+    if ((made = art_for(th, bh, w, true))) art = made->tex;
+  }
+  shown_ = art != nullptr;
+  if (art) {
+    // One picture split by the playfield: its upper part in the band above, the rest in the band below.
+    const SDL_FRect ts{0, 0, W, static_cast<float>(th)}, td{0, 0, W, static_cast<float>(th)};
+    if (th >= 1) SDL_RenderTexture(r, art, &ts, &td);
+    const SDL_FRect bs{0, static_cast<float>(th), W, static_cast<float>(bh)}, bd{0, y1, W, static_cast<float>(bh)};
+    if (bh >= 1) SDL_RenderTexture(r, art, &bs, &bd);
+    // The sisters on the screen's foot, while the band below is theirs.
+    if (made->fig && band_figures_) {
+      const SDL_FRect fd{static_cast<float>(made->info.fig_x), y1 + static_cast<float>(made->info.fig_y),
+                         static_cast<float>(made->info.fig_w), static_cast<float>(made->info.fig_h)};
+      SDL_RenderTexture(r, made->fig, nullptr, &fd);
+      figures_shown_ = true;
+    }
+  } else {
+    // Plain: deep navy, lighter toward the playfield above it and darker toward the foot below it.
+    fill_gradient_v(r, {0, 0, W, top}, rgb(kDeepNavy), rgb(kPanelTop));
+    fill_gradient_v(r, {0, y1, W, bottom}, rgb(kPanelTop), rgb(kDeepNavy));
+  }
+  // Where a band meets the playfield: a soft shadow over the band, and a crimson rule.
+  const float rule = std::max(1.0f, std::round(3 * u)), shadow = std::min(60 * u, std::max(top, bottom));
+  if (top >= 1) {
+    fill_gradient_v(r, {0, top - shadow, W, shadow}, rgb(0x000000, 0), rgb(0x000000, 0.45f));
+    fill_rect(r, {0, top - rule, W, rule}, rgb(kCrimson, 0.9f));
+  }
+  if (bottom >= 1) {
+    fill_gradient_v(r, {0, y1, W, shadow}, rgb(0x000000, 0.45f), rgb(0x000000, 0));
+    fill_rect(r, {0, y1, W, rule}, rgb(kCrimson, 0.9f));
   }
 }
 

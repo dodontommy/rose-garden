@@ -171,6 +171,11 @@ void engine_fallback_selftests(SelftestLog &log, const Options &options, const s
 // whose remembered screen is not connected. `first`: the folder Ibara's art is copied from.
 constexpr int kScreenSelftestPhase = 60, kScreenMissingSelftestPhase = 61;
 void screen_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// The upright screen (selftest_tall.cpp), the groups `tall`, `tall-blk` and `tall-pink`: a start of each game on a
+// display taller than wide, every page and the game with its gadgets measured (`phase`: which game's). `first`: the
+// folder Ibara's art is copied from; the other games' come from their groups' folders.
+constexpr int kTallSelftestPhase = 70, kTallBlkSelftestPhase = 71, kTallPinkSelftestPhase = 72;
+void tall_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int phase);
 // This process was started by the release-zip-contents step, from the unpacked release, for one start of its own.
 bool selftest_release_child();
 // This process was started by the portable-paths step (selftest_packaging.cpp), from another working folder and with
@@ -419,8 +424,13 @@ class App {
   // copy-fits: every page, dialog, message screen and first-run step drawn in English and in Japanese, with each of
   // its entries selected in turn; every line of text drawn is measured (its ink) for running off the screen, out of
   // its clip or its panel, and into another line. Writes OUT/copy-fits/*.png (English beside Japanese) and a contact
-  // sheet OUT/file. Leaves the menus on the game select.
-  bool copy_fits(const std::string &file, std::string &note);
+  // sheet OUT/file. Leaves the menus on the game select. `dir`: the folder under OUT for the pictures; `only`: the
+  // pages drawn (by their pictures' names), else every one.
+  bool copy_fits(const std::string &file, std::string &note, const std::string &dir = "copy-fits",
+                 const std::vector<std::string> &only = {});
+  // The upright screen's starts (selftest_tall.cpp): every page and the game with the gadgets on a screen taller than
+  // wide, at 1080 x 1920 and the main pages at other sizes; a resize across the square.
+  void add_tall_steps();
   // Reads the canvas back. Returns false on failure.
   bool read_canvas(std::vector<uint8_t> &rgb, int &w, int &h);
   // How far the canvas `rgb` (`w` wide) differs, in the rectangle `where`, from the board's picture turned `rot`
@@ -437,6 +447,7 @@ class App {
   SDL_Renderer *renderer_ = nullptr;
   SDL_Texture *canvas_ = nullptr;
   int canvas_w_ = 0, canvas_h_ = 0;
+  SDL_Point test_canvas_{1920, 1080};  // the display the self-test pictures (its upright start changes it)
   SDL_Texture *game_tex_ = nullptr;  // 240 x 320, the upright picture
   GameScreen screen_;                // the picture as the display settings show it
   ScreenLayout layout_;              // where render() put it last

@@ -232,6 +232,22 @@ double SpeedMeter::pace(uint64_t now_ns) const {
 // ---------------------------------------------------------------------------------------------------------------
 // Where they go
 
+MarksPlace marks_place(const Settings &s, int w, int h) {
+  MarksPlace m;
+  const ScreenLayout l = layout_screen(s, w, h);
+  m.u = static_cast<float>(h) / 1080.0f;
+  if (!l.bands) return m;
+  m.bands = true;
+  // As large as the band holds two plates one under another (a replay's, 88 high, and slow motion's), between the
+  // size words have on a wide screen of this width and a third more.
+  const float W = static_cast<float>(w), band = l.band[0].h;
+  m.u = std::clamp((band - 24) / 200.0f, W / 1920.0f, W / 1440.0f);
+  const float sw = std::round(340 * m.u), pad = std::round(16 * m.u);
+  m.strip = {W - pad - sw, l.band[0].y + std::min(pad, std::max(0.0f, (band - 200 * m.u) / 2)), sw,
+             std::max(0.0f, band - 2 * std::min(pad, std::max(0.0f, (band - 200 * m.u) / 2)))};
+  return m;
+}
+
 GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows, uint32_t has) {
   GadgetPlan p;
   const ScreenLayout l = layout_screen(s, w, h);
@@ -269,6 +285,96 @@ GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows, uint32
   auto height = [&](const Want &g, bool full, int rows) {
     return g.inputs ? inputs_h(full, rows) : full ? g.full_h : g.compact_h;
   };
+  if (l.bands) {
+    // Above and below the game, in rows: the left column's in the band above, left of the marks' strip; the right
+    // column's in the band below. One scale for both bands, the largest that holds every panel asked for (Full, else
+    // Compact), between the size words have on a wide screen of this width and a third more; else Compact at the
+    // smallest, those that fit in order (the page says the rest wait for room).
+    p.bands = true;
+    p.column[0] = l.band[0];
+    p.column[1] = l.band[1];
+    const float W = static_cast<float>(w);
+    const float least = W / 1920.0f, most = W / 1440.0f;
+    const MarksPlace marks = marks_place(s, w, h);
+    auto place = [&](GadgetLayout lay, float uu, GadgetPlan &out) {
+      const bool full = lay == GadgetLayout::kFull;
+      const float gw = std::round((full ? kFullW : kCompactW) * uu), gap = std::round((full ? kFullGap : kCompactGap) * uu);
+      const float m = std::round(kMargin * uu);
+      bool all = true;
+      for (int side = 0; side < 2; ++side) {
+        const SDL_FRect &band = l.band[side];
+        const float room = side == 0 ? marks.strip.x - band.x : band.w;
+        struct Placed {
+          SDL_FRect GadgetPlan::*box;
+          float x, y, h;
+          int row;
+        };
+        std::vector<Placed> placed;
+        std::vector<float> row_w, row_h;
+        float x = m, y = m;
+        for (const Want &g : want) {
+          if (g.side != side) continue;
+          const float fit = std::round(height(g, full, 2) * uu), bh = std::round(height(g, full, inputs_rows) * uu);
+          if (x > m && x + gw > room - m) {  // the row is full: the next under it
+            y += row_h.back() + gap;
+            x = m;
+          }
+          if (x == m) {
+            row_w.push_back(0);
+            row_h.push_back(0);
+          }
+          if (x + gw > room - m || y + fit > band.h - m) {
+            // No room for it: it and all after it are left out, so those shown are the first in order.
+            all = false;
+            if (x == m) {
+              row_w.pop_back();
+              row_h.pop_back();
+            }
+            break;
+          }
+          placed.push_back({g.box, x, y, bh, static_cast<int>(row_w.size()) - 1});
+          row_w.back() = x + gw - m;
+          row_h.back() = std::max(row_h.back(), fit);
+          x += gw + gap;
+        }
+        // Each row in the middle of the room across, the rows together in the middle of the band.
+        float block = 0;
+        for (size_t i = 0; i < row_h.size(); ++i) block += row_h[i] + (i ? gap : 0);
+        const float top = std::round(band.y + (band.h - block) / 2);
+        for (const Placed &q : placed) {
+          const float shift = std::round((room - 2 * m - row_w[static_cast<size_t>(q.row)]) / 2);
+          out.*(q.box) = {band.x + q.x + shift, top + q.y - m, gw, q.h};
+        }
+      }
+      return all;
+    };
+    std::vector<GadgetLayout> lays;
+    if (s.gadget_layout == GadgetLayout::kFull) lays.push_back(GadgetLayout::kFull);
+    lays.push_back(GadgetLayout::kCompact);
+    for (const GadgetLayout lay : lays)
+      for (float uu = most;; uu = std::max(least, uu * 0.95f)) {
+        GadgetPlan q = p;
+        if (place(lay, uu, q)) {
+          q.layout = lay;
+          q.fell_back = lay != s.gadget_layout;
+          q.u = uu;
+          return q;
+        }
+        if (uu <= least) break;
+      }
+    // Not all of them have room even so: those that fit, in order, compact at the smallest.
+    GadgetPlan q = p;
+    place(GadgetLayout::kCompact, least, q);
+    q.layout = GadgetLayout::kCompact;
+    q.fell_back = s.gadget_layout == GadgetLayout::kFull;
+    q.u = least;
+    if (!q.shown()) {
+      p.off = GadgetPlan::Off::kNoRoom;
+      return p;
+    }
+    q.crowded = true;
+    return q;
+  }
   // Beside the game, each needs its width; stacked on one side, they need the screen's height too (the input display
   // as for two players).
   auto wide = [&](GadgetLayout lay) {
@@ -425,7 +531,18 @@ void Gadgets::header(const SDL_FRect &box, std::string_view title, float h) {
   fill_rect(r_, {box.x, box.y + hh - std::max(1.0f, std::round(2 * u_)), box.w, std::max(1.0f, std::round(2 * u_))},
             rgb(kCrimson, 0.85f));
   const int k = 3;
-  type(title, box.x + std::round(22 * u_), box.y + std::round((hh - type_h(0, k)) / 2), 0, k, rgb(0xffffff));
+  const float x = box.x + std::round(22 * u_), room = box.x + box.w - x;
+  // The letters scale by whole steps: where a step up makes a long title wider than the band (a panel set small, above
+  // or below the game on a narrow upright screen), it is set a step down.
+  const int kk = std::max(1, static_cast<int>(std::lround(static_cast<float>(k) * u_)));
+  if (kk > 1 && type_w(title, 0, k) > room) {
+    const float keep = u_;
+    u_ = static_cast<float>(kk - 1) / static_cast<float>(k);
+    type(title, x, box.y + std::round((hh - type_h(0, k)) / 2), 0, k, rgb(0xffffff));
+    u_ = keep;
+    return;
+  }
+  type(title, x, box.y + std::round((hh - type_h(0, k)) / 2), 0, k, rgb(0xffffff));
 }
 
 void Gadgets::draw_speed(const SDL_FRect &box, bool full, uint64_t now_ns) {
@@ -564,21 +681,26 @@ void Gadgets::draw_inputs(const SDL_FRect &box, bool full) {
   }
 }
 
+GadgetPlan Gadgets::plan(const Settings &s, int w, int h) const {
+  return plan_gadgets(s, w, h, two_ ? 2 : 1, mem_ ? mem_->shows : 0);
+}
+
 GadgetPlan Gadgets::draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Settings &s, int w, int h,
                          uint64_t now_ns) {
-  const GadgetPlan p = plan_gadgets(s, w, h, two_ ? 2 : 1, mem_ ? mem_->shows : 0);
+  const GadgetPlan p = plan(s, w, h);
   last_ = p;
   if (!p.shown()) return p;
   r_ = r;
   text_ = &text;
   art_ = &art;
-  u_ = static_cast<float>(h) / 1080.0f;
+  u_ = p.u > 0 ? p.u : static_cast<float>(h) / 1080.0f;
   SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
   // The side art dims further behind them, its column a little and the panels' ground more.
   for (int side = 0; side < 2; ++side) {
     bool used = false;
     for (const SDL_FRect &b : p.boxes())
-      used = used || (b.w > 0 && b.x >= p.column[side].x && b.x < p.column[side].x + p.column[side].w);
+      used = used || (b.w > 0 && (p.bands ? b.y >= p.column[side].y && b.y < p.column[side].y + p.column[side].h
+                                          : b.x >= p.column[side].x && b.x < p.column[side].x + p.column[side].w));
     if (used) fill_rect(r, p.column[side], rgb(0x000000, 0.30f));
   }
   const bool full = p.layout == GadgetLayout::kFull;

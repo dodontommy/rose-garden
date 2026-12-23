@@ -2395,3 +2395,54 @@ The machine runs its CPU on the recompiler when asked, and computes what the int
 - **The self-test**: `screen-picker` (its own group, about 10 s), four made-up screens with two "DELL P2419H" told apart
   by place, English and Japanese pictures of the row, of the row saying "not connected", and of the keep question
   (`screen-row-*.png`, `screen-keep-*.png`, `screen-picker.png` on one sheet).
+
+## A screen that stands upright (the `tall-screen` task, 2026-12-23)
+
+- **When it is upright**: the menus take the upright layout when the screen is taller than wide (`Ui::draw`,
+  `tall_`); their unit is then `min(W/1080, H/1920)` instead of `min(W/1920, H/1080)`, so a 1080 x 1920 screen has the
+  1080p unit and every word is as large as on a wide screen as high as that one is wide. In play the room is above and
+  below the game when the game leaves more room across its height than its width
+  (`h > w && h - game_h > w - game_w`, `ScreenLayout::bands`); a screen only a little taller than wide
+  (1000 x 1100 with Fit) keeps the room beside the game, as wide, and says "no room" for the gadgets there. Each frame
+  reads the screen's size again, so a window resized across the square lays out again at once; the page, its tab and
+  its selected row are the Ui's state, not the layout's, so they stay.
+- **The game's own frame is never covered**: the gadgets go in rows in the band above (the left column's) and below
+  (the right column's), at a scale between W/1920 and W/1440, Full then Compact, then crowded Compact; once one does
+  not fit, it and all after it are left out, so those shown are the first in today's order, and the Gadgets page says
+  so in the upright words. The band above keeps a strip at its right for the marks (fast-forward, slow, casual, replay)
+  and the program's notes in play (`marks_place`), so they cover neither the game nor a gadget; a replay's title gives
+  its date a line of its own there and a hint wraps, so nothing leaves the strip.
+- **Full in the bands, by arithmetic**: a Full gadget is 400 wide at 1080p, so at the least scale (W/1920) five take
+  5 x 400 x W/1920 = 1.04 W plus margins, more than the screen's width, and a second row needs 2 x 306 x W/1920 (the
+  speed meter's height) = 0.32 W, more than a 9:16 screen's band (0.22 W). So with the five play gadgets the band below
+  has by default, Full does not fit on any 9:16 screen and the page says "not enough room for Full"; with up to four a
+  band (or two above, two below) it does, at about 0.64 on 1080 wide. Making Full smaller than W/1920 would put its
+  words below the size they have on a wide screen of the same width, so it is not done.
+- **The art in the bands** (`compose_band_panels`): the sky at a whole-number scale wider than the screen, cut where the
+  band is; never stretched. The silhouettes are a layer of their own (`SidePanelArt::fig_px`), standing on the band
+  below only while no gadget does (the gadgets' rows fill that band, and the figures would be hidden behind them).
+- **The menus' backdrop upright** (`Ui::draw_backdrop`): the words run across the whole width from the top, so the
+  night veil lies over all of it (0.70 at the top to 0.80 at 48% of the height, 0.80 below), as over the words' side
+  of a wide screen; the rose shows through but the headings and first lines read against it.
+- **Turned picture**: rotation 90 or 270 on an upright screen fits the game across the width (1080 x 810 on a 1080 x
+  1920 screen); the bands then hold art only and the gadgets are off, as with a turned picture on a wide screen.
+- **The board's own screens** (ROM check, no set, reading) keep their character grid: 53 columns at least, so on 1080
+  wide the dots are 2 screen pixels, as on a 1080-wide wide screen; their lines stand at the top and the keys at the
+  foot, as on the board, with the night between.
+- **Wide screens unchanged, and how that was compared**: before any change, the groups `first-starts select gadgets blk
+  pink screen-picker blk-gadgets pink-gadgets ach-records rank-gauge` were run twice and their 181 pictures kept
+  (`local/baseline`, `local/baseline2`); after the change the same groups ran and every picture was compared pixel for
+  pixel with both (Pillow, `ImageChops.difference`). 122 were identical to both. Of the 59 that differ from one or
+  both, 58 also differ between the two runs before the change (the game's frames behind a menu, gadgets reading a
+  running game, a replay's end, a time saved). The last, `first-run-welcome.png`, differs from both by the sky
+  standing exactly 1 px to the left (checked by shifting it): the
+  sky settles into place over 2.4 s after the art is cut, and the picture is taken 70 frames after the art job reports
+  done, a job on its own thread; `copy-fits/first-run-welcome.png`, the same page at a fixed time, is identical.
+- **The self-test**: `tall` (about 15 s) pictures every page, dialog, message screen and first-run step on a 1080 x 1920
+  screen in English and Japanese with each entry selected (`tall-pages/`), plays a credit and checks the game with
+  full, compact and no gadgets (no gadget over the game or another, all inside a band, no words over the game, the
+  game's pixels the same with and without them), the marks in their strip (fast, casual; a replay's with its date and
+  slow play's in English and Japanese), Full in the bands with four gadgets, a crowded band on 1080 x 1800 (one row:
+  4 of 8 shown, the first in order, the plan saying so), the silhouettes only in a free band, a turned picture,
+  2160 x 3840 and 800 x 1280, and resizing across the square with Settings open. `tall-blk` and `tall-pink` do the
+  pages and the play for Black Label and Pink Sweets with their own looks.

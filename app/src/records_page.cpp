@@ -65,7 +65,7 @@ void Ui::draw_records(const UiState &st) {
   const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
   const RecordsView &v = st.records;
   draw_backdrop(0.22f);
-  const float left = std::round(140 * u);
+  const float left = edge();
   draw_header(tr(S::kRecords), 170 * u);
   const float e = ease((t() - 0.05f) / 0.45f);
   const int n = static_cast<int>(v.achievements.size());
@@ -127,12 +127,14 @@ void Ui::draw_records(const UiState &st) {
   const int sel = std::clamp(selection(Page::kRecords), 0, n - 1);
 
   // The list: each achievement's tile (its points), its title and what it asks, and the day it was earned.
-  const float lx = left, ly = std::round(312 * u), lw = std::round(std::min(880 * u, W * 0.46f));
+  // Upright: the list across the page, the selected one's panel under it.
+  const float lx = left, ly = std::round(312 * u), lw = std::round(tall_ ? W - 2 * left : std::min(880 * u, W * 0.46f));
+  const float detail_h = tall_ ? std::round(600 * u) : 0, detail_gap = tall_ ? std::round(40 * u) : 0;
   const float list_pad = std::round(14 * u);
   // Room for the keys, and the note over them.
   const float foot = note.empty() ? 150 * u : 196 * u + static_cast<float>(note.size() - 1) * note_lh;
   // As many rows as fit at 72 or more, sharing the room exactly, so the list ends where the panel beside it does.
-  const float room = H - foot - ly - 2 * list_pad;
+  const float room = H - foot - ly - 2 * list_pad - detail_h - detail_gap;
   const int visible = std::max(1, static_cast<int>(room / (72 * u)));
   const float row_h = room / static_cast<float>(visible), mid = row_h / 2;
   {
@@ -216,8 +218,8 @@ void Ui::draw_records(const UiState &st) {
   // Beside it: the achievement selected, at full size, and the best scores.
   const RecordsView::Entry &a = v.achievements[static_cast<size_t>(sel)];
   const float ex = ease((t() - 0.1f) / 0.5f);
-  const float px = std::round(lx + lw + 70 * u), top = ly;
-  const SDL_FRect panel{px, top + (1 - ex) * 30 * u, W - px - left, H - foot - top};
+  const float px = tall_ ? lx : std::round(lx + lw + 70 * u), top = tall_ ? std::round(ly + lh + detail_gap) : ly;
+  const SDL_FRect panel{px, top + (1 - ex) * 30 * u, tall_ ? lw : W - px - left, tall_ ? detail_h : H - foot - top};
   fill_rect(r_, panel, rgb(kDeepNavy, 0.88f * ex));
   fill_rect(r_, {panel.x, panel.y, panel.w, line}, rgb(kGold, 0.6f * ex));
   std::optional<InkLog::Region> in_detail;

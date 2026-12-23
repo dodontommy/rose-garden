@@ -223,7 +223,11 @@ struct GadgetPlan {
   bool crowded = false;  // too many on one side: some there are not placed
   SDL_FRect speed{}, inputs{};  // empty (w 0) when not shown
   SDL_FRect rank{}, power{}, medal{}, lives{}, items{}, bombs{}, shield{}, boss{}, pace{};
-  SDL_FRect column[2]{};        // the room beside the game, left and right
+  SDL_FRect column[2]{};        // the room beside the game, left and right (in `bands`: above and below)
+  // An upright screen (ScreenLayout::bands): the left column's gadgets in rows in the band above the game, the right
+  // column's in the band below, at the scale `u` (1080p pixels to the screen's).
+  bool bands = false;
+  float u = 0;  // the scale they are drawn at; 0: the screen's height over 1080
   bool shown() const {
     for (const SDL_FRect &b : boxes())
       if (b.w > 0) return true;
@@ -237,6 +241,16 @@ struct GadgetPlan {
 // `inputs_rows`: player rows the input display holds (1, or 2 when two play). `has`: the play gadgets the game has
 // (gadget_set); no other is placed.
 GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows = 1, uint32_t has = kIbaraGadgets);
+
+// Where the marks over play (Ui::draw_play_marks: a replay, the speed, a casual credit) and the program's notes in
+// play stand on an upright screen: a strip at the right end of the band above the game, which the gadgets there keep
+// clear of, and the scale they are set at. Beside the game (`bands` false) they keep the screen's top left.
+struct MarksPlace {
+  bool bands = false;
+  SDL_FRect strip{};
+  float u = 1;
+};
+MarksPlace marks_place(const Settings &s, int w, int h);
 
 class Gadgets {
  public:
@@ -254,6 +268,8 @@ class Gadgets {
   // Draws them over the screen as shown on the current target, `w` x `h`, beside the game as `s` places it. Returns
   // the plan drawn.
   GadgetPlan draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Settings &s, int w, int h, uint64_t now_ns);
+  // Where the next draw will put them (before the screen under them is drawn).
+  GadgetPlan plan(const Settings &s, int w, int h) const;
 
   const SpeedMeter &speed() const { return speed_; }
   bool reads_memory() const { return mem_ != nullptr; }

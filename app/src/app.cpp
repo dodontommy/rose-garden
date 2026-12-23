@@ -821,8 +821,9 @@ void App::update_picture() {
 }
 
 bool App::ensure_canvas() {
-  // Called with the window as the render target. The self-test pictures what a 1920 x 1080 display shows.
-  int w = 1920, h = 1080;
+  // Called with the window as the render target. The self-test pictures what a 1920 x 1080 display shows (or the
+  // upright display its start sets).
+  int w = test_canvas_.x, h = test_canvas_.y;
   if (!selftest_mode() && !SDL_GetCurrentRenderOutputSize(renderer_, &w, &h)) return false;
   if (w <= 0 || h <= 0) return false;
   if (!canvas_ || w != canvas_w_ || h != canvas_h_) {
@@ -941,6 +942,15 @@ UiState App::ui_state() const {
   return s;
 }
 
+// Upright, the sisters' silhouettes stand in the band below only while no gadget does.
+static void place_band_figures(GameScreen &screen, const Gadgets &gadgets, const Settings &s, int w, int h) {
+  const ScreenLayout l = layout_screen(s, w, h);
+  if (!l.bands) return;
+  bool below = false;
+  for (const SDL_FRect &b : gadgets.plan(s, w, h).boxes()) below = below || (b.w > 0 && b.y >= l.band[1].y);
+  screen.set_band_figures(!below);
+}
+
 void App::make_screen_preview() {
   auto make = [&](SDL_Texture *&tex, int w, int h) {
     float tw = 0, th = 0;
@@ -951,6 +961,7 @@ void App::make_screen_preview() {
   };
   if (!make(preview_, canvas_w_, canvas_h_) || !make(preview_half_, canvas_w_ / 2, canvas_h_ / 2)) return;
   SDL_SetRenderTarget(renderer_, preview_);
+  place_band_figures(screen_, gadgets_, settings_, canvas_w_, canvas_h_);
   screen_.draw(renderer_, game_tex_, settings_, canvas_w_, canvas_h_);
   {
     const InkLog::Mute picture(ink_log());  // their words are part of the picture here, not the page's
@@ -976,6 +987,7 @@ void App::render() {
   game_rect_ = layout_.view;
   if (mode_ == Mode::kGame) {
     SDL_SetRenderTarget(renderer_, canvas_);
+    place_band_figures(screen_, gadgets_, settings_, canvas_w_, canvas_h_);
     screen_.draw(renderer_, game_tex_, settings_, canvas_w_, canvas_h_);
     // The gadgets beside the playfield, over the screen as shown (never into the board's own picture).
     gadgets_.draw(renderer_, text_, art_, settings_, canvas_w_, canvas_h_, SDL_GetTicksNS());
@@ -1020,9 +1032,35 @@ void App::present() {
     draw_board_note(renderer_, text_, w, h, message_, pick_ != nullptr, note_);  // before a ROM set: in that screen's own type
   } else if (!note_.empty() && age < 2.8f && text_.ok()) {
     using namespace palette;
-    const float u = static_cast<float>(h) / 1080.0f, a = std::clamp(age / 0.12f, 0.0f, 1.0f) * std::clamp((2.8f - age) / 0.5f, 0.0f, 1.0f);
-    const float px = 22 * u, tw = text_.width(note_, Weight::kRegular, px);
     const bool play = mode_ == Mode::kGame;
+    const MarksPlace place = marks_place(settings_, w, h);
+    const float a = std::clamp(age / 0.12f, 0.0f, 1.0f) * std::clamp((2.8f - age) / 0.5f, 0.0f, 1.0f);
+    if (play && place.bands) {
+      // An upright screen in play: at the foot of the marks' strip above the game, clear of the game and the gadgets,
+      // over as many lines as it needs.
+      const float u = place.u, px = 22 * u, lh = std::round(30 * u);
+      const std::vector<std::string> lines = text_.wrap(note_, Weight::kRegular, px, place.strip.w - 72 * u);
+      float tw = 0;
+      for (const std::string &l : lines) tw = std::max(tw, text_.width(l, Weight::kRegular, px));
+      const float pw = std::round(std::min(place.strip.w, tw + 72 * u));
+      const float ph = std::round(26 * u + lh * static_cast<float>(lines.size()));
+      const SDL_FRect plate{std::round(place.strip.x + place.strip.w - pw), std::round(place.strip.y + place.strip.h - ph),
+                            pw, ph};
+      SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+      fill_rect(renderer_, plate, rgb(kDeepNavy, 0.9f * a));
+      fill_rect(renderer_, {plate.x, plate.y, std::round(4 * u), plate.h}, rgb(kGold, a));
+      float ly = plate.y + 13 * u + lh / 2 + 8 * u;
+      for (const std::string &l : lines) {
+        text_.draw(l, plate.x + 36 * u, ly, Weight::kRegular, px, rgb(kCream, a));
+        ly += lh;
+      }
+      SDL_RenderPresent(renderer_);
+      return;
+    }
+    // Over the menus on an upright screen, at the scale the menus have there.
+    const float u = h > w ? std::min(static_cast<float>(w) / 1080.0f, static_cast<float>(h) / 1920.0f)
+                          : static_cast<float>(h) / 1080.0f;
+    const float px = 22 * u, tw = text_.width(note_, Weight::kRegular, px);
     const float pw = std::round(tw + 72 * u);
     const SDL_FRect plate{std::round(play ? 36 * u : static_cast<float>(w) - pw - 36 * u),
                           std::round(play ? static_cast<float>(h) - 92 * u : 36 * u), pw, std::round(56 * u)};

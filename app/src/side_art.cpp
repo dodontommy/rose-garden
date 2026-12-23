@@ -53,6 +53,18 @@ std::vector<Taps> taps(int count, float offset, float scale, int n) {
 }  // namespace
 
 float side_panel_dim(const SidePanelArt &a, int x, int y) {
+  if (a.bands) {
+    // From the band's outer edge (the screen's top or foot, 0) to the playfield (1), darker toward the screen's edge;
+    // a little darker toward the screen's sides, and the band below darker toward the foot, where the silhouettes stand.
+    const bool top = y < a.left_w;
+    const float depth = static_cast<float>(std::max(1, top ? a.left_w : a.right_w));
+    const float in = (top ? static_cast<float>(y) : static_cast<float>(a.left_w + a.right_w - 1 - y)) / depth;
+    const float edge = 0.60f + 0.40f * smoothstep(0.0f, 0.75f, in);
+    const float along = static_cast<float>(x) / static_cast<float>(std::max(1, a.h));
+    const float sides = 1.0f - 0.18f * (1.0f - smoothstep(0.0f, 0.10f, std::min(along, 1.0f - along)));
+    const float foot = top ? 1.0f : 1.0f - 0.30f * (1.0f - smoothstep(0.0f, 0.6f, in));
+    return a.dim * edge * sides * foot;
+  }
   const bool left = x < a.left_w;
   const float pw = static_cast<float>(std::max(1, left ? a.left_w : a.right_w));
   // From the panel's outer edge (0) to the playfield (1): darker toward the screen's edge, as a vignette.
@@ -192,6 +204,104 @@ SidePanelArt compose_side_panels(const ArtSet &set, int left_w, int right_w, int
         a.px[static_cast<size_t>(y) * T + x] = ch(16) | ch(8) | ch(0);
       }
   }
+  return a;
+}
+
+SidePanelArt compose_band_panels(const ArtSet &set, int top_h, int bottom_h, int w) {
+  SidePanelArt a;
+  a.bands = true;
+  a.left_w = std::max(0, top_h);
+  a.right_w = std::max(0, bottom_h);
+  a.h = w;
+  const int T = a.left_w + a.right_w;
+  if (T <= 0 || w <= 0) return a;
+  const ArtImage *base = nullptr;
+  const BaseChoice *choice = nullptr;
+  for (const BaseChoice &c : kBases)
+    if (const auto it = set.pieces.find(c.piece); it != set.pieces.end() && it->second.w > 0 && it->second.h > 0) {
+      base = &it->second;
+      choice = &c;
+      break;
+    }
+  if (!base) return a;
+  a.base = choice->piece;
+  // One scale both ways: the picture covers the screen's width and the two bands stacked, the playfield standing in
+  // front of it where they meet, the rose behind the playfield as near its middle as the picture allows.
+  const float bw = static_cast<float>(base->w), bh = static_cast<float>(base->h);
+  a.scale = std::max(static_cast<float>(w) / bw, static_cast<float>(T) / bh);
+  const float sw = bw * a.scale, sh = bh * a.scale;
+  a.ox = std::clamp(choice->fx * sw - static_cast<float>(w) / 2, 0.0f, sw - static_cast<float>(w));
+  a.oy = std::clamp(choice->fy * sh - static_cast<float>(a.left_w), 0.0f, sh - static_cast<float>(T));
+  a.dim = 0.42f;
+  a.px.assign(static_cast<size_t>(w) * T, 0);
+  const std::vector<Taps> tx = taps(w, a.ox, a.scale, base->w), ty = taps(T, a.oy, a.scale, base->h);
+  std::vector<float> row(static_cast<size_t>(base->w) * 3);
+  for (int y = 0; y < T; ++y) {
+    std::fill(row.begin(), row.end(), 0.0f);
+    const Taps &vy = ty[static_cast<size_t>(y)];
+    for (int k = 0; k < 4; ++k) {
+      const uint32_t *src = &base->px[static_cast<size_t>(vy.at[static_cast<size_t>(k)]) * base->w];
+      const float wt = vy.w[static_cast<size_t>(k)];
+      for (int x = 0; x < base->w; ++x) {
+        row[static_cast<size_t>(x) * 3 + 0] += wt * static_cast<float>((src[x] >> 16) & 0xff);
+        row[static_cast<size_t>(x) * 3 + 1] += wt * static_cast<float>((src[x] >> 8) & 0xff);
+        row[static_cast<size_t>(x) * 3 + 2] += wt * static_cast<float>(src[x] & 0xff);
+      }
+    }
+    for (int x = 0; x < w; ++x) {
+      const Taps &vx = tx[static_cast<size_t>(x)];
+      float c[3] = {0, 0, 0};
+      for (int k = 0; k < 4; ++k) {
+        const size_t i = static_cast<size_t>(vx.at[static_cast<size_t>(k)]) * 3;
+        const float wt = vx.w[static_cast<size_t>(k)];
+        c[0] += wt * row[i];
+        c[1] += wt * row[i + 1];
+        c[2] += wt * row[i + 2];
+      }
+      const float d = side_panel_dim(a, x, y);
+      auto ch = [&](float v) { return static_cast<uint32_t>(std::clamp(v * d + 0.5f, 0.0f, 255.0f)); };
+      a.px[static_cast<size_t>(y) * w + x] = (ch(c[0]) << 16) | (ch(c[1]) << 8) | ch(c[2]);
+    }
+  }
+
+  // The six sisters' silhouettes together, standing on the screen's foot in the middle of the band below, at a
+  // whole-number scale with sharp pixels: as deep as most of the band, and well inside the screen's width. Apart from
+  // the sky: the gadgets' rows fill that band when they are there, and the figures then stay out of it.
+  const auto fig = set.pieces.find("silhouettes");
+  if (fig == set.pieces.end() || fig->second.w < 4 || a.right_w < 1) return a;
+  const ArtImage &s = fig->second;
+  int x0 = s.w, x1 = 0, y0 = s.h, y1 = 0;
+  for (int y = 0; y < s.h; ++y)
+    for (int x = 0; x < s.w; ++x)
+      if (s.px[static_cast<size_t>(y) * s.w + x] >> 24) {
+        x0 = std::min(x0, x);
+        x1 = std::max(x1, x + 1);
+        y0 = std::min(y0, y);
+        y1 = std::max(y1, y + 1);
+      }
+  if (x1 <= x0 || y1 <= y0) return a;
+  const int k = std::min(static_cast<int>(std::floor(0.80f * static_cast<float>(a.right_w) / static_cast<float>(y1 - y0))),
+                         static_cast<int>(std::floor(0.70f * static_cast<float>(w) / static_cast<float>(x1 - x0))));
+  if (k < 1) return a;
+  a.figures_k = k;
+  constexpr float kFigures = 0.66f;  // as beside the playfield
+  const int gw = (x1 - x0) * k, gh = (y1 - y0) * k;
+  const int left = (w - gw) / 2, top = T - gh;
+  const int fy0 = std::max(a.left_w, top), fx0 = std::max(0, left), fx1 = std::min(w, left + gw);
+  a.fig_x = fx0;
+  a.fig_y = fy0 - a.left_w;
+  a.fig_w = std::max(0, fx1 - fx0);
+  a.fig_h = std::max(0, T - fy0);
+  a.fig_px.assign(static_cast<size_t>(a.fig_w) * a.fig_h, 0);
+  for (int y = fy0; y < T; ++y)
+    for (int x = fx0; x < fx1; ++x) {
+      const uint32_t p = s.px[static_cast<size_t>(y0 + (y - top) / k) * s.w + (x0 + (x - left) / k)];
+      if (!(p >> 24)) continue;
+      auto ch = [&](int sh) {
+        return static_cast<uint32_t>(std::lround(static_cast<float>((p >> sh) & 0xff) * kFigures)) << sh;
+      };
+      a.fig_px[static_cast<size_t>(y - fy0) * a.fig_w + (x - fx0)] = 0xff000000u | ch(16) | ch(8) | ch(0);
+    }
   return a;
 }
 

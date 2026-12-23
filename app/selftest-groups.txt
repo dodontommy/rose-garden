@@ -37,4 +37,7 @@ drop-replays: blk pink
 loudness: blk pink
 pink-gadgets: pink
 blk-gadgets: blk
+tall: base
+tall-pink: pink
+tall-blk: blk
 select: blk pink first-starts
