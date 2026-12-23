@@ -848,6 +848,36 @@ allowed_paths = ["app/**", "runner/**", "packaging/**", ".github/workflows/**", 
                  "README.md", "THIRD_PARTY.md", "docs/notes/findings.md"]
 
 [[task]]
+id = "mac-ci"
+kind = "app"
+depends_on = ["mac-build", "recomp-fast"]
+goal = """GitHub's Mac tests the Mac program on its own display.
+
+The first runs on GitHub's macos-15 runner (the conductor's, 2026-12-23): the app builds, is signed and packed for
+arm64 and x86_64 at the first try. With `--offscreen` no start can open a window ("cannot open a window: Could not
+initialize OpenGL / GLES library": SDL's offscreen video needs EGL, which macOS lacks). Without it, on the runner's
+own display, all 6 steps that need no ROM set pass, both apps started (the Intel one by Rosetta 2).
+
+- .github/workflows/ci.yml and release.yml: the Mac jobs run without `--offscreen`, their words changed to say so.
+  Remove the option from packaging/macos/build.py and packaging/README.md: it cannot work.
+- A start under `--selftest` that cannot open its window, renderer or anything else it needs ended with exit 0 and no
+  report, so a run that tested nothing looked well. It ends non-zero and says why; packaging/selftest_noroms.py also
+  fails a start that reports no step, naming what it printed.
+- ci.yml, all three systems: after the build, `ibara-recomp-check --written-over` in both timings (its programs are made
+  up, no ROM set needed), so the recompiler's machine code runs on Apple Silicon (arm64, MAP_JIT) and on GitHub's
+  Intel machines at every push. On the Mac run it natively, and the x86_64 half through Rosetta 2 where it is
+  there. If `--written-over` reaches too few of the translator's instructions to say anything of arm64, add a made-up
+  program (no ROM bytes) to runner/recomp/ that runs every translated instruction form with varied operands, and
+  run that too. The hardened runtime is not used, so no entitlement is needed; say in findings.md what a later
+  notarized app would need for MAP_JIT.
+- findings.md's macOS part: what has now run on a Mac (the runs above) and what has not (a game with its ROM set, a
+  real display with sound and pads: the owner's Mac).
+
+You cannot run a Mac here. The conductor pushes the merged work to a `ci/` branch; a failure comes back as a new
+task. No new self-test step."""
+allowed_paths = [".github/workflows/**", "packaging/**", "app/**", "runner/recomp/**", "docs/notes/findings.md"]
+
+[[task]]
 id = "fast-board"
 kind = "app"
 depends_on = ["release-0-1-1"]
