@@ -23,6 +23,19 @@ std::filesystem::path release_zip(const std::filesystem::path &exe_dir);
 std::filesystem::path release_tarball(const std::filesystem::path &exe_dir);
 std::filesystem::path release_appimage(const std::filesystem::path &exe_dir);
 
+// The folder the build packs the release into: package/ beside the program (program_dir()), and on macOS beside
+// RoseGarden.app (the program's own folder there is RoseGarden.app/Contents/Resources).
+std::filesystem::path package_dir();
+
+// The Mac release the build makes there (make_release.cmake -DSYSTEM=macos), for `word` "arm64" (Apple Silicon) or
+// "x64" (Intel): <package_dir>/RoseGarden-<version>-macos-<word>.zip.
+std::filesystem::path release_mac_zip(const std::string &word);
+
+// The names of the files in `zip` (not its folders), sorted, and those of the entries that are symbolic links (a
+// Unix mode kept in the zip, as ditto keeps it). Returns what went wrong, or "".
+std::string zip_names(const std::filesystem::path &zip, std::vector<std::string> &files,
+                      std::vector<std::string> &links);
+
 // The SHA-256 of the file `p`, in lower-case hex: by Windows' own (CNG) hashing on Windows, by the program's own
 // (FIPS 180-4) elsewhere. Returns what went wrong, or "".
 std::string file_sha256(const std::filesystem::path &p, std::string &hex);
@@ -59,9 +72,10 @@ bool stock_library(const std::string &soname);
 int compare_glibc(const std::string &a, const std::string &b);
 
 // The entry of the manifest's start.program the launcher runs from a release whose files are `files`, on Windows or
-// on Linux (the launcher's guide, "start"): of the entries in the release, the first made for that system (a .exe,
-// .cmd or .bat on Windows, any other elsewhere), else the first in it. `appimage`: the release is an AppImage, which
-// an .AppImage entry finds under any name (and starts its AppRun, unpacked). "" when no entry is in it.
+// on Linux and macOS (the launcher's guide, "start"): of the entries in the release, the first made for that system (a
+// .exe, .cmd or .bat on Windows, any other elsewhere), else the first in it. A Mac app's entry (RoseGarden.app) is in
+// the release when files inside it are. `appimage`: the release is an AppImage, which an .AppImage entry finds under
+// any name (and starts its AppRun, unpacked). "" when no entry is in it.
 std::string launcher_program(const json::Value &manifest, const std::vector<std::string> &files, bool windows,
                              bool appimage);
 
@@ -108,6 +122,13 @@ class ReadOnlyFolder {
 int run_program(const std::filesystem::path &exe, const std::vector<std::string> &args,
                 const std::filesystem::path &cwd, const std::vector<std::pair<std::string, std::string>> &env,
                 int seconds, std::string &error);
+
+// Runs `exe` with `args` as run_program does, in this process's folder and environment, and keeps what it printed
+// (its standard output and error together, at most a megabyte) in `output`: the self-test's way of asking the
+// system's own tools (macOS's codesign, lipo, otool, plutil, ditto). Returns its exit code, or -1 with `error` said;
+// on Windows, -1 (it asks no tool there).
+int program_output(const std::filesystem::path &exe, const std::vector<std::string> &args, int seconds,
+                   std::string &output, std::string &error);
 
 // The file of this program, running (the self-test starts it again).
 std::filesystem::path this_program();

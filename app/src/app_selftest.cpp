@@ -3250,7 +3250,9 @@ void App::add_launcher_steps() {
   static const std::vector<std::string> kFiles = {
       "RoseGarden-99.1.0-windows-x64.zip",     "RoseGarden-99.1.0-windows-x64.zip.sha256",
       "RoseGarden-99.1.0-linux-x86_64.tar.gz", "RoseGarden-99.1.0-linux-x86_64.tar.gz.sha256",
-      "RoseGarden-99.1.0-linux-x86_64.AppImage", "RoseGarden-99.1.0-linux-x86_64.AppImage.sha256"};
+      "RoseGarden-99.1.0-linux-x86_64.AppImage", "RoseGarden-99.1.0-linux-x86_64.AppImage.sha256",
+      "RoseGarden-99.1.0-macos-arm64.zip",     "RoseGarden-99.1.0-macos-arm64.zip.sha256",
+      "RoseGarden-99.1.0-macos-x64.zip",       "RoseGarden-99.1.0-macos-x64.zip.sha256"};
   S_.push_back([this] {
     st_->upd_not_offered = ui_->page() == Page::kTitle && !offer_;
     std::string assets;
@@ -3287,21 +3289,39 @@ void App::add_launcher_steps() {
     const char *sys_name = sys == ReleaseSystem::kWindows        ? "Windows"
                            : sys == ReleaseSystem::kLinuxTarball  ? "Linux, not started from an AppImage"
                            : sys == ReleaseSystem::kLinuxAppImage ? "Linux, started from an AppImage"
-                                                                  : "macOS";
+                           : sys == ReleaseSystem::kMacArm64      ? "macOS on Apple Silicon"
+                                                                  : "macOS on an Intel Mac";
     const std::string want = sys == ReleaseSystem::kWindows         ? kFiles[0]
                              : sys == ReleaseSystem::kLinuxTarball  ? kFiles[2]
                              : sys == ReleaseSystem::kLinuxAppImage ? kFiles[4]
-                                                                    : std::string();
+                             : sys == ReleaseSystem::kMacArm64      ? kFiles[6]
+                                                                    : kFiles[8];
     const std::string got = offered_ ? offered_->file : "";
-    const std::string line = format(tr(S::kUpdateFile), {want});
+    // The line in this system's words: "this PC" on Windows and Linux, "this Mac" on a Mac.
+    const std::string line = format(tr(on_this_system(S::kUpdateFile, S::kUpdateFileMac)), {want});
     bool said = false;
     for (const InkBox &b : boxes)
-      said = said || (b.text.find(want) != std::string::npos && b.region == "the dialog");
-    // Every system's choice: from all six files, from a release with the Windows zip alone, with one Linux file
-    // missing, with the Linux files alone, and with nothing for any system.
+      said = said || (b.text.find(line) != std::string::npos && b.region == "the dialog");
+    // A Mac's own words in every language file, whatever system this is: the download for "this Mac", not a PC, and
+    // its keys for a window (Option+Return, fn+F11), not Alt+Enter.
+    std::vector<std::string> mac_words;
+    for (const char *code : {"en", "ja"}) {
+      const char *file = tr_from(code, S::kUpdateFileMac), *keys = tr_from(code, S::kWindowModeNoteMac);
+      const std::string f = file ? file : "", k = keys ? keys : "";
+      if (f.find("Mac") == std::string::npos || f.find("PC") != std::string::npos || f.find("{1}") == std::string::npos)
+        mac_words.push_back(std::string(code) + ".toml's " + key_of(S::kUpdateFileMac) + " is \"" + f + "\"");
+      if (k.find("Option+Return") == std::string::npos || k.find("fn+F11") == std::string::npos ||
+          k.find("Alt") != std::string::npos)
+        mac_words.push_back(std::string(code) + ".toml's " + key_of(S::kWindowModeNoteMac) + " is \"" + k + "\"");
+    }
+    // Every system's choice: from all ten files, from a release with the Windows zip alone, with one Linux file
+    // missing, with the Linux files alone, with one Mac zip or none, with the Mac zips alone, and with nothing for any
+    // system.
     const std::vector<std::string> windows_only = {kFiles[0], kFiles[1]}, tar_only = {kFiles[0], kFiles[2], kFiles[3]};
     const std::vector<std::string> appimage_only = {kFiles[0], kFiles[4]}, linux_only = {kFiles[2], kFiles[4]};
     const std::vector<std::string> none = {"RoseGarden-99.1.0-source.tar.gz"};
+    const std::vector<std::string> no_mac(kFiles.begin(), kFiles.begin() + 6), mac_only = {kFiles[6], kFiles[8]};
+    const std::vector<std::string> arm64_only = {kFiles[0], kFiles[6], kFiles[7]}, x64_only = {kFiles[2], kFiles[8]};
     struct Case {
       const char *what;
       const std::vector<std::string> *names;
@@ -3317,20 +3337,38 @@ void App::add_launcher_steps() {
         {"Linux AppImage, no AppImage", &tar_only, ReleaseSystem::kLinuxAppImage, kFiles[2]},
         {"Linux tarball, no tarball", &appimage_only, ReleaseSystem::kLinuxTarball, kFiles[4]},
         {"Windows, the Linux files alone", &linux_only, ReleaseSystem::kWindows, ""},
-        {"macOS, no Mac file", &kFiles, ReleaseSystem::kMac, ""},
+        {"macOS on Apple Silicon, every file", &kFiles, ReleaseSystem::kMacArm64, kFiles[6]},
+        {"macOS on an Intel Mac, every file", &kFiles, ReleaseSystem::kMacX64, kFiles[8]},
+        {"macOS on Apple Silicon, no arm64 zip (Rosetta 2 runs the Intel one)", &x64_only, ReleaseSystem::kMacArm64,
+         kFiles[8]},
+        {"macOS on an Intel Mac, the arm64 zip alone", &arm64_only, ReleaseSystem::kMacX64, ""},
+        {"macOS on Apple Silicon, no Mac file", &no_mac, ReleaseSystem::kMacArm64, ""},
+        {"macOS on an Intel Mac, no Mac file", &no_mac, ReleaseSystem::kMacX64, ""},
+        {"Windows, the Mac zips alone", &mac_only, ReleaseSystem::kWindows, ""},
+        {"Linux tarball, the Mac zips alone", &mac_only, ReleaseSystem::kLinuxTarball, ""},
         {"Linux tarball, a source archive alone", &none, ReleaseSystem::kLinuxTarball, ""},
     };
     std::vector<std::string> wrong;
     for (const Case &c : cases)
       if (const std::string f = release_file_for(*c.names, c.sys); f != c.want)
         wrong.push_back(std::string(c.what) + ": \"" + f + "\", not \"" + c.want + "\"");
-    const bool ok = ui_->page() == Page::kUpdate && !want.empty() && got == want && said && wrong.empty();
-    std::string note = std::string("on ") + sys_name + ", the offer of v99.1.0 (with a Windows zip, a Linux tarball " +
-                       "and a Linux AppImage, each with its .sha256) names " +
+    const bool ok = ui_->page() == Page::kUpdate && !want.empty() && got == want && said && wrong.empty() &&
+                    mac_words.empty();
+    std::string note = std::string("on ") + sys_name + ", the offer of v99.1.0 (with a Windows zip, a Linux tarball, " +
+                       "a Linux AppImage and the two Mac zips, each with its .sha256) names " +
                        (got.empty() ? "NO FILE" : got) + (got == want ? "" : " (NOT " + want + ")") +
-                       "; the dialog " + (said ? "says \"" + line + "\"" : "does NOT say " + want) + "; " +
+                       "; the dialog " + (said ? "says \"" + line + "\"" : "does NOT say \"" + line + "\"") + "; " +
+                       (mac_words.empty() ? std::string("in English and Japanese a Mac is told \"this Mac\" and its "
+                                                        "keys, Option+Return or fn+F11")
+                                          : "a Mac's words are WRONG: " + [&] {
+                                              std::string w;
+                                              for (const std::string &s : mac_words) w += (w.empty() ? "" : "; ") + s;
+                                              return w;
+                                            }()) +
+                       "; " +
                        std::to_string(std::size(cases) - wrong.size()) + " of " + std::to_string(std::size(cases)) +
                        " choices right (on Linux the other Linux file when one is missing, never the Windows zip; " +
+                       "on a Mac the zip for its processor, the Intel one on Apple Silicon when there is no other; " +
                        "nothing for a system with no file)" + (wrong.empty() ? "" : ": WRONG: " + [&] {
                          std::string w;
                          for (const std::string &s : wrong) w += (w.empty() ? "" : "; ") + s;

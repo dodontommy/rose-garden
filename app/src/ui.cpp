@@ -202,7 +202,7 @@ std::vector<Ui::Item> Ui::items(Page p) const {
                   {kIdStrength, S::kFilterStrength, S::kFilterStrengthNote, K::kSlider},
                   {kIdBrightness, S::kBrightness, S::kBrightnessNote, K::kSlider},
                   {kIdSide, S::kSidePanels, S::kSidePanelsNote, K::kChoice},
-                  {kIdWindow, S::kWindowMode, S::kWindowModeNote, K::kChoice},
+                  {kIdWindow, S::kWindowMode, on_this_system(S::kWindowModeNote, S::kWindowModeNoteMac), K::kChoice},
                   {kIdVsync, S::kVsync, S::kVsyncNote, K::kToggle},
                   {kIdShotKey, S::kScreenshotKey, S::kScreenshotKeyNote, K::kKey}};
         case 1:
@@ -4264,7 +4264,8 @@ void Ui::draw_update(const UiState &st) {
   draw_under(st, 0.6f);
   // The release's file made for this system, named when it has one (on Linux the tarball or the AppImage).
   std::vector<std::string> body = {format(tr(S::kUpdateBody), {st.update.version, st.update.current})};
-  if (!st.update.file.empty()) body.push_back(format(tr(S::kUpdateFile), {st.update.file}));
+  if (!st.update.file.empty())
+    body.push_back(format(tr(on_this_system(S::kUpdateFile, S::kUpdateFileMac)), {st.update.file}));
   draw_dialog(tr(S::kUpdateTitle), body, Page::kUpdate, 1000 * u);
   draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kUpdateLater)}});
 }

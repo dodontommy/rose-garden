@@ -74,13 +74,15 @@ def runtime_licences(stage: Path, tools: Path) -> None:
     (stage / "licences" / "AppImage-runtime.txt").write_text("".join(parts), encoding="utf-8", newline="\n")
 
 
-def icon(size: int = 256) -> bytes:
+def icon(size: int = 256, sub: int = 3, inset: float = 0.0) -> bytes:
     """The AppImage's icon: a rose curve (r = cos 4θ, eight petals) in the menus' crimson and pale rose on their deep
-    navy, in a rounded square: the program's own drawing, nothing of the games'."""
+    navy, in a rounded square: the program's own drawing, nothing of the games'. `sub`: samples a side of each pixel
+    (the Mac's icon, packaging/macos/icon.py, takes fewer at its largest sizes); `inset`: the clear margin around the
+    square, a share of the side on each edge (the Mac's icons keep one)."""
     navy, crimson, rose, gold = (0x0a, 0x0e, 0x22), (0x9e, 0x1b, 0x32), (0xf3, 0xd8, 0xde), (0xe3, 0xb4, 0x5c)
-    sub = 3
     rows = []
-    c, radius, corner = (size - 1) / 2, size * 0.40, size * 0.18
+    body = size * (1 - 2 * inset)
+    c, radius, corner = (size - 1) / 2, body * 0.40, body * 0.18
     for y in range(size):
         row = bytearray([0])
         for x in range(size):
@@ -89,7 +91,7 @@ def icon(size: int = 256) -> bytes:
                 for sx in range(sub):
                     px, py = x + (sx + 0.5) / sub - 0.5, y + (sy + 0.5) / sub - 0.5
                     # The rounded square.
-                    qx, qy = max(abs(px - c) - (size / 2 - corner), 0), max(abs(py - c) - (size / 2 - corner), 0)
+                    qx, qy = max(abs(px - c) - (body / 2 - corner), 0), max(abs(py - c) - (body / 2 - corner), 0)
                     if qx * qx + qy * qy > corner * corner:
                         continue
                     dx, dy = px - c, py - c

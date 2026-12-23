@@ -41,6 +41,11 @@
 #include <link.h>
 #include <ucontext.h>
 #endif
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+#include <sys/ucontext.h>
+#endif
 #endif
 
 namespace rg::runlog {
@@ -586,6 +591,10 @@ void on_signal(int sig, siginfo_t *info, void *context) {
     if (context) pc = static_cast<uintptr_t>(static_cast<ucontext_t *>(context)->uc_mcontext.gregs[REG_RIP]);
 #elif defined(__linux__) && defined(__aarch64__)
     if (context) pc = static_cast<uintptr_t>(static_cast<ucontext_t *>(context)->uc_mcontext.pc);
+#elif defined(__APPLE__) && defined(__aarch64__)
+    if (context) pc = static_cast<uintptr_t>(static_cast<ucontext_t *>(context)->uc_mcontext->__ss.__pc);
+#elif defined(__APPLE__) && defined(__x86_64__)
+    if (context) pc = static_cast<uintptr_t>(static_cast<ucontext_t *>(context)->uc_mcontext->__ss.__rip);
 #else
     (void)context;
 #endif
@@ -844,6 +853,26 @@ void note_modules() {
         return 0;
       },
       &ctx);
+#elif defined(__APPLE__)
+  // Each image dyld loaded (the program first): from its Mach-O header, where it was loaded, to the end of its __TEXT
+  // segment, where its code is. Offsets from the header, as `atos -l <load address>` reads them.
+  for (uint32_t i = 0, count = _dyld_image_count(); i < count; ++i) {
+    const auto *h = reinterpret_cast<const mach_header_64 *>(_dyld_get_image_header(i));
+    if (!h || h->magic != MH_MAGIC_64) continue;
+    const intptr_t slide = _dyld_get_image_vmaddr_slide(i);
+    uintptr_t end = 0;
+    const auto *lc = reinterpret_cast<const load_command *>(h + 1);
+    for (uint32_t k = 0; k < h->ncmds; ++k) {
+      if (lc->cmd == LC_SEGMENT_64) {
+        const auto *seg = reinterpret_cast<const segment_command_64 *>(lc);
+        if (std::strncmp(seg->segname, SEG_TEXT, sizeof seg->segname) == 0)
+          end = static_cast<uintptr_t>(static_cast<intptr_t>(seg->vmaddr + seg->vmsize) + slide);
+      }
+      lc = reinterpret_cast<const load_command *>(reinterpret_cast<const char *>(lc) + lc->cmdsize);
+    }
+    const char *name = _dyld_get_image_name(i);
+    keep(reinterpret_cast<uintptr_t>(h), end, name ? name : "?");
+  }
 #endif
   g_module_count = n;
 }

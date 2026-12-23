@@ -1994,3 +1994,92 @@ old runner wrote at frame 9000, loaded into the new one, plays on to frame 18,00
 - Run on 2026-12-23 against the final source: the groups `log`, `log-crash`, `first-starts` and `packaging` passed on
   Linux built with GCC 12 (72 steps, 0 failed), on Linux built with Clang 15 (72 steps, 0 failed, a run of its own
   after the last change to `run_log.cpp`) and on Windows (74: with `manifest-valid` and `release-zip-contents`).
+
+## macOS (the `mac-build` task, 2026-12-23)
+
+**Nothing of this was built or run on a Mac here.** This PC is Windows; it cannot run Apple Clang, `lipo`,
+`codesign`, `ditto`, `otool` or `plutil`, nor start a Mac program. Every Mac-only line (the `__APPLE__` branches, the
+`APPLE` parts of `app/CMakeLists.txt`, `make_release.cmake -DSYSTEM=macos`, `packaging/macos/build.py`, the macOS
+jobs of both workflows, the self-test's Mac release step) was written from Apple's and SDL's documentation, and no
+Mac compiler has seen any of it yet. The proof is the macOS job of `ci.yml` on GitHub's `macos-15` runner (Apple Silicon), then
+the owner's own Mac. What was run here, on 2026-12-23 against the final source: on Windows, `ibara smoke --only
+release packaging first-starts log` (74 steps, 0 failed; `update-file-for-system` now with the Mac cases, 17 of 17
+choices right); on Linux in the container built with Clang 15, `build.py --package --selftest` with no ROM set (6
+steps, 0 failed: the tarball and AppImage checked with the new `start.program`), the build with no warning in any file
+this task changed (`mac_release_steps` is compiled on Linux too, so its C++ at least compiles; what it asks of
+macOS's tools is not run); `packaging/macos/icon.py` (plain Python), whose icon was looked at.
+
+- **The build.** `packaging/macos/build.py` configures with `CMAKE_OSX_ARCHITECTURES=arm64;x86_64` and
+  `CMAKE_OSX_DEPLOYMENT_TARGET=13.0` on the command line (the top `CMakeLists.txt` is not this task's to change), so
+  SDL3, built from source and linked statically as on the other systems, is universal too, with its Metal renderer
+  and CoreAudio. `app/CMakeLists.txt` warns when the deployment target is unset or newer than 13.0. The program is a
+  `MACOSX_BUNDLE`: `packaging/macos/Info.plist.in` (bundle id `io.github.dodontommy.rosegarden`, both version keys
+  from `app/VERSION`, `NSHighResolutionCapable`, `LSApplicationCategoryType` `public.app-category.arcade-games`,
+  `LSMinimumSystemVersion` 13.0), the icon, and the program's own files (assets, lang, legal, achievements) copied by
+  the build into `Contents/Resources`, which is what `SDL_GetBasePath` returns inside a bundle (SDL3's
+  documentation), so `program_dir()` finds them with no Mac-only code.
+- **The icon** `RoseGarden.icns` is drawn at build time by `packaging/macos/icon.py`, calling the Linux icon's
+  drawing in `packaging/linux/package.py` (one drawing, not a copy), set inside the 824-of-1024 body Apple's icon
+  template leaves, at the ten sizes of an `.icns` (16 to 1024, PNG in each). `icon()` took the inset as a new argument;
+  with none it draws the AppImage's icon byte for byte as before (compared here).
+- **Data folder**: `~/Library/Application Support/RoseGarden` (from `HOME`, else the password entry's home), unless
+  `--data` or `RECOMPLAUNCHER_DATA`; the order of those is the other systems'. Step `portable-paths` has its Mac case.
+- **The update check** uses `/usr/lib/libcurl.4.dylib`, macOS's own, loaded at run time as on Linux. The release file
+  for this Mac: `-macos-arm64.zip` on Apple Silicon (by `hw.optional.arm64`, so the Intel app run by Rosetta 2 still
+  offers the arm64 zip), the x64 zip when there is no arm64 one; `-macos-x64.zip` alone on an Intel Mac; never a
+  Windows or Linux file. Step `update-file-for-system` checks these choices on every system (they are plain
+  functions of a file list and the system).
+- **A Mac's words.** Two strings differ on a Mac (`on_this_system` in `strings.h`): the update dialog's
+  `update_file_mac` ("The download for this Mac") and the Display page's `window_mode_note_mac` (Option+Return or
+  fn+F11; SDL reads Option as Alt, so the program's Alt+Enter is Option+Return there, and F11 needs fn on a Mac's
+  keyboard). `update-file-for-system` checks the dialog draws this system's whole line, and on every system that
+  both languages' Mac strings say Mac and its keys, not PC or Alt. `fullscreen_note` also names F11 or Alt+Enter, but
+  no screen shows it, so it has no Mac version.
+- **Achievements.** The RecompAchievements SDK reaches the launcher on macOS the way it does on Linux, a Unix socket
+  at the path the launcher gives; its README says it builds for macOS. It sends with `MSG_NOSIGNAL`, which older macOS SDKs do
+  not define (GUESS: whether the runner's SDK does was not seen); `app/CMakeLists.txt` defines it as 0 for the SDK's
+  build when `sys/socket.h` lacks it. A write to a closed socket would then end the program by SIGPIPE, so on macOS
+  `main` ignores SIGPIPE; the SDK's `send` then fails as on Linux. Not run: no launcher on a Mac here.
+- **The log file** names macOS's version (`kern.osproductversion`), the processor (`machdep.cpu.brand_string`), and
+  says when the Intel app runs under Rosetta 2 (`sysctl.proc_translated`); a crash gives the address in the program
+  (dyld's images, the `__TEXT` segment's end; `__pc` on arm64, `__rip` on x86_64).
+- **Two zips, not one universal app.** The launcher's guide picks a release's file by the words in its name; it reads
+  `arm64` for ARM and takes x64 for Intel, so `RoseGarden-<version>-macos-arm64.zip` and `-macos-x64.zip` each hold an
+  app thinned to one architecture (`lipo -thin` from the universal build). Nothing in the guide needs a universal
+  app, and each zip is about half the size. Each app is then cleared of extended attributes, signed ad hoc
+  (`codesign --force --sign - --timestamp=none`: Apple Silicon starts nothing unsigned) and verified
+  (`codesign --verify --strict`). Not notarized: `packaging/macos/README.txt` and README.md tell a player to
+  Control-click, Open the first time, or Open Anyway in Privacy & Security on macOS 15, and that the launcher needs
+  none of it.
+- **`ditto -c -k` without `--keepParent`.** The task names `ditto -c -k --keepParent`, which puts the packed folder
+  itself at the top of the zip. The guide wants the app at the top of the zip with `recomplauncher.json` beside it,
+  as `README.txt` and `licences/` are in the other releases, so the staging folder's contents are packed (ditto
+  without `--keepParent` stores the folder's children at the top); ditto still keeps links, modes and the
+  signature's files, and `--norsrc --noextattr --noacl --noqtn` leave out `__MACOSX/` and `._` entries.
+- **`start.program`** is `["RoseGarden.exe", "RoseGarden.app", "RoseGarden-x86_64.AppImage", "RoseGarden"]`: the
+  guide's order puts the app before the AppImage; the Windows zip still runs `RoseGarden.exe` and the Linux files
+  theirs (the self-test's `manifest-valid` checks which entry runs from each release).
+- **The self-test's release step on a Mac** (group `release`, `mac_release_steps` in `selftest_packaging.cpp`):
+  `manifest-valid` reads the arm64 zip's manifest (the x64 zip's must be the same file); `release-zip-contents`
+  unpacks both with `ditto -x -k` and checks for each: exactly the files wanted (the app's program, Info.plist, icon,
+  `_CodeSignature`, `Contents/Resources` the same as the built app's, the top files, the licences), no links, the
+  program executable, ten Info.plist values (`plutil -extract`), `codesign --verify --strict` and an ad-hoc signature
+  with the bundle id, `lipo -archs` the zip's one architecture, `minos 13.0` (`otool -l`), every linked library under
+  `/usr/lib/` or `/System/Library/` (`otool -L`), the README's Mac words, the launcher's entry `RoseGarden.app`, each
+  `.sha256`; then starts each app this Mac can run (the native one, and the Intel one through Rosetta 2 on Apple
+  Silicon when it is installed; the CI jobs install it) with no ROM set, checks the folder it reports as its own is
+  the app's `Contents/Resources`, and starts the native one once more with a fresh `HOME` and no `--data` to see
+  `~/Library/Application Support/RoseGarden` made and used. The Windows and Linux steps are unchanged.
+- **Workflows.** `ci.yml`'s `macos` job (macos-15) installs Rosetta 2, runs `build.py --offscreen --selftest`
+  (SDL's offscreen video and software renderer, as the Linux container runs: the steps need no display) and keeps
+  the pictures, `package-apps.txt` (what lipo, otool and codesign say of each zipped app) and the zips.
+  `release.yml`'s `macos` job does the same on a tag, checks the staged manifest with `jsonschema` and each
+  `.sha256` with `shasum -c`; `publish-macos` adds the two zips and their sums to the same draft release, in the
+  publish jobs' concurrency group.
+- **Not run anywhere yet:** the Mac build itself (Apple Clang, SDL3 universal, the bundle, the `.icns` step), any
+  Mac self-test step; the Metal renderer and CoreAudio (the CI run uses SDL's offscreen video and software renderer,
+  and the self-test opens no sound device); the Intel app on a real Intel Mac (CI's runner is Apple Silicon, so the
+  x64 app is started only through Rosetta 2, if at all); the self-test's groups that need a ROM set on a Mac
+  (`build.py --roms DIR` runs them; no runner has the sets); the achievements socket with the launcher on a Mac;
+  the update check's request from a Mac; Gatekeeper's first open of a downloaded (quarantined) app, which the README
+  describes from Apple's support pages; the release workflow's macOS and publish-macos jobs.

@@ -7,6 +7,14 @@
 # place of RoseGarden.exe and the Microsoft runtime, packaging/linux/README.txt as README.txt, the rest the same;
 # packaging/linux/package.py packs that one folder as the tarball and the AppImage (packaging/linux/build.py --package).
 #
+# With -DSYSTEM=macos (the build runs it on a Mac, target rosegarden-zip) it makes the Mac release from BUILD_DIR's
+# RoseGarden.app (its program, Info.plist, icon, and in Contents/Resources the assets and lang the program reads):
+# one zip for each architecture the build's program holds, OUT_DIR/RoseGarden-<version>-macos-arm64.zip (Apple
+# Silicon) and RoseGarden-<version>-macos-x64.zip (Intel), each with its .sha256. Each holds at its top RoseGarden.app,
+# its program thinned to that one architecture (lipo) and signed ad hoc (codesign -s -: not notarized), beside
+# recomplauncher.json, packaging/macos/README.txt as README.txt and licences/; ditto packs it, as Finder would, keeping
+# links and the signature.
+#
 # Writes OUT_DIR/RoseGarden-<version>-windows-x64.zip and its .sha256 (OUT_DIR: BUILD_DIR/package). The zip holds, at
 # its top, what a player needs and nothing else:
 #
@@ -44,8 +52,12 @@ elseif(SYSTEM STREQUAL "linux")
   set(PROGRAM RoseGarden)
   set(README_IN "${CMAKE_CURRENT_LIST_DIR}/linux/README.txt")
   set(README_NEWLINES UNIX)
+elseif(SYSTEM STREQUAL "macos")
+  set(PROGRAM RoseGarden.app)
+  set(README_IN "${CMAKE_CURRENT_LIST_DIR}/macos/README.txt")
+  set(README_NEWLINES UNIX)
 else()
-  message(FATAL_ERROR "SYSTEM is windows or linux, not `${SYSTEM}`")
+  message(FATAL_ERROR "SYSTEM is windows, linux or macos, not `${SYSTEM}`")
 endif()
 if(NOT EXISTS "${BUILD_DIR}/${PROGRAM}")
   message(FATAL_ERROR "${BUILD_DIR}/${PROGRAM} is not there: build the release first")
@@ -97,16 +109,21 @@ endforeach()
 # The folder as it goes into the zip, made afresh.
 set(STAGE "${OUT_DIR}/stage")
 file(REMOVE_RECURSE "${STAGE}")
-file(MAKE_DIRECTORY "${STAGE}/assets/legal" "${STAGE}/lang" "${STAGE}/licences")
+# Where the files the program reads go: beside it, or in a Mac app's Contents/Resources (SDL_GetBasePath's answer).
+set(FILES_DIR "${STAGE}")
+if(SYSTEM STREQUAL "macos")
+  set(FILES_DIR "${STAGE}/RoseGarden.app/Contents/Resources")
+endif()
 
 file(COPY "${BUILD_DIR}/${PROGRAM}" DESTINATION "${STAGE}")
+file(MAKE_DIRECTORY "${FILES_DIR}/assets/legal" "${FILES_DIR}/lang" "${STAGE}/licences")
 file(COPY "${ROOT}/recomplauncher.json" DESTINATION "${STAGE}")
 configure_file("${README_IN}" "${STAGE}/README.txt" @ONLY NEWLINE_STYLE ${README_NEWLINES})
-file(COPY "${ROOT}/app/assets/" DESTINATION "${STAGE}/assets")
-file(COPY "${ROOT}/THIRD_PARTY.md" "${ROOT}/LICENSE" DESTINATION "${STAGE}/assets/legal")
-file(COPY "${ROOT}/packaging/achievements/" DESTINATION "${STAGE}/assets/achievements")
+file(COPY "${ROOT}/app/assets/" DESTINATION "${FILES_DIR}/assets")
+file(COPY "${ROOT}/THIRD_PARTY.md" "${ROOT}/LICENSE" DESTINATION "${FILES_DIR}/assets/legal")
+file(COPY "${ROOT}/packaging/achievements/" DESTINATION "${FILES_DIR}/assets/achievements")
 file(GLOB LANGS "${ROOT}/app/lang/*.toml")
-file(COPY ${LANGS} DESTINATION "${STAGE}/lang")
+file(COPY ${LANGS} DESTINATION "${FILES_DIR}/lang")
 if(RUNTIME_DLLS)
   file(COPY ${RUNTIME_DLLS} DESTINATION "${STAGE}")
 endif()
@@ -195,6 +212,72 @@ if(SYSTEM STREQUAL "linux")
   return()
 endif()
 
+# The `.sha256` beside a release file: one line, `<sum>  <name>`, ended by a line feed alone: `sha256sum -c` on Linux
+# and `shasum -c` on macOS read a carriage return as part of the file's name (file(WRITE) writes in text mode, which
+# on Windows turns "\n" into CR LF).
+function(write_sum name)
+  file(SHA256 "${OUT_DIR}/${name}" _sha)
+  string(TOLOWER "${_sha}" _sha)
+  file(CONFIGURE OUTPUT "${OUT_DIR}/${name}.sha256" CONTENT "${_sha}  ${name}\n" @ONLY NEWLINE_STYLE UNIX)
+  message(STATUS "${OUT_DIR}/${name}")
+  message(STATUS "sha256 ${_sha}")
+endfunction()
+
+if(SYSTEM STREQUAL "macos")
+  # macOS's own tools, each run in turn; any that fails stops the release.
+  function(mac_run what)
+    execute_process(COMMAND ${ARGN} RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _out)
+    if(NOT _rc EQUAL 0)
+      message(FATAL_ERROR "${what} failed (${_rc}): ${_out}")
+    endif()
+  endfunction()
+  set(_program "${STAGE}/RoseGarden.app/Contents/MacOS/RoseGarden")
+  execute_process(COMMAND lipo -archs "${_program}" OUTPUT_VARIABLE _archs RESULT_VARIABLE _rc
+                  OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(NOT _rc EQUAL 0)
+    message(FATAL_ERROR "lipo cannot read ${_program}")
+  endif()
+  separate_arguments(_archs UNIX_COMMAND "${_archs}")
+  list(LENGTH _archs _count)
+  set(_made 0)
+  # Apple's name for each architecture, and the word the file's name says it by (the launcher's guide: arm64 for ARM).
+  foreach(_pair "arm64=arm64" "x86_64=x64")
+    string(REPLACE "=" ";" _pair "${_pair}")
+    list(GET _pair 0 _arch)
+    list(GET _pair 1 _word)
+    if(NOT _arch IN_LIST _archs)
+      message(STATUS "the program holds no ${_arch}: no -macos-${_word}.zip (build with "
+                     "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64 for both)")
+      continue()
+    endif()
+    set(_name "RoseGarden-${VERSION}-macos-${_word}.zip")
+    set(_dir "${OUT_DIR}/stage-macos-${_word}")
+    set(_app "${_dir}/RoseGarden.app")
+    file(REMOVE_RECURSE "${_dir}")
+    file(MAKE_DIRECTORY "${_dir}")
+    file(COPY "${STAGE}/" DESTINATION "${_dir}")
+    if(_count GREATER 1)
+      mac_run("lipo -thin ${_arch}" lipo "${_program}" -thin ${_arch} -output "${_app}/Contents/MacOS/RoseGarden")
+    endif()
+    # No extended attributes (codesign refuses a bundle with Finder information or resource forks in it), then the
+    # ad-hoc signature of the whole app, sealing Info.plist and every file in Resources.
+    mac_run("xattr -cr" xattr -cr "${_app}")
+    mac_run("codesign" codesign --force --sign - --timestamp=none "${_app}")
+    mac_run("codesign --verify" codesign --verify --strict --verbose=2 "${_app}")
+    # The folder's contents at the zip's top (RoseGarden.app beside recomplauncher.json), packed by ditto as Finder's
+    # Compress packs: links stay links and the signature stays whole. No extended attributes, resource forks, ACLs or
+    # quarantine (none is wanted, and none then turns up as __MACOSX/ or ._ files).
+    file(REMOVE "${OUT_DIR}/${_name}" "${OUT_DIR}/${_name}.sha256")
+    mac_run("ditto" ditto -c -k --norsrc --noextattr --noacl --noqtn "${_dir}" "${OUT_DIR}/${_name}")
+    write_sum("${_name}")
+    math(EXPR _made "${_made} + 1")
+  endforeach()
+  if(_made EQUAL 0)
+    message(FATAL_ERROR "${_program} holds neither arm64 nor x86_64 (lipo says: ${_archs})")
+  endif()
+  return()
+endif()
+
 # The zip: the stage's top-level entries, stored with paths from the stage (so the manifest is at the top).
 file(GLOB _top RELATIVE "${STAGE}" "${STAGE}/*")
 list(SORT _top)
@@ -204,10 +287,4 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${OUT_DIR}/${NAME}" --form
 if(NOT _rc EQUAL 0)
   message(FATAL_ERROR "the zip could not be made (${_rc})")
 endif()
-file(SHA256 "${OUT_DIR}/${NAME}" _sha)
-# One line, `<sum>  <name>`, ended by a line feed alone: `sha256sum -c` on Linux and macOS reads a carriage return as
-# part of the file's name (file(WRITE) writes in text mode, which on Windows turns "\n" into CR LF).
-string(TOLOWER "${_sha}" _sha)
-file(CONFIGURE OUTPUT "${OUT_DIR}/${NAME}.sha256" CONTENT "${_sha}  ${NAME}\n" @ONLY NEWLINE_STYLE UNIX)
-message(STATUS "${OUT_DIR}/${NAME}")
-message(STATUS "sha256 ${_sha}")
+write_sum("${NAME}")

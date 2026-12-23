@@ -13,6 +13,10 @@
 #else
 #include <dlfcn.h>
 #endif
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#include <sys/types.h>
+#endif
 
 #include "json.h"
 
@@ -178,7 +182,12 @@ ReleaseSystem this_release_system() {
 #ifdef _WIN32
   return ReleaseSystem::kWindows;
 #elif defined(__APPLE__)
-  return ReleaseSystem::kMac;
+  // The Mac's processor, not the program's: hw.optional.arm64 is 1 on Apple Silicon, also to an Intel program that
+  // Rosetta 2 runs there (Apple, "About the Rosetta translation environment"), which is then offered the native zip.
+  int arm64 = 0;
+  size_t size = sizeof arm64;
+  if (sysctlbyname("hw.optional.arm64", &arm64, &size, nullptr, 0) != 0) arm64 = 0;
+  return arm64 ? ReleaseSystem::kMacArm64 : ReleaseSystem::kMacX64;
 #else
   // An AppImage's AppRun runs with APPDIR set, by the AppImage's own runtime or by a launcher that unpacked it.
   const char *appdir = std::getenv("APPDIR");
@@ -206,10 +215,11 @@ std::string release_file_for(const std::vector<std::string> &names, ReleaseSyste
       const std::string a = first(appimage);
       return a.empty() ? first(tar) : a;
     }
-    case ReleaseSystem::kMac: {
+    case ReleaseSystem::kMacArm64: {
       const std::string m = first("-macos-arm64.zip");
-      return m.empty() ? first("-macos-x86_64.zip") : m;
+      return m.empty() ? first("-macos-x64.zip") : m;
     }
+    case ReleaseSystem::kMacX64: return first("-macos-x64.zip");
   }
   return {};
 }

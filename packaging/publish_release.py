@@ -2,8 +2,9 @@
 
     python3 packaging/publish_release.py TAG VERSION FILE...
 
-Run by .github/workflows/release.yml once for the Windows zip and once for the Linux tarball and AppImage, one run at a
-time (the jobs share a concurrency group): whichever comes first makes the draft, the other adds to it. Each FILE must
+Run by .github/workflows/release.yml once for the Windows zip, once for the Linux tarball and AppImage and once for the
+two Mac zips, one run at a time (the jobs share a concurrency group): whichever comes first makes the draft, the others
+add to it. Each FILE must
 have its .sha256 beside it, the one line `<sum>  <name>` and a line feed, its sum the file's own; both are attached
 (an attachment of the same name is replaced). Then the release notes are written again from every .sha256 the release
 holds, so they list every file and its sum. A release that is already published is never touched. Needs the GitHub
@@ -24,6 +25,9 @@ ABOUT = (
     ("-windows-x64.zip", "Windows (x64): unzip anywhere and start RoseGarden.exe."),
     ("-linux-x86_64.tar.gz", "Linux (x86_64): unpack the tarball into a folder and start ./RoseGarden."),
     ("-linux-x86_64.AppImage", "Linux (x86_64), one file: the same program as an AppImage (type 2)."),
+    ("-macos-arm64.zip", "macOS 13 or newer on Apple Silicon (M1 and newer): unzip and open RoseGarden.app. It is "
+                         "signed but not notarized: the first time, Control-click it and choose Open."),
+    ("-macos-x64.zip", "macOS 13 or newer on an Intel Mac: the same app, built for Intel."),
 )
 
 

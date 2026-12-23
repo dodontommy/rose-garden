@@ -5,6 +5,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include <csignal>
 #include <cstdio>
 #include <exception>
 #include <string>
@@ -13,6 +14,12 @@
 #include "run_log.h"
 
 int main(int argc, char *argv[]) {
+#ifdef __APPLE__
+  // The achievements library reaches RecompLauncher over a Unix socket (RL_SESSION); a launcher that goes away while a
+  // line is being written must end that line with an error, not the game: macOS signals a write to a closed socket
+  // with SIGPIPE, which would end the program.
+  std::signal(SIGPIPE, SIG_IGN);
+#endif
   // What is printed on stderr (the machine's warnings too) and a crash are written in the log (run_log.h), once one is
   // open.
   rg::runlog::capture_stderr();

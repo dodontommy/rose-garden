@@ -21,13 +21,15 @@ struct Release {
 };
 
 // Which of a release's files this program would be replaced by: the Windows zip; on Linux the tarball, or the
-// AppImage when the program was started through an AppImage's AppRun (APPDIR set); a Mac's zip.
-enum class ReleaseSystem { kWindows, kLinuxTarball, kLinuxAppImage, kMac };
+// AppImage when the program was started through an AppImage's AppRun (APPDIR set); on a Mac the zip made for its
+// processor (Apple Silicon's, also for the Intel app run there through Rosetta 2; an Intel Mac's).
+enum class ReleaseSystem { kWindows, kLinuxTarball, kLinuxAppImage, kMacArm64, kMacX64 };
 ReleaseSystem this_release_system();
 
 // The name among a release's file `names` made for `system` (packaging/README.md names them:
-// RoseGarden-<version>-windows-x64.zip, -linux-x86_64.tar.gz and -linux-x86_64.AppImage, -macos-arm64.zip). On Linux
-// the other Linux file when the one asked for is not there; never another system's. "" when there is none.
+// RoseGarden-<version>-windows-x64.zip, -linux-x86_64.tar.gz and -linux-x86_64.AppImage, -macos-arm64.zip and
+// -macos-x64.zip). On Linux the other Linux file when the one asked for is not there; on Apple Silicon the Intel zip
+// when there is no arm64 one (Rosetta 2 runs it); never another system's. "" when there is none.
 std::string release_file_for(const std::vector<std::string> &names, ReleaseSystem system);
 
 // The release in GitHub's answer for /releases/latest (JSON): its tag_name, and among its assets the file for this

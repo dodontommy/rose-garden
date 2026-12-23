@@ -24,6 +24,7 @@
 #include <aclapi.h>
 #include <bcrypt.h>
 #else
+#include <poll.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -109,6 +110,47 @@ std::filesystem::path release_tarball(const std::filesystem::path &exe_dir) {
 
 std::filesystem::path release_appimage(const std::filesystem::path &exe_dir) {
   return exe_dir / "package" / ("RoseGarden-" + std::string(program_version()) + "-linux-x86_64.AppImage");
+}
+
+std::filesystem::path package_dir() {
+  std::filesystem::path own = program_dir().lexically_normal();
+  if (!own.empty() && own.filename().empty()) own = own.parent_path();  // SDL's answer ends with a separator
+#ifdef __APPLE__
+  const std::filesystem::path contents = own.parent_path(), app = contents.parent_path();
+  if (own.filename() == "Resources" && contents.filename() == "Contents" && app.extension() == ".app")
+    return app.parent_path() / "package";
+#endif
+  return own / "package";
+}
+
+std::filesystem::path release_mac_zip(const std::string &word) {
+  return package_dir() / ("RoseGarden-" + std::string(program_version()) + "-macos-" + word + ".zip");
+}
+
+std::string zip_names(const std::filesystem::path &zip, std::vector<std::string> &files,
+                      std::vector<std::string> &links) {
+  files.clear();
+  links.clear();
+  mz_zip_archive z{};
+  if (!mz_zip_reader_init_file(&z, path_to_utf8(zip).c_str(), 0))
+    return path_to_utf8(zip) + " cannot be read as a zip: " + mz_zip_get_error_string(mz_zip_get_last_error(&z));
+  std::string error;
+  const mz_uint n = mz_zip_reader_get_num_files(&z);
+  for (mz_uint i = 0; i < n; ++i) {
+    mz_zip_archive_file_stat st{};
+    if (!mz_zip_reader_file_stat(&z, i, &st)) {
+      error = "entry " + std::to_string(i) + " of the zip cannot be read";
+      break;
+    }
+    if (st.m_is_directory) continue;
+    files.push_back(st.m_filename);
+    // A Unix mode, where the zip was made on a Unix (the high half of the external attributes): S_IFLNK is a link.
+    const unsigned mode = static_cast<unsigned>(st.m_external_attr >> 16);
+    if ((st.m_version_made_by >> 8) == 3 && (mode & 0170000) == 0120000) links.push_back(st.m_filename);
+  }
+  mz_zip_reader_end(&z);
+  std::sort(files.begin(), files.end());
+  return error;
 }
 
 #ifndef _WIN32
@@ -374,8 +416,13 @@ std::string launcher_program(const json::Value &manifest, const std::vector<std:
       for (const json::Value &v : p->array) {
         const std::string l = lower(v.string);
         const bool is_appimage = l.size() > 9 && l.substr(l.size() - 9) == ".appimage";
-        if (appimage ? is_appimage : std::find(files.begin(), files.end(), v.string) != files.end())
-          there.push_back(v.string);
+        // A Mac app is a folder: it is there when something inside it is.
+        const bool is_app = l.size() > 4 && l.substr(l.size() - 4) == ".app";
+        const std::string inside = v.string + "/";
+        const bool in_release =
+            is_app ? std::any_of(files.begin(), files.end(), [&](const std::string &f) { return f.rfind(inside, 0) == 0; })
+                   : std::find(files.begin(), files.end(), v.string) != files.end();
+        if (appimage ? is_appimage : in_release) there.push_back(v.string);
       }
   for (const std::string &p : there) {
     const std::string l = lower(p);
@@ -708,6 +755,91 @@ int run_program(const std::filesystem::path &exe, const std::vector<std::string>
 #endif
 }
 
+int program_output(const std::filesystem::path &exe, const std::vector<std::string> &args, int seconds,
+                   std::string &output, std::string &error) {
+  output.clear();
+#ifdef _WIN32
+  (void)exe, (void)args, (void)seconds;
+  error = "no tool of the system is asked on Windows";
+  return -1;
+#else
+  std::vector<std::string> argv_s = {path_to_utf8(exe)};
+  argv_s.insert(argv_s.end(), args.begin(), args.end());
+  std::vector<char *> argv;
+  for (std::string &s : argv_s) argv.push_back(s.data());
+  argv.push_back(nullptr);
+  const std::string file = argv_s[0];
+  int fds[2];
+  if (pipe(fds) != 0) {
+    error = std::string("no pipe: ") + std::strerror(errno);
+    return -1;
+  }
+  const pid_t pid = fork();
+  if (pid < 0) {
+    close(fds[0]);
+    close(fds[1]);
+    error = "cannot start " + file + ": " + std::strerror(errno);
+    return -1;
+  }
+  if (pid == 0) {  // only async-signal-safe calls before exec
+    dup2(fds[1], 1);
+    dup2(fds[1], 2);
+    close(fds[0]);
+    close(fds[1]);
+    execv(file.c_str(), argv.data());
+    _exit(127);
+  }
+  close(fds[1]);
+  // Read until it closes its end (it ended), or the time is up.
+  const uint64_t limit_ms = static_cast<uint64_t>(seconds) * 1000;
+  uint64_t waited_ms = 0;
+  bool timed_out = false;
+  for (char chunk[4096];;) {
+    pollfd in{fds[0], POLLIN, 0};
+    const int ready = poll(&in, 1, 100);
+    if (ready < 0 && errno != EINTR) break;
+    if (ready <= 0) {
+      if ((waited_ms += 100) >= limit_ms) {
+        timed_out = true;
+        break;
+      }
+      continue;
+    }
+    const ssize_t got = read(fds[0], chunk, sizeof chunk);
+    if (got <= 0) break;
+    if (output.size() < (1u << 20)) output.append(chunk, static_cast<size_t>(got));
+  }
+  close(fds[0]);
+  int status = 0;
+  if (timed_out) kill(pid, SIGKILL);
+  pid_t r = 0;
+  for (int waited = 0; (r = waitpid(pid, &status, timed_out ? 0 : WNOHANG)) == 0; waited += 10) {
+    if (waited >= 10000) {  // it closed its output but goes on: ended
+      kill(pid, SIGKILL);
+      waitpid(pid, &status, 0);
+      timed_out = true;
+      break;
+    }
+    usleep(10000);
+  }
+  if (r < 0 && !timed_out) {
+    error = std::string("cannot wait for ") + path_to_utf8(exe.filename()) + ": " + std::strerror(errno);
+    return -1;
+  }
+  if (timed_out) {
+    error = path_to_utf8(exe.filename()) + " did not end within " + std::to_string(seconds) + " s";
+    return -1;
+  }
+  if (WIFEXITED(status)) {
+    const int code = WEXITSTATUS(status);
+    if (code == 127) error = "cannot start " + file;
+    return code;
+  }
+  error = path_to_utf8(exe.filename()) + " ended on signal " + std::to_string(WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+  return -1;
+#endif
+}
+
 std::filesystem::path this_program() {
 #ifdef _WIN32
   std::wstring buf(32768, L'\0');
@@ -780,9 +912,10 @@ std::vector<std::string> manifest_problems(const json::Value &m) {
   using T = json::Value::Type;
   std::vector<std::string> out;
   if (m.get("game")) out.push_back("it has the top-level `game`, which the launcher no longer wants (an input instead)");
-  // The program it starts, one entry for each release: the Windows zip's RoseGarden.exe first, then the Linux
-  // AppImage (an .AppImage entry finds it under any name), then the Linux tarball's RoseGarden. Each release's own
-  // files decide which the launcher runs (launcher_program): the self-test's release step checks that on them.
+  // The program it starts, one entry for each release: the Windows zip's RoseGarden.exe first, then the Mac zips'
+  // RoseGarden.app, then the Linux AppImage (an .AppImage entry finds it under any name), then the Linux tarball's
+  // RoseGarden. Each release's own files decide which the launcher runs (launcher_program): the self-test's release
+  // step checks that on them.
   std::vector<std::string> programs;
   if (const json::Value *start = m.get("start"); start && start->get("program"))
     for (const json::Value &p : start->get("program")->array) programs.push_back(p.string);
@@ -795,6 +928,20 @@ std::vector<std::string> manifest_problems(const json::Value &m) {
     out.push_back("start.program would not run RoseGarden from the Linux tarball");
   if (const std::string a = lower(launcher_program(m, {}, false, true)); a.size() < 9 || a.substr(a.size() - 9) != ".appimage")
     out.push_back("start.program names no .AppImage entry for the Linux AppImage");
+  // The Mac zips: the app, which the launcher's guide ("Mac apps") lists before the AppImage.
+  const std::vector<std::string> mac = {"RoseGarden.app/Contents/Info.plist", "RoseGarden.app/Contents/MacOS/RoseGarden",
+                                        "recomplauncher.json"};
+  if (launcher_program(m, mac, false, false) != "RoseGarden.app")
+    out.push_back("start.program would not run RoseGarden.app from the Mac zip");
+  const auto at = [&](const std::function<bool(const std::string &)> &is) {
+    return std::find_if(programs.begin(), programs.end(), is) - programs.begin();
+  };
+  const auto app_at = at([](const std::string &p) { return p == "RoseGarden.app"; });
+  const auto appimage_at = at([](const std::string &p) {
+    const std::string l = lower(p);
+    return l.size() > 9 && l.substr(l.size() - 9) == ".appimage";
+  });
+  if (app_at > appimage_at) out.push_back("start.program names RoseGarden.app after the AppImage, not before it");
   // Its inputs, by id.
   std::map<std::string, const json::Value *> inputs;
   std::map<std::string, int> listed;

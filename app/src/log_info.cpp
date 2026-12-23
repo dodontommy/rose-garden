@@ -21,6 +21,10 @@
 #else
 #include <sys/utsname.h>
 #endif
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#include <sys/types.h>
+#endif
 
 #ifndef ROSEGARDEN_VERSION
 #define ROSEGARDEN_VERSION "unknown"
@@ -159,10 +163,29 @@ std::string file_value(const char *path, const std::string &key, char sep) {
   return {};
 }
 
+#ifdef __APPLE__
+// A string the kernel keeps under `name` (sysctl), or "".
+std::string sysctl_text(const char *name) {
+  char buf[256] = "";
+  size_t size = sizeof buf;
+  if (sysctlbyname(name, buf, &size, nullptr, 0) != 0 || size == 0) return {};
+  return trimmed(std::string(buf, strnlen(buf, sizeof buf)));
+}
+#endif
+
 std::string unix_system() {
   utsname u{};
   std::string out = "system: ";
+#ifdef __APPLE__
+  // macOS's own version ("15.2"), and whether this Intel program runs on Apple Silicon through Rosetta 2.
+  const std::string mac = sysctl_text("kern.osproductversion");
+  const std::string pretty = mac.empty() ? std::string() : "macOS " + mac;
+  int translated = 0;
+  size_t tsize = sizeof translated;
+  if (sysctlbyname("sysctl.proc_translated", &translated, &tsize, nullptr, 0) != 0) translated = 0;
+#else
   const std::string pretty = file_value("/etc/os-release", "PRETTY_NAME", '=');
+#endif
   if (!pretty.empty()) out += pretty + ", ";
   // Never the node name: it is the computer's.
   if (uname(&u) == 0) out += std::string(u.sysname) + " " + u.release + " (" + u.machine + ")";
@@ -171,10 +194,16 @@ std::string unix_system() {
   if (session && *session) out += ", a " + std::string(session) + " session";
   if (desktop && *desktop) out += ", desktop " + std::string(desktop);
   if (SDL_getenv("SteamDeck") || SDL_getenv("STEAM_RUNTIME")) out += ", in Steam's runtime";
+#ifdef __APPLE__
+  if (translated == 1) out += ", the Intel program run by Rosetta 2 on Apple Silicon";
+#endif
   return out;
 }
 
 std::string processor_name() {
+#ifdef __APPLE__
+  return sysctl_text("machdep.cpu.brand_string");  // "Apple M2", "Intel(R) Core(TM) i7-..."
+#endif
   std::string n = file_value("/proc/cpuinfo", "model name", ':');
   if (n.empty()) n = file_value("/proc/cpuinfo", "Hardware", ':');
   if (n.empty()) n = file_value("/proc/cpuinfo", "Model", ':');

@@ -26,18 +26,36 @@ The release zip and what checks it (docs/spec/launcher.md, "The release").
   (`manifest-valid` and `release-zip-contents` check the tarball and the AppImage); with `--selftest OUT` alone, only
   the steps that need no ROM set. `linux/compare.py WINDOWS_DIR LINUX_DIR` sets its results beside a Windows run's.
   Findings: docs/notes/findings.md, "Linux" and "The Linux release".
+- `macos/build.py`: the Mac build, run on a Mac (Xcode's command-line tools, CMake 3.25 or newer, Python 3; nothing
+  of this PC can build or run it, so the proof is the macOS job of the workflows). `python3 packaging/macos/build.py`
+  builds one universal `RoseGarden.app` (arm64 and x86_64, Apple Clang, macOS 13 or newer, SDL3 static) into
+  `build/macos/`. The bundle is CMake's (`MACOSX_BUNDLE`): `macos/Info.plist.in` with the version filled in,
+  `RoseGarden.icns` drawn at build time by `macos/icon.py` with the Linux icon's drawing (`linux/package.py`), and
+  the program's own files (assets, lang, legal, achievements) in `Contents/Resources`, where SDL's base path points.
+  The build then runs `make_release.cmake -DSYSTEM=macos`: it stages the app, `recomplauncher.json`,
+  `macos/README.txt` as `README.txt` and `licences/`, then for each architecture thins the app to it (`lipo -thin`),
+  signs it ad hoc (`codesign --force --sign -`), verifies the signature and packs the folder with `ditto -c -k` (links,
+  modes and the signature kept; the app and the manifest at the zip's top) as `RoseGarden-<version>-macos-arm64.zip`
+  and `RoseGarden-<version>-macos-x64.zip`, each with its `.sha256`, in `build/macos/package/`. Two zips, not one
+  universal app in both: the launcher picks a release file by the words in its name (`arm64`, `x64`), so one app
+  per zip is all it needs, and each zip is half the size. With `--selftest OUT` it runs the steps that need no ROM set
+  through `selftest_noroms.py` (`--offscreen` for a runner with no display); with `--roms DIR` too, the whole
+  self-test. The app is not notarized: `macos/README.txt` tells a player how to open it the first time.
+  Findings: docs/notes/findings.md, "macOS".
 - `selftest_noroms.py PROGRAM OUT`: the self-test's steps that need no ROM set (the screen asking for one, and the
-  group `release`), as the CI workflow runs them on Windows; `linux/build.py` runs the same in its container.
+  group `release`), as the CI workflow runs them on Windows; `linux/build.py` runs the same in its container and
+  `macos/build.py` on the Mac.
 - `publish_release.py TAG VERSION FILE...`: attaches release files and their sums to the version's draft release,
   making it if there is none, and writes the notes from every file it holds (the release workflow's publish jobs).
 
 `recomplauncher.json` serves every release: `start.program` is `RoseGarden.exe` (the Windows zip, first), then
+`RoseGarden.app` (the Mac zips; the launcher's guide puts the app before an AppImage), then
 `RoseGarden-x86_64.AppImage` (the launcher finds the AppImage under any name and, unpacked, starts its `AppRun`), then
 `RoseGarden` (the tarball); the launcher runs the first one in the release made for the player's system.
 
-Workflows: `.github/workflows/release.yml` on a version tag builds both systems and attaches the zip, the tarball, the
-AppImage and their sums to one draft release; `.github/workflows/ci.yml` (by hand, or a push to a `ci/...` branch)
-builds both and runs the steps that need no ROM set, with no release.
+Workflows: `.github/workflows/release.yml` on a version tag builds the three systems and attaches the Windows zip, the
+tarball, the AppImage, the two Mac zips and their sums to one draft release; `.github/workflows/ci.yml` (by hand, or a
+push to a `ci/...` branch) builds all three and runs the steps that need no ROM set, with no release.
 
 The program's version is `app/VERSION`, read by the build (the program reports it and the update check compares it
 with the newest release's tag), by `make_release.cmake` (the zip's name) and by the release workflow (which refuses a

@@ -113,11 +113,13 @@ void select_selftests(SelftestLog &log, const Options &options, const std::files
 #ifdef _WIN32
     std::string trouble = unpack_zip(release_zip(path_from_utf8(base ? base : "")), program, names);
 #else
-    // No release zip on this system (it is the Windows release): the build put the same manifest in package/.
+    // No Windows release zip on this system: the build put the same manifest in package/ (on a Mac, the package folder
+    // beside RoseGarden.app).
+    (void)base;
     std::error_code cec;
     std::filesystem::create_directories(program, cec);
-    std::filesystem::copy_file(path_from_utf8(base ? base : "") / "package" / "recomplauncher.json",
-                               program / "recomplauncher.json", std::filesystem::copy_options::overwrite_existing, cec);
+    std::filesystem::copy_file(package_dir() / "recomplauncher.json", program / "recomplauncher.json",
+                               std::filesystem::copy_options::overwrite_existing, cec);
     std::string trouble = cec ? "the launcher's manifest is not in the program's package folder: " + cec.message() : "";
 #endif
     std::string line;

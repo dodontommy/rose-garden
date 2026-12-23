@@ -4,7 +4,8 @@
 
 Two starts of the program (`--selftest`, hidden), each with a data folder of its own under OUT and no --game: the
 start that asks for a ROM set (the screens before one), and the group `release`, which checks the release the build
-packed (the Windows zip, or the Linux tarball and AppImage) and starts its unpacked program as the launcher's Play on
+packed (the Windows zip, the Linux tarball and AppImage, or the two Mac zips: packaging/macos/build.py runs this with
+the app's program, RoseGarden.app/Contents/MacOS/RoseGarden) and starts its unpacked program as the launcher's Play on
 the release with no set chosen. Each start's selftest.json is merged into OUT/selftest.json with the pictures copied
 beside it. Exits 1 when a start fails, a step is not ok, a step's picture is missing or blank, or a step it must
 report is not there. Python's standard library alone: the Windows job runs it before anything is installed;

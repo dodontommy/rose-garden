@@ -39,12 +39,23 @@ Rose Garden contains no game data and no code from the game.
   `packaging/make_release.cmake` copies them from the compiler's redistributable folder into the release zip, so the
   program starts on a Windows that has never had the runtime installed.
 
-- **libcurl** (part of the player's Linux system; nothing of it is in the repository or the program). The update
-  check's one request on Linux, loaded at run time.
+- **libcurl** (part of the player's Linux system, and of macOS as `/usr/lib/libcurl.4.dylib`; nothing of it is in
+  the repository or the program). The update check's one request on Linux and macOS, loaded at run time.
+- On macOS the program links only the system's own libraries and frameworks (`/usr/lib/`, `/System/Library/`: the C
+  and C++ libraries, and the frameworks SDL draws, plays sound and reads pads with, such as Metal, CoreAudio,
+  AppKit and GameController); the Mac zips' self-test step checks this with `otool -L`. Nothing of them is in the
+  repository or the release.
 
 The release zip carries each licence text in `licences/`: Rose Garden's, MAME's BSD-3-Clause with the copyright
 holders of each adapted file, SDL's, miniz's, stb_truetype's, the fonts' OFL, and Recomp Achievements', rcheevos'
-and cJSON's. The Linux tarball and AppImage carry the same, and `licences/AppImage-runtime.txt` (below).
+and cJSON's. The Linux tarball and AppImage carry the same, and `licences/AppImage-runtime.txt` (below); so do the
+two Mac zips, beside `RoseGarden.app`.
+
+## The Mac app's icon
+
+- `RoseGarden.icns` in `RoseGarden.app/Contents/Resources` is drawn when the app is built by `packaging/macos/icon.py`
+  with the same drawing as the AppImage's icon (`packaging/linux/package.py`, below), set inside Apple's icon margin;
+  nothing of the games'. It is not stored in the repository.
 
 ## The Linux AppImage's runtime (part of the AppImage file, not of the program)
 

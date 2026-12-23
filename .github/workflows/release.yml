@@ -5,9 +5,13 @@
 #     (packaging/linux/Dockerfile, its base image by digest) with packaging/linux/build.py, pack the tarball and the
 #     AppImage from one folder, run the self-test's steps that need no ROM set on them (the release's own checks among
 #     them), and check their manifest against the same schema;
-#   - publish-windows and publish-linux: attach each job's files and their SHA-256 to the version's draft release
-#     (packaging/publish_release.py), one at a time: whichever comes first makes the draft, the other adds to it, and
-#     each writes the notes again from every file the draft holds.
+#   - macos: on GitHub's macOS 15 runner (Apple Silicon), build one program for arm64 and x86_64 with Apple Clang
+#     (packaging/macos/build.py); the build makes RoseGarden.app and a zip for each architecture, the app thinned to it
+#     and signed ad hoc; run the self-test's steps that need no ROM set on them, with no display (the release's own
+#     checks among them: codesign, lipo, otool, Info.plist), and check their manifest against the same schema;
+#   - publish-windows, publish-linux and publish-macos: attach each job's files and their SHA-256 to the version's
+#     draft release (packaging/publish_release.py), one at a time: whichever comes first makes the draft, the others
+#     add to it, and each writes the notes again from every file the draft holds.
 # There is no ROM set here, and nothing in the build reads one.
 name: release
 
@@ -114,6 +118,57 @@ jobs:
             build/linux/gcc/package/RoseGarden-*-linux-x86_64.AppImage.sha256
           if-no-files-found: error
 
+  macos:
+    runs-on: macos-15
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The tag is the program's version (app/VERSION)
+        run: |
+          version=$(head -n 1 app/VERSION | tr -d '[:space:]')
+          if [ "$TAG" != "v$version" ]; then echo "the tag $TAG is not v$version, the version in app/VERSION"; exit 1; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Rosetta 2, so the Intel app is started too
+        run: |
+          sudo softwareupdate --install-rosetta --agree-to-license \
+            || echo "Rosetta 2 could not be installed: the Intel app is checked but not started"
+
+      - name: Build RoseGarden.app (arm64 and x86_64), sign and zip each, run the self-test's steps that need no ROM set
+        run: python3 packaging/macos/build.py --offscreen --selftest build/macos/selftest-noroms
+
+      - name: The manifest packed in both, against RecompLauncher's schema
+        run: |
+          schema=build/macos/package/recomplauncher.schema.json
+          url=$(sed -n 's/^url = //p' packaging/schema.pin)
+          pinned=$(sed -n 's/^sha256 = //p' packaging/schema.pin)
+          [ -f "$schema" ] || curl -fsSL "$url" -o "$schema"
+          echo "$pinned  $schema" | shasum -a 256 -c -
+          python3 -m venv build/macos/venv
+          build/macos/venv/bin/pip install --disable-pip-version-check --only-binary :all: jsonschema==4.23.0
+          for word in arm64 x64; do
+            build/macos/venv/bin/python -c "import json, sys, jsonschema; jsonschema.Draft7Validator(json.load(open(sys.argv[1], encoding='utf-8'))).validate(json.load(open(sys.argv[2], encoding='utf-8'))); print('valid')" "$schema" "build/macos/package/stage-macos-$word/recomplauncher.json"
+          done
+
+      - name: Each zip's SHA-256 beside it
+        working-directory: build/macos/package
+        run: |
+          for word in arm64 x64; do
+            shasum -a 256 -c "RoseGarden-$VERSION-macos-$word.zip.sha256"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: |
+            build/macos/package/RoseGarden-*-macos-arm64.zip
+            build/macos/package/RoseGarden-*-macos-arm64.zip.sha256
+            build/macos/package/RoseGarden-*-macos-x64.zip
+            build/macos/package/RoseGarden-*-macos-x64.zip.sha256
+          if-no-files-found: error
+
   publish-windows:
     needs: windows-x64
     runs-on: ubuntu-22.04
@@ -156,3 +211,25 @@ jobs:
           version="${TAG#v}"
           python3 packaging/publish_release.py "$TAG" "$version" \
             "files/RoseGarden-$version-linux-x86_64.tar.gz" "files/RoseGarden-$version-linux-x86_64.AppImage"
+
+  publish-macos:
+    needs: macos
+    runs-on: ubuntu-22.04
+    concurrency:
+      group: release-publish-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-macos
+          path: files
+      - name: Attach the two Mac zips and their SHA-256 to the draft release
+        run: |
+          version="${TAG#v}"
+          python3 packaging/publish_release.py "$TAG" "$version" \
+            "files/RoseGarden-$version-macos-arm64.zip" "files/RoseGarden-$version-macos-x64.zip"

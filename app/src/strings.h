@@ -91,7 +91,8 @@ namespace rg {
   X(MarkBad) X(MarkReading) X(MarkNoSet) X(MarkUnread) X(CheckNotFound) X(CheckNotZip) X(CheckMissingOther) \
   X(CheckWrongSize) X(CheckOtherGame) X(CheckBadCrc) X(CheckZipDamaged) X(CheckUnpackFailed) X(CheckOpenFailed) \
   X(CheckReadFailed) X(CheckLaterGame) X(CheckSetOtherGame) X(CheckMore) \
-  X(HoldStart) X(HoldStartNote)
+  X(HoldStart) X(HoldStartNote) \
+  X(WindowModeNoteMac) X(UpdateFileMac)
 
 enum class S {
 #define RG_ENUM(name) k##name,
@@ -128,6 +129,14 @@ std::string language_name(const std::string &code);
 
 // The string in the language in use, else in English, else its key (so a missing file shows the key, not nothing).
 const char *tr(S id);
+// `id`, or on a Mac `mac`: the string with a Mac's words where they differ (its keys, "this Mac" for "this PC").
+constexpr S on_this_system(S id, [[maybe_unused]] S mac) {
+#ifdef __APPLE__
+  return mac;
+#else
+  return id;
+#endif
+}
 // The same in English, for the log.
 const char *tr_en(S id);
 // The key of a string in the files: "play_note".

@@ -7,7 +7,8 @@
 //      the set that works, which stays the one remembered (no-game-named-select);
 // then the program started again as a process of its own, from an empty working folder, once for each way its data
 // folder is chosen (with --data, RECOMPLAUNCHER_DATA, none: %APPDATA% on Windows, $XDG_DATA_HOME or ~/.local/share on
-// Linux), each start reporting the data folder it used and the files it found beside itself (portable-paths);
+// Linux, ~/Library/Application Support on macOS), each start reporting the data folder it used and the files it found
+// beside itself (portable-paths);
 // The group `release` (release_selftests), on its own, checks the release the build packed:
 //   - on Windows the zip (packaging/make_release.cmake): its recomplauncher.json against RecompLauncher's schema and
 //     against this program (manifest-valid); its files, the program the launcher runs from it, the .sha256 beside it
@@ -19,7 +20,13 @@
 //     manifest at the top of each (manifest-valid); each file's list, nothing else in it, its .sha256, every shared
 //     library the program needs a stock system's or beside it, the program the launcher runs from each, and each
 //     started where it was unpacked (the AppImage by --appimage-extract, then env -u APPIMAGE squashfs-root/AppRun)
-//     from another working folder, writing nothing in its own (release-zip-contents).
+//     from another working folder, writing nothing in its own (release-zip-contents);
+//   - on macOS the two zips (make_release.cmake -DSYSTEM=macos), unpacked by ditto: the manifest beside the app in
+//     each (manifest-valid); each zip's list, nothing else in it, its .sha256, the app's Info.plist values (plutil),
+//     its ad-hoc signature (codesign --verify --strict), its one architecture as the name promises (lipo), macOS 13 as
+//     its oldest (otool -l), every library it links macOS's own (otool -L); each app started where it was unpacked
+//     from another working folder, where this Mac can run it (the Intel one on Apple Silicon through Rosetta 2), and
+//     the native one again with no data folder given (release-zip-contents).
 // With no ROM set (the CI workflow has none), each unpacked program is started as Play on the release with no set
 // chosen, and reports paths-start: the screen asking for a set, the data folder it was given, its own folder.
 #include <algorithm>
@@ -38,6 +45,11 @@
 #include "release_check.h"
 #include "selftest_state.h"
 #include "utf8.h"
+
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#include <sys/types.h>
+#endif
 
 namespace rg {
 namespace {
@@ -157,11 +169,13 @@ struct ReleaseStart {
   }
 };
 
+// `own_dir`: the folder the program must take as its own when it is not `folder` (a Mac app's Contents/Resources);
+// compared as the same folder by the file system, so a link in its path (macOS's /tmp, /var) does not matter.
 ReleaseStart start_released(SelftestLog &log, const Options &options, const json::Value &manifest,
                             const std::filesystem::path &exe, const std::filesystem::path &folder,
                             const std::filesystem::path &cwd, const std::filesystem::path &data,
                             const std::filesystem::path &out, std::vector<std::pair<std::string, std::string>> env,
-                            const std::string &shot_as) {
+                            const std::string &shot_as, const std::filesystem::path &own_dir = {}) {
   ReleaseStart r;
   std::error_code ec;
   const bool with_game = options.game.has_value();
@@ -213,10 +227,21 @@ ReleaseStart start_released(SelftestLog &log, const Options &options, const json
     const std::string data_said = "data folder: " + path_to_utf8(data.lexically_normal()) + ";";
     const std::string own_said = "program folder: " + path_to_utf8((folder / "").lexically_normal()) + ";";
     const bool used = r.child_note.find(data_said) != std::string::npos;
-    const bool own = r.child_note.find(own_said) != std::string::npos;
+    bool own = r.child_note.find(own_said) != std::string::npos;
+    if (!own_dir.empty()) {
+      const size_t at = r.child_note.find("program folder: ");
+      const size_t end = at == std::string::npos ? at : r.child_note.find(';', at);
+      std::error_code eq;
+      own = end != std::string::npos &&
+            std::filesystem::equivalent(path_from_utf8(r.child_note.substr(at + 16, end - at - 16)), own_dir, eq);
+    }
     r.data_ok = used && own && std::filesystem::is_directory(data, ec);
     r.data_note = std::string("it ") + (used ? "used the data folder it was given" : "did NOT use the data folder given") +
-                  " and " + (own ? "took the unpacked folder as its own" : "did NOT take the unpacked folder as its own");
+                  " and " +
+                  (own ? std::string(own_dir.empty() ? "took the unpacked folder as its own"
+                                                     : "took the unpacked app's Contents/Resources as its own")
+                       : std::string(own_dir.empty() ? "did NOT take the unpacked folder as its own"
+                                                     : "did NOT take the unpacked app's Contents/Resources as its own"));
   }
   return r;
 }
@@ -261,8 +286,9 @@ std::string manifest_note(const std::optional<json::Value> &manifest, const std:
          (by_schema.empty() ? "valid" : std::to_string(by_schema.size()) + " PROBLEMS: " + listed(by_schema)) +
          "; against the program: " +
          (by_program.empty()
-              ? "start.program " + programs_listed(*manifest) + " runs RoseGarden.exe from the Windows zip, the "
-                "AppImage (its AppRun) from the Linux AppImage and RoseGarden from the Linux tarball; "
+              ? "start.program " + programs_listed(*manifest) + " runs RoseGarden.exe from the Windows zip, "
+                "RoseGarden.app from the Mac zips, the AppImage (its AppRun) from the Linux AppImage and RoseGarden "
+                "from the Linux tarball; "
                 "the release's saves are the settings file; each game is the program's own, with its own "
                 "required ROM set input (a zip or a folder, labelled with the game and the file) and its "
                 "saves and replays folders where the program keeps them; Play on a game's tile is read by "
@@ -634,6 +660,296 @@ std::string manifest_note(const std::optional<json::Value> &manifest, const std:
   log.steps.push_back(contents);
 }
 
+// --- The Mac release: macOS's own tools asked, each where every Mac (with Xcode's command line tools, which built
+// the program) has it.
+struct Tool {
+  int code = -1;
+  std::string out, error;
+  std::string said() const { return error.empty() ? out : error; }
+};
+Tool ask(const char *tool, const std::vector<std::string> &args, int seconds = 120) {
+  Tool t;
+  t.code = program_output(path_from_utf8(tool), args, seconds, t.out, t.error);
+  while (!t.out.empty() && (t.out.back() == '\n' || t.out.back() == '\r' || t.out.back() == ' ')) t.out.pop_back();
+  return t;
+}
+
+// The libraries a Mac program links (otool -L): every line after the first, the path before " (compatibility".
+std::vector<std::string> linked_libraries(const std::string &otool) {
+  std::vector<std::string> out;
+  size_t line_start = otool.find('\n');
+  while (line_start != std::string::npos) {
+    const size_t next = otool.find('\n', line_start + 1);
+    std::string l = otool.substr(line_start + 1, next == std::string::npos ? std::string::npos : next - line_start - 1);
+    line_start = next;
+    const size_t from = l.find_first_not_of(" \t");
+    if (from == std::string::npos) continue;
+    l = l.substr(from, l.find(" (") == std::string::npos ? std::string::npos : l.find(" (") - from);
+    if (!l.empty()) out.push_back(l);
+  }
+  return out;
+}
+
+// Whether every Mac has the library at `path`: macOS's own, in /usr/lib or a framework in /System/Library.
+bool mac_system_library(const std::string &path) {
+  return path.rfind("/usr/lib/", 0) == 0 || path.rfind("/System/Library/", 0) == 0;
+}
+
+// manifest-valid and release-zip-contents on macOS: the two zips beside the app (make_release.cmake -DSYSTEM=macos),
+// RoseGarden-<version>-macos-arm64.zip and -macos-x64.zip, unpacked by ditto as a player's Mac unpacks them; each app
+// checked with macOS's own tools and started from where it was unpacked, where this Mac can run it.
+[[maybe_unused]] void mac_release_steps(SelftestLog &log, const Options &options) {
+  SelftestLog::Step valid{"manifest-valid", false, "", ""}, contents{"release-zip-contents", false, "", ""};
+  // The built app's Contents/Resources (this program's own folder) and Contents.
+  std::filesystem::path res = program_dir().lexically_normal();
+  if (res.filename().empty()) res = res.parent_path();
+  const std::filesystem::path built = res.parent_path();
+  const std::filesystem::path work = options.data / "selftest-release";
+  std::error_code ec;
+  std::filesystem::remove_all(work, ec);
+  std::filesystem::create_directories(work, ec);
+  struct Zip {
+    std::string word, arch;  // the word in the file's name; Apple's name for the architecture (lipo's)
+    std::filesystem::path file, dir;
+    std::vector<std::string> names, links;
+  };
+  std::vector<Zip> zips = {{"arm64", "arm64", {}, {}, {}, {}}, {"x64", "x86_64", {}, {}, {}, {}}};
+  std::string trouble;
+  for (Zip &z : zips) {
+    z.file = release_mac_zip(z.word);
+    z.dir = work / z.word;
+    if (!std::filesystem::is_regular_file(z.file, ec)) {
+      trouble += (trouble.empty() ? "" : "; ") + std::string("the build made no ") + z.file.filename().string() + " (" +
+                 path_to_utf8(z.file) + " is not there: build with -DCMAKE_OSX_ARCHITECTURES=arm64;x86_64)";
+      continue;
+    }
+    if (std::string e = zip_names(z.file, z.names, z.links); !e.empty()) {
+      trouble += (trouble.empty() ? "" : "; ") + e;
+      continue;
+    }
+    std::filesystem::create_directories(z.dir, ec);
+    const Tool t = ask("/usr/bin/ditto", {"-x", "-k", path_to_utf8(z.file), path_to_utf8(z.dir)});
+    if (t.code != 0)
+      trouble += (trouble.empty() ? "" : "; ") + std::string("ditto -x -k ") + z.file.filename().string() +
+                 " ended with " + std::to_string(t.code) + ": " + t.said();
+  }
+  if (!trouble.empty()) {
+    valid.note = "the manifest is read from the Mac release: " + trouble;
+    contents.note = trouble;
+    log.steps.push_back(valid);
+    log.steps.push_back(contents);
+    return;
+  }
+
+  // --- manifest-valid: the arm64 zip's recomplauncher.json, against RecompLauncher's schema and against this program;
+  // the Intel zip's the same file.
+  std::string err;
+  const std::optional<json::Value> manifest = json::parse(read_text(zips[0].dir / "recomplauncher.json"), err);
+  valid.note = manifest_note(manifest, err, package_dir().parent_path(), zips[0].file.filename().string() +
+                             "'s recomplauncher.json", valid.ok);
+  const bool same_manifest = same_file(zips[0].dir / "recomplauncher.json", zips[1].dir / "recomplauncher.json");
+  valid.ok = valid.ok && same_manifest;
+  valid.note += same_manifest ? "; " + zips[1].file.filename().string() + "'s is the same file"
+                              : "; " + zips[1].file.filename().string() + "'s recomplauncher.json is NOT the same file";
+  log.steps.push_back(valid);
+
+  // --- release-zip-contents: each zip's files, exactly; the app's layout, its Info.plist, its signature, its one
+  // architecture, the macOS it needs and the libraries it links.
+  const std::string app = "RoseGarden.app/Contents/";
+  std::set<std::string> want = {"recomplauncher.json", "README.txt", "licences/RoseGarden.txt",
+                                "licences/THIRD_PARTY.md", "licences/MAME.txt", "licences/SDL3.txt", "licences/miniz.txt",
+                                "licences/stb_truetype.txt", "licences/Noto-fonts-OFL.txt",
+                                "licences/RecompAchievements.txt", "licences/rcheevos.txt", "licences/cJSON.txt",
+                                app + "MacOS/RoseGarden", app + "_CodeSignature/CodeResources",
+                                app + "Resources/assets/achievements/ibara.json",
+                                app + "Resources/assets/achievements/ibarablk.json",
+                                app + "Resources/assets/achievements/pinkswts.json"};
+  // As the build has them: Info.plist, the icon, and what the program reads in Resources.
+  std::set<std::string> same = {app + "Info.plist", app + "Resources/RoseGarden.icns"};
+  for (const char *dir : {"assets", "lang"})
+    for (const auto &[rel, facts] : snapshot(res / dir))
+      if (facts.size >= 0) same.insert(app + "Resources/" + dir + "/" + rel);
+  const std::set<std::string> optional = {app + "PkgInfo"};  // the old type and creator codes, if the build writes them
+  // Info.plist's values, as Apple's keys name them.
+  const std::string version = program_version();
+  const std::pair<const char *, std::string> plist[] = {
+      {"CFBundleIdentifier", "io.github.dodontommy.rosegarden"}, {"CFBundleExecutable", "RoseGarden"},
+      {"CFBundleName", "Rose Garden"}, {"CFBundlePackageType", "APPL"},
+      {"CFBundleShortVersionString", version}, {"CFBundleVersion", version},
+      {"CFBundleIconFile", "RoseGarden"}, {"LSMinimumSystemVersion", "13.0"},
+      {"NSHighResolutionCapable", "true"}, {"LSApplicationCategoryType", "public.app-category.arcade-games"}};
+  std::vector<std::string> bad;
+  std::string facts;
+  // What this Mac can start: its own processor's app, and on Apple Silicon the Intel app when Rosetta 2 is there.
+  int arm64_mac = 0;
+#ifdef __APPLE__
+  size_t size = sizeof arm64_mac;
+  if (sysctlbyname("hw.optional.arm64", &arm64_mac, &size, nullptr, 0) != 0) arm64_mac = 0;
+#endif
+  const bool rosetta = std::filesystem::exists("/Library/Apple/usr/libexec/oah/libRosettaRuntime", ec);
+  for (const Zip &z : zips) {
+    const std::string at = z.file.filename().string() + ": ";
+    std::vector<std::string> unexpected, missing, differ;
+    for (const std::string &n : z.names)
+      if (!want.count(n) && !same.count(n) && !optional.count(n)) unexpected.push_back(n);
+    for (const std::set<std::string> *s : {&want, &same})
+      for (const std::string &n : *s)
+        if (!std::binary_search(z.names.begin(), z.names.end(), n)) missing.push_back(n);
+    for (const std::string &n : same)  // each under RoseGarden.app/Contents/, as the built app's Contents has it
+      if (std::binary_search(z.names.begin(), z.names.end(), n) &&
+          !same_file(built / path_from_utf8(n.substr(app.size())), z.dir / path_from_utf8(n)))
+        differ.push_back(n);
+    if (!unexpected.empty()) bad.push_back(at + "files that do not belong: " + listed(unexpected));
+    if (!missing.empty()) bad.push_back(at + "MISSING: " + listed(missing));
+    if (!differ.empty()) bad.push_back(at + "not as the build has them: " + listed(differ));
+    if (!z.links.empty()) bad.push_back(at + "links, where the app has none: " + listed(z.links));
+    for (const std::string &n : want)
+      if (n.rfind("licences/", 0) == 0 && std::filesystem::file_size(z.dir / path_from_utf8(n), ec) < 200)
+        bad.push_back(at + n + " is next to empty");
+    const std::filesystem::path bundle = z.dir / "RoseGarden.app", exe = bundle / "Contents" / "MacOS" / "RoseGarden";
+    const std::string bundle_s = path_to_utf8(bundle), exe_s = path_to_utf8(exe);
+    const std::string plist_s = path_to_utf8(bundle / "Contents" / "Info.plist");
+    const auto perms = std::filesystem::status(exe, ec).permissions();
+    if ((perms & std::filesystem::perms::owner_exec) == std::filesystem::perms::none)
+      bad.push_back(at + "the program is NOT executable once unpacked");
+    // Info.plist, read by plutil.
+    std::vector<std::string> plist_wrong;
+    for (const auto &[key, value] : plist) {
+      const Tool t = ask("/usr/bin/plutil", {"-extract", key, "raw", "-o", "-", plist_s});
+      if (t.code != 0 || t.out != value)
+        plist_wrong.push_back(std::string(key) + " is " + (t.code == 0 ? "\"" + t.out + "\"" : "NOT there") + ", not \"" +
+                              value + "\"");
+    }
+    if (!plist_wrong.empty()) bad.push_back(at + "Info.plist: " + listed(plist_wrong));
+    // The signature: whole (codesign --verify --strict), ad hoc, for the bundle's identifier.
+    const Tool verify = ask("/usr/bin/codesign", {"--verify", "--strict", "--verbose=2", bundle_s});
+    if (verify.code != 0) bad.push_back(at + "codesign --verify --strict says: " + verify.said());
+    const Tool shown = ask("/usr/bin/codesign", {"-dv", bundle_s});
+    const bool adhoc = shown.out.find("Signature=adhoc") != std::string::npos;
+    const bool ident = shown.out.find("Identifier=io.github.dodontommy.rosegarden") != std::string::npos;
+    if (!adhoc || !ident)
+      bad.push_back(at + "codesign -dv does NOT show an ad-hoc signature for io.github.dodontommy.rosegarden: " +
+                    shown.said());
+    // Its one architecture, the one its name promises.
+    const Tool archs = ask("/usr/bin/lipo", {"-archs", exe_s});
+    if (archs.code != 0 || archs.out != z.arch)
+      bad.push_back(at + "the program holds " + (archs.code == 0 ? "\"" + archs.out + "\"" : "?: " + archs.said()) +
+                    ", not " + z.arch + " alone");
+    // The oldest macOS it starts on (LC_BUILD_VERSION's minos), Info.plist's 13.0.
+    const Tool loads = ask("/usr/bin/otool", {"-l", exe_s});
+    std::string minos;
+    if (const size_t m = loads.out.find("minos "); m != std::string::npos)
+      minos = loads.out.substr(m + 6, loads.out.find_first_of(" \n", m + 6) - m - 6);
+    if (minos != "13.0")
+      bad.push_back(at + "the program is built for macOS " + (minos.empty() ? "?" : minos) + ", not 13.0");
+    // Every library it links: macOS's own.
+    const Tool libs = ask("/usr/bin/otool", {"-L", exe_s});
+    const std::vector<std::string> linked = linked_libraries(libs.out);
+    std::vector<std::string> foreign;
+    for (const std::string &l : linked)
+      if (!mac_system_library(l)) foreign.push_back(l);
+    if (libs.code != 0 || linked.empty()) bad.push_back(at + "otool -L could not list its libraries: " + libs.said());
+    if (!foreign.empty()) bad.push_back(at + "it links libraries a Mac does not have: " + listed(foreign));
+    // README.txt: the version and the Mac's words (opening an app that is not notarized, where files go), not Windows'.
+    const std::string readme = read_text(z.dir / "README.txt");
+    std::vector<std::string> readme_lacks;
+    for (const std::string &w : {"Rose Garden " + version, std::string("RoseGarden.app"), std::string("choose Open"),
+                                std::string("Open Anyway"), std::string("~/Library/Application Support/RoseGarden"),
+                                std::string("--data")})
+      if (readme.find(w) == std::string::npos) readme_lacks.push_back(w);
+    for (const std::string w : {"RoseGarden.exe", "%APPDATA%", "\r"})
+      if (readme.find(w) != std::string::npos) readme_lacks.push_back("no \"" + (w == "\r" ? "CR" : w) + "\"");
+    if (!readme_lacks.empty()) bad.push_back(at + "README.txt lacks: " + listed(readme_lacks));
+    // The program the launcher runs from this zip on a Mac: the app.
+    std::string runs;
+    if (manifest) {
+      runs = launcher_program(*manifest, z.names, false, false);
+      if (runs != "RoseGarden.app")
+        bad.push_back(at + "the launcher runs " + (runs.empty() ? "NOTHING" : runs) + " of " + programs_listed(*manifest) +
+                      ", not RoseGarden.app");
+    }
+    const std::string sum = check_sum_file(z.file, bad);
+    facts += (facts.empty() ? "" : "; ") + z.file.filename().string() + " (" +
+             std::to_string(std::filesystem::file_size(z.file, ec)) + " bytes): " + std::to_string(z.names.size()) +
+             " files, no links; RoseGarden.app (" + (archs.code == 0 ? archs.out : std::string("?")) + ", macOS " +
+             (minos.empty() ? "?" : minos) + " and newer, " + (adhoc ? "signed ad hoc" : "NOT signed ad hoc") +
+             (verify.code == 0 ? ", codesign --verify --strict passes" : ", codesign --verify FAILS") +
+             ", Info.plist's " + std::to_string(std::size(plist) - plist_wrong.size()) + " of " +
+             std::to_string(std::size(plist)) + " values right, linking " + std::to_string(linked.size()) +
+             " libraries, each macOS's own" + (foreign.empty() ? "" : " (NOT all)") + ") with recomplauncher.json, " +
+             "README.txt (the Mac words) and licences/ (10 texts) beside it; the launcher runs " +
+             (runs.empty() ? "NOTHING" : runs) + " from it" + sum;
+  }
+
+  // Each app started where it was unpacked, from another working folder, as the launcher starts it (the program its
+  // Info.plist names), where this Mac can run it; then the native app once more with no data folder given at all,
+  // and a home folder of the self-test's: ~/Library/Application Support/RoseGarden.
+  std::string start_note;
+  bool started = manifest.has_value();
+  if (manifest) {
+    for (const Zip &z : zips) {
+      const bool native = (z.arch == "arm64") == (arm64_mac != 0);
+      const std::string name = z.file.filename().string();
+      if (!native && !(arm64_mac && rosetta)) {
+        start_note += (start_note.empty() ? "" : "; ") + name + "'s app NOT started: " +
+                      (arm64_mac ? "Rosetta 2 is not installed on this Mac" : "an Intel Mac cannot run an arm64 app");
+        continue;
+      }
+      const std::filesystem::path bundle = z.dir / "RoseGarden.app";
+      const ReleaseStart r = start_released(
+          log, options, *manifest, bundle / "Contents" / "MacOS" / "RoseGarden", z.dir, work / ("elsewhere-" + z.word),
+          work / ("data-" + z.word), work / ("out-" + z.word), {},
+          native ? "release-start.png" : "release-mac-" + z.word + "-start.png", bundle / "Contents" / "Resources");
+      if (native) contents.shot = r.shot;
+      started = started && r.ok();
+      start_note += (start_note.empty() ? "" : "; ") + name + "'s RoseGarden.app" +
+                    (native ? "" : " (through Rosetta 2)") + " started from " +
+                    path_to_utf8(work / ("elsewhere-" + z.word)) + " as the launcher starts " +
+                    (options.game ? "Ibara's tile" : "the release with no ROM set chosen") + " (" + r.line +
+                    ") with RECOMPLAUNCHER=1: " + r.said() + (native || r.shot.empty() ? "" : " (" + r.shot + ")");
+      if (!native) continue;
+      // No --data and no RECOMPLAUNCHER_DATA: the Mac's own place for an app's files, under the home folder given.
+      const std::filesystem::path home = work / "home", elsewhere = work / "elsewhere-home", out = work / "out-home";
+      const std::filesystem::path want_data = home / "Library" / "Application Support" / "RoseGarden";
+      std::filesystem::create_directories(home, ec);
+      std::filesystem::create_directories(elsewhere, ec);
+      std::string error;
+      const int code =
+          run_program(bundle / "Contents" / "MacOS" / "RoseGarden", {"--selftest", path_to_utf8(out)}, elsewhere,
+                      {{"HOME", path_to_utf8(home)}, {"RECOMPLAUNCHER_DATA", ""}, {"RECOMPLAUNCHER", ""},
+                       {kChildVar, ""}, {"ROSEGARDEN_SELFTEST_PATHS", "1"}, {"ROSEGARDEN_SELFTEST_GROUP", ""}},
+                      120, error);
+      std::string child;
+      bool child_ok = false;
+      if (const auto report = json::parse(read_text(out / "selftest.json"), err))
+        if (const json::Value *steps = report->get("steps"))
+          for (const json::Value &s : steps->array)
+            if (s.str("name") == "paths-start") {
+              const json::Value *o = s.get("ok");
+              child_ok = o && o->boolean;
+              child = s.str("note");
+            }
+      const std::string data_said = "data folder: " + path_to_utf8(want_data.lexically_normal()) + ";";
+      const bool said = child.find(data_said) != std::string::npos;
+      const bool made = std::filesystem::is_directory(want_data, ec);
+      const bool good = code == 0 && child_ok && said && made;
+      started = started && good;
+      const std::string ended = code == 0 ? std::string() : "it ended with " + std::to_string(code) + " " + error + "; ";
+      start_note += "; started again with no data folder given (no --data, no RECOMPLAUNCHER_DATA), HOME " +
+                    path_to_utf8(home) + ": " +
+                    (good ? std::string("it made and used ~/Library/Application Support/RoseGarden there")
+                          : "NOT AS SAID: " + ended + (made ? "" : path_to_utf8(want_data) + " was NOT made; ") +
+                                "it reported: " + (child.empty() ? "NOTHING" : child));
+    }
+  } else {
+    start_note = "not started: the manifest cannot be read";
+  }
+  contents.ok = bad.empty() && started;
+  contents.note = facts + (bad.empty() ? "; nothing else is in either" : "; PROBLEMS: " + listed(bad, 12)) + "; " +
+                  start_note;
+  log.steps.push_back(contents);
+}
+
 // portable-paths: the program started again, as a process of its own, from a working folder that holds nothing (so
 // nothing it finds can come from there), with no ROM set, once for each way its data folder is chosen. Each start
 // reports, in a selftest.json of its own, the data folder it used, the folder it took as its own and what it found
@@ -659,9 +975,9 @@ void paths_step(SelftestLog &log, const Options &options) {
   const char *user = "APPDATA";
   std::vector<Case> cases = {{"no --data: %APPDATA%\\RoseGarden", {}, {no_launcher}, home(0) / "RoseGarden"}};
 #elif defined(__APPLE__)
-  // macOS's folder for it is the system's to say (SDL asks), whatever HOME holds: not started there.
   const char *user = "HOME";
-  std::vector<Case> cases;
+  std::vector<Case> cases = {{"no --data: ~/Library/Application Support/RoseGarden", {}, {no_launcher},
+                              home(0) / "Library" / "Application Support" / "RoseGarden"}};
 #else
   const char *user = "HOME";
   std::vector<Case> cases = {
@@ -799,11 +1115,10 @@ void packaging_selftests(SelftestLog &log, const Options &options, const std::fi
 void release_selftests(SelftestLog &log, const Options &options) {
 #ifdef _WIN32
   release_steps(log, options);  // the zip
-#elif !defined(__APPLE__)
-  linux_release_steps(log, options);  // the tarball and the AppImage
+#elif defined(__APPLE__)
+  mac_release_steps(log, options);  // the arm64 and the Intel zip
 #else
-  (void)log;
-  (void)options;
+  linux_release_steps(log, options);  // the tarball and the AppImage
 #endif
 }
 

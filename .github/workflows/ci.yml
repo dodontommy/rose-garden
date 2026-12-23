@@ -1,8 +1,9 @@
-# The build on GitHub, by hand (workflow_dispatch) or on a push to a branch named ci/...: the Windows build and the
-# Linux build, each as the release workflow builds it, and on each the self-test's steps that need no ROM set (no game
-# data is on GitHub): the start that asks for a set and its screens, and the group `release`, which checks the release
-# the build packed (the Windows zip; the Linux tarball and AppImage) and starts its unpacked program
-# (packaging/selftest_noroms.py). It makes no release; the pictures are kept as the run's artifacts.
+# The build on GitHub, by hand (workflow_dispatch) or on a push to a branch named ci/...: the Windows build, the
+# Linux build and the Mac build, each as the release workflow builds it, and on each the self-test's steps that need no
+# ROM set (no game data is on GitHub): the start that asks for a set and its screens, and the group `release`, which
+# checks the release the build packed (the Windows zip; the Linux tarball and AppImage; the two Mac zips) and starts
+# its unpacked program (packaging/selftest_noroms.py). It makes no release; the pictures are kept as the run's
+# artifacts (and the Mac zips, for a person to try on a Mac).
 name: ci
 
 on:
@@ -55,4 +56,37 @@ jobs:
         with:
           name: selftest-linux-x86_64
           path: build/linux/ci-selftest
+          if-no-files-found: ignore
+
+  macos:
+    # GitHub's macOS 15 runner, Apple Silicon: Apple Clang builds one program for arm64 and x86_64, and the build
+    # thins, signs and zips an app for each (packaging/macos/build.py).
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rosetta 2, so the Intel app is started too
+        run: |
+          sudo softwareupdate --install-rosetta --agree-to-license \
+            || echo "Rosetta 2 could not be installed: the Intel app is checked but not started"
+
+      - name: Build RoseGarden.app (arm64 and x86_64), its two zips, and run the self-test's steps that need no ROM set with no display
+        run: python3 packaging/macos/build.py --offscreen --selftest build/macos/ci-selftest
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-macos
+          path: |
+            build/macos/ci-selftest
+            build/macos/package-apps.txt
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-zips
+          path: |
+            build/macos/package/RoseGarden-*-macos-*.zip
+            build/macos/package/RoseGarden-*-macos-*.zip.sha256
           if-no-files-found: ignore

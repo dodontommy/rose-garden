@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/dodontommy/rose-garden/releases/latest"><b>Download the latest release</b></a>
-  · Windows x64 · Linux x86_64 (tarball or AppImage) · also on RecompLauncher
+  · Windows x64 · Linux x86_64 (tarball or AppImage) · macOS (Apple Silicon or Intel) · also on RecompLauncher
 </p>
 
 <p align="center">
@@ -41,6 +41,11 @@ the sets for the games you own.
    [Releases](https://github.com/dodontommy/rose-garden/releases/latest): on Windows unzip the `-windows-x64.zip`
    anywhere and start `RoseGarden.exe`; on Linux (glibc 2.35 or newer, a Steam Deck included) unpack the
    `-linux-x86_64.tar.gz` into a folder and start `./RoseGarden`, or keep the `-linux-x86_64.AppImage` and start it.
+   On a Mac (macOS 13 or newer) unzip the `-macos-arm64.zip` (Apple Silicon) or `-macos-x64.zip` (Intel) and move
+   `RoseGarden.app` where you like. The app is not notarized by Apple, so the first time you open it yourself,
+   Control-click (or right-click) it and choose Open, then Open again; on macOS 15 and newer, if no Open is offered,
+   choose Open Anyway under System Settings, Privacy & Security. After that it opens like any other app. When
+   RecompLauncher starts it, none of this is needed.
 3. Choose your ROM set once. Every file is checked, and a wrong or incomplete set is named file by file.
 
 ## A look around
@@ -124,6 +129,10 @@ uv run ibara check      # compare the machine with MAME
 The Linux build and its release run in a Docker container (`uv run python packaging/linux/build.py --package`):
 see [packaging/README.md](packaging/README.md).
 
+The Mac build runs on a Mac with Xcode's command-line tools, CMake and Python 3
+(`python3 packaging/macos/build.py`): it makes `RoseGarden.app` for Apple Silicon and Intel, and its two release
+zips. The same page says how.
+
 ## Licence and credits
 
 BSD 3-Clause ([LICENSE](LICENSE)). Third-party code is listed in [THIRD_PARTY.md](THIRD_PARTY.md).
@@ -136,5 +145,5 @@ Rose Garden is not affiliated with or endorsed by Cave. Ibara and Pink Sweets ar
 ## The log file
 
 Each start writes `rose-garden.log` in the data folder (`%APPDATA%\RoseGarden` on Windows,
-`~/.local/share/RoseGarden` on Linux, or the launcher's data folder for the game), keeping the start before's as
+`~/.local/share/RoseGarden` on Linux, `~/Library/Application Support/RoseGarden` on a Mac, or the launcher's data folder for the game), keeping the start before's as
 `rose-garden.old.log`. Attach it to a problem report: it holds no names, and nothing is ever sent anywhere.
