@@ -5,7 +5,10 @@
 //      plays saying its set is kept (rom-arg-per-game);
 //   6. the same data folder with no game named and a mistyped --rom for Ibara: the game select, Ibara behind it from
 //      the set that works, which stays the one remembered (no-game-named-select);
-// then, with no start of its own, the release the build packed (packaging/make_release.cmake):
+// then the program started again as a process of its own, from an empty working folder, once for each way its data
+// folder is chosen (with --data, RECOMPLAUNCHER_DATA, none: %APPDATA% on Windows, $XDG_DATA_HOME or ~/.local/share on
+// Linux), each start reporting the data folder it used and the files it found beside itself (portable-paths);
+// then, on Windows, with no start of its own, the release the build packed (packaging/make_release.cmake):
 //   - its recomplauncher.json against RecompLauncher's schema and against this program (manifest-valid);
 //   - its files, the .sha256 beside it (one line, its sum the zip's, a line feed and no carriage return), and the
 //     program unpacked from it started the way the launcher starts Ibara's tile, from a folder it
@@ -91,7 +94,7 @@ bool inside(const SDL_FRect &outer, const SDL_FRect &r) {
 }
 
 // manifest-valid and release-zip-contents: the zip beside the program, unpacked under `work`.
-void release_steps(SelftestLog &log, const Options &options) {
+[[maybe_unused]] void release_steps(SelftestLog &log, const Options &options) {
   SelftestLog::Step valid{"manifest-valid", false, "", ""}, contents{"release-zip-contents", false, "", ""};
   const char *base = SDL_GetBasePath();
   const std::filesystem::path exe_dir = path_from_utf8(base ? base : "");
@@ -313,10 +316,114 @@ void release_steps(SelftestLog &log, const Options &options) {
   log.steps.push_back(contents);
 }
 
+// portable-paths: the program started again, as a process of its own, from a working folder that holds nothing (so
+// nothing it finds can come from there), with no ROM set, once for each way its data folder is chosen. Each start
+// reports, in a selftest.json of its own, the data folder it used, the folder it took as its own and what it found
+// there (paths-start in add_packaging_steps).
+void paths_step(SelftestLog &log, const Options &options) {
+  SelftestLog::Step step{"portable-paths", false, "", ""};
+  const std::filesystem::path work = options.data / "selftest-paths", elsewhere = work / "elsewhere";
+  const std::filesystem::path program = this_program(), own = program_dir();
+  std::error_code ec;
+  std::filesystem::remove_all(work, ec);
+  std::filesystem::create_directories(elsewhere, ec);
+  struct Case {
+    std::string what;
+    std::vector<std::string> args;
+    std::vector<std::pair<std::string, std::string>> env;
+    std::filesystem::path want;
+  };
+  // Every start has a HOME (on Windows an APPDATA) of its own, a folder of the self-test's, so no start touches the
+  // person's own folders or finds what an earlier start made.
+  const auto home = [&](size_t i) { return work / ("home-" + std::to_string(i + 1)); };
+  const std::pair<std::string, std::string> no_launcher{"RECOMPLAUNCHER_DATA", ""};
+#ifdef _WIN32
+  const char *user = "APPDATA";
+  std::vector<Case> cases = {{"no --data: %APPDATA%\\RoseGarden", {}, {no_launcher}, home(0) / "RoseGarden"}};
+#elif defined(__APPLE__)
+  // macOS's folder for it is the system's to say (SDL asks), whatever HOME holds: not started there.
+  const char *user = "HOME";
+  std::vector<Case> cases;
+#else
+  const char *user = "HOME";
+  std::vector<Case> cases = {
+      {"no --data, XDG_DATA_HOME set: $XDG_DATA_HOME/RoseGarden", {},
+       {no_launcher, {"XDG_DATA_HOME", path_to_utf8(work / "xdg")}}, work / "xdg" / "RoseGarden"},
+      {"no --data, no XDG_DATA_HOME: ~/.local/share/RoseGarden", {}, {no_launcher, {"XDG_DATA_HOME", ""}},
+       home(1) / ".local" / "share" / "RoseGarden"},
+      {"no --data, XDG_DATA_HOME relative (which the specification says to ignore): ~/.local/share/RoseGarden", {},
+       {no_launcher, {"XDG_DATA_HOME", "relative/data"}}, home(2) / ".local" / "share" / "RoseGarden"},
+  };
+#endif
+  cases.push_back({"RECOMPLAUNCHER_DATA set, no --data: that folder", {},
+                   {{"RECOMPLAUNCHER_DATA", path_to_utf8(work / "launcher")}}, work / "launcher"});
+  cases.push_back({"--data and RECOMPLAUNCHER_DATA: --data's folder",
+                   {"--data", path_to_utf8(work / "given")},
+                   {{"RECOMPLAUNCHER_DATA", path_to_utf8(work / "launcher-not-this")}}, work / "given"});
+  bool ok = !program.empty() && !own.empty(), pictured = false;
+  std::string note = "the program (" + path_to_utf8(program) + ") started " + std::to_string(cases.size()) +
+                     " times from the empty folder " + path_to_utf8(elsewhere) + ", with no ROM set:";
+  for (size_t i = 0; i < cases.size(); ++i) {
+    Case &c = cases[i];
+    std::filesystem::create_directories(home(i), ec);
+    c.env.push_back({user, path_to_utf8(home(i))});
+    c.env.push_back({"ROSEGARDEN_SELFTEST_PATHS", "1"});
+    c.env.push_back({"ROSEGARDEN_SELFTEST_GROUP", ""});
+    const std::filesystem::path out = work / ("out-" + std::to_string(i));
+    std::vector<std::string> args = {"--selftest", path_to_utf8(out)};
+    args.insert(args.end(), c.args.begin(), c.args.end());
+    std::string error;
+    const bool was_there = std::filesystem::exists(c.want, ec);
+    const int code = run_program(program, args, elsewhere, c.env, 60, error);
+    // What it reported.
+    std::string child, err, shot;
+    bool child_ok = false;
+    if (const auto report = json::parse(read_text(out / "selftest.json"), err))
+      if (const json::Value *steps = report->get("steps"))
+        for (const json::Value &s : steps->array)
+          if (s.str("name") == "paths-start") {
+            const json::Value *o = s.get("ok");
+            child_ok = o && o->boolean;
+            child = s.str("note");
+            shot = s.str("shot");
+          }
+    const std::string data_said = "data folder: " + path_to_utf8(c.want.lexically_normal()) + ";";
+    const std::string own_said = "program folder: " + path_to_utf8(own.lexically_normal()) + ";";
+    const bool made = !was_there && std::filesystem::is_directory(c.want, ec);
+    const bool right = child.find(data_said) != std::string::npos && child.find(own_said) != std::string::npos;
+    const bool good = code == 0 && child_ok && right && made;
+    ok = ok && good;
+    note += " (" + std::to_string(i + 1) + ") " + c.what + ": " +
+            (good ? "it made and used " + path_to_utf8(c.want)
+                  : std::string("NOT AS SAID: ") + (code == 0 ? "" : "it ended with " + std::to_string(code) + " " + error + "; ") +
+                        (made ? "" : path_to_utf8(c.want) + " was NOT made; ") +
+                        (right ? "" : "it did NOT report that data folder and " + path_to_utf8(own) + " as its own; ")) +
+            (child.empty() ? "; it reported NOTHING" : i == 0 || !good ? "; it reported: " + child : "");
+    if (i == 0 && !shot.empty())
+      pictured = std::filesystem::copy_file(out / shot, log.out / "portable-paths.png",
+                                            std::filesystem::copy_options::overwrite_existing, ec);
+  }
+  // Nothing was written in the working folder.
+  const bool untouched = std::filesystem::is_empty(elsewhere, ec);
+  ok = ok && untouched && pictured;
+  note += std::string("; the working folder ") + (untouched ? "is still empty" : "is NOT EMPTY: it wrote there");
+  // The picture (the first start's screen, in the program's own type) is named here, not as the step's: the gate
+  // takes one of so few colours for a blank.
+  note += pictured ? " (portable-paths.png)" : "; its picture could NOT be had";
+  step.ok = ok;
+  step.note = note;
+  log.steps.push_back(step);
+}
+
 }  // namespace
 
 bool selftest_release_child() {
   const char *v = SDL_getenv(kChildVar);
+  return v && std::string(v) == "1";
+}
+
+bool selftest_paths_child() {
+  const char *v = SDL_getenv("ROSEGARDEN_SELFTEST_PATHS");
   return v && std::string(v) == "1";
 }
 
@@ -368,7 +475,10 @@ void packaging_selftests(SelftestLog &log, const Options &options, const std::fi
     App app(o);
     app.run();
   }
-  release_steps(log, options);
+  paths_step(log, options);
+#ifdef _WIN32
+  release_steps(log, options);  // the release zip is the Windows release: elsewhere the build makes none
+#endif
 }
 
 void App::add_packaging_steps() {
@@ -573,6 +683,30 @@ void App::add_packaging_steps() {
                          (settings ? "settings.toml written in the data folder" : "NO settings.toml");
       const bool wrote = shoot("release-start.png", note);
       step("release-start", ok && wrote, "release-start.png", note);
+      quit_ = true;
+      return true;
+    });
+  } else if (opt_.selftest_phase == kPathsSelftestPhase) {
+    // Started by portable-paths from an empty working folder, with no ROM set: the screen that asks for one, drawn in
+    // the program's own type and words, which it found beside itself.
+    S_.push_back(wait(30));
+    S_.push_back([=, this] {
+      std::error_code ec;
+      size_t en_keys = 0;
+      for (const LanguageInfo &l : languages())
+        if (l.code == "en") en_keys = l.keys;
+      const bool words = en_keys > 0 && languages().size() >= 2 && message_.title == tr(S::kNoSetTitle);
+      const bool ok = mode_ == Mode::kMessage && text_.ok() && ui_->legal_ok() && words &&
+                      std::filesystem::is_directory(opt_.data, ec);
+      std::string note = "data folder: " + path_to_utf8(opt_.data.lexically_normal()) +
+                         "; program folder: " + path_to_utf8(program_dir().lexically_normal()) +
+                         "; working folder: " + path_to_utf8(std::filesystem::current_path(ec)) + "; " +
+                         (text_.ok() ? "its fonts found" : "its fonts NOT found") + ", " +
+                         std::to_string(languages().size()) + " languages (English with " + std::to_string(en_keys) +
+                         " strings), the licence texts " + (ui_->legal_ok() ? "found" : "NOT found") + "; it shows " +
+                         (mode_ == Mode::kMessage ? "\"" + message_.title + "\"" : "NO message");
+      const bool wrote = shoot("paths-start.png", note);
+      step("paths-start", ok && wrote, "paths-start.png", note);
       quit_ = true;
       return true;
     });

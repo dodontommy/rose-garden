@@ -57,6 +57,7 @@ copy-fits
 play-arg-title
 rom-arg-per-game
 no-game-named-select
+portable-paths
 manifest-valid
 release-zip-contents
 blk-card-ready

@@ -146,6 +146,11 @@ constexpr int kDropIbaraSelftestPhase = 46, kDropReplaySelftestPhase = 47, kDrop
 void drop_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int phase);
 // This process was started by the release-zip-contents step, from the unpacked release, for one start of its own.
 bool selftest_release_child();
+// This process was started by the portable-paths step (selftest_packaging.cpp), from another working folder and with
+// no ROM set, for one start of its own (this phase) that reports where its files are. Far from the other phases'
+// numbers (the next-drop steps' are 46 to 49, the art's 50), which other tasks add to one after another.
+constexpr int kPathsSelftestPhase = 90;
+bool selftest_paths_child();
 
 class App {
  public:

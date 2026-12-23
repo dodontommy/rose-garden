@@ -22,7 +22,11 @@ std::string shown_mtime(const std::filesystem::path &p) {
   std::error_code ec;
   const auto ft = std::filesystem::last_write_time(p, ec);
   if (ec) return {};
+#if __cpp_lib_chrono >= 201907L
   const auto sys = std::chrono::clock_cast<std::chrono::system_clock>(ft);
+#else
+  const auto sys = std::chrono::file_clock::to_sys(ft);  // GCC's and Clang's libraries: no clock_cast yet
+#endif
   const SDL_Time t = std::chrono::duration_cast<std::chrono::nanoseconds>(sys.time_since_epoch()).count();
   SDL_DateTime d{};
   if (!SDL_TimeToDateTime(t, &d, true)) return {};

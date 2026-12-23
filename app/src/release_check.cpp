@@ -23,6 +23,18 @@
 #include <windows.h>
 #include <aclapi.h>
 #include <bcrypt.h>
+#else
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cerrno>
+
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
+extern char **environ;
 #endif
 
 namespace rg {
@@ -342,7 +354,8 @@ int run_program(const std::filesystem::path &exe, const std::vector<std::string>
     }
     FreeEnvironmentStringsW(block);
   }
-  for (const auto &[k, v] : env) vars.push_back(wide(k) + L"=" + wide(v));
+  for (const auto &[k, v] : env)
+    if (!v.empty()) vars.push_back(wide(k) + L"=" + wide(v));
   std::stable_sort(vars.begin(), vars.end(), [](const std::wstring &a, const std::wstring &b) {
     return _wcsicmp(a.substr(0, a.find(L'=', 1)).c_str(), b.substr(0, b.find(L'=', 1)).c_str()) < 0;
   });
@@ -375,9 +388,79 @@ int run_program(const std::filesystem::path &exe, const std::vector<std::string>
   CloseHandle(pi.hProcess);
   return code;
 #else
-  (void)exe, (void)args, (void)cwd, (void)env, (void)seconds;
-  error = "starting the program is done on Windows only";
+  // Everything the child needs is made before fork: between fork and exec only async-signal-safe calls are made.
+  std::vector<std::string> argv_s = {path_to_utf8(exe)}, env_s;
+  argv_s.insert(argv_s.end(), args.begin(), args.end());
+  for (char **p = environ; p && *p; ++p) {
+    const std::string v = *p;
+    const std::string name = v.substr(0, v.find('='));
+    bool replaced = false;
+    for (const auto &kv : env) replaced = replaced || kv.first == name;
+    if (!replaced) env_s.push_back(v);
+  }
+  for (const auto &[k, v] : env)
+    if (!v.empty()) env_s.push_back(k + "=" + v);
+  std::vector<char *> argv, envp;
+  for (std::string &s : argv_s) argv.push_back(s.data());
+  for (std::string &s : env_s) envp.push_back(s.data());
+  argv.push_back(nullptr);
+  envp.push_back(nullptr);
+  const std::string dir = path_to_utf8(cwd), file = argv_s[0];
+  const pid_t pid = fork();
+  if (pid < 0) {
+    error = "cannot start " + file + ": " + std::strerror(errno);
+    return -1;
+  }
+  if (pid == 0) {
+    if (chdir(dir.c_str()) != 0) _exit(126);
+    const int niced = nice(10);  // below normal, as on Windows; it runs anyway if that cannot be had
+    (void)niced;
+    execve(file.c_str(), argv.data(), envp.data());
+    _exit(127);
+  }
+  int status = 0;
+  for (int waited_ms = 0;; waited_ms += 10) {
+    const pid_t r = waitpid(pid, &status, WNOHANG);
+    if (r == pid) break;
+    if (r < 0) {
+      error = std::string("cannot wait for it: ") + std::strerror(errno);
+      return -1;
+    }
+    if (waited_ms >= seconds * 1000) {
+      kill(pid, SIGKILL);
+      waitpid(pid, &status, 0);
+      error = "it did not end within " + std::to_string(seconds) + " s";
+      return -1;
+    }
+    usleep(10000);
+  }
+  if (WIFEXITED(status)) {
+    const int code = WEXITSTATUS(status);
+    if (code == 126) error = "it could not go into " + dir;
+    if (code == 127) error = "cannot start " + file;
+    return code;
+  }
+  error = "it ended on signal " + std::to_string(WIFSIGNALED(status) ? WTERMSIG(status) : 0);
   return -1;
+#endif
+}
+
+std::filesystem::path this_program() {
+#ifdef _WIN32
+  std::wstring buf(32768, L'\0');
+  const DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+  buf.resize(n < buf.size() ? n : 0);
+  return std::filesystem::path(buf);
+#elif defined(__APPLE__)
+  uint32_t size = 0;
+  _NSGetExecutablePath(nullptr, &size);
+  std::string buf(size, '\0');
+  if (_NSGetExecutablePath(buf.data(), &size) != 0) return {};
+  std::error_code ec;
+  return std::filesystem::canonical(path_from_utf8(buf.c_str()), ec);
+#else
+  std::error_code ec;
+  return std::filesystem::read_symlink("/proc/self/exe", ec);
 #endif
 }
 

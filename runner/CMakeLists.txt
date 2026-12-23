@@ -27,6 +27,9 @@ if(MSVC)
   # /fp:precise (MSVC's default, made explicit): the sound decoder (mpeg_audio.cpp) must do its double arithmetic
   # in source order, without contraction into fused multiply-adds, to give MAME's samples.
   target_compile_options(ibara-machine PRIVATE /W4 /utf-8 /fp:precise)
+else()
+  # GCC and Clang: the same, said their way (no contraction into fused multiply-adds, which GCC allows by default).
+  target_compile_options(ibara-machine PRIVATE -Wall -Wextra -ffp-contract=off)
 endif()
 
 # ibara-headless: runs the game without a window and writes a trace (docs/spec/trace-format.md).
@@ -34,6 +37,8 @@ add_executable(ibara-headless main.cpp)
 target_link_libraries(ibara-headless PRIVATE ibara-machine)
 if(MSVC)
   target_compile_options(ibara-headless PRIVATE /W4 /utf-8 /fp:precise)
+else()
+  target_compile_options(ibara-headless PRIVATE -Wall -Wextra -ffp-contract=off)
 endif()
 
 add_subdirectory(recomp)  # the recompiler and its proof (recomp/README.md); the machine does not use it yet

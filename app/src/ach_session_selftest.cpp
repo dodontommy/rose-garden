@@ -50,6 +50,16 @@
 #include <windows.h>
 #undef near
 #undef far
+#else
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include <cstring>
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0  // macOS: no SIGPIPE flag on send; the program's end is seen by recv first
+#endif
 #endif
 
 namespace rg {
@@ -79,16 +89,18 @@ void set_env(const char *name, const std::string &value) {
 }
 
 // RecompLauncher's side of the channel, as its SPEC.md has it: a named pipe in byte mode that the library connects to
-// (RL_SESSION). Every line the program sends is kept; a hello is answered with quiet and a list.
+// (RL_SESSION); on Linux and macOS a Unix socket, whose path RL_SESSION gives (the library's conn_open). Every line the
+// program sends is kept; a hello is answered with quiet and a list.
 class FakeLauncher {
  public:
-  explicit FakeLauncher(const std::string &name) : path_("\\\\.\\pipe\\" + name) {
 #ifdef _WIN32
+  explicit FakeLauncher(const std::string &name) : path_("\\\\.\\pipe\\" + name) {
+#else
+  explicit FakeLauncher(const std::string &name)
+      : path_(path_to_utf8(std::filesystem::temp_directory_path() / (name + ".sock"))) {
+#endif
     thread_ = std::thread([this] { serve(); });
     while (!ready_) std::this_thread::yield();
-#else
-    failed_ = true;
-#endif
   }
   ~FakeLauncher() { stop(); }
   FakeLauncher(const FakeLauncher &) = delete;
@@ -116,11 +128,74 @@ class FakeLauncher {
       Sleep(5);
     }
     thread_.join();
+#else
+    if (!thread_.joinable()) return;
+    stop_ = true;  // the thread looks every few milliseconds
+    thread_.join();
 #endif
   }
 
  private:
-#ifdef _WIN32
+  // The whole lines in `buf`, kept; a hello answered through `answer`.
+  template <typename Answer>
+  void take_lines(std::string &buf, Answer answer) {
+    for (size_t nl; (nl = buf.find('\n')) != std::string::npos;) {
+      std::string line = buf.substr(0, nl);
+      buf.erase(0, nl + 1);
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      if (line.find("\"t\":\"hello\"") != std::string::npos)
+        answer(std::string("{\"t\":\"quiet\"}\n{\"t\":\"list\",\"achievements\":[],\"leaderboards\":[]}\n"));
+      std::lock_guard<std::mutex> l(mu_);
+      lines_.push_back(std::move(line));
+    }
+  }
+#ifndef _WIN32
+  void serve() {
+    const int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    sockaddr_un sa{};
+    sa.sun_family = AF_UNIX;
+    unlink(path_.c_str());
+    if (s < 0 || path_.size() >= sizeof sa.sun_path) {
+      if (s >= 0) close(s);
+      failed_ = true;
+      ready_ = done_ = true;
+      return;
+    }
+    std::memcpy(sa.sun_path, path_.c_str(), path_.size() + 1);
+    if (bind(s, reinterpret_cast<sockaddr *>(&sa), sizeof sa) != 0 || listen(s, 4) != 0) {
+      close(s);
+      failed_ = true;
+      ready_ = done_ = true;
+      return;
+    }
+    ready_ = true;
+    // One connection at a time, as the pipe above serves them, each read until the program lets go of it.
+    while (!stop_) {
+      pollfd wait_for{s, POLLIN, 0};
+      if (poll(&wait_for, 1, 5) <= 0) continue;
+      const int c = accept(s, nullptr, nullptr);
+      if (c < 0) continue;
+      ++connections_;
+      std::string buf;
+      char chunk[4096];
+      for (;;) {  // on stop, what is still in the socket is read first
+        pollfd in{c, POLLIN, 0};
+        if (poll(&in, 1, 5) <= 0) {
+          if (stop_) break;
+          continue;
+        }
+        const ssize_t got = recv(c, chunk, sizeof chunk, 0);
+        if (got <= 0) break;
+        buf.append(chunk, static_cast<size_t>(got));
+        take_lines(buf, [c](const std::string &answer) { send(c, answer.data(), answer.size(), MSG_NOSIGNAL); });
+      }
+      close(c);
+    }
+    close(s);
+    unlink(path_.c_str());
+    done_ = true;
+  }
+#else
   void serve() {
     while (!stop_) {
       HANDLE p = CreateNamedPipeA(path_.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
@@ -141,18 +216,10 @@ class FakeLauncher {
       DWORD got = 0;
       while (ReadFile(p, chunk, sizeof chunk, &got, nullptr) && got > 0) {
         buf.append(chunk, got);
-        for (size_t nl; (nl = buf.find('\n')) != std::string::npos;) {
-          std::string line = buf.substr(0, nl);
-          buf.erase(0, nl + 1);
-          if (!line.empty() && line.back() == '\r') line.pop_back();
-          if (line.find("\"t\":\"hello\"") != std::string::npos) {
-            const std::string answer = "{\"t\":\"quiet\"}\n{\"t\":\"list\",\"achievements\":[],\"leaderboards\":[]}\n";
-            DWORD put = 0;
-            WriteFile(p, answer.data(), static_cast<DWORD>(answer.size()), &put, nullptr);
-          }
-          std::lock_guard<std::mutex> l(mu_);
-          lines_.push_back(std::move(line));
-        }
+        take_lines(buf, [p](const std::string &answer) {
+          DWORD put = 0;
+          WriteFile(p, answer.data(), static_cast<DWORD>(answer.size()), &put, nullptr);
+        });
       }
       DisconnectNamedPipe(p);
       CloseHandle(p);
@@ -160,8 +227,8 @@ class FakeLauncher {
     ready_ = true;
     done_ = true;
   }
-  std::thread thread_;
 #endif
+  std::thread thread_;
   std::string path_;
   std::atomic<bool> ready_{false}, stop_{false}, done_{false}, failed_{false};
   std::atomic<int> connections_{0};
@@ -509,7 +576,7 @@ void App::add_session_steps() {
     });
     S_.push_back([this, id, settled] {
       if (settled(id)) return true;
-      if (SDL_GetTicksNS() - st_->started_ns > 200000000000ull) return true;  // the credit below says it never came
+      if (st_->spent_ns() > start_share_ns(renderer_, 200)) return true;  // the credit below says it never came
       return false;
     });
     S_.push_back([this, id] {
@@ -663,7 +730,7 @@ void App::add_session_steps() {
       const uint64_t f = machine_->frame();
       const bool over = tk.game_overs() > 0 && f >= tk.game_over_frame() + 60;
       const bool gave_up = g.play_from && f > g.play_from + kCoinAfter + kGiveUp;
-      if (!over && !gave_up && SDL_GetTicksNS() - st_->started_ns < 215000000000ull) return false;
+      if (!over && !gave_up && st_->spent_ns() < start_share_ns(renderer_, 215)) return false;
       Credit &c = g.start->credits.back();
       c.happened = ach_.happened();
       c.reported = ach_.reported();

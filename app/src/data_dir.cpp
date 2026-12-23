@@ -11,6 +11,11 @@
 #include "strings.h"
 #include "utf8.h"
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+#include <pwd.h>
+#include <unistd.h>
+#endif
+
 namespace rg {
 
 std::filesystem::path default_data_dir() {
@@ -18,13 +23,27 @@ std::filesystem::path default_data_dir() {
 #ifdef _WIN32
   if (const char *appdata = SDL_getenv("APPDATA"); appdata && *appdata)
     return path_from_utf8(appdata) / "RoseGarden";
+#elif !defined(__APPLE__)
+  // The XDG base directories: $XDG_DATA_HOME, which must be an absolute path (empty or relative, it is ignored, as the
+  // specification says), else ~/.local/share.
+  if (const char *xdg = SDL_getenv("XDG_DATA_HOME"); xdg && xdg[0] == '/') return path_from_utf8(xdg) / "RoseGarden";
+  const char *home = SDL_getenv("HOME");
+  if (!home || home[0] != '/')
+    if (const passwd *pw = getpwuid(getuid())) home = pw->pw_dir;
+  if (home && home[0] == '/') return path_from_utf8(home) / ".local" / "share" / "RoseGarden";
 #endif
+  // macOS: ~/Library/Application Support/RoseGarden.
   if (char *pref = SDL_GetPrefPath(nullptr, "RoseGarden")) {
     std::filesystem::path p = path_from_utf8(pref);
     SDL_free(pref);
     return p;
   }
   return std::filesystem::path("RoseGarden-data");
+}
+
+std::filesystem::path program_dir() {
+  const char *base = SDL_GetBasePath();
+  return path_from_utf8(base ? base : "");
 }
 
 std::filesystem::path game_dir(const std::filesystem::path &data_dir, const std::string &game_id) {

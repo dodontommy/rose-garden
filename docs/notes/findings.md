@@ -1700,3 +1700,170 @@ old runner wrote at frame 9000, loaded into the new one, plays on to frame 18,00
   the cache model's misses 5%, the head checks 2%. Three further tries there were measured and dropped: the
   post-instruction switches as ordered tests (0.99), every cache hit taken inline (0.97), and one bit per compiled
   instruction saying that nothing follows it but the next (1.00-1.05).
+## Linux (the `linux-build` task, 2026-12-22)
+
+- **One source.** The same tree builds with MSVC, with GCC 12 and with Clang 15. What only Windows has sits beside
+  its other-system part behind `#ifdef _WIN32` (and `__APPLE__` where macOS differs from Linux): the update check's
+  request (`update.cpp`), the self-test's start of the program (`run_program` and `this_program` in
+  `release_check.cpp`), the fake launcher of the session self-test (`ach_session_selftest.cpp`), the data folder
+  (`data_dir.cpp`). `cpu_time.cpp`, `power_on_clock.cpp` and the file reads had their other part already. In CMake,
+  `/W4 /utf-8` stay MSVC's; GCC and Clang get `-Wall -Wextra`, and the machine `-ffp-contract=off`, the same rule as
+  MSVC's `/fp:precise` (GCC contracts `a*b+c` into a fused multiply-add by default where the target has one; the
+  sound decoder's double arithmetic must stay in source order). winhttp, advapi32 and bcrypt stay `if(WIN32)`; the
+  `WIN32` keyword of `add_executable` means nothing to CMake elsewhere. What GCC refused, and the fix: `app/src`
+  given with `-I` made the program's `strings.h` stand in for the C library's `<strings.h>` (which `<string.h>`
+  includes), so GCC and Clang get `-iquote app/src` instead; `std::chrono::clock_cast` is not in GCC 12's library
+  (nor libc++), whose `file_clock::to_sys` does the same; a `constexpr` local a lambda used by reference is now
+  `static constexpr`.
+- **The build** (`packaging/linux/build.py`, `packaging/linux/Dockerfile`). Docker Desktop, an Ubuntu 22.04 image
+  (glibc 2.35) with GCC 12, Clang 15, Ninja, CMake 3.31.6 from PyPI (22.04's own is 3.22) and the headers SDL's back
+  ends build against; the tree mounted read-only, the build in `build/linux/<compiler>/`, at most 8 jobs under
+  `nice`. SDL 3.4.22 is linked statically as on Windows, with every back end a desktop or a Steam Deck needs loaded
+  by SDL itself at run time: video x11, wayland (with libdecor) and kmsdrm; audio pipewire, pulseaudio, alsa and
+  jack; hidapi with libusb; dbus, ibus and udev. The C++ runtime is linked in (`-static-libstdc++ -static-libgcc`).
+  `ldd build/linux/gcc/RoseGarden`: `linux-vdso.so.1`, `libm.so.6`, `libc.so.6`, `/lib64/ld-linux-x86-64.so.2`:
+  glibc alone, on every Linux; the newest glibc symbol version it asks for is GLIBC_2.35. The Clang 15 build
+  (`--compiler clang`, into `build/linux/clang/`) builds and needs the same. The GCC build tried in an
+  `archlinux:latest` container (what SteamOS 3 is made from; glibc 2.44): `ldd` finds the same four, its update
+  check's request through Arch's `/usr/lib/libcurl.so.4` was answered 200, and its start with no ROM set (the self-test
+  of the screen that asks for one) ended with 0.
+- **Where files go.** The data folder: `--data`, else `RECOMPLAUNCHER_DATA`, else on Linux `$XDG_DATA_HOME/RoseGarden`
+  (an absolute path; an empty or relative one is ignored, as the XDG specification says) or `~/.local/share/RoseGarden`
+  (HOME, else the password database's home); macOS keeps SDL's `~/Library/Application Support/RoseGarden`. SDL's own
+  `SDL_GetPrefPath` is not used on Linux: it reads an empty `XDG_DATA_HOME` before its first byte. The program's own
+  files (assets, lang, the achievement lists) are found from SDL_GetBasePath, which on Linux reads `/proc/self/exe`:
+  never the working folder. The self-test step `portable-paths` (every system) starts the program again as a process
+  of its own (`fork` and `execve` on Linux, `CreateProcessW` on Windows) from an empty working folder with no ROM
+  set, once for each way: on Linux `XDG_DATA_HOME` set, unset, and relative, `RECOMPLAUNCHER_DATA`, and `--data`
+  with `RECOMPLAUNCHER_DATA` (on Windows `%APPDATA%` instead of the first three), each with a HOME (APPDATA) of the
+  self-test's own. Each start reports the data folder it used and the folder it took as its own, that it found its
+  fonts, both languages and the licence texts there and showed the screen asking for a set; the step checks each
+  data folder was made by that start, and that nothing was written in the working folder.
+- **The update check's one request on Linux** (`update.cpp`): libcurl, loaded at run time with `dlopen`, so the program
+  links nothing for it: `libcurl.so.4`, else `libcurl-gnutls.so.4`, else `libcurl-nss.so.4`. A stock Ubuntu 22.04
+  desktop has the first two (Ubuntu's `ubuntu-22.04.5-desktop-amd64.manifest` lists `libcurl4` and
+  `libcurl3-gnutls`, 7.81.0); SteamOS is Arch, whose pacman needs libcurl.so.4. The names, the
+  option numbers and the way are the achievements library's own (`rl_ra_http.c`). It asks GET
+  `https://api.github.com/repos/dodontommy/rose-garden/releases/latest` with the User-Agent `RoseGarden/<version>`, no
+  cookies and no credentials, redirects followed (as WinHTTP does), 5 s to connect and 15 s in all, TLS with the
+  system's certificates; with no libcurl it asks nothing, as when offline. Tried once in the build image (Ubuntu
+  22.04, libcurl-gnutls.so.4): GitHub answered 200 (5,958 bytes, release 0.1.1).
+- **Achievements on Linux.** The library (RecompAchievements at the pinned commit, `sdk/src/rl_achievements.c`,
+  `conn_open`) connects on Linux and macOS to a Unix socket whose path `RL_SESSION` gives (or `tcp:host:port`), where
+  Windows opens the named pipe `\\.\pipe\<RL_SESSION>`; the rest is the same. The session self-test's fake launcher
+  serves such a socket (in the temporary folder) on Linux, the pipe on Windows.
+- **The self-test on Linux** (`uv run python packaging/linux/build.py --selftest build/linux/selftest --roms
+  C:/Tools/mame/roms`). Each group runs in a container of its own from the image (`--network none`), at most 8 at
+  once through the same machine-wide slots as `ibara smoke`, the ROM folder mounted read-only at `/roms`, the data
+  folder a Docker volume made for the run and removed after it (no ROM or anything made from one lands in the tree or
+  an image layer), the result merged into `build/linux/selftest/selftest.json` with the pictures beside it. No display:
+  SDL's `offscreen` video driver and its `software` renderer, which draw real frames into memory, read back for the
+  pictures as on Windows. The owner's replays (`next-drop-replays`), found as the program finds them run from the
+  tree, a folder `_owner-replays` in the tree or above it, are mounted read-only and named by
+  `ROSEGARDEN_OWNER_REPLAYS`. Run on 2026-12-23 against the final tree (this task's work on the integration branch
+  with the short groups and the Next Drop steps), as a full `uv run ibara smoke` on Windows just before it:
+  **Windows 131 steps, Linux 129 steps, 0 failed**. The two not on Linux are the Windows zip's:
+  `manifest-valid` (it checks `recomplauncher.json` as packed in `RoseGarden-<version>-windows-x64.zip`; on Linux the
+  build copies the same file beside the program, which `start-args-open-select` and `start-args-bad-set-said` start
+  the program with, as the launcher would) and `release-zip-contents` (it unpacks that zip, reads its DLL imports and
+  `.sha256`, and starts its `RoseGarden.exe` from a folder Windows' access list makes read-only). `build.py` fails
+  if any other Windows step is missing or any step fails, if a step's picture is missing, smaller than 320x240 or has
+  fewer than 16 colours (`ibara smoke`'s check), or if the program given no ROM set does not end non-zero. The Linux
+  steps are the Windows list minus those two, name for name (`app/selftest-steps.txt`), `portable-paths` included.
+  On Linux the files the program reads beside it (assets, lang, the achievement lists, the licences) and the
+  launcher's manifest are copied by a rule of their own (`rosegarden-files`), remade when any of them changes, as the
+  Windows zip's rule does there: a change to a lang file alone reaches the build folder without the program being
+  linked again (tried: `app/lang/en.toml` touched, the next build ran that rule alone).
+- **The same game on both.** `uv run python packaging/linux/compare.py local/selftest build/linux/selftest` reads both
+  results step by step. 92 of the 129 notes are word for word the same, and those include every credit played from
+  a scripted frame with nothing on the clock in it: the owner's own two credits played back as replays
+  (`next-drop-replays`: Ibara's 3335 frames of play with 133 items, Pink Sweets' 7096 with 38, every drop where
+  Windows has it), the Next Drop credits (`next-drop-ibara`, `next-drop-blk`, `next-drop-pink`: stage 1's boss and
+  every item to it), the achievements (`ach-score-sent`: game over at frame 4584 with 65950;
+  `ach-stage-clear-fires`: the boss beaten at frame 11880, stage 1 cleared at 12468; `pink-achievements`: game over
+  at 4319 with 9260, a credit to its stage's end at 10942 with 3135140; `blk-achievements`: game over at 4696 with
+  93710, stage 1 cleared at 8101 with 10240370; `ach-session-ibara`, `-blk`, `-pink`, `-none`: game overs with
+  1030210, 1017240 and 1000650), their replays (`ach-replay-silent`: to frame 4584 with 65950), the gadgets
+  (`gadget-boss-bar`: the boss beaten at 11880, score 149554 to 249564, a state of frame 7425 played again for 304
+  frames the same;
+  `gadget-rank-moves`, `gadget-medal-chain`, `gadget-item-order`, `gadget-bombs`: game over at 3615;
+  `gadget-score-pace`: game overs with 16110, 41410 and 30200; `pink-gadgets`, `blk-gadgets`: every life, 1UP, drop
+  and boss frame; `speed-gadget-tracks`), `blk-play` (coin at 1500, score 3600 at 2800), the sound
+  (`loudness-equal`, `menu-sound-level`, `game-volume-trim`: the same dBFS to the hundredth, so the decoder's double
+  arithmetic is the same with `-ffp-contract=off`), `sound-plays`, `rapid-fire-rate`, `fast-forward`, `slow-motion`,
+  `frame-advance`, and every check of the screens before a ROM set. The 37 others differ in:
+  - 11 by a path or a time of day alone: `/roms/ibara.zip` against `C:\Tools\mame\roms\ibara.zip`, `/` against `\`,
+    file names stamped with the hour (`screenshot-native`, `game-data-panel`, `mame-import-roundtrip`,
+    `play-arg-title`, `no-game-named-select`, `start-args-open-select`, `start-args-bad-set-said`,
+    `blk-data-separate`, `pink-data-separate`, `portable-paths` (5 starts on Linux, 3 on Windows),
+    `bad-romset-many-problems` (a 210-character path against 213).
+  - 4 by what the wall clock measures: `idle-redraw` (after a key press Linux drew 7 frames in 0.3 s, Windows 1667:
+    the software renderer composes a 1920x1080 frame in about 40 ms on one core, beside 7 other containers; both above
+    the step's floor), `pace-by-clock` (602 frames in 10.011 s on Linux, 600 in 10.001 on Windows, the gadget's pace
+    60.37 against 59.90, and the sound queued at the end), and the seconds `blk-card-ready` and `pink-card-ready` took
+    to cut the other games' art while the cards were shown (8.5 and 19.5 s against 9.4 and 19.6).
+  - 6 by a measure taken on a scaled or blended picture: `boot-picture` (the same frame 700, the same 71520 lit
+    pixels; 472 colours on the screen against 417), `type-title-menu`, `title-menu-japanese` and `language-files` (the
+    menu's words differ from the English by 8.8 against 8.9), `cards-even` (a card's picture against its game's art:
+    1.3, 1.9 and 1.2 off against 1.1, 1.5 and 0.9; at most 6 allowed) and `rank-gauge-direction` (the same rank in
+    work RAM, `00cf75b8`, its bar measured on the picture 25.69 px against 25.70: the bar's end is blended). SDL's
+    software renderer scales with its own bilinear filter where Direct3D 11's GPU sampler filters on Windows; pictures
+    drawn 1:1 or whole-number scaled are the same.
+  - 13 by the board's frame a menu-driven credit starts at: `state-slots`, `state-exact`, `replays-page`,
+    `replay-exact`, `pause-menu`, `display-rotated-90`, `display-crt-filter`, `display-side-art`, Black Label's
+    `blk-state-exact` and `blk-replay-exact`, and Pink Sweets' `pink-play`, `pink-state-exact` and
+    `pink-replay-exact`. These credits are reached through the guide and the menus, whose easing runs on the clock
+    while the board runs behind them one frame a loop; a slower loop reaches the coin, or the pause, at another board
+    frame (Pink Sweets' coin at 1500 on Linux, 1572 on Windows), so the credit is a different one. They differ between
+    Windows runs too: in the seven Windows runs of this task (the gate's among them) `state-exact` saved at frames 3000
+    to 3005, `replay-exact` ended at 3302 to 3307, Pink Sweets' coin went in at 1505 to 1572 and `pink-state-exact`
+    saved at 2824 to 2892; on Linux 2987, 3289, 1500 and 2810 in the final run (2989 to 2990, 3291 to 3292, 1500 and
+    2810 in earlier ones).
+  - 3 by the 10 s on the clock inside the play gadgets' credit: `pace-by-clock` runs the board by the clock as for a
+    player in the middle of the credit that `gadgets-full`, `gadgets-compact` and `cpu-timing-replay` go on with, so
+    what follows is shifted by the frames those 10 s held (in the final runs 602 on Linux, 600 on Windows; 599 to 601
+    in earlier runs of either): `gadgets-full` at frame 4504 against 4502, `gadgets-compact` 4505 against 4503, the
+    first credit's replay played back exact to frame 4507 against 4505 (4504 to 4506 in earlier Windows runs, 4505
+    and 4506 in earlier Linux ones), two frames later each, as the 10 s held two more. Their pace figures and the
+    panels' difference from the screen without them (63.5 and 45.7 against 63.2 and 45.5) are the clock's. The second
+    credit, with nothing on the clock, ends at frame 1862 on both.
+  Each of these steps checks its own credit against itself (the state loaded back, the replay played to its end:
+  RAM and picture hashes the same) and passed on both.
+- **The pictures.** Of the pictures in both results, those that differ by more than text's anti-aliasing, each looked
+  at, in the final runs: the gameplay pictures of the menu-driven credits above (`display-*`, `pause-menu`,
+  `state-slots`, `pink-play`, the replays' end pages), `casual-mark` and the Replays page's last picture of that
+  credit (other frames of the game: 12 to 64% of pixels over 8); the settings pages drawn over the paused game
+  (`settings-*`, `screenshot-rebind`, `hold-start-pauses`: 20 to 32%: the same page over a different frame, dimmed,
+  and on the Display page the preview of that frame); the scaled art (the game select at 1280x720, its cards: 4.9% of
+  pixels over 8, 0.19% over 64, and 1.6% in `start-args-bad-set-said-1280x720`; `first-run-orientation` and
+  `guide-skips-rom-page`'s preview of the title art, 0.84 and 0.87%; `first-run-welcome`'s art behind the page,
+  0.41 to 0.59%, no pixel more than 25 off: the bilinear filter above, and the menus' check marks); and the screens
+  that print a path (`bad-romset-*`, `zip-in-zip-*`, 0.34 to 0.93%: `/DATA/SELFTEST-RUN/...` where Windows prints
+  `C:\USERS\...`). Every other picture is within 0.25% of pixels over 8, most within 0.03%: the game data panels and
+  `*-wrong-set` (the set's path printed, 0.12 to 0.21%), `copy-fits` (0.145%: its pages' printed paths, scaled art and
+  icons' blended edges), Pink Sweets' title menu over its scaled art (0.137%), and the in-play pictures of the
+  scripted credits (`gadget-*`, `pink-gadgets*`, `blk-gadgets*`, `blk-play`, `cpu-timing-replay`, up to 0.243%), none
+  of it in the game's picture: the panels' pace figure (the clock's) and the blended edges of their round and slanted
+  shapes.
+- **Its time.** The software renderer and 8 containers in Docker Desktop's VM make Linux's groups that draw much up
+  to 6.3 times as long as Windows' in the final runs (first-starts 569 s against 90, gadgets 376 against 115, pace
+  366 against 93, play-gadgets 153 against 32), those that mostly run the board about as long (session-none 33
+  against 35, drop-replays 83 against 103); 8 to 569 s. `build.py` gives a group 4 times `ibara smoke`'s 900 s. The
+  self-test's guard on one start was 240 s of wall clock: an earlier Linux run had a base start stopped by it, and a
+  Windows gate run on a machine busy with other checks (its groups 1.1 to 3.8 times as long as
+  in a full `ibara smoke` here: zip 47 s against 13, boss 241 against 147) had the boss start stopped at its
+  script's stage 34 of 42, still playing. The 240 s are now counted on the start's own clock, the CPU its main thread
+  (the loop, the board, the script) has used (`thread_cpu_seconds`, `SelfTest::spent_ns`): a script stuck on a stage
+  while the loop and the board run on spends it as fast as the wall clock of an idle machine runs, so it is stopped
+  at 240 s as before, while other work on a busy machine does not count. A start that uses no CPU and stands still
+  (its script on one stage, the board on one frame) is stopped after 240 s of wall clock, and any start after 720 s
+  of it. On SDL's software renderer the limit is 960 s (`selftest::start_limit_seconds`). The waits inside a start
+  that give up before it is stopped (200 and 215 s of its 240) are on the same clock (`selftest::start_share_ns`). A
+  hung start is still stopped and reported at its stage, with why; a slow one finishes. `portable-paths`' own start
+  first had the phase number 46, which the Next Drop steps took on the integration branch meanwhile (the merged
+  self-test ran the paths start's script in `drop-ibara` and the other way round); it is 90 now, away from the
+  numbers tasks add one after another. One
+  step failed on Linux and was fixed in the step, not the program: `bad-romset-many-problems` made its long path from
+  the data folder's, 159 characters under `/data`, short of the 160 it means to show; its folder name is now
+  lengthened to at least 200 characters of path. Clang 15 with GCC 12's library refused `json::Value` holding a map of
+  itself, its special members declared in the class; they are now defined in `json.cpp`.

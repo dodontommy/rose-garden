@@ -189,7 +189,7 @@ void check_words(BoardRead &b, const Message &m, bool waiting) {
     if (at < 0) b.problems.push_back("\"" + words + "\" is NOT on it" + (row >= 0 ? " beside its name" : ""));
     return at;
   };
-  constexpr int kWhite = 0, kRed = 1, kGreen = 2;
+  static constexpr int kWhite = 0, kRed = 1, kGreen = 2;  // static: the lambda below takes them by reference
   need("ROSE GARDEN", kWhite);
   need(m.title, m.fault ? kRed : kWhite);
   if (!m.inner.empty()) need(m.inner, kWhite);  // the zip inside the one given, read as the set

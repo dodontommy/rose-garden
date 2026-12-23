@@ -59,10 +59,14 @@ class ReadOnlyFolder {
 };
 
 // Runs `exe` with `args`, in the folder `cwd`, with this process's environment and `env` (which replaces a variable
-// of the same name); no window. Waits at most `seconds`. Returns its exit code, or -1 with `error` said.
+// of the same name; an empty value removes it); no window, below normal priority. Waits at most `seconds`. Returns
+// its exit code, or -1 with `error` said.
 int run_program(const std::filesystem::path &exe, const std::vector<std::string> &args,
                 const std::filesystem::path &cwd, const std::vector<std::pair<std::string, std::string>> &env,
                 int seconds, std::string &error);
+
+// The file of this program, running (the self-test starts it again).
+std::filesystem::path this_program();
 
 // The arguments the launcher gives the program for `game` (its Play on that game's tile): start.args, then the game's
 // args; with no game (""), its Play on the release itself: start.args alone. Each with {install}, {data} and

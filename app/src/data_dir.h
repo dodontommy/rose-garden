@@ -19,9 +19,14 @@ namespace rg {
 
 using Eeprom = std::array<uint16_t, ibara::Machine::kEepromWords>;
 
-// The default data folder: the RECOMPLAUNCHER_DATA environment variable, else %APPDATA%/RoseGarden (on other
-// systems SDL's per-user folder for the program).
+// The default data folder: the RECOMPLAUNCHER_DATA environment variable, else %APPDATA%/RoseGarden; on Linux
+// $XDG_DATA_HOME/RoseGarden, else ~/.local/share/RoseGarden; on macOS SDL's per-user folder for the program
+// (~/Library/Application Support/RoseGarden). Never beside the program, never the working folder.
 std::filesystem::path default_data_dir();
+
+// The program's own folder, where its files are (assets/, lang/): from the program's path (SDL_GetBasePath), never
+// the working folder.
+std::filesystem::path program_dir();
 
 // {data}/<game id>.
 std::filesystem::path game_dir(const std::filesystem::path &data_dir, const std::string &game_id);

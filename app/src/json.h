@@ -18,6 +18,15 @@ struct Value {
   std::vector<Value> array;
   std::vector<std::pair<std::string, Value>> object;  // in the order written
 
+  // Defined in json.cpp, where Value is complete: Clang would otherwise define them while std::pair<std::string, Value>
+  // is still being declared (its conditionally explicit default constructor asks whether Value has one).
+  Value();
+  Value(const Value &);
+  Value(Value &&) noexcept;
+  Value &operator=(const Value &);
+  Value &operator=(Value &&) noexcept;
+  ~Value();
+
   bool is(Type t) const { return type == t; }
   // The member `key` of an object, or null (also when this is not an object).
   const Value *get(std::string_view key) const;

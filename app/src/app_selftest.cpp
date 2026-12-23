@@ -965,7 +965,8 @@ void App::selftest_begin() {
   SelfTest &t = *st_;
   t.log = opt_.log;
   t.out = *opt_.selftest;
-  t.started_ns = SDL_GetTicksNS();
+  t.started_ns = t.moved_ns = SDL_GetTicksNS();
+  t.started_cpu = thread_cpu_seconds();
   input_.virtual_pads_only();
   // The first two starts' pictures and measures of the screen beside the game are of the side panels alone; the
   // fifth start shows the gadgets.
@@ -1549,7 +1550,8 @@ void App::selftest_begin() {
     add_before_rom_steps();  // selftest_before_rom.cpp
     S_.push_back(key(SDL_SCANCODE_ESCAPE));  // Esc on the message screen ends the program
   }
-  if (opt_.selftest_phase >= 5 && opt_.selftest_phase <= 7) add_packaging_steps();  // selftest_packaging.cpp
+  if ((opt_.selftest_phase >= 5 && opt_.selftest_phase <= 7) || opt_.selftest_phase == kPathsSelftestPhase)
+    add_packaging_steps();  // selftest_packaging.cpp
   if (opt_.selftest_phase == 8 || opt_.selftest_phase == 9) add_blk_steps();     // selftest_blk.cpp
   if (opt_.selftest_phase == 10 || opt_.selftest_phase == 11) add_pink_steps();  // selftest_pink.cpp
   if (opt_.selftest_phase == kLoudnessSelftestPhase) add_loudness_steps();       // loudness_selftest.cpp
@@ -3495,8 +3497,22 @@ void App::selftest_tick() {
     fire(1800, 6);
     fire(1900, kPlayShotFrame + 1 - 1900);  // and hold fire into the stage
   }
-  // A start that does not reach its end in time is stopped (selftest_finish reports the stage it was at).
-  if (SDL_GetTicksNS() - t.started_ns > 240000000000ull) {
+  // A start that does not reach its end in its limit is stopped as hung (selftest_finish reports the stage it was at).
+  // The limit is on the start's own clock (its main thread's CPU, SelfTest::spent_ns): a script stuck on a stage while
+  // the loop and the board run on spends it as fast as on the wall clock of an idle machine, while other work on a busy
+  // machine does not. A start blocked, spending none, is stopped when it has stood still (its script on one stage, the
+  // board on one frame) as long on the wall clock; and any start at three times its limit on the wall clock.
+  const uint64_t now = SDL_GetTicksNS();
+  const uint64_t board_frame = machine_ ? machine_->frame() : 0;
+  if (t.stage != t.moved_stage || board_frame != t.moved_frame) {
+    t.moved_stage = t.stage;
+    t.moved_frame = board_frame;
+    t.moved_ns = now;
+  }
+  const uint64_t limit_ns = selftest::start_share_ns(renderer_, 240);
+  const bool spent = t.spent_ns() > limit_ns, still = now - t.moved_ns > limit_ns, wall = now - t.started_ns > 3 * limit_ns;
+  if (spent || still || wall) {
+    t.stop = spent ? SelfTest::Stop::kSpent : still ? SelfTest::Stop::kStill : SelfTest::Stop::kWall;
     t.timed_out = true;
     quit_ = true;
     return;
@@ -3642,11 +3658,19 @@ void App::selftest_after_frame(uint64_t frame) {
 
 void App::selftest_finish() {
   SelfTest &t = *st_;
-  if ((t.stage < t.script.size() || t.timed_out) && opt_.selftest_phase != 0)
+  if ((t.stage < t.script.size() || t.timed_out) && opt_.selftest_phase != 0) {
+    const std::string limit = std::to_string(selftest::start_limit_seconds(renderer_));
+    std::string why = "the start ended early";
+    if (t.timed_out && t.stop == SelfTest::Stop::kSpent)
+      why = "the start was stopped after " + limit + " s of its own (its main thread's CPU)";
+    else if (t.timed_out && t.stop == SelfTest::Stop::kStill)
+      why = "the start was stopped, standing still for " + limit + " s";
+    else if (t.timed_out)
+      why = "the start was stopped after " + std::to_string(3 * selftest::start_limit_seconds(renderer_)) + " s";
     t.log->steps.push_back({"selftest-phase-" + std::to_string(opt_.selftest_phase), false, "",
-                            std::string(t.timed_out ? "the start was stopped after 240 s" : "the start ended early") +
-                                " at its script's stage " + std::to_string(t.stage) + " of " +
+                            why + " at its script's stage " + std::to_string(t.stage) + " of " +
                                 std::to_string(t.script.size())});
+  }
   if (!t.settings_error.empty())
     t.log->steps.push_back({"settings-written", false, "", "settings.toml could not be written: " + t.settings_error});
   // The second start plays a credit (free-play-start), so the EEPROM the third start is given is the one it saved.
@@ -3704,9 +3728,11 @@ void App::selftest_finish() {
   // and two files of the wrong size, in a folder with a very long path: everything stays whole and above the keys.
   {
     SelftestLog::Step step{"bad-romset-many-problems", false, "", ""};
-    const std::filesystem::path other =
-        opt_.data / "a-rom-set-kept-somewhere-deep-inside-a-folder-whose-name-is-much-longer-than-any-screen-"
-                    "line-can-hold-so-the-path-must-be-shortened" / "ibarablk";
+    // Longer than a screen line whatever the data folder's own path is (a short one, /data, is padded with words).
+    std::string deep = "a-rom-set-kept-somewhere-deep-inside-a-folder-whose-name-is-much-longer-than-any-screen-"
+                       "line-can-hold-so-the-path-must-be-shortened";
+    while (path_to_utf8(opt_.data / deep / "ibarablk").size() < 200) deep += "-and-longer-still";
+    const std::filesystem::path other = opt_.data / deep / "ibarablk";
     std::error_code ec;
     std::filesystem::remove_all(other.parent_path(), ec);
     std::filesystem::create_directories(other, ec);
@@ -3805,6 +3831,10 @@ int run_selftest(const Options &options) {
 
   if (selftest_release_child()) {  // one start, from the unpacked release (selftest_packaging.cpp)
     start(7, options.data, true);
+    return write_json() ? 0 : 1;
+  }
+  if (selftest_paths_child()) {  // one start, from another working folder (portable-paths, selftest_packaging.cpp)
+    start(kPathsSelftestPhase, options.data, false);
     return write_json() ? 0 : 1;
   }
   if (!options.game) {

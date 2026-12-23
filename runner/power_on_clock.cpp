@@ -9,16 +9,15 @@ namespace ibara {
 
 std::string power_on_time(RtcTime &out) {
   using namespace std::chrono;
+#ifdef _WIN32
   char *text = nullptr;
   size_t length = 0;
-#ifdef _WIN32
   if (_dupenv_s(&text, &length, "IBARA_CLOCK") != 0) text = nullptr;
   const std::string value = text ? text : "";
   std::free(text);
 #else
   const char *env = std::getenv("IBARA_CLOCK");
   const std::string value = env ? env : "";
-  (void)length;
 #endif
   if (value.empty()) {
     const std::time_t now = std::time(nullptr);

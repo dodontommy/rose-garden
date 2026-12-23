@@ -116,8 +116,7 @@ bool App::init_sdl() {
   upright_.assign(static_cast<size_t>(kGameWidth) * kGameHeight, 0);
   SDL_UpdateTexture(game_tex_, nullptr, upright_.data(), kGameWidth * 4);
 
-  const char *base = SDL_GetBasePath();
-  const std::filesystem::path assets = path_from_utf8(base ? base : "") / "assets";
+  const std::filesystem::path assets = program_dir() / "assets";
   if (std::string e = text_.init(renderer_, assets / "fonts"); !e.empty()) warn(e + "; using plain type");
   if (!audio_.open()) warn(std::string("no sound: ") + SDL_GetError());
   ui_ = std::make_unique<Ui>(renderer_, text_, art_, audio_, settings_);
@@ -1179,8 +1178,7 @@ int App::run() {
   ach_.open(opt_.data, opt_.play.value_or(""));
   {
     // The program's words: lang/ beside it, and a lang/ in the data folder for a language a person adds there.
-    const char *base = SDL_GetBasePath();
-    const std::filesystem::path exe_dir = path_from_utf8(base ? base : "");
+    const std::filesystem::path exe_dir = program_dir();
     if (selftest_mode()) fix_system_language("en");  // Auto means English in the self-test, on any computer
     if (std::string e = load_languages({exe_dir / "lang", opt_.data / "lang"}); !e.empty()) warn(e);
   }
