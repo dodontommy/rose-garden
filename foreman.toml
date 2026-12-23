@@ -46,6 +46,12 @@ cmd = "uv run ibara smoke"
 infra_exit_codes = [3]
 timeout_minutes = 40
 
+[[gate]]
+name = "linux"
+cmd = "uv run python packaging/linux/build.py"
+infra_exit_codes = [3]
+timeout_minutes = 20
+
 # Port work: cases declared first and shown to fail, then the implementation, then one read-only review by a model
 # that did not write the code.
 [kind.port]
@@ -68,7 +74,7 @@ context_cmd = "uv run ibara review-context"
 # matching MAME and run the program's hidden self-test; a reviewer reads the diff and the self-test's pictures.
 [kind.app]
 phases = ["implement", "review"]
-gates = ["nodata", "lint", "reference", "smoke"]
+gates = ["nodata", "lint", "reference", "smoke", "linux"]
 prompts = { implement = "docs/foreman/prompts/app-implement.md", review = "docs/foreman/prompts/app-review.md" }
 effort = "high"
 max_turns = 300
