@@ -3,6 +3,29 @@
 # standing upright (1080 x 1920), where an upright shooter belongs.
 
 [[task]]
+id = "steady-selftest"
+kind = "app"
+goal = """The self-test says the same on a full PC as on an idle one.
+
+Up to twelve tasks now build and test side by side, and steps that lean on time or on a thread's finishing fail when
+the computer is busy, though the program is right. Seen on 2026-12-23:
+- `idle-redraw` (first-starts): 239 frames drawn in three idle seconds where at most 5 are allowed, and 5,048 in
+  another run; it passes alone. Something finishes or begins inside the three seconds on a slow turn (a thread's
+  result, a note or a toast that runs on the self-test's own clock of loops, the update check, a pad or a keyboard
+  coming): find what, with `ibara-headless`-like loads beside it, and tell whether a player's menu could be kept awake
+  the same way (then that is a fault in the program: fix it there).
+- `pace-by-clock` (first-starts): 551 frames in ten seconds instead of 600, for want of processor time.
+- `state-slots`: another task is changing that one; leave it.
+Go through every step that measures real time, waits a fixed number of loops for work on a thread, or has a limit in
+seconds, and list them. Each one either waits for the thing itself (with a generous limit only against never), or
+measures in something a busy PC does not change (frames, loops, the process's own CPU time), or, where real time is the
+point as in `pace-by-clock`, notices that the process did not get the processor it needed and measures again, a few
+times, before it calls it a failure. No step may become unable to fail: for each one changed, show the fault it is
+there for still being caught (break it on purpose, run, put it back), and say so in findings.md.
+Try it: the groups you touched, ten times, with every core kept busy by something else at the same priority."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
 id = "mac-selftest"
 kind = "app"
 goal = """The whole self-test passes on a Mac with the real games.
@@ -418,4 +441,127 @@ A module of its own, `app/src/ghost.*`, with nothing drawn, for the three games:
 - It reads only; the credit is not Casual for having a ghost.
 Self-test group `ghost`: for each game a credit against its own track (same place in every frame) and against another
 credit's; the marks against the game's memory; damaged and foreign files refused, by a thousand made-up ones."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+# ---- 0.4.0: the screens of the engines above. Each waits for its engine and for the split files; the look is
+# docs/spec/app.md's "Menus", for wide and upright screens, in English and Japanese, keyboard, pad and mouse.
+
+[[task]]
+id = "replay-screen"
+kind = "app"
+depends_on = ["replay-seek", "split-files"]
+goal = """Watching a replay: a line of its moments, and any of them at a press.
+
+Uses `app/src/replay_seek.*` as it is (findings.md says what it can do). While a replay plays, a bar along the foot of
+the screen, there when a key is touched and gone after a few seconds: how long the credit is, where it stands, how far
+it can already be reached, and marks for stages, bosses, lives lost and extends, told apart by shape as well as colour.
+Left and right go by five seconds, held faster; the shoulder buttons from mark to mark, naming it ("Stage 3 boss");
+the mouse drags it. Pause, slow motion and frame advance work as they do. A place not reached yet says so and goes there
+when it can. The replays page shows each replay's stage reached and score as today, and starts at a chosen mark.
+Nothing of the board's picture is covered on a wide or an upright screen while the bar is away.
+Self-test group `replay-screen`: each game, by keys, pad and mouse; the frame shown after a jump is that of the straight
+playback; pictures of the bar wide and upright."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "practice-screen"
+kind = "app"
+depends_on = ["practice-engine", "replay-seek", "split-files"]
+goal = """Practice, on the title menu: from a stage or boss, or from your own run.
+
+Uses `app/src/practice.*` as it is (findings.md says what each game allows; what it does not is not shown). The menu's
+Practice entry, which says "later" today, opens:
+- **From a stage or boss**: the game's stages and bosses with a picture of each, the ship, and what the start may set
+  (power, bombs, lives, medal, shield), each already at what is usual there, so that Start at once is a fair try.
+  **Rank** is the gauge as the game or the gadgets draw it, moved with left and right, starting at the player's own usual
+  rank there, with marks for their lowest and highest and, with no replays, for the reference credit; one short line
+  says what the present choice means ("Your usual rank here").
+- **From your own run**: a replay, then its moments, then play: "Take over here". From the replay bar too, one button.
+- In practice: a small mark says so, Start again at one press (a binding of its own, shown), the tries and best result of
+  this sitting, and after a death a moment's choice to start again. Pause offers Change the start.
+- The credit is Casual and says so once, plainly, before the first start only.
+What was last chosen is remembered for each game.
+Self-test group `practice-screen`: each game, both ways in, by keys and pad: what the board holds after Start is what the
+page showed; start again; pictures wide and upright, both languages."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "rank-screen"
+kind = "app"
+depends_on = ["rank-story", "split-files"]
+goal = """After a credit: the story of its rank.
+
+Uses `app/src/rank_story.*` as it is. When a credit ends, and from a replay's or a record's page, one screen: the rank over
+the credit as one line, the stages and bosses named under it, lives lost marked on it; and beside it what raised it and
+what lowered it, in amounts that can be compared, largest first, in the player's words ("Holding the shot", "Medals
+taken", "A life lost"), with the three moments that moved it most, each one a press away in the replay. No advice and no
+grade: it tells what happened. It never comes up by itself between a player and the next credit: one key opens it from
+the game over screen's quiet note, and pressing Start plays on as always.
+For Black Label and Pink Sweets by their own rules, as findings.md has them.
+Self-test group `rank-screen`: each game's scripted credit: the numbers shown are the engine's; the line's peaks where the
+board had them; pictures wide and upright, both languages, with a short, a long and an empty credit."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+# ---- 0.5.0: the screens of its engines.
+
+[[task]]
+id = "clip-button"
+kind = "app"
+depends_on = ["clip-engine", "split-files"]
+goal = """One button saves the last thirty seconds as a video.
+
+Uses `app/src/clip.*` as it is. A binding of its own (keyboard and pad, on the Controls page like the others) in play, while
+paused and in a replay: a short note says it is being saved, play goes on untouched, a second note says it is done.
+Settings has its length (15, 30, 60 seconds) and size. Screenshots and clips can be found: the pause menu's entry opens
+the folder. Pressed again while one is being made: queued, up to three. A failure says why in a sentence.
+In a replay a stretch can be marked, start and end, and saved.
+Self-test group `clip-button`: each game, the button in play and in a replay; the frames of play the same with and
+without it; the notes and settings pictured, both languages."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "museum-screen"
+kind = "app"
+depends_on = ["museum-engine", "split-files"]
+goal = """The museum: each game's art and music, to look at and listen to.
+
+Uses `app/src/museum.*` as it is. An entry on the title menu, with two rooms: **Pictures**, large, one at a time with a
+strip of the others, turned through with left and right, animated where the game animates them, zoomed by whole numbers,
+the interface out of the way after a moment; and **Music**, a player with the list, what plays now, loop or once, the
+master volume, and the piece going on while the pictures are looked at. The first visit makes them on the player's PC: it
+says how far it is and shows what is ready. Titles as the engine gives them, none made up.
+Self-test group `museum-screen`: each game, every entry opened once by keys and pad; the sound that plays is the entry's;
+pictures wide and upright, both languages."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "ghost-screen"
+kind = "app"
+depends_on = ["ghost-engine", "split-files"]
+goal = """Race a ghost: your best run, or a friend's, faint beside you.
+
+Uses `app/src/ghost.*` as it is. Settings > Game has Ghost: off (the default), my best run, or a file, which can also be
+dropped on the window; the replays page can write one ("Save as a ghost"). In play the other ship is a pale shape of the
+game's own ship cut from the player's ROM set, clearly not a thing to dodge and never over a bullet, drawn over the
+finished picture; a small line says ahead or behind at each stage and boss. When it is not in the same part of the game it
+is not shown. The credit is not Casual for it, and nothing the board computes changes.
+Self-test group `ghost-screen`: each game, a credit with its own ghost lies on the ship; with another's, where the engine
+says; the board's frames the same with and without; a damaged file refused in words; pictures wide and upright."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "challenge-files"
+kind = "app"
+depends_on = ["practice-screen"]
+goal = """Challenges: a practice start with a rule, shared as a small file.
+
+"This boss, this rank, no bombs." From a practice start the player makes a challenge: the start as set, and rules from a
+list the program can check for itself as it plays (no bombs, no life lost, a score to reach, within a time, a shot or a
+ship that must be used), a name and a line of text. It is written as a small readable file with a version and a check
+sum: the game's name, the start's numbers, the rules; never any game data or anything of the player's. Dropped on the
+window or opened from the Practice page, it shows what it asks and starts it; done or failed is said at once, with
+the replay kept as proof, which the program can check again by playing it. A file comes from strangers: every value is
+checked before use, unknown rules and newer versions are refused in words, text is shown as plain text and cut to size.
+Self-test group `challenges`: each game, each rule kept and broken; a proof that holds and one that was tampered with; a
+thousand damaged files refused; pictures, both languages."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
