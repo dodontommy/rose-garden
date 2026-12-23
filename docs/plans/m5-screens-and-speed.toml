@@ -130,9 +130,31 @@ screen, or a gadget over the game. Read every one of those pictures yourself and
 allowed_paths = ["app/**", "docs/notes/findings.md"]
 
 [[task]]
-id = "gadget-screen"
+id = "split-files"
 kind = "app"
 depends_on = ["tall-screen"]
+goal = """The crowded source files are split, so several people can work at once.
+
+Nearly every task edits `app/src/ui.cpp` (4,450 lines), `app/src/app_selftest.cpp` (4,100), `app/src/app.cpp` and
+`app/src/app.h`, and collides there. Move code, change nothing it does:
+- `ui.cpp`: one file for each page or pair of pages that belong together (title and pause, settings, controls, game
+  select, first start, states, replays, game data, about, the play marks...), one for the drawing helpers they share,
+  one for navigation. The class may stay one class.
+- `app_selftest.cpp`: the runner and its list in one file, each group's steps in files of their own as the newer groups
+  have; adding a group or a step should touch one file of its own and the lists in `app/*.txt`.
+- `app.cpp` and `app.h`: by what the parts do (window and presenting, the play loop, starting a game, events), and what
+  only one part uses out of the shared header.
+- CMakeLists.txt takes `app/src/*.cpp` in a way that adding a file does not edit a line others edit too
+  (CONFIGURE_DEPENDS glob, say), and strings.h's list has one name a line, in alphabetical order or by page.
+No file over about 900 lines, no renamed functions without need, comments kept with their code. Proof: every
+self-test step passes with the same notes and the pictures that hold no clock are pixel for pixel the same; no
+behaviour, text or setting changes. Be quick about it: others wait for this."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "gadget-screen"
+kind = "app"
+depends_on = ["split-files"]
 goal = """The gadgets can have a screen of their own.
 
 With two or more screens, Settings > Gadgets gets one row, Gadget screen: "With the game" (the default) or another
@@ -183,3 +205,128 @@ replay being recorded, the log. Measure it, then cut what is large.
 Self-test step `light-frame`: a played stretch with full gadgets counts the draw calls and textures made per frame
 and fails above a limit set from the measurement (counts, not times, so a busy PC cannot fail it)."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+# ---- 0.4.0 (the owner, 2026-12-23: "yes start 0.4.0"): the parts that stand by themselves first; their menus come after
+# split-files. Everything here that gives a player help marks the credit Casual, as a loaded state does.
+
+[[task]]
+id = "whole-games"
+kind = "app"
+goal = """Whole games, from the first stage to the ending, checked against MAME.
+
+The longest comparison so far is a played session of 18,000 frames, so the later stages, the last bosses and the
+endings of all three games are unproven. Build the check under `runner/whole_game/`:
+- A bot that plays a credit of each game (`ibara`, `ibarablk`, `pinkswts`) to its ending by moving, shooting and
+  bombing, kept alive by a cheat in work RAM (the ship cannot be hit, or its stock never falls: choose what disturbs
+  the game least, from the addresses findings.md has or ones you find with `uv run ibara cputrace` and the headless
+  runner). The bot runs once, on our runner, and what it leaves is a fixed list of inputs and of memory writes by
+  frame; both programs then play that list. The writes happen at the same instant in both (the frame boundary where
+  the trace is taken) and are the same bytes.
+- `ibara-headless` gets `--pokes FILE` for the list. The MAME side is a Lua script of its own here, built on what
+  `tools/ibtools/oracle.py` does (import it; do not edit it), with the same clock and flags.
+- Compare every frame's work RAM and picture with MAME's interpreter, and the sound once a game; name the first frame
+  that differs and what differs. If one differs, find why and fix the machine in `runner/`: that is what this is for.
+  MAME runs at about 0.6 of real time here, so work on short pieces first, keep every trace that was made, and take a
+  slot (`ibtools.slots`) for each long process, at low priority. MAME never shows a window or plays a sound.
+- Also the cache timing against MAME's recompiler over the same games, by the pace rule `checks/m4.toml` uses.
+- The generated lists are inputs, not game data: small enough to keep in the repository (compress runs of the same
+  input), under `runner/whole_game/`. No traces, dumps or pictures.
+- A command that replays the lists on our runner alone and compares with stored CRCs (one a second is enough) in a
+  minute or two a game, for later tasks to run after a change to the machine.
+Record in findings.md for each game: the frames compared, the stages and bosses passed, the ending reached, what was
+found and fixed. If an ending cannot be reached, say how far it went and why; do not claim more."""
+allowed_paths = ["runner/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "input-delay"
+kind = "app"
+goal = """The time from a button to the picture: measured, then made as short as it can be.
+
+A shooter is judged by this. Measure first, by stage, on this PC and in the program's own loop: when a press is read,
+the board frame that takes it, when its picture is handed to the renderer, when it is presented; the frames the game
+itself takes before it reacts (the board's own, the same in MAME) counted apart. With vertical sync on and off, at 60
+Hz and at a higher refresh rate as far as hidden windows and a simulated display clock allow; the sound's queue as
+well. Record it in findings.md, with how, and what cannot be measured without a camera at a real screen.
+
+Then cut what is ours: read input as late as possible before the board frame that uses it, run that frame as late as
+its picture still makes the display's next refresh (with room for a slow frame, learnt from the frames just past, so
+nothing is dropped), queue no more than one picture at the renderer, never wait twice. The game's speed (60.024 frames
+a second by the sound's clock) and the sound without gaps stay what they are, the frames computed for the same
+inputs too, and replays play exactly.
+
+Then **run-ahead** as a setting on Settings > Game, off by default, 1 or 2 frames: the board runs ahead by that many
+frames with the present input, shows and sounds the later frame, and goes back, so the game's own reaction delay
+shrinks. It must be exact: with it on, a credit's inputs give the same frames, sound and score as without. It may use
+the machine's own state functions, made fast enough in memory (measure: it must hold full speed on a computer four
+times slower than this one; else say on the row that it needs a faster one, and do not offer what cannot hold). A
+credit with it on is not Casual: nothing in the game changes. English and Japanese.
+
+Self-test group `input-delay`: the frames between a scripted press and the picture that shows it, before and after
+against fixed limits; run-ahead 1 and 2 against a run without, frame by frame; no board frame dropped or run twice."""
+allowed_paths = ["app/**", "runner/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "replay-seek"
+kind = "app"
+goal = """Any point of a replay can be reached at once (the engine; its screen comes later).
+
+A replay is the inputs from power-on (`app/src/replay.h`), so today seeing its end means playing it all. Build a module
+of its own (`app/src/replay_seek.*`), with nothing drawn:
+- Given a replay, a worker thread plays it on a machine of its own as fast as it goes, at low priority, and keeps
+  states along the way (memory bounded, denser near what matters, thinned as it grows; measure size and time), with
+  a list of the moments worth going to: the credit's start, each stage, each boss's coming and end, each life lost,
+  bombs, extends, the end, read as the gadgets and achievements read them (`gadget_memory`, `boss_watch.h`).
+- `seek(frame)` gives a machine at exactly that frame, equal in work RAM, picture and sound from there on to the
+  straight playback, in well under a second once the thread has passed it, and says how far it has got before that.
+- Replays recorded by 0.1.0 and later work. Nothing is written to disk but, if it pays, a small list of the moments
+  beside the replay (no state: states hold the game's data only in the player's own folder, and they are large).
+- It costs play nothing: no thread unless a replay is open, all of it stopped at once when it closes.
+Self-test group `replay-seek`: for each game, a replay made by the self-test, fifty places in random order against
+the straight playback frame by frame; the moments against the game's memory."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "practice-engine"
+kind = "app"
+goal = """Practice: take over a replay at any frame, or start at a stage or boss (the engine; its screen comes later).
+
+A module of its own (`app/src/practice.*`), with nothing drawn, for the three games. Every credit it begins is Casual
+from its first frame, earns no achievement or score, and says so in its replay's head; that replay plays back exactly.
+- **Take over**: from a replay and a frame, the player's inputs go on from there with everything as it was (rank,
+  power, medals, items, score). Start again returns to the same frame at once (under a tenth of a second).
+- **Start at a stage**: for each game, a new credit that begins at the start of stage N with the chosen ship. Find
+  how the game itself holds the stage and enters the next one (findings.md has the stage counter and the states;
+  `uv run ibara cputrace`, the headless runner), and let the game's own code load it, rather than poking a finished
+  scene together. A list of what the start may set: the ship and options, shot power, bombs, lives, medal value,
+  shield where there is one, and **the rank**. State for each which memory it is and how it was verified.
+- **Start at a boss**: from the stage's start, brought to the frame before the boss comes by the game's own means if
+  there is one, else by running the stage on in memory with the ship kept from harm, then set as chosen; measure how
+  long it takes and keep the state in memory for the next try.
+- **What rank to offer**: from the player's own replays, the lowest, usual and highest rank they had at each stage's
+  and boss's start (a function over the replays' moments, kept in a small file in the data folder); with no replays, the
+  rank a plain credit has there in a scripted run, as a fixed table with how it was made.
+What a game does not allow is reported with the reason, in findings.md, and left out; nothing half working is
+offered. No state, dump or picture goes in the repository.
+Self-test group `practice`: for each game a take-over against the same inputs played straight; each stage's start (the
+game's own counter, the stage's first enemies as in a run that got there by play, the values chosen in memory and on
+the game's display); one boss a game; the replay of each played back exactly; Casual set."""
+allowed_paths = ["app/**", "runner/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "rank-story"
+kind = "app"
+goal = """What moved the rank in a credit, written down as it happens (the engine; its screen comes later).
+
+Players know that rank decides how hard these games get, and not what they did to it. A module of its own
+(`app/src/rank_story.*`), with nothing drawn, for the three games (Black Label's and Pink Sweets' own rules; findings.md
+has the rank's address and what is known of it):
+- For each credit, the rank a few times a second and every jump or drop with its cause, as the game's own code gives it:
+  shots held, medals, items, bombs, lives lost, time, stage. Find in each program where the rank is written
+  (`uv run ibara cputrace` for the instructions and the values) and tell the causes by that, not by guessing from what
+  happened at the same time. A cause that cannot be told is counted as unknown; say how much is.
+- Sums over a stage and the credit: how much each cause added and took, the three moments that moved it most.
+- It costs play next to nothing, is computed again from a replay alone, and is saved small beside the credit's record.
+Record in findings.md each game's rank rules as found, with the program addresses and how each was verified.
+Self-test group `rank-story`: for each game a scripted credit in which each cause happens at least once: the sum of
+the causes is the rank's change to the last unit at every stage's end; the same story from its replay."""
+allowed_paths = ["app/**", "runner/**", "docs/notes/findings.md"]

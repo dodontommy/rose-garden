@@ -19,7 +19,7 @@ allowed_commands = [
   "ls", "ls *", "cat *", "head *", "tail *", "grep *", "find *", "wc *", "cmp *", "diff *", "xxd *",
   "echo *", "mkdir *", "sort *", "uniq *", "cut *", "sed -n *",
 ]
-concurrency = 4
+concurrency = 8
 
 [[gate]]
 name = "nodata"
