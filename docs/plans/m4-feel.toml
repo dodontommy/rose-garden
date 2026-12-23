@@ -691,6 +691,48 @@ self-test's result file and pictures under build/linux/ as well as the Windows o
 allowed_paths = ["app/**", "runner/**", "packaging/**", "docs/notes/findings.md"]
 
 [[task]]
+id = "log-file"
+kind = "app"
+depends_on = ["linux-build"]
+goal = """The program keeps a log file a player can send with a report.
+
+A player reported "doesn't work" and the launcher's own log held only Proton's start lines: nothing said whether
+the program started, what drew its picture or what it thought of the ROM set. Today it only prints to stderr.
+
+- `{data}/rose-garden.log` in the data folder in use (data_dir.h), opened as the first thing once the folder is
+  known. Each start begins a new file; the one before is kept as `rose-garden.old.log`, and no more. Every line is
+  written through at once, so a crash loses nothing. It stays small: a line said again and again is written once
+  with its count, and the file stops growing at 1 MB with a line that says so.
+- Plain English lines with the seconds since the start. In it: the version and build (Windows or Linux, the
+  compiler), the system's name and version and, when the Windows build runs under Wine or Proton, that and Wine's
+  version (`wine_get_version` in ntdll); processor name and thread count, memory; the start arguments; SDL's
+  version, video driver, renderer and its name, the graphics card where the system tells it, audio driver and
+  format, displays and their sizes, pads as they come and go; whether the launcher started it; each stage of the
+  start as it is reached (settings, window, renderer, sound, menus, game started, first picture shown), so the last
+  line says how far a failed start got; the ROM check: each file's name, size, CRC-32 and expected CRC-32 and the
+  result; every warning and error now printed to stderr (which still go there too); a clean exit as such.
+- A crash is written too: an exception that ends the program, `std::terminate`, and an unhandled exception
+  (Windows) or fatal signal (elsewhere) with its code and the address as an offset in its module. The handler
+  does only what is safe in one, and the system's own crash handling still follows.
+- A failure before the data folder is known or when it cannot be written never stops the program: it goes on
+  without a log and says so on stderr.
+- Private things stay out: the player's home folder is written as `~` wherever a path is logged; no user or
+  computer name, no achievements account or token, nothing of a ROM set's contents beyond names, sizes and sums.
+  Nothing is ever sent anywhere.
+- The program does not wait on the disk while a game plays: nothing is logged per frame.
+- README.md and the packaged README.txt say in one or two sentences where the file is on each system and to attach
+  it to a report. Give them a short section
+  of their own at the end, away from other text: the Linux release task edits the same two files at the same time,
+  as it does packaging/linux and the release self-test; leave those to it. The Game Data panel or Help page (whichever already names folders) names it, in both languages.
+
+Self-test steps: `log-start` (a start's log holds the lines above in order, home folder shown as `~`, the
+user's name nowhere in it), `log-rom-refused` (a damaged set: the file, its sum and the expected one),
+`log-crash` (a child start told by a hidden self-test argument to crash leaves the crash line and its stage),
+`log-kept` (the second start keeps the first's log and no third; the size limit holds), `log-no-folder` (a data
+folder that cannot be written: the program runs)."""
+allowed_paths = ["app/**", "packaging/**", "README.md", "docs/notes/findings.md"]
+
+[[task]]
 id = "linux-release"
 kind = "app"
 depends_on = ["linux-build"]
@@ -734,7 +776,7 @@ allowed_paths = ["app/**", "packaging/**", ".github/workflows/**", "recomplaunch
 [[task]]
 id = "mac-build"
 kind = "app"
-depends_on = ["linux-release"]
+depends_on = ["linux-release", "log-file"]
 goal = """Rose Garden for the Mac: RoseGarden.app, Apple Silicon and Intel.
 
 Nothing on this PC can build or run a Mac program. The proof here is GitHub's macOS runner (the ci.yml
@@ -854,12 +896,49 @@ allowed_paths = ["runner/recomp/**", "runner/CMakeLists.txt", "runner/sh3.h", "T
                  "docs/notes/findings.md"]
 
 [[task]]
+id = "recomp-fast"
+kind = "app"
+depends_on = ["recomp-blocks", "fast-board"]
+goal = """The recompiler's machine code is fast, still proven the same.
+
+`recomp-blocks` made the translator and proved it on every block of every scenario (findings.md, "The recompiler's
+blocks"; runner/recomp/README.md). It is exact but slow: 2.5x the old interpreter on blocks alone, 0.94-1.60x over
+whole plays, and `fast-board` has since made the interpreter itself faster. In this state it is not worth using. Make
+it worth it, in runner/recomp/ alone; `recomp-play` then puts it in the machine.
+
+- Measure first, on the merged tree, in the cache timing (what players use) with no trace hashing in the figure:
+  interpreter against recompiler over the three long plays, and where a frame's time goes: blocks, their calls out,
+  the engine between blocks, the cache model, blitter, sound, bus. The CPU's share sets what is possible; write it
+  down before changing anything.
+- Then take what the profile says, largest first. Known candidates: every register is loaded from and stored to
+  memory at each instruction (keep the block's busiest in host registers, written back wherever anything outside can
+  look); every access is a call through the bus (work RAM and ROM directly, as `Sh3Bus::Direct` in runner/sh3_bus.h
+  does now, with the dirty-page flag it keeps); every block ends in the engine (jump from block to block, a loop to
+  itself above all, where the slice and interrupts allow); a memcmp before each run (fast-board's page flags may tell
+  when a page was written at all); two page-protection changes a block; the cache timing's walk worked out at every
+  instruction where it is known when translating.
+- What is computed does not change: cycles at every bus access and block end, slices, interrupts, the cache model's
+  state. Any part that cannot keep that is left out. The README's promises are kept true.
+- Proof: `check_blocks.py` over every scenario, both timings, no difference, on the final code. Extend the check for
+  what is new (linked blocks, registers held across an access that reaches a device). It must also cover code written
+  over: no scenario does it, so add small made-up programs of your own (no ROM bytes) that write over a block from
+  inside it, from another block and by a DMA. While working, use pieces of a scenario; the whole proof is for the end.
+- At most 8 processes at once, at low priority, each run holding a slot (tools/ibtools/slots.py): other tasks' checks
+  share this PC.
+- findings.md: the same measurements after, each kept change with its gain, what was tried and dropped. Target: the
+  CPU's share at least 3x as fast as the interpreter `fast-board` left, in the cache timing, on all three long plays.
+  If it is not reached, say plainly what stands in the way and how far it got."""
+allowed_paths = ["runner/recomp/**", "runner/CMakeLists.txt", "runner/sh3.h", "runner/sh3_bus.h",
+                 "docs/notes/findings.md"]
+
+[[task]]
 id = "recomp-play"
 kind = "app"
-depends_on = ["recomp-blocks", "fast-board", "linux-build"]
+depends_on = ["recomp-fast", "linux-build"]
 goal = """The games run on the recompiler, computing exactly what the interpreter computes.
 
-`recomp-blocks` proved the translator alone (runner/recomp/, findings.md). Now the machine uses it.
+`recomp-blocks` proved the translator alone and `recomp-fast` made it fast (runner/recomp/, findings.md). Now the
+machine uses it.
 
 - `Machine` takes a CPU engine: the recompiler or the interpreter. `ibara-headless --engine recomp|interpreter`, the
   interpreter by default, so every existing case stays what it is. RoseGarden uses the recompiler where the system
