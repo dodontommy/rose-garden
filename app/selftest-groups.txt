@@ -11,6 +11,7 @@ release:
 blk: base
 engine-fallback: base
 screen-picker: base
+first-run-screen: base
 pink: base
 ach-play: base
 ach-p2: base

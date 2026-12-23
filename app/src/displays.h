@@ -54,6 +54,14 @@ class MadeUpScreens : public ScreenList {
 // The screens connected now, numbered from left to right (then top to bottom): screen n is out[n - 1].
 std::vector<ScreenInfo> numbered_screens(const ScreenList &list);
 
+// The screen next to `from` (an index into `screens`) in the direction (dx, dy), one of them -1 or 1 and the other 0,
+// as the screens stand on the desk: of those whose middle lies that way, the nearest, one straight that way before one
+// off to the side. Where none lies that way, up and left give the one numbered before it, down and right the one after
+// (screens side by side still answer up and down). -1: none. `from` not a screen: the first.
+int screen_toward(const std::vector<ScreenInfo> &screens, int from, int dx, int dy);
+// The screen stands upright (taller than wide).
+inline bool stands_upright(const ScreenInfo &s) { return s.bounds.h > s.bounds.w; }
+
 // The screen `choice` names among `screens` (numbered_screens), or -1: Automatic, or that screen not connected. Found
 // by its name; two of the same name are told apart by their place (the nearest), then their size. When fewer of that
 // name are connected than when it was chosen, only one at the place remembered is it: the one left may be its twin.

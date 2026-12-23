@@ -24,6 +24,15 @@ bool App::ensure_canvas() {
   // Called with the window as the render target. The self-test pictures what a 1920 x 1080 display shows (or the
   // upright display its start sets).
   int w = test_canvas_.x, h = test_canvas_.y;
+  if (selftest_mode() && st_ && st_->canvas_follows_screen && settings_.fullscreen()) {
+    // The start of the guide's screen page: full screen on the made-up screen the window was asked onto, as a player's
+    // window would be, so the menus lay themselves out for it.
+    const int i = screen_index(window_display());
+    if (i >= 0) {
+      w = screens_[static_cast<size_t>(i)].pixel_w();
+      h = screens_[static_cast<size_t>(i)].pixel_h();
+    }
+  }
   if (!selftest_mode() && !SDL_GetCurrentRenderOutputSize(renderer_, &w, &h)) return false;
   if (w <= 0 || h <= 0) return false;
   if (!canvas_ || w != canvas_w_ || h != canvas_h_) {
@@ -60,6 +69,7 @@ UiState App::ui_state() const {
   s.screen_w = canvas_w_;
   s.screen_h = canvas_h_;
   s.screens = screens_;
+  s.screen_on = window_display();
   s.screen_ask_left = keep_.on ? std::max(0.0f, keep_.until - ui_now()) : -1.0f;
   s.art_progress = art_job_.running() ? art_job_.progress() : -1.0f;
   s.restart_progress = restart_.on && machine_ ? static_cast<float>(machine_->frame()) /

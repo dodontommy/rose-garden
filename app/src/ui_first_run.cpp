@@ -32,7 +32,8 @@ bool Ui::guide_shows_set() const {
 void Ui::draw_first_run(const UiState &st) {
   const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
   const Page p = page();
-  draw_backdrop(p == Page::kWelcome ? 0.12f : 0.22f);
+  // (The page of screens' words run across the whole width, over the rose: it is dimmed further.)
+  draw_backdrop(p == Page::kWelcome ? 0.12f : p == Page::kScreenChoice && !tall_ ? 0.42f : 0.22f);
   const float left = edge(), e = ease(t() / 0.5f);
   const float art_a = art_.ok() ? ease((now_ - art_.appeared_at) / 0.9f) : 0.0f;
   // The steps, along the top: a gold numeral and the step's name, the one now bright; night across the top of the
@@ -41,7 +42,7 @@ void Ui::draw_first_run(const UiState &st) {
   fill_gradient_v(r_, {0, std::round(124 * u), W, std::round(96 * u)}, rgb(kStepsNight, 0.80f), rgb(kStepsNight, 0));
   {
     const S names[4] = {S::kStepWelcome, S::kStepRomSet, S::kStepScreen, S::kStepControls};
-    const int at = p == Page::kWelcome ? 0 : p == Page::kRomCheck ? 1 : p == Page::kOrientation ? 2 : 3;
+    const int at = p == Page::kWelcome ? 0 : p == Page::kRomCheck ? 1 : p == Page::kOrientation || p == Page::kScreenChoice ? 2 : 3;
     const bool with_set = guide_shows_set() || p == Page::kRomCheck;
     const float cy = std::round(84 * u);
     // At three times the letters with long rules between; on a narrow page, where that runs past its edge, at two
@@ -73,7 +74,8 @@ void Ui::draw_first_run(const UiState &st) {
       steps(true, 2, 24 * u, 40 * u);
   }
   // Upright: the words across the page, each step's picture under them.
-  const float cw = tall_ ? W - 2 * left : std::min(820 * u, W * 0.46f);
+  // (The page of screens takes the whole width for its words and its desk.)
+  const float cw = tall_ || p == Page::kScreenChoice ? W - 2 * left : std::min(820 * u, W * 0.46f);
   // The game being set up, by name in the leads.
   const GameDesc &named = st.game ? *st.game : default_game();
   const std::string game_title = japanese() ? named.title_ja : named.title_en;
@@ -202,9 +204,32 @@ void Ui::draw_first_run(const UiState &st) {
         draw_piece("card", W - 150 * u - static_cast<float>(cw_px) * k / 2 + (1 - e) * 50 * u, 200 * u,
                    static_cast<int>(k), art_a * e, true, true);
     }
+  } else if (p == Page::kScreenChoice) {
+    // The screens as they stand on the desk, the one the guide is on lit; what is chosen so far under the words.
+    float y = title_block(tr(S::kScreensTitle), format(tr(S::kScreensLead), {std::to_string(st.screens.size())}),
+                          260 * u);
+    const std::string chosen =
+        format(tr(S::kScreensChosen), {set_.screen.automatic ? std::string(tr(S::kScreenAuto)) : screen_value(cw)});
+    text_.draw(elide_end(text_, chosen, Weight::kBold, 24 * u, cw), left, y + 4 * u, Weight::kBold, 24 * u,
+               rgb(kGold, e));
+    y += 60 * u;
+    screens_drawn_ = draw_screens(st, {left, y, cw, H - (tall_ ? 190 : 150) * u - y}, e);
+    keys.insert(keys.begin() + 1, {cap(Nav::kLeft), tr(S::kScreensChoose)});
   } else if (p == Page::kOrientation) {
     float y = title_block(tr(S::kScreenTitle), format(tr(S::kScreenLead), {game_title}), 260 * u);
     y += 30 * u;
+    if (const int number = upright_screen_number()) {
+      // The screen chosen stands upright: the game fills it as it is, and the page says so above the turns.
+      upright_note_ = true;
+      fill_rect(r_, {left, y, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * e));
+      y += 40 * u;
+      for (const std::string &l : text_.wrap(format(tr(S::kScreenUpright), {std::to_string(number)}), Weight::kBold,
+                                             26 * u, cw)) {
+        text_.draw(l, left, y, Weight::kBold, 26 * u, rgb(kGold, e));
+        y += 40 * u;
+      }
+      y += 20 * u;
+    }
     const int sel = selection(Page::kOrientation);
     float &anim = sel_anim_.try_emplace(p, static_cast<float>(sel)).first->second;
     const float dt = std::clamp(now_ - last_now_, 0.0f, 0.1f);

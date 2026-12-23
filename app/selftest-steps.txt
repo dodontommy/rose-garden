@@ -138,6 +138,15 @@ log-no-folder
 engine-same
 engine-fallback
 screen-picker
+first-run-screen-three
+first-run-screen-keys
+first-run-screen-runs-out
+first-run-screen-unplugged
+first-run-screen-stick
+first-run-screen-orientation
+first-run-screen-settings
+first-run-screen-two
+first-run-screen-once
 tall-pages
 tall-play
 tall-rotated

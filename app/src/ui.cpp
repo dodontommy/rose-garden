@@ -492,6 +492,8 @@ void Ui::draw(const UiState &st, int width, int height, float now) {
              : std::min(static_cast<float>(width) / 1920.0f, static_cast<float>(height) / 1080.0f);
   now_ = now;
   hits_.clear();
+  screens_drawn_ = 0;
+  upright_note_ = false;
   SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
   if (text_.ok() && screen_ask_) {
     {
@@ -521,6 +523,12 @@ void Ui::draw_page(const UiState &st) {
     case Page::kGameData: draw_game_data(st); break;
     case Page::kUpdate: draw_update(st); break;
     case Page::kRecords: draw_records(st); break;
+    case Page::kScreenChoice:
+      if (screen_choice_in_settings())
+        draw_screen_choice(st);
+      else
+        draw_first_run(st);
+      break;
     default: draw_first_run(st); break;
   }
 }

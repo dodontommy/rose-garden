@@ -163,6 +163,14 @@ void Ui::activate(const Item &it) {
       push(Page::kControls);
       return;
     case kIdAbout: play(UiSound::kConfirm); push(Page::kAbout); return;
+    case kIdScreen:
+      // The screens drawn as they stand, to choose one from; Left and Right on the row still step through them.
+      if (st_ && st_->screens.size() > 1) {
+        play(UiSound::kConfirm);
+        push(Page::kScreenChoice);
+        return;
+      }
+      break;
     case kIdShotKey:
       play(UiSound::kConfirm);
       capture_ = true;
@@ -286,6 +294,10 @@ void Ui::nav(Nav n, Device d) {
     records_nav(n);
     return;
   }
+  if (p == Page::kScreenChoice) {
+    screen_choice_nav(n);
+    return;
+  }
   switch (p) {
     case Page::kWelcome:
     case Page::kRomCheck:
@@ -302,8 +314,10 @@ void Ui::nav(Nav n, Device d) {
       }
       if (n == Nav::kConfirm) {
         play(UiSound::kPage);
-        if (p == Page::kWelcome) push(guide_shows_set() ? Page::kRomCheck : Page::kOrientation);
-        if (p == Page::kRomCheck) push(Page::kOrientation);
+        // With two or more screens the screen step begins with the page of screens, then the orientation.
+        const Page screen = guide_has_screens() ? Page::kScreenChoice : Page::kOrientation;
+        if (p == Page::kWelcome) push(guide_shows_set() ? Page::kRomCheck : screen);
+        if (p == Page::kRomCheck) push(screen);
         if (p == Page::kOrientation) push(Page::kControlsIntro);
         if (p == Page::kControlsIntro) actions.push_back(Action::kFirstRunDone);
       }
@@ -456,6 +470,15 @@ bool Ui::target(int kind, int index, float &x, float &y) const {
   return false;
 }
 
+bool Ui::target_rect(int kind, int index, SDL_FRect &r) const {
+  for (const Hit &h : hits_)
+    if (h.kind == kind && h.index == index) {
+      r = h.r;
+      return true;
+    }
+  return false;
+}
+
 void Ui::mouse_down(float x, float y, int button) {
   device_ = Device::kMouse;
   if (screen_ask_) {  // a button of the question, or a right click for Go back; nothing under it
@@ -526,6 +549,7 @@ void Ui::mouse_down(float x, float y, int button) {
         break;
       }
       case 4: nav(static_cast<Nav>(h.index), Device::kMouse); break;
+      case 10: choose_screen(h.index); break;  // a screen on the page of screens
       case 8:  // a card's Game data button
         sel_[Page::kGameSelect] = h.index;
         nav(Nav::kAlt, Device::kMouse);
@@ -549,6 +573,8 @@ void Ui::mouse_down(float x, float y, int button) {
 void Ui::wheel(float dy) {
   device_ = Device::kMouse;
   if (screen_ask_) return;
+  // Nothing scrolls on the page of screens, and a notch is no choice of a screen: the wheel does nothing there.
+  if (page() == Page::kScreenChoice) return;
   if (page() == Page::kAbout) {
     scroll_ = std::clamp(scroll_ - dy * 120 * s_, 0.0f, scroll_max_);
     return;

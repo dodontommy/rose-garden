@@ -61,6 +61,38 @@ std::vector<ScreenInfo> numbered_screens(const ScreenList &list) {
   return out;
 }
 
+int screen_toward(const std::vector<ScreenInfo> &screens, int from, int dx, int dy) {
+  const int n = static_cast<int>(screens.size());
+  if (n == 0) return -1;
+  if (from < 0 || from >= n) return 0;
+  // Middles at twice their coordinates, so they stay whole numbers.
+  auto mid = [&](int i, long long &x, long long &y) {
+    const SDL_Rect &b = screens[static_cast<size_t>(i)].bounds;
+    x = 2LL * b.x + b.w;
+    y = 2LL * b.y + b.h;
+  };
+  long long fx = 0, fy = 0;
+  mid(from, fx, fy);
+  int best = -1;
+  long long best_key = LLONG_MAX;
+  for (int i = 0; i < n; ++i) {
+    if (i == from) continue;
+    long long x = 0, y = 0;
+    mid(i, x, y);
+    const long long vx = x - fx, vy = y - fy;
+    const long long along = vx * dx + vy * dy, across = std::llabs(vx * dy) + std::llabs(vy * dx);
+    if (along <= 0) continue;
+    const long long key = along + 2 * across;
+    if (key < best_key) {
+      best_key = key;
+      best = i;
+    }
+  }
+  if (best >= 0) return best;
+  const int next = dx < 0 || dy < 0 ? from - 1 : from + 1;
+  return next >= 0 && next < n ? next : -1;
+}
+
 int find_screen(const ScreenChoice &choice, const std::vector<ScreenInfo> &screens) {
   if (choice.automatic) return -1;
   std::vector<int> named;

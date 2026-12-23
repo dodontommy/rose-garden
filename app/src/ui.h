@@ -28,8 +28,9 @@ namespace rg {
 // kStates: the save-state slots (saving or loading, as two tabs); kReplays: the recorded credits; kReplayEnd: over
 // the last frame of a replay played to its end. kGameData: a game's ROM set and saves, over the game select;
 // kUpdate: a newer release, offered over the menu it was found in. kRecords: the game's achievements and best scores
-// (records_page.cpp).
-enum class Page { kWelcome, kRomCheck, kOrientation, kControlsIntro, kGameSelect, kTitle, kPause, kSettings, kAbout,
+// (records_page.cpp). kScreenChoice: the screens connected drawn as they stand, one chosen (the guide's screen step
+// with two or more screens; Settings > Display > Screen).
+enum class Page { kWelcome, kRomCheck, kScreenChoice, kOrientation, kControlsIntro, kGameSelect, kTitle, kPause, kSettings, kAbout,
                   kRestarting, kControls, kStates, kReplays, kReplayEnd, kGameData, kUpdate, kRecords };
 
 // kAdd: on the Controls page, bind a further input to a cell, keeping the one it has.
@@ -127,6 +128,7 @@ struct UiState {
   // game asks to keep the screen it moved to, the seconds left before it goes back (else -1).
   std::vector<ScreenInfo> screens;
   float screen_ask_left = -1;
+  SDL_DisplayID screen_on = 0;  // the screen the window is on now (one of `screens`), 0 when not known
   float art_progress = -1;          // 0..1 while the art is being made, else -1
   float restart_progress = 0;       // 0..1 while a credit restarts
   std::string pad_name;             // the first pad, or empty
@@ -196,6 +198,8 @@ class Ui {
   // The centre of the last drawn mouse target of `kind` (2 a decrease chevron, 3 an increase chevron) for row
   // `index`: false when there is none. For the self-test's clicks.
   bool target(int kind, int index, float &x, float &y) const;
+  // The same target's rectangle (kind 10: a screen on the page of screens).
+  bool target_rect(int kind, int index, SDL_FRect &r) const;
 
   // Draws the page over the whole canvas at menu time `now` (seconds).
   void draw(const UiState &st, int width, int height, float now);
@@ -244,6 +248,11 @@ class Ui {
   SDL_FRect screen_ask_rect() const { return screen_ask_rect_; }  // where the panel was drawn last
   // The Display page has its Screen row: more than one screen, or one remembered.
   bool screen_row() const;
+  // The page of screens (Page::kScreenChoice): how many it drew last, and whether it is Settings' (else the guide's).
+  int screens_drawn() const { return screens_drawn_; }
+  bool screen_choice_in_settings() const;
+  // The guide's screen page said last that the screen it is on stands upright and needs no turning.
+  bool upright_note_drawn() const { return upright_note_; }
 
   // The selection on a page (title, pause, settings rows, game cards, orientation), for the self-test and for
   // remembering where the player was.
@@ -357,6 +366,26 @@ class Ui {
   float draw_row_note(float x, float y, float w);  // returns the y under it
   // The Screen row's value: the screen chosen, its name shortened to fit `max_w` when it must (0: whole).
   std::string screen_value(float max_w) const;
+  // The page of screens (ui_screen_map.cpp): the guide has it (two or more screens connected); the screen the window
+  // is on (an index into UiState::screens, or -1); one chosen, the window moved there at once; the keys.
+  bool guide_has_screens() const;
+  int screen_here() const;
+  void choose_screen(int index);
+  void screen_choice_nav(Nav n);
+  // The screens in `area`: drawn as they stand on the desk and, upright, a row for each under them. Each screen and
+  // row is a mouse target (kind 10). Returns how many screens.
+  int draw_screens(const UiState &st, const SDL_FRect &area, float alpha);
+  // The desk alone, as large as `area` holds, at its top (`top`) or in its middle; `tags`: an upright screen's note
+  // and where the game is, on the screens themselves. Returns the y under it.
+  float draw_screen_map(const UiState &st, const SDL_FRect &area, float alpha, bool top, bool tags);
+  // The rows: each screen's number, name, size and notes, the one the game is on on the band. Returns the y under them.
+  float draw_screen_rows(const UiState &st, float x, float y, float w, float row_h, float alpha);
+  void draw_screen_choice(const UiState &st);  // the page as Settings opens it (the guide's is in draw_first_run)
+  // The guide's screen page: the number of the screen it is on when that one stands upright and the guide has the
+  // page of screens, else 0.
+  int upright_screen_number() const;
+  int screens_drawn_ = 0;
+  bool upright_note_ = false;
   // The question after a move to another screen (ask_screen), over the page.
   void draw_screen_ask(const UiState &st);
   void screen_ask_nav(Nav n);

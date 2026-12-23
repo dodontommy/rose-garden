@@ -468,6 +468,13 @@ namespace rg {
   X(ScreenRot90) \
   X(ScreenTitle) \
   X(ScreenUnnamed) \
+  X(ScreenUpright) \
+  X(ScreensChoose) \
+  X(ScreensChosen) \
+  X(ScreensHere) \
+  X(ScreensLead) \
+  X(ScreensTitle) \
+  X(ScreensUpright) \
   X(ScreenshotKey) \
   X(ScreenshotKeyNote) \
   X(Scroll) \

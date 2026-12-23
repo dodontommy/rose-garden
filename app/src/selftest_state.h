@@ -52,6 +52,9 @@ struct App::SelfTest {
   int fast_frames = 0;
   // A start wants a picture of the frame just run: the loop runs no more frames (cleared each loop, drop_tick).
   bool stop_loop = false;
+  // The canvas is the size of the made-up screen the window is on in full screen, not test_canvas_ (the guide's
+  // screen page, selftest_first_run_screen.cpp).
+  bool canvas_follows_screen = false;
 
   SDL_JoystickID pad_id = 0;  // the virtual pad that presses fire and walks the menus
   SDL_Joystick *pad = nullptr;
