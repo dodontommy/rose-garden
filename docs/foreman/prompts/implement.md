@@ -15,6 +15,10 @@ Your job in this phase: implement the task so that the failing cases listed belo
   (write a script under `local/` for anything longer, such as comparing two traces), the built runner
   `build/release/ibara-headless.exe ...`, and read-only tools (ls, cat, head, tail, grep, find, wc, cmp, diff, xxd).
   `local/` and `build/` are yours for scratch files; git ignores them.
+- A second machine: `uv run ibara mac smoke --only GROUP...`, `uv run ibara mac check [FILES]` and `uv run ibara mac prove`
+  run the same checks of your tree as it is now on the owner's Mac (Apple Silicon, Apple Clang) and leave this PC free.
+  Use it for the longer ones, and once before you stop when you changed C++; its pictures land in `local/selftest-mac/`.
+  It exits with 3 when the Mac is away: then run the check here. (Not when you are told that you run on the Mac.)
 - Before you stop: `uv run ruff check .`, `uv run ibara nodata` and `uv run ibara check checks/<the task's files>`
   must pass.
 

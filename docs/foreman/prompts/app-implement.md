@@ -14,6 +14,10 @@ Your job in this phase: implement the task on the program the player runs, `Rose
   groups your change can touch (`app/selftest-groups.txt` lists them; `app/src/app_selftest.cpp`, `run_selftest`,
   says what each runs). Read those PNGs yourself after every change to a screen: they are what the player will see, and
   you are the first person to look. Fix what looks wrong, cramped, misaligned, unreadable or dull.
+- A second machine: `uv run ibara mac smoke --only GROUP...`, `uv run ibara mac check [FILES]` and `uv run ibara mac prove`
+  run the same checks of your tree as it is now on the owner's Mac (Apple Silicon, Apple Clang) and leave this PC free.
+  Use it for the longer ones, and once before you stop when you changed C++; its pictures land in `local/selftest-mac/`.
+  It exits with 3 when the Mac is away: then run the check here. (Not when you are told that you run on the Mac.)
 - Add a self-test step for each thing the task makes the program do, and its name to `app/selftest-steps.txt`. A
   step checks something real; a step that always reports `ok` is a defect. A step belongs to one group: one that
   plays a credit of its own gets a new group (in `run_selftest` and `app/selftest-groups.txt`), so it runs beside the
