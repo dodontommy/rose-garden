@@ -736,6 +736,36 @@ The conductor has put a small fix into this worktree (runner/sh3_bus.h, runner/s
 allowed_paths = ["app/**", "runner/sh3.cpp", "runner/sh3_bus.h", "packaging/**", "README.md", "docs/notes/findings.md"]
 
 [[task]]
+id = "linux-log"
+kind = "app"
+depends_on = ["log-file"]
+goal = """The log file works on Linux as on Windows.
+
+`log-file` merged without ever having been built for Linux: it did not compile there, and with that fixed its step
+`log-crash` fails there. Everything else of it passes on Linux (`log-start`, `log-rom-refused`, `log-kept`,
+`log-no-folder`).
+
+- The compile error: in `note_modules()` (app/src/run_log.cpp) the struct's member `keep` has the lambda's own name,
+  which GCC refuses. Give it another name (`add` was tried and builds).
+- `log-crash` on Linux, as the conductor saw it (`--only log log-crash`):
+  - a write through a null pointer at the stage menus ends on signal 6 and is logged as "crash: fatal signal 6,
+    SIGABRT (the program was aborted), at libc.so.6+0x968ec", not as a SIGSEGV at its place in RoseGarden. Find out
+    why: whether the compiler made something else of the self-test's null write, or the handler, or a thread left
+    joinable, turned one crash into another. A player's real crash must be logged as what it is and where it is.
+  - std::terminate at the stage sound is logged right, but the C++ runtime's own words on stderr ("terminate called
+    without an active exception") come after it in the file, and the step wants the crash line last. Make either the
+    program or the step right, whichever is wrong, and say which.
+  - look at the third (an exception out of the main loop) the same way.
+- The system's own crash handling still follows (the exit is by the signal, a core dump stays possible).
+- Build with both compilers (`packaging/linux/build.py`, and `--compiler clang`), then run the Linux self-test's
+  groups `log`, `log-crash`, `first-starts` and `packaging`, and the same on Windows. Any other Linux failure you meet
+  in the log's code is part of this task. Another task is changing packaging/ and the release self-test now: leave
+  those files to it.
+
+No new step. findings.md: what the cause was."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
 id = "linux-release"
 kind = "app"
 depends_on = ["linux-build"]
@@ -782,7 +812,7 @@ allowed_paths = ["app/**", "runner/sh3.cpp", "runner/sh3_bus.h", "packaging/**",
 [[task]]
 id = "mac-build"
 kind = "app"
-depends_on = ["linux-release", "log-file"]
+depends_on = ["linux-release", "linux-log"]
 goal = """Rose Garden for the Mac: RoseGarden.app, Apple Silicon and Intel.
 
 Nothing on this PC can build or run a Mac program. The proof here is GitHub's macOS runner (the ci.yml
