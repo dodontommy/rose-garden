@@ -27,19 +27,17 @@ REQUIRED = Path("app") / "selftest-steps.txt"  # one step name a line: the steps
 GROUPS = Path("app") / "selftest-groups.txt"  # the groups they run in, and what each needs first
 # The groups with a step that measures real time (pace-by-clock): they go before the other checks' processes, or a full
 # PC holds the board under its speed and fails them.
-BY_CLOCK = ("first-starts",)
+BY_CLOCK = ("gadgets", "first-starts")
 GROUP_SECONDS = 900  # the longest group takes about a quarter of this with every slot in use
 
 
 def exe(tree: Path) -> Path:
-    if sys.platform == "darwin":
-        return tree / "build" / "release" / "RoseGarden.app" / "Contents" / "MacOS" / "RoseGarden"
-    return tree / "build" / "release" / "RoseGarden.exe"
+    return build.program(tree)
 
 
 def check_exe(tree: Path) -> Path:
     """The copy the self-test runs from (build.CHECK_EXE), so no process is named RoseGarden.exe for long."""
-    return exe(tree) if sys.platform == "darwin" else tree / "build" / "release" / build.CHECK_EXE
+    return exe(tree) if os.name != "nt" else tree / "build" / "release" / build.CHECK_EXE
 
 
 def _run(cmd: list[str], seconds: int, group: str = "") -> tuple[int | None, str]:
@@ -48,6 +46,8 @@ def _run(cmd: list[str], seconds: int, group: str = "") -> tuple[int | None, str
     # self-test can run its steps for the other games whose sets are there.
     env = {**os.environ, "ROSEGARDEN_SELFTEST_ROMS": str(home.local().romset.parent),
            "ROSEGARDEN_SELFTEST_GROUP": group}
+    if sys.platform.startswith("linux"):  # no display there, as packaging/linux/build.py runs it
+        env.update(SDL_VIDEO_DRIVER="offscreen", SDL_RENDER_DRIVER="software")
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds,
                            creationflags=low, env=env)
