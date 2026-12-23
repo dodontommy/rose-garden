@@ -33,6 +33,7 @@
 #else
 #include <fcntl.h>
 #include <pwd.h>
+#include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
@@ -62,6 +63,13 @@ std::atomic<size_t> g_bytes{0};
 std::atomic<bool> g_capped{false};
 char g_stage[48] = "";
 std::atomic<bool> g_crashed{false};  // a crash line written: a second handler (abort after terminate) says less
+// The crash line is the log's last: nothing is logged after it (not the C++ runtime's own words on stderr, which
+// libstdc++'s terminate handler prints after ours has run, nor a line another thread says as the process ends).
+std::atomic<bool> g_quiet{false};
+// The stderr pipe's reading end, and whether its thread holds what it read and has not logged yet: a handler waits a
+// moment for what was printed before the crash to be logged first.
+std::atomic<intptr_t> g_tee_read{-1};
+std::atomic<bool> g_tee_busy{false};
 
 struct Module {
   uintptr_t base = 0, end = 0;
@@ -121,6 +129,38 @@ bool raw_write(const char *s, size_t n) {
   }
 #endif
   return true;
+}
+
+// Whether something printed on stderr is not in the log yet. Safe in a handler.
+bool tee_pending() {
+  if (g_tee_busy.load()) return true;
+#ifdef _WIN32
+  // Not the pipe itself: PeekNamedPipe on it waits behind the thread's ReadFile (a pipe made for synchronous use
+  // serves one call at a time), and the handler never returned.
+  return false;
+#else
+  const intptr_t r = g_tee_read.load();
+  if (r == -1) return false;
+  int n = 0;
+  return ioctl(static_cast<int>(r), FIONREAD, &n) == 0 && n > 0;
+#endif
+}
+
+// Waits, at most 300 ms, until what was printed on stderr before a crash is in the log (seen idle twice, 1 ms apart:
+// the thread may have read a line and not yet said it is busy). Safe in a handler.
+void settle_stderr() {
+  if (g_tee_read.load() == -1) return;
+  int idle = 0;
+  for (int waited = 0; waited < 300 && idle < 2; ++waited) {
+    idle = tee_pending() ? 0 : idle + 1;
+    if (idle >= 2) break;
+#ifdef _WIN32
+    Sleep(1);
+#else
+    timespec ms{0, 1000000};
+    nanosleep(&ms, nullptr);
+#endif
+  }
 }
 
 // --- Text put together without the C library's formatting (a handler may not call it). ---
@@ -255,6 +295,7 @@ void settle_repeats(State &s) {
 
 // One line said (already scrubbed): written, or counted as said again.
 void say(const std::string &text, bool end = false) {
+  if (g_quiet.load()) return;  // after the crash line (and without waiting for a lock the crashing thread may hold)
   State &s = state();
   std::lock_guard<std::recursive_mutex> lock(s.mu);
   if (!is_open()) return;
@@ -440,6 +481,7 @@ void on_terminate() {
     }
   }
   if (!g_crashed.exchange(true)) {
+    settle_stderr();
     Buf b;
     b.add_time(elapsed_ms());
     b.add("crash: ");
@@ -449,6 +491,8 @@ void on_terminate() {
     add_stage(b);
     handler_line(b);
   }
+  // libstdc++'s own handler goes on to print "terminate called ..." on stderr: passed on there, not logged after this.
+  g_quiet = true;
   if (g_prev_terminate)
     g_prev_terminate();
   std::abort();
@@ -477,6 +521,7 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS *ep) {
   const DWORD code = ep && ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionCode : 0;
   // A C++ exception nobody caught goes on to std::terminate, which says it.
   if (code != 0xE06D7363 && !g_crashed.exchange(true)) {
+    if (code != EXCEPTION_STACK_OVERFLOW) settle_stderr();  // (no system calls more than needed on a full stack)
     static Buf b;  // not on a stack that may have overflowed
     b.n = 0;
     b.add_time(elapsed_ms());
@@ -493,6 +538,7 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS *ep) {
     }
     add_stage(b);
     handler_line(b);
+    g_quiet = true;
   }
   // The system's own handling goes on (Windows Error Reporting, or the handler there was before).
   return g_prev_filter ? g_prev_filter(ep) : EXCEPTION_CONTINUE_SEARCH;
@@ -500,12 +546,14 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS *ep) {
 
 void on_abort_signal(int) {
   if (!g_crashed.exchange(true)) {
+    settle_stderr();
     Buf b;
     b.add_time(elapsed_ms());
     b.add("crash: the program was aborted (SIGABRT)");
     add_stage(b);
     handler_line(b);
   }
+  g_quiet = true;
   std::signal(SIGABRT, SIG_DFL);  // abort() goes on as it would
 }
 #else
@@ -526,6 +574,7 @@ alignas(16) char g_alt_stack[64 * 1024];
 
 void on_signal(int sig, siginfo_t *info, void *context) {
   if (!g_crashed.exchange(true) || sig != SIGABRT) {
+    settle_stderr();
     Buf b;
     b.add_time(elapsed_ms());
     b.add("crash: fatal signal ");
@@ -551,6 +600,7 @@ void on_signal(int sig, siginfo_t *info, void *context) {
     add_stage(b);
     handler_line(b);
   }
+  g_quiet = true;
   // The handler was reset as it was called (SA_RESETHAND): the signal again ends the program as the system would.
   raise(sig);
 }
@@ -562,7 +612,9 @@ std::string g_test_kind, g_test_key;
   if (kind == "terminate") std::terminate();
   if (kind == "exception")
     throw std::runtime_error("the self-test's exception, thrown on purpose at the stage " + g_test_key);
-  int *volatile nowhere = nullptr;
+  // The write itself is volatile, not only the pointer: GCC drops a plain store followed by abort() (nothing can read
+  // it after), so the start ended on SIGABRT without ever touching the null pointer.
+  volatile int *volatile nowhere = nullptr;
   *nowhere = 42;
   std::abort();  // not reached
 }
@@ -605,6 +657,7 @@ static std::string open_file(const std::filesystem::path &data_dir) {
   g_bytes = 0;
   g_capped = false;
   g_crashed = false;
+  g_quiet = false;
   auto fail = [&](const std::string &why) {
     s.problem = why;
     return why;
@@ -768,7 +821,7 @@ void note_modules() {
   }
 #elif defined(__linux__)
   struct Ctx {
-    decltype(keep) *keep;
+    decltype(keep) *add;
     std::string exe;
   } ctx{&keep, {}};
   {
@@ -787,7 +840,7 @@ void note_modules() {
           hi = std::max<uintptr_t>(hi, info->dlpi_addr + ph.p_vaddr + ph.p_memsz);
         }
         // Offsets from the load address, as addr2line reads them.
-        if (hi > lo) (*c.keep)(info->dlpi_addr, hi, info->dlpi_name && *info->dlpi_name ? info->dlpi_name : c.exe);
+        if (hi > lo) (*c.add)(info->dlpi_addr, hi, info->dlpi_name && *info->dlpi_name ? info->dlpi_name : c.exe);
         return 0;
       },
       &ctx);
@@ -870,12 +923,15 @@ void tee_loop(int from) {
   for (;;) {
     const int n = fd_read(from, buf, sizeof buf);
     if (n <= 0) break;
+    g_tee_busy = true;
     pending.append(buf, static_cast<size_t>(n));
     for (size_t nl = pending.find('\n'); nl != std::string::npos; nl = pending.find('\n')) {
       tee_line(t, pending.substr(0, nl));
       pending.erase(0, nl + 1);
     }
+    g_tee_busy = false;
   }
+  g_tee_read = -1;
 }
 
 void drain_at_exit() { drain_stderr(); }
@@ -919,6 +975,7 @@ void capture_stderr() {
   ::close(fds[1]);  // stderr (2) stays open for programs it starts, as before
 #endif
   std::setvbuf(stderr, nullptr, _IONBF, 0);
+  g_tee_read = fds[0];
   t.on = true;
   std::thread(tee_loop, fds[0]).detach();
   std::atexit(drain_at_exit);

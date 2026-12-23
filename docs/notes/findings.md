@@ -1955,3 +1955,42 @@ old runner wrote at frame 9000, loaded into the new one, plays on to frame 18,00
   `libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6`, `libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6`,
   `/lib64/ld-linux-x86-64.so.2`; the newest glibc symbol it asks for, GLIBC_2.35. On Windows, `ibara smoke --only` with the groups
   `first-starts`, `release` and `packaging` passed with the manifest's new `start.program`.
+## The log file on Linux (the `linux-log` task, 2026-12-23)
+
+`log-file` (`app/src/run_log.cpp`) was merged without ever being built for Linux. What was wrong there, and why:
+
+- **It did not compile with GCC.** In `note_modules()` the struct handed to `dl_iterate_phdr` had a member `keep`, the
+  same name as the lambda it points to (`decltype(keep) *keep;`), which GCC refuses and MSVC never saw (it is in the
+  Linux branch). The member is now `add`.
+- **The null write at the stage menus ended on SIGABRT: the compiler did it, not the handler.** The self-test's
+  fault was `int *volatile nowhere = nullptr; *nowhere = 42; std::abort();`. Only the pointer was volatile, so the
+  store through it was ordinary, and GCC 12 at -O2 deleted it as a dead store: `abort()` is a builtin that never
+  returns and reads no memory, so nothing could see what was written. The object file shows the volatile load of the
+  pointer followed straight by `call abort` (`objdump -dr` of `run_log.cpp.o`, `stage()`'s cold part). So the start
+  really aborted, and the handler logged that correctly: "fatal signal 6, SIGABRT, at libc.so.6+0x968ec" is glibc's
+  `pthread_kill` under `abort()`. No thread was left joinable (that would go through `std::terminate`, whose handler
+  logs first) and the handler does not turn one signal into another. The store is now volatile too (`volatile int
+  *volatile`), so no compiler can drop it. The log now reads "crash: fatal signal 11, SIGSEGV (a bad memory access), at
+  RoseGarden+0x83627, touching 0x0; the start had reached: menus" with GCC (`addr2line`: `stage()`; the instruction
+  there is `movl $0x2a,(%rax)`), and the same with Clang at its own offset, and the start ends by signal 11. The
+  handler keeps the system's own handling (`SA_RESETHAND`, then the signal raised again: the exit is by the signal,
+  and a core dump stays possible; only the self-test's crashing children set `RLIMIT_CORE` to 0).
+- **After std::terminate, the C++ runtime's own words came after the crash line: the program was wrong, not the
+  step.** libstdc++'s default terminate handler, which ours calls on after writing its line (as it should: the system's
+  own handling follows), prints "terminate called without an active exception" on stderr. stderr goes through the log's
+  pipe, so that came in as a "printed on stderr" line after the crash. MSVC's runtime prints nothing there, so Windows
+  never showed it. The crash line should be the log's last (it is where a reader looks, and it already says what the
+  exception was, with its `what()`). Now nothing is logged once a crash line is written: those words still reach the
+  stderr there was, but not the log. Turned around, a real crash's own words printed *before* it (glibc's "free():
+  invalid pointer" or "stack smashing detected" ahead of its `abort()`) must not be lost to that. So each handler
+  first waits, at most 300 ms, until the pipe's thread has logged what it was given (Linux: the pipe empty by
+  `FIONREAD` and the thread not busy, seen twice 1 ms apart; both are safe in a signal handler). On Windows only the
+  thread's busy flag is read: `PeekNamedPipe` on the reading end of the C library's pipe (made for synchronous use)
+  waits behind the thread's blocking `ReadFile` on it. Tried that way first, it hung both crashing starts of the
+  self-test until their 120 s were up.
+- **The exception out of the start** was right on both: `App::run`'s caller catches it and ends with the error line
+  ("error: the program stops on an error: ...", exit 1). It is no crash, so no handler is involved, and the program's
+  own "RoseGarden: ..." line on stderr is not logged a second time.
+- Run on 2026-12-23 against the final source: the groups `log`, `log-crash`, `first-starts` and `packaging` passed on
+  Linux built with GCC 12 (72 steps, 0 failed), on Linux built with Clang 15 (72 steps, 0 failed, a run of its own
+  after the last change to `run_log.cpp`) and on Windows (74: with `manifest-valid` and `release-zip-contents`).
