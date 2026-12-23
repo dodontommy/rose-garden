@@ -696,7 +696,8 @@ kind = "app"
 depends_on = ["linux-build"]
 goal = """The Linux release: a tarball and an AppImage the launcher installs.
 
-RecompLauncher's rules for releases are in C:/fw/ibara/_docs/rl-DEVELOPERS.md (read "Releases that install
+RecompLauncher's rules for releases are in C:/fw/ibara/_docs/rl-DEVELOPERS.md, outside the worktree: your file tools
+cannot open it, but an allowed `uv run python` script may copy it to local/ (git-ignored) to be read there (read "Releases that install
 cleanly", "Where your game writes", "AppImages", "Your AppImage has to run unpacked", "Mac apps" and the
 checklist at its end; never copy that file into the repository). Hold to them.
 
