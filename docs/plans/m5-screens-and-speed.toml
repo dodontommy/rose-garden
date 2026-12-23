@@ -180,6 +180,28 @@ behaviour, text or setting changes. Be quick about it: others wait for this."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
 
 [[task]]
+id = "first-run-screen"
+kind = "app"
+depends_on = ["split-files"]
+goal = """The first-start guide asks which screen to play on.
+
+The owner tried the screen picker and the upright layout on his three monitors ("that looks great. The auto sizing and
+adjusting is awesome") and wants the choice in the first-time setup. With two or more screens connected, the guide's
+screen page begins with it, before the picture's orientation:
+- The screens drawn as they stand on the desk, in their true places, shapes and proportions, each with its number, name
+  and size, the one the guide is on marked. An upright one is called to notice in a few words: it suits these games.
+  Left and right, up and down, pad, stick or a click choose one; the guide moves there at once and lays itself out
+  for it, with the same ten-second question as in Settings. Nothing is chosen for the player.
+- What follows on the page is set for the screen chosen: on an upright screen the orientation needs no turning, and says so.
+- With one screen the page is what it was. A player who has been through the guide is not asked again.
+- Settings > Display's Screen row opens the same drawing instead of stepping through names blindly, if that is better to
+  use there too; judge by the pictures.
+Uses the picker's own interface (made-up screens in the self-test). Self-test group `first-run-screen`: two and three
+screens, wide and upright, by keys, pad and mouse; kept and let run out; one unplugged while asked; pictures on a wide and
+an upright screen, both languages."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
 id = "gadget-screen"
 kind = "app"
 depends_on = ["split-files"]
