@@ -90,9 +90,11 @@ std::string parse_options(int argc, char **argv, Options &out);
 
 // The self-test: every start it makes, then OUT/selftest.json. Returns the exit code.
 int run_selftest(const Options &options);
+// The group `base`'s one start: Ibara's art cut and kept, for every other group to copy (app_selftest.cpp).
+constexpr int kArtSelftestPhase = 50;
 // The packaging self-test (selftest_packaging.cpp), after the other starts: --play and --rom as the launcher gives
-// them, no game named, then the release zip and its manifest. `first`: the first start's data folder (its art is
-// copied rather than cut again).
+// them, no game named, then the release zip and its manifest. `first`: the folder Ibara's art is copied from
+// rather than cut again (the group `base`'s).
 void packaging_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // Ibara Kuro Black Label's self-test (selftest_blk.cpp), after those: its starts when ROSEGARDEN_SELFTEST_ROMS holds
 // ibarablk.zip, else its steps reported skipped.
@@ -100,44 +102,45 @@ void blk_selftests(SelftestLog &log, const Options &options, const std::filesyst
 // Pink Sweets' self-test (selftest_pink.cpp), after those: its starts when ROSEGARDEN_SELFTEST_ROMS holds
 // pinkswts.zip, else its steps reported skipped.
 void pink_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
-// The achievements' starts (ach_selftest.cpp), after the play gadgets': outside the launcher, then in the library's
-// Test Mode. `first`: the first start's data folder (its art is copied).
-void ach_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// The achievements' starts (ach_selftest.cpp), one a group (`phase`): outside the launcher, then three in the library's
+// Test Mode. `first`: the folder Ibara's art is copied from.
+void ach_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int phase);
 // The sound's level (loudness_selftest.cpp), after those: a start for each game whose set is at hand.
 constexpr int kLoudnessSelftestPhase = 26;
 void loudness_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // The game select (selftest_select.cpp), last: the launcher's Play on the release itself, the Games entry of each
-// game's title menu, and the three cards measured. `first`: the first start's data folder (its art is copied).
+// game's title menu, and the three cards measured. `first`: the folder Ibara's art is copied from.
 constexpr int kStartArgsSelftestPhase = 27, kGamesEntrySelftestPhase = 28, kBadSetSelftestPhase = 29;
 void select_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // The boss and score pace gadgets (gadgets_versus_selftest.cpp), after the achievements': two starts of Ibara. `first`:
-// the first start's data folder (its art is copied). `only`: one of the two.
+// the folder Ibara's art is copied from. `only`: one of the two.
 constexpr int kBossSelftestPhase = 30, kPaceSelftestPhase = 31;
 void versus_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int only = 0);
 // Each game's own gadgets (games_gadgets_selftest.cpp), after the games' own starts: Ibara's rank gauge, then a start of
 // Black Label and one of Pink Sweets where ROSEGARDEN_SELFTEST_ROMS holds the set, else that step reported skipped.
 constexpr int kRankGaugeSelftestPhase = 32, kBlkGadgetsSelftestPhase = 33, kPinkGadgetsSelftestPhase = 34;
 void games_gadget_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int only = 0);
-// Black Label's and Pink Sweets' achievements (games_ach_selftest.cpp), after their gadgets': two starts each where
-// ROSEGARDEN_SELFTEST_ROMS holds the set (and one more of Pink Sweets, for its endless ships), else that step reported
-// skipped. `only`: the second start's phase of one.
+// Black Label's and Pink Sweets' achievements (games_ach_selftest.cpp): two starts each where ROSEGARDEN_SELFTEST_ROMS
+// holds the set (and one more of Pink Sweets, for its endless ships), else its step reported skipped. `only`: the start,
+// a group each.
 constexpr int kBlkAchPlainSelftestPhase = 35, kBlkAchSelftestPhase = 36, kPinkAchPlainSelftestPhase = 37,
               kPinkAchSelftestPhase = 38, kPinkAchSixSelftestPhase = 39;
-void games_ach_selftests(SelftestLog &log, const Options &options, int only = 0);
-// The launcher's session (ach_session_selftest.cpp), after those: started for each game with RL_SESSION naming a pipe
-// the self-test serves as the launcher, then with no game named; where ROSEGARDEN_SELFTEST_ROMS holds the other games'
-// sets, else its steps reported skipped. `first`: the first start's data folder (its art is copied).
+void games_ach_selftests(SelftestLog &log, const Options &options, int only);
+// The launcher's session (ach_session_selftest.cpp), after those: started for one game with RL_SESSION naming a pipe the
+// self-test serves as the launcher, or with no game named (`phase`: which start, a group each); where
+// ROSEGARDEN_SELFTEST_ROMS holds the other games' sets, else its steps reported skipped. `first`: the folder Ibara's art
+// is copied from.
 constexpr int kSessionSelftestFirst = 42, kSessionSelftestLast = 45;
-void session_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+void session_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int phase);
 // zip-in-zip (selftest_zip.cpp), after the game select's: the self-test's own set wrapped in a zip or a folder, dropped
-// on the no-set screen, then each loaded again on a start of its own from settings.toml. `first`: the first start's
-// data folder (its art is copied).
+// on the no-set screen, then each loaded again on a start of its own from settings.toml. `first`: the folder Ibara's
+// art is copied from.
 constexpr int kZipSelftestPhase = 40, kZipAgainSelftestPhase = 41;
 void zip_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // The drop order's panel (drop_selftest.cpp), a group for each of these: a credit to stage 1's boss of Ibara, of Black
 // Label and of Pink Sweets (each other game's where ROSEGARDEN_SELFTEST_ROMS holds its set, else its step reported
 // skipped), and a start for each game's owner's replay where one is found (else that game reported skipped). `phase`:
-// which. `first`: the first start's data folder (Ibara's art is copied; the other games' from their groups' folders).
+// which. `first`: the folder Ibara's art is copied from (the group `base`'s; the other games' from their groups' folders).
 constexpr int kDropIbaraSelftestPhase = 46, kDropReplaySelftestPhase = 47, kDropBlkSelftestPhase = 48,
               kDropPinkSelftestPhase = 49;
 void drop_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int phase);

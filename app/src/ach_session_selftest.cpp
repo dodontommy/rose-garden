@@ -1,8 +1,9 @@
 // The launcher's session (achievements.h): achievements go only to the game the launcher started. Four starts, where
-// ROSEGARDEN_SELFTEST_ROMS holds Black Label's and Pink Sweets' sets (else both steps are reported skipped), each with a
+// ROSEGARDEN_SELFTEST_ROMS holds Black Label's and Pink Sweets' sets (else their steps are reported skipped), each with a
 // --rom for every game as the launcher gives them and RL_SESSION naming a pipe this file serves as RecompLauncher does
 // (FakeLauncher: it answers hello with quiet and a list, as the library's own tests/fake_launcher.py does, and keeps
-// every line the program sends).
+// every line the program sends). Each start stands alone, a group of the self-test of its own (session-ibara,
+// session-blk, session-pink, session-none), so they run side by side.
 //   42. --play ibara, as Ibara's tile starts the program: a credit of Black Label, one of Pink Sweets, then one of
 //       Ibara, each game reached through the game select as a player reaches it. On reaching Black Label the note
 //       that only Ibara counts is pictured in English and Japanese, and so is Black Label's Records page.
@@ -13,14 +14,16 @@
 // stock taken away and the score set a touch short of 1,000,000 once the ship is first in play: the next points fire
 // score_1m, an event all three games' lists have (the 0.1.0 fault: one game's events unlocking another's), and the
 // first life lost ends the credit, whose game over sends its score.
-//   ach-session-game     in 42 to 44 the other games' credits: the tracker saw their game over, yet nothing reached
-//                        the pipe while they were on the board (no line at all) and nothing was reported; the session
-//                        game's credit: what it reported reached the pipe, event by event and score by score; every
-//                        hello named the session game's list and rl_ach_set_info was given that id alone. In 45 the
-//                        pipe was never opened and nothing was reported or given to set_info.
-//   ach-other-game-said  the note, on reaching a game that is not the session's, pictured in both languages with every
-//                        glyph in the faces and every line inside its panel; shown once a run (not again on reaching
-//                        the second other game); the Records page of the other game saying the same.
+//   ach-session-ibara, ach-session-blk, ach-session-pink (42 to 44): the other games' credits: the tracker saw their
+//                        game over, yet nothing reached the pipe while they were on the board (no line at all) and
+//                        nothing was reported; the session game's credit: what it reported reached the pipe, event by
+//                        event and score by score; every hello named the session game's list and rl_ach_set_info was
+//                        given that id alone; the note shown on reaching the first other game only, never on the
+//                        second nor on the session game's own menu.
+//   ach-session-none (45): the pipe was never opened and nothing was reported or given to set_info; no note shown.
+//   ach-other-game-said (42): the note, on reaching a game that is not the session's, pictured in both languages with
+//                        every glyph in the faces and every line inside its panel; shown once a run (not again on
+//                        reaching the second other game); the Records page of the other game saying the same.
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
@@ -60,6 +63,7 @@ constexpr int kSessionIbara = kSessionSelftestFirst, kSessionBlk = kSessionIbara
 static_assert(kSessionNone == kSessionSelftestLast);
 constexpr uint64_t kCoinAfter = 10;  // the coin, frames after Play
 constexpr uint64_t kGiveUp = 9000;   // frames after the coin: the first life lost comes well before
+constexpr int kFramesPerLoop = 24;   // board frames to each drawing, fast-forwarded (no picture is taken in play)
 
 bool ours(int phase) { return phase >= kSessionIbara && phase <= kSessionNone; }
 
@@ -214,8 +218,16 @@ std::string what(const AchHappening &h) {
 
 }  // namespace
 
-void session_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first) {
+void session_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &art_from, int phase) {
   std::error_code ec;
+  const std::pair<int, const char *> plan[] = {
+      {kSessionIbara, "ibara"}, {kSessionBlk, "ibarablk"}, {kSessionPink, "pinkswts"}, {kSessionNone, ""}};
+  const char *session = nullptr;
+  for (const auto &[p, id] : plan)
+    if (p == phase) session = id;
+  if (!session) return;
+  const std::string step = std::string("ach-session-") +
+                           (phase == kSessionIbara ? "ibara" : phase == kSessionBlk ? "blk" : phase == kSessionPink ? "pink" : "none");
   const char *roms = SDL_getenv("ROSEGARDEN_SELFTEST_ROMS");
   std::map<std::string, std::filesystem::path> sets;
   if (options.game) sets["ibara"] = *options.game;
@@ -227,8 +239,8 @@ void session_selftests(SelftestLog &log, const Options &options, const std::file
   if (sets.size() < 3) {
     const std::string why = !roms || !*roms ? "skipped: ROSEGARDEN_SELFTEST_ROMS is not set, so the other games' sets are not known"
                                             : std::string("skipped: ") + roms + " does not hold both ibarablk.zip and pinkswts.zip";
-    log.steps.push_back({"ach-session-game", true, "", why});
-    log.steps.push_back({"ach-other-game-said", true, "", why});
+    log.steps.push_back({step, true, "", why});
+    if (phase == kSessionIbara) log.steps.push_back({"ach-other-game-said", true, "", why});
     return;
   }
   g = Shared{};
@@ -237,7 +249,7 @@ void session_selftests(SelftestLog &log, const Options &options, const std::file
   auto fresh = [&](const std::string &name) {
     const std::filesystem::path d = options.data / name;
     std::filesystem::remove_all(d, ec);
-    const std::pair<const char *, std::filesystem::path> art[] = {{"ibara", first},
+    const std::pair<const char *, std::filesystem::path> art[] = {{"ibara", art_from},
                                                                   {"ibarablk", options.data / "selftest-blk"},
                                                                   {"pinkswts", options.data / "selftest-pink"}};
     for (const auto &[id, from] : art) {
@@ -252,10 +264,8 @@ void session_selftests(SelftestLog &log, const Options &options, const std::file
   };
   set_env("RL_ACH_TEST", "");
   set_env("RL_ACH_TEST_LOG", "");
-  const std::pair<int, const char *> plan[] = {
-      {kSessionIbara, "ibara"}, {kSessionBlk, "ibarablk"}, {kSessionPink, "pinkswts"}, {kSessionNone, ""}};
-  g.starts.reserve(std::size(plan));
-  for (const auto &[phase, session] : plan) {
+  g.starts.reserve(1);
+  {
     Start &s = g.starts.emplace_back();
     s.phase = phase;
     s.session = session;
@@ -282,7 +292,7 @@ void session_selftests(SelftestLog &log, const Options &options, const std::file
   }
   set_env("RL_SESSION", "");
 
-  // ach-session-game, from what the four starts saw.
+  // ach-session-<game>, from what the start saw.
   bool ok = true;
   std::string note;
   for (const Start &s : g.starts) {
@@ -379,32 +389,33 @@ void session_selftests(SelftestLog &log, const Options &options, const std::file
     ok = ok && good;
     note += (note.empty() ? "" : "; AND ") + n;
   }
-  log.steps.push_back({"ach-session-game", ok, "", note});
   // The note once a run: on the first other game reached, not on the second, never on the session game's own menu,
   // and not with no game named (there is none to name; the Records page says how achievements count).
-  {
-    bool once = true;
-    std::string seen;
-    for (const Start &s : g.starts) {
-      std::string n = s.session.empty() ? "no --play:" : std::string("--play ") + s.session + ":";
-      for (size_t i = 0; i < s.credits.size(); ++i) {
-        const Credit &c = s.credits[i];
-        const bool want = !s.session.empty() && i == 0;
-        once = once && (c.note > 0) == want;
-        n += std::string(" ") + short_name(c.game) + (c.note > 0 ? " shown" : " not shown") +
-             ((c.note > 0) == want ? "" : " (WRONG)");
-      }
-      if (s.credits.empty()) once = false;
-      seen += (seen.empty() ? "" : "; ") + n;
+  bool once = true;
+  std::string seen;
+  for (const Start &s : g.starts) {
+    for (size_t i = 0; i < s.credits.size(); ++i) {
+      const Credit &c = s.credits[i];
+      const bool want = !s.session.empty() && i == 0;
+      once = once && (c.note > 0) == want;
+      seen += std::string(" ") + short_name(c.game) + (c.note > 0 ? " shown" : " not shown") +
+              ((c.note > 0) == want ? "" : " (WRONG)");
     }
-    g.said.ok = g.said.ok && once;
-    g.said.note += "; the note on reaching each game's title menu: " + seen;
+    if (s.credits.empty()) once = false;
   }
-  log.steps.push_back({"ach-other-game-said", g.said.ok, g.said.shot, g.said.note});
-  for (const char *step : {"ach-session-game", "ach-other-game-said"}) {
-    bool seen = false;
-    for (size_t i = before; i < log.steps.size(); ++i) seen = seen || log.steps[i].name == step;
-    if (!seen) log.steps.push_back({step, false, "", "the session's starts ended before this step"});
+  note += "; the note that only the session game counts, on reaching each game's title menu:" + seen;
+  log.steps.push_back({step, ok && once, "", note});
+  if (phase == kSessionIbara) {
+    g.said.ok = g.said.ok && once;
+    g.said.note += "; the note on reaching each game's title menu:" + seen;
+    log.steps.push_back({"ach-other-game-said", g.said.ok, g.said.shot, g.said.note});
+  }
+  std::vector<std::string> mine = {step};
+  if (phase == kSessionIbara) mine.push_back("ach-other-game-said");
+  for (const std::string &name : mine) {
+    bool there = false;
+    for (size_t i = before; i < log.steps.size(); ++i) there = there || log.steps[i].name == name;
+    if (!there) log.steps.push_back({name, false, "", "the session's start ended before this step"});
   }
 }
 
@@ -433,6 +444,7 @@ void App::add_session_steps() {
   auto &S_ = st_->script;
   const int phase = opt_.selftest_phase;
   Start &start = *g.start;
+  st_->fast_frames = kFramesPerLoop;
   auto wait = [this](uint64_t n) { return [this, n] { return st_->stage_frames >= n; }; };
   auto key = [this](SDL_Scancode sc) {
     return [this, sc] {

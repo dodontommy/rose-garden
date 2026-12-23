@@ -1482,3 +1482,66 @@ the owner's two replays (`next-drop-ibara`, `next-drop-blk`, `next-drop-pink`, `
   elsewhere do not touch it. Pictures (the panel as it was the frame before, over the board the frame after):
   `next-drop-<game id>-order.png` (before an order's drop), `next-drop-<game id>-other.png` (before another's),
   `next-drop-pinkswts-1up.png`.
+
+## The self-test's groups, each under two minutes (the `short-groups` task, 2026-12-22)
+
+- **Where the time went** (each start timed on the worker's machine, about eight groups at once; that machine ran the
+  old `base` in 80 s where the task measured 67 s, so these numbers run high). The old `ach`: start 22 (outside the
+  launcher) 52 s, 23 (Test Mode, the credit to stage 1's end) 155 s, 24 (Records page, 22's replay) 48 s, 25 (player 2)
+  170 s. `session`: 89, 89, 88 and 34 s. `pink-ach`: plain 35 s, six ships 91 s, scripted 117 s. `blk-ach`: plain 40 s,
+  scripted 113 s. `base`: starts 1 to 4, 30, 25, 21 and 3 s, though the other groups read nothing of them but Ibara's
+  art cache and one line for `select`.
+- **What a credit costs is the board, not the drawing.** Drawing 24 board frames per loop instead of 3 while a credit is
+  fast-forwarded (as `drop-*` already did) took start 23 from 155 to 126 s and 25 from 170 to 128 s, mostly because
+  `ach_tick` reads the game's texts once a loop. The other games' starts and the session's barely changed (113 to 119,
+  89 to 92 s). Running the 1,560 frames of the boot behind the title menu at 24 a loop (up to the frame the board is
+  held at) changed nothing measurable either, so it was left out. What helps is playing fewer frames in one group:
+  splitting the starts apart.
+- **Pacing does not change the machine.** The presses, the pokes, the tracker and `Eyes` all work frame by frame
+  (before or after each board frame), so they are the same at any number of frames a loop. Only reads made once a loop
+  could move: start 23 reads the score the game shows at the first game over. That loop now
+  ends at the game over and the next few run one frame each, so it is read at the game over + 2, as before (before, the
+  read came at + 2 to + 4).
+- **The groups now** (seconds on the same machine, about eight at once): `base` 9 to 11 (its one start cuts Ibara's art
+  into `selftest-art`; every other group copies it from there), `first-starts` 90 (the old `base`'s four starts,
+  unchanged; `select` now waits for it as well, for its one line), `ach-off` 41, `ach-play` 115, `ach-records` 48 (after
+  `ach-off` and `ach-play`), `ach-p2` 118, `blk-ach-plain` 87, `blk-ach` 85 (after `blk-ach-plain`), `pink-ach-plain`
+  90, `pink-ach-six` 90, `pink-ach` 91 (after `pink-ach-plain`), `session-ibara` 106, `session-blk` 108, `session-pink`
+  108, `session-none` 38. A later run on the same code, with the machine busier (`first-starts` 101, `pink` 130),
+  took `ach-play` and `ach-p2` 145 each, `session-blk` 143, `session-ibara` 134, `session-pink` 126, `pink-ach-six`
+  120, `blk-ach-plain` 116. The longest are `ach-play` and `ach-p2`: each plays one plain credit to stage 1's end, and a
+  state loaded on the way would make that credit casual and the steps' "nothing was sent" true for the wrong reason.
+- **Two starts still play the same credit.** `ach-off` (start 22) and `ach-play` (23) both play the achievements'
+  presses from a fresh EEPROM to the first game over. They stay apart: 22 must run with no launcher variables from its
+  first frame (the library is set up when the program starts), 23 in Test Mode from its first frame, and a state from
+  one carried into the other would make the credit casual. They run side by side, so neither waits for the other.
+- **Steps renamed or split, and where each check is now:**
+  - `ach-session-game` became four steps, one for each start, each in its own group: `ach-session-ibara` (`--play
+    ibara`), `ach-session-blk` (`--play ibarablk`), `ach-session-pink` (`--play pinkswts`), `ach-session-none`
+    (RL_SESSION and no `--play`). Each checks what the old step checked of that start: it reached its end, the pipe
+    was made, every hello named that game's list, set_info was given that id alone; the other games' credits sent
+    nothing and were reported nowhere though the tracker saw their game over and an event; the session game's credit
+    sent exactly what it reported, its score to leaderboard 1. With no `--play`: the pipe was never opened, set_info
+    was never called, nothing was reported, though the tracker saw the credit's game over and an event.
+  - `ach-other-game-said` keeps its name and its pictures, in the group `session-ibara`. Its check that the note is
+    shown once a run (on the first other game reached only) covered all four starts. It now covers `--play ibara`;
+    the same check for the other three starts is in `ach-session-blk`, `ach-session-pink` and `ach-session-none`
+    (where no note may show).
+  - `blk-achievements` was split. `blk-ach-plain` (its own group) now checks the plain credit, which `blk-achievements`
+    used to check: it reached its first game over, reported what was due, each at its frame, the tracker saw exactly
+    what was reported, and the test log holds each once and nothing else. It also checks the credit watched as a
+    replay, which `blk-achievements` used to check: the tracker sees the same, nothing is reported, the test log and
+    records.json stay the same. `blk-achievements` (group `blk-ach`) keeps the list, the scripted credit, the casual
+    reload and the Records page, whose count of what was earned still covers both credits. It runs in a copy of the
+    plain start's folder and reads that start's note of its credit (`selftest-plain.txt`).
+  - `pink-achievements` was split the same way into `pink-ach-plain` and `pink-achievements` (group `pink-ach`). The
+    credit with six ships, which `pink-achievements` used to check, is now `pink-ach-six` (its own group), with the
+    same checks: the stage ends with six ships, one lost and not taken; the score passes the marks; from the first
+    ship lost, no score mark, nothing for one credit, and the score is sent once.
+  - Not renamed, only regrouped: `ach-outside-noop` (`ach-off`); `ach-list-valid`, `ach-score-sent`,
+    `ach-stage-clear-fires` and `ach-casual-silent` (`ach-play`); `records-page` and `ach-replay-silent`
+    (`ach-records`). That start runs in a copy of `ach-play`'s folder and holds the replay against the game over that
+    `ach-off` noted in `selftest-ach-off/selftest-game-over.txt`. `ach-player2-silent` is in `ach-p2`. Every step of
+    the old `base` is in `first-starts`, unchanged.
+  - New: `art-cache-kept` (`base`). Ibara's art is cut from video RAM, every piece in the recipe, and the cache reads
+    back every piece pixel for pixel.

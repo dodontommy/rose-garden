@@ -1,9 +1,12 @@
 # The self-test's groups (run_selftest in app/src/app_selftest.cpp): the smoke gate runs them side by side.
 # name: the groups that must have run before it. The longest come first, so they start first.
 base:
+first-starts:
 blk: base
 pink: base
-ach: base
+ach-play: base
+ach-p2: base
+ach-off: base
 boss: base
 drop-ibara: base
 pace: base
@@ -12,13 +15,20 @@ gadgets: base
 play-gadgets: base
 packaging: base
 zip: base
-pink-ach: pink
+ach-records: ach-off ach-play
+pink-ach-six: pink
+pink-ach-plain: pink
+pink-ach: pink-ach-plain
+blk-ach-plain: blk
+blk-ach: blk-ach-plain
+session-ibara: blk pink
+session-blk: blk pink
+session-pink: blk pink
+session-none: blk pink
 drop-pink: pink
 drop-blk: blk
 drop-replays: blk pink
 loudness: blk pink
-blk-ach: blk
 pink-gadgets: pink
 blk-gadgets: blk
-session: blk pink
-select: blk pink
+select: blk pink first-starts

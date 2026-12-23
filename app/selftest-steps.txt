@@ -115,9 +115,16 @@ hold-start-pauses
 forget-last-set
 stray-file-marks-nothing
 zip-in-zip
-ach-session-game
+ach-session-ibara
+ach-session-blk
+ach-session-pink
+ach-session-none
 ach-other-game-said
 next-drop-ibara
 next-drop-blk
 next-drop-pink
 next-drop-replays
+blk-ach-plain
+pink-ach-plain
+pink-ach-six
+art-cache-kept

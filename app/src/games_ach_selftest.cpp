@@ -1,16 +1,20 @@
 // The achievements' self-test for Black Label and Pink Sweets (ach_tracker.cpp, kMemory), where
-// ROSEGARDEN_SELFTEST_ROMS holds the game's set: `blk-achievements` and `pink-achievements`, two starts each, both in
-// the library's Test Mode.
-//   35, 37. A plain credit from a factory-fresh EEPROM, nothing set in memory, to its first game over; its replay is
-//           kept.
-//   36, 38. In the same folder: the list checked against the tracker; then a credit scripted to its first stage's end,
-//           player 1's ships kept up as they are hit. What random play would reach too seldom is brought near in the
+// ROSEGARDEN_SELFTEST_ROMS holds the game's set: two starts each, both in the library's Test Mode, and one more of Pink
+// Sweets; each start a group of the self-test of its own (blk-ach-plain, blk-ach; pink-ach-plain, pink-ach-six,
+// pink-ach), each reporting a step.
+//   35, 37. blk-ach-plain, pink-ach-plain: a plain credit from a factory-fresh EEPROM, nothing set in memory, to its
+//           first game over: what it reported is what was due, at those frames, as the tracker saw it and once each in
+//           the library's log. Then the credit watched as a replay: the tracker sees the same, nothing is reported. What
+//           it gave is noted in its folder.
+//   36, 38. blk-achievements, pink-achievements, in a copy of that folder: the list checked against the tracker; then a
+//           credit scripted to its first stage's end, player 1's ships kept up as they are hit. What random play would
+//           reach too seldom is brought near in the
 //           game's memory (Machine::poke_work_ram: a shot level short, a medal step short, a graze short, the rank
 //           gauge a touch short of half and of full, the score a touch short of its marks, enough hits for a 1UP, the
 //           boss's health nearly gone, no ship in stock as the stage ends) and the game's own code does the rest. Then a
-//           state from before the clear is loaded, and the clear comes again in a casual credit; then the Records page;
-//           then the replay of the first start's credit.
-//   39. Pink Sweets, before 38 and in a folder of its own: a credit that comes to six ships by a real 1UP and loses
+//           state from before the clear is loaded, and the clear comes again in a casual credit; then the Records page,
+//           with what both credits earned.
+//   39. pink-ach-six, in a folder of its own: a credit of Pink Sweets that comes to six ships by a real 1UP and loses
 //       some there, which the game does not take. From the first of them it earns nothing a continued one would not.
 // This file reads the game's memory itself, with addresses and rules of its own (`Eyes`), and says which events are due
 // and at which frame. The events the library was given must be those, once each, and no others.
@@ -38,6 +42,7 @@ using B = ibara::Button;
 constexpr uint64_t kCoinAfter = 10;      // the coin, frames after Play
 constexpr uint64_t kPlainGiveUp = 6000;  // frames after the coin: the first game over comes well before
 constexpr uint64_t kClearGiveUp = 14000;
+constexpr int kFramesPerLoop = 24;       // board frames to each drawing, fast-forwarded
 
 struct Mem {
   const std::vector<uint8_t> &ram;
@@ -306,7 +311,7 @@ struct Probe {
   uint64_t play_from = 0;
   bool boss_poked = false, last_ship = false;
   // Pink Sweets' credit with six ships.
-  std::string six_note, six_problem = "it was NOT played";
+  std::string six_note, six_problem;
   uint64_t saved_at = 0;  // the frame of the state from before the clear
   std::string bad, note;
 };
@@ -315,72 +320,89 @@ Probe g;
 bool ours(int phase) { return phase >= kBlkAchPlainSelftestPhase && phase <= kPinkAchSixSelftestPhase; }
 bool is_pink(int phase) { return phase >= kPinkAchPlainSelftestPhase && phase <= kPinkAchSixSelftestPhase; }
 bool is_plain(int phase) { return phase == kBlkAchPlainSelftestPhase || phase == kPinkAchPlainSelftestPhase; }
+// The step each start reports.
+std::string phase_step(int phase) {
+  switch (phase) {
+    case kBlkAchPlainSelftestPhase: return "blk-ach-plain";
+    case kBlkAchSelftestPhase: return "blk-achievements";
+    case kPinkAchPlainSelftestPhase: return "pink-ach-plain";
+    case kPinkAchSixSelftestPhase: return "pink-ach-six";
+    default: return "pink-achievements";
+  }
+}
 void fail(const std::string &what) { g.bad += (g.bad.empty() ? "" : "; ") + what; }
 
 }  // namespace
 
-void games_ach_selftests(SelftestLog &log, const Options &options, int only) {
+void games_ach_selftests(SelftestLog &log, const Options &options, int phase) {
   std::error_code ec;
-  struct Game {
-    int plain, scripted;
-    const char *step, *game, *data, *art;
-  };
-  const Game games[] = {{kBlkAchPlainSelftestPhase, kBlkAchSelftestPhase, "blk-achievements", "ibarablk", "selftest-blk-ach", "selftest-blk"},
-                        {kPinkAchPlainSelftestPhase, kPinkAchSelftestPhase, "pink-achievements", "pinkswts", "selftest-pink-ach", "selftest-pink"}};
-  for (const Game &s : games) {
-    if (only && s.scripted != only) continue;
-    const char *roms = SDL_getenv("ROSEGARDEN_SELFTEST_ROMS");
-    const std::filesystem::path zip =
-        roms && *roms ? path_from_utf8(roms) / (std::string(game_by_id(s.game)->mame_set) + ".zip") : std::filesystem::path();
-    if (zip.empty() || !std::filesystem::is_regular_file(zip, ec)) {
-      log.steps.push_back({s.step, true, "",
-                           zip.empty() ? "skipped: ROSEGARDEN_SELFTEST_ROMS is not set, so no set of this game is known"
-                                       : "skipped: there is no " + path_to_utf8(zip.filename()) + " in " + roms});
-      continue;
-    }
-    const std::filesystem::path d = options.data / s.data, six = options.data / "selftest-pink-ach-six";
-    const bool pink = is_pink(s.plain);
-    auto fresh = [&](const std::filesystem::path &dir) {
-      std::filesystem::remove_all(dir, ec);
-      std::filesystem::create_directories(game_dir(dir, s.game) / "cache", ec);
-      const std::filesystem::path art = game_dir(options.data / s.art, s.game) / "cache";
-      if (std::filesystem::is_directory(art, ec))
-        for (const auto &f : std::filesystem::directory_iterator(art, ec))
-          std::filesystem::copy_file(f.path(), game_dir(dir, s.game) / "cache" / f.path().filename(), ec);
-      Settings set;
-      set.first_run_done = true;
-      save_settings(dir, set);
-    };
-    fresh(d);
-    if (pink) fresh(six);
-    g = Probe{};
-    set_env("RL_SESSION", "");
-    set_env("RL_ACH_TEST", path_to_utf8(ach_list_file(s.game)));
-    const size_t before = log.steps.size();
-    for (const int phase : {s.plain, static_cast<int>(kPinkAchSixSelftestPhase), s.scripted}) {
-      const bool is_six = phase == kPinkAchSixSelftestPhase;
-      if (is_six && !pink) continue;
-      g.eyes = Eyes{};
-      g.driving = g.boss_poked = g.last_ship = false;
-      g.play_from = 0;
-      g.log_file = (is_six ? six : d) / (phase == s.plain ? "rl-achievements-plain.log" : "rl-achievements-test.log");
-      set_env("RL_ACH_TEST_LOG", path_to_utf8(g.log_file));
-      Options o = options;
-      o.game.reset();
-      o.play = s.game;
-      o.roms = {{s.game, zip}};
-      o.selftest_phase = phase;
-      o.log = &log;
-      o.data = is_six ? six : d;
-      App app(std::move(o));
-      app.run();
-    }
-    set_env("RL_ACH_TEST", "");
-    set_env("RL_ACH_TEST_LOG", "");
-    bool seen = false;
-    for (size_t i = before; i < log.steps.size(); ++i) seen = seen || log.steps[i].name == s.step;
-    if (!seen) log.steps.push_back({s.step, false, "", "its starts ended before this step; " + g.bad});
+  if (!ours(phase)) return;
+  const bool pink = is_pink(phase);
+  const char *game = pink ? "pinkswts" : "ibarablk";
+  const std::string step = phase_step(phase);
+  const char *roms = SDL_getenv("ROSEGARDEN_SELFTEST_ROMS");
+  const std::filesystem::path zip =
+      roms && *roms ? path_from_utf8(roms) / (std::string(game_by_id(game)->mame_set) + ".zip") : std::filesystem::path();
+  if (zip.empty() || !std::filesystem::is_regular_file(zip, ec)) {
+    log.steps.push_back({step, true, "",
+                         zip.empty() ? "skipped: ROSEGARDEN_SELFTEST_ROMS is not set, so no set of this game is known"
+                                     : "skipped: there is no " + path_to_utf8(zip.filename()) + " in " + roms});
+    return;
   }
+  // Each start a group of its own, in a folder of its own: the plain credit's (the scripted start's folder begins as a
+  // copy of it, its records, test log and replay), the scripted credit's, and Pink Sweets' credit with six ships.
+  const std::string base = pink ? "selftest-pink-ach" : "selftest-blk-ach";
+  const std::filesystem::path plain_dir = options.data / (base + "-plain"), d = options.data / base,
+                              six = options.data / "selftest-pink-ach-six";
+  const std::filesystem::path plain_said = plain_dir / "selftest-plain.txt";  // what the plain credit gave
+  const std::filesystem::path dir = is_plain(phase) ? plain_dir : phase == kPinkAchSixSelftestPhase ? six : d;
+  std::filesystem::remove_all(dir, ec);
+  g = Probe{};
+  if (is_plain(phase) || phase == kPinkAchSixSelftestPhase) {
+    std::filesystem::create_directories(game_dir(dir, game) / "cache", ec);
+    const std::filesystem::path art = game_dir(options.data / (pink ? "selftest-pink" : "selftest-blk"), game) / "cache";
+    if (std::filesystem::is_directory(art, ec))
+      for (const auto &f : std::filesystem::directory_iterator(art, ec))
+        std::filesystem::copy_file(f.path(), game_dir(dir, game) / "cache" / f.path().filename(), ec);
+    Settings set;
+    set.first_run_done = true;
+    save_settings(dir, set);
+  } else {
+    std::filesystem::copy(plain_dir, dir, std::filesystem::copy_options::recursive, ec);
+    // The plain credit as its start noted it: its game over's frame, then each thing reported, a line each.
+    std::ifstream in(plain_said, std::ios::binary);
+    g.plain_ended = static_cast<bool>(in >> g.plain_over);
+    for (Due due; in >> due.frame >> due.value && std::getline(in, due.what);) {
+      if (!due.what.empty() && due.what[0] == ' ') due.what.erase(0, 1);
+      g.plain.push_back(due);
+    }
+  }
+  set_env("RL_SESSION", "");
+  set_env("RL_ACH_TEST", path_to_utf8(ach_list_file(game)));
+  const size_t before = log.steps.size();
+  g.log_file = dir / (is_plain(phase) ? "rl-achievements-plain.log" : "rl-achievements-test.log");
+  set_env("RL_ACH_TEST_LOG", path_to_utf8(g.log_file));
+  {
+    Options o = options;
+    o.game.reset();
+    o.play = game;
+    o.roms = {{game, zip}};
+    o.selftest_phase = phase;
+    o.log = &log;
+    o.data = dir;
+    App app(std::move(o));
+    app.run();
+  }
+  if (is_plain(phase) && g.plain_ended) {
+    std::ofstream out(plain_said, std::ios::binary);
+    out << g.plain_over << "\n";
+    for (const Due &due : g.plain) out << due.frame << " " << due.value << " " << due.what << "\n";
+  }
+  set_env("RL_ACH_TEST", "");
+  set_env("RL_ACH_TEST_LOG", "");
+  bool seen = false;
+  for (size_t i = before; i < log.steps.size(); ++i) seen = seen || log.steps[i].name == step;
+  if (!seen) log.steps.push_back({step, false, "", "its start ended before this step; " + g.bad});
 }
 
 // Before each board frame: what the script sets in memory, and the presses.
@@ -526,6 +548,9 @@ void App::add_games_ach_steps() {
   const int phase = opt_.selftest_phase;
   const bool pink = is_pink(phase);
   const std::string name = pink ? "pink-achievements" : "blk-achievements", id = pink ? "pinkswts" : "ibarablk";
+  // Fast-forwarded, many board frames to each drawing: the presses, the pokes and Eyes go frame by frame, and no
+  // picture is taken while a credit or a replay runs.
+  st_->fast_frames = kFramesPerLoop;
 
   S_.push_back([this] {
     const bool done = art_.ok() || (art_job_.done() && !art_job_.running()) || SDL_GetTicksNS() - st_->started_ns > 150000000000ull;
@@ -555,7 +580,48 @@ void App::add_games_ach_steps() {
       g.plain_problem = differ(g.plain_due, g.plain);
       if (dues(ach_.happened()) != g.plain) g.plain_problem += "; the tracker saw what was not reported";
       g.plain_problem += log_problem(read_text(g.log_file), g.plain);
+      if (!g.plain_ended) fail("the plain credit did NOT come to its game over");
+      if (!g.plain_problem.empty()) fail("the plain credit: " + g.plain_problem);
+      g.note = std::string("a plain credit from a factory-fresh EEPROM, nothing set in memory, ") +
+               (over ? "to its game over at frame " + std::to_string(g.plain_over) : std::string("did NOT come to its game over")) +
+               ", gave " + said(g.plain) + ", each as due at the frame this test saw it, as the tracker saw it, each once in the " +
+               "library's test log and nothing else there";
       g.driving = false;
+      return true;
+    });
+    fast(false);
+    // Back to the title menu (the credit's replay kept), and the credit watched as a replay.
+    S_.push_back(key(SDL_SCANCODE_ESCAPE));
+    S_.push_back(wait(6));
+    select_entry(6);  // Quit to menu
+    S_.push_back(key(SDL_SCANCODE_RETURN));
+    S_.push_back(wait(20));
+    struct Watch {
+      std::string log, records;
+      bool started = false;
+    };
+    auto w = std::make_shared<Watch>();
+    S_.push_back([this, w, id] {
+      w->log = read_text(g.log_file);
+      w->records = read_text(ach_records_file(opt_.data, id));
+      const std::vector<ReplayEntry> reps = list_replays(replays_dir(opt_.data, id));
+      w->started = reps.size() == 1 && watch_replay(reps[0].file);
+      if (!w->started) fail("the credit's replay was NOT kept alone (" + std::to_string(reps.size()) + " found) or NOT watched");
+      return true;
+    });
+    fast(true);
+    S_.push_back([this, w] { return !w->started || replay_done_ || st_->stage_frames > 6000; });
+    fast(false);
+    S_.push_back([this, w, id] {
+      const std::vector<Due> seen = dues(ach_.happened());
+      if (w->started && !replay_done_) fail("the replay did NOT come to its end");
+      if (w->started)
+        if (const std::string d = differ(g.plain, seen); !d.empty()) fail("the replay, seen by the tracker: " + d);
+      if (!ach_.reported().empty() || read_text(g.log_file) != w->log || read_text(ach_records_file(opt_.data, id)) != w->records)
+        fail("a watched replay REPORTED something");
+      g.note += "; the credit watched as a replay: the tracker saw the same " + std::to_string(seen.size()) +
+                " thing(s) and none was reported, the test log and records.json unchanged";
+      st_->log->steps.push_back({phase_step(opt_.selftest_phase), g.bad.empty(), "", g.bad.empty() ? g.note : g.bad + ". " + g.note});
       quit_ = true;
       return true;
     });
@@ -586,6 +652,8 @@ void App::add_games_ach_steps() {
       g.six_note = "a credit with six ships in stock by a 1UP, " + std::to_string(e.free_ships) +
                    " lost there and none taken, gave " + said(sent) + ", so from the first of them (" + std::to_string(e.free_at) +
                    ") no score, no score mark (it had " + std::to_string(e.was.score) + " at the end) and nothing for one credit";
+      st_->log->steps.push_back({phase_step(opt_.selftest_phase), wrong.empty(), "",
+                                 wrong.empty() ? g.six_note : wrong + ". " + g.six_note});
       g.driving = false;
       quit_ = true;
       return true;
@@ -595,7 +663,7 @@ void App::add_games_ach_steps() {
 
   // The list beside the program: the hosted format, this game's own, and the tracker's events and leaderboards, all of
   // them and no others.
-  S_.push_back([this, id, pink] {
+  S_.push_back([this, id] {
     std::string error;
     const std::filesystem::path file = ach_list_file(id);
     const std::optional<json::Value> doc = json::parse(read_text(file), error);
@@ -621,13 +689,9 @@ void App::add_games_ach_steps() {
     g.note = "the list `" + list.game + "`: " + std::to_string(n) + " achievements (" + std::to_string(own) + " of events Ibara's has not), " +
              std::to_string(list.total_points()) + " points, " + std::to_string(boards.size()) +
              " leaderboards, every one the tracker's and the other way round, read by the library";
-    if (!g.plain_ended) fail("the plain credit did NOT come to its game over");
-    if (!g.plain_problem.empty()) fail("the plain credit: " + g.plain_problem);
-    g.note += "; a plain credit to its game over at frame " + std::to_string(g.plain_over) + " gave " + said(g.plain) + ", each as due";
-    if (pink) {
-      if (!g.six_problem.empty()) fail("the credit with six ships: " + g.six_problem);
-      g.note += "; " + g.six_note;
-    }
+    // The plain credit's start (a group before this one) checked its credit and noted what it gave.
+    if (!g.plain_ended) fail("the plain credit's start left NO note of its credit");
+    g.note += "; the plain credit's start noted its game over at frame " + std::to_string(g.plain_over) + " and " + said(g.plain);
     return true;
   });
   // The scripted credit: a state once the boss is beaten, then the stage's end.
@@ -727,29 +791,7 @@ void App::add_games_ach_steps() {
   });
   S_.push_back(key(SDL_SCANCODE_ESCAPE));
   S_.push_back(wait(10));
-  // The first start's credit, watched.
-  auto started = std::make_shared<bool>(false);
-  S_.push_back([this, k, started, id] {
-    k->log = read_text(g.log_file);
-    // The plain credit's is the older of the two kept.
-    std::filesystem::path file;
-    for (const ReplayEntry &r : list_replays(replays_dir(opt_.data, id)))
-      if (file.empty() || std::filesystem::last_write_time(r.file) < std::filesystem::last_write_time(file)) file = r.file;
-    *started = !file.empty() && watch_replay(file);
-    if (!*started) fail("the plain credit's replay was NOT found or watched");
-    return true;
-  });
-  fast(true);
-  S_.push_back([this, started] { return !*started || replay_done_ || st_->stage_frames > 6000; });
-  fast(false);
-  S_.push_back([this, k, started, name, id] {
-    const std::vector<Due> seen = dues(ach_.happened());
-    if (*started && !replay_done_) fail("the replay did NOT come to its end");
-    if (*started)
-      if (const std::string d = differ(g.plain, seen); !d.empty()) fail("the replay, seen by the tracker: " + d);
-    if (!ach_.reported().empty() || read_text(g.log_file) != k->log || read_text(ach_records_file(opt_.data, id)) != k->records)
-      fail("a watched replay REPORTED something");
-    g.note += "; the plain credit watched as a replay: the tracker saw the same " + std::to_string(seen.size()) + " thing(s) and none was reported";
+  S_.push_back([this, name] {
     st_->log->steps.push_back({name, g.bad.empty(), name + ".png", g.bad.empty() ? g.note : g.bad + ". " + g.note});
     quit_ = true;
     return true;

@@ -2,8 +2,10 @@
 // a virtual SDL gamepad), takes a picture of each screen at the size a 1920 x 1080 display shows, and writes
 // OUT/selftest.json (format in tools/ibtools/smoke.py). Each step reports ok only for something it checked.
 //
-// It starts the program four times in one process, each a real start (a new App: SDL, settings and saves read from
-// the data folder):
+// It runs in groups (app/selftest-groups.txt, run_selftest), each a process the smoke gate runs beside the others, each
+// starting the program one or more times, each start a real one (a new App: SDL, settings and saves read from the data
+// folder). The group `base` cuts Ibara's art once (art-cache-kept), for the others to copy. The group `first-starts`
+// starts the program four times, one after another:
 //   1. a fresh data folder: the first-start guide, the title menu, the menus walked with the pad and the keyboard,
 //      the game played (coin, start, fire), the pause menu, the Controls page (a rebinding, rapid fire, a pad plugged
 //      in and pulled out), a state saved and loaded back, Sound and About, the language changed, back to the title;
@@ -12,7 +14,8 @@
 //      with Start alone, then slow motion and frame advance;
 //   3. a folder laid out as the first versions left it (saves/eeprom.nv): the save is carried into ibara/saves;
 //   4. no --game: the screen that says how to supply the set, measured with the others of its kind; Ibara's set
-//      chosen there, the guide with its ROM set page, the set forgotten again (selftest_before_rom.cpp);
+//      chosen there, the guide with its ROM set page, the set forgotten again (selftest_before_rom.cpp).
+// Other groups, a start or a few each:
 //   5. a fresh folder again: the gadgets (gadgets_selftest.cpp): their Settings page, a credit with them full and
 //      compact, the speed meter against the machine's own count, the pace by the clock, CPU timing in replays;
 //   6. a fresh folder again: the play gadgets (gadgets_play_selftest.cpp): a credit, its rank, medal chain, drop
@@ -1473,6 +1476,30 @@ void App::selftest_begin() {
     });
     S_.push_back(wait(4));
     S_.push_back([this] {
+      quit_ = true;
+      return true;
+    });
+  } else if (opt_.selftest_phase == kArtSelftestPhase) {
+    // art-cache-kept (the group `base`, which every other waits for): Ibara's art cut from the board's video RAM, every
+    // piece, and kept in the cache, where the next start reads back the same pixels. The other groups copy it from here.
+    S_.push_back(art_ready);
+    S_.push_back([=, this] {
+      const std::filesystem::path cache = game_dir(opt_.data, "ibara") / "cache";
+      const size_t all = game_ ? game_->art.pieces.size() : 0;
+      ArtSet back;
+      const bool read = game_ && read_art_cache(cache, *game_, back);
+      size_t same = 0;
+      for (const auto &[name, im] : st_->art_set.pieces) {
+        const auto it = back.pieces.find(name);
+        same += it != back.pieces.end() && it->second.w == im.w && it->second.h == im.h && it->second.px == im.px;
+      }
+      const bool ok = art_.ok() && !st_->art_from_cache && all > 0 && st_->art_pieces == all && read &&
+                      back.pieces.size() == all && same == all;
+      step("art-cache-kept", ok, "",
+           art_note() + " (" + std::to_string(all) + " in the recipe); the cache " +
+               (read ? "read back " + std::to_string(back.pieces.size()) + " pieces, " + std::to_string(same) +
+                           " of them pixel for pixel as cut"
+                     : std::string("could NOT be read back")));
       quit_ = true;
       return true;
     });
@@ -3788,20 +3815,31 @@ int run_selftest(const Options &options) {
   // runs them side by side, each a process with an OUT of its own, all on one --data: a group makes its own folders
   // there and only reads those of the groups before it. ROSEGARDEN_SELFTEST_GROUP names the one to run; without it
   // every group runs, one after another.
+  // `art`: the group `base`'s folder, where Ibara's art is cut once for every group after it (each copies it, so it is
+  // not cut again). `first`: the first start's own (the group `first-starts`).
+  const std::filesystem::path art = options.data / "selftest-art";
   const std::filesystem::path first = options.data / "selftest-run";
   const std::filesystem::path one_set = options.data / "selftest-one-set.txt";
   Settings guided;
   guided.first_run_done = true;
-  // A data folder of its own with the art the first start cut, so it is not cut again.
-  auto with_art = [&](const char *name) {
+  // A data folder of its own with the art cut in `from`.
+  auto with_art_from = [&](const std::filesystem::path &from, const char *name) {
     const std::filesystem::path d = fresh(name);
     std::filesystem::create_directories(game_dir(d, "ibara") / "cache", ec);
-    for (const auto &f : std::filesystem::directory_iterator(game_dir(first, "ibara") / "cache", ec))
+    for (const auto &f : std::filesystem::directory_iterator(game_dir(from, "ibara") / "cache", ec))
       std::filesystem::copy_file(f.path(), game_dir(d, "ibara") / "cache" / f.path().filename(), ec);
     return d;
   };
+  auto with_art = [&](const char *name) { return with_art_from(art, name); };
   int failed_start = 0;
+  // `base`: what the other groups read, alone: the art.
   auto base = [&] {
+    fresh("selftest-art");
+    save_settings(art, guided);
+    failed_start = start(kArtSelftestPhase, art, true);
+  };
+  // `first-starts`: the program's first four starts, one after another (each reads what the one before left).
+  auto first_starts = [&] {
     fresh("selftest-run");
     if (failed_start = start(1, first, true); failed_start != 0) return;
     // What title-games-entry (the group `select`) needs of this start.
@@ -3810,7 +3848,7 @@ int run_selftest(const Options &options) {
     {
       // A data folder as the first versions left it: the EEPROM in saves/, nothing else but what this start needs to
       // skip the guide, and the art.
-      const std::filesystem::path legacy = with_art("selftest-legacy");
+      const std::filesystem::path legacy = with_art_from(first, "selftest-legacy");
       std::filesystem::create_directories(legacy / "saves", ec);
       std::filesystem::copy_file(eeprom_path(first, "ibara"), legacy_eeprom_path(legacy), ec);
       save_settings(legacy, guided);
@@ -3820,7 +3858,7 @@ int run_selftest(const Options &options) {
       start(3, legacy, true);
     }
     // No set given, and Ibara's to choose on the screen that asks for one.
-    const std::filesystem::path noset = with_art("selftest-noset");
+    const std::filesystem::path noset = with_art_from(first, "selftest-noset");
     log.pick_set = *options.game;
     start(4, noset, false);
     log.pick_set.clear();
@@ -3838,31 +3876,42 @@ int run_selftest(const Options &options) {
       log.one_set_games = !t.empty() && t[0] == '1';
       log.one_set_note = t.empty() ? "" : t.substr(1);
     }
-    select_selftests(log, options, first);
+    select_selftests(log, options, art);
   };
+  // In an order that runs each after those it needs, for a run of them all in one process.
   const std::pair<const char *, std::function<void()>> groups[] = {
       {"base", base},
+      {"first-starts", first_starts},
       {"gadgets", [&] { guided_start(kGadgetSelftestPhase, "selftest-gadgets"); }},
       {"play-gadgets", [&] { guided_start(kPlayGadgetSelftestPhase, "selftest-play-gadgets"); }},
-      {"ach", [&] { ach_selftests(log, options, first); }},
-      {"boss", [&] { versus_selftests(log, options, first, kBossSelftestPhase); }},
-      {"pace", [&] { versus_selftests(log, options, first, kPaceSelftestPhase); }},
-      {"packaging", [&] { packaging_selftests(log, options, first); }},
-      {"blk", [&] { blk_selftests(log, options, first); }},
-      {"pink", [&] { pink_selftests(log, options, first); }},
-      {"rank-gauge", [&] { games_gadget_selftests(log, options, first, kRankGaugeSelftestPhase); }},
-      {"blk-gadgets", [&] { games_gadget_selftests(log, options, first, kBlkGadgetsSelftestPhase); }},
-      {"pink-gadgets", [&] { games_gadget_selftests(log, options, first, kPinkGadgetsSelftestPhase); }},
+      {"ach-off", [&] { ach_selftests(log, options, art, kAchOffSelftestPhase); }},
+      {"ach-play", [&] { ach_selftests(log, options, art, kAchPlaySelftestPhase); }},
+      {"ach-records", [&] { ach_selftests(log, options, art, kAchRecordsSelftestPhase); }},
+      {"ach-p2", [&] { ach_selftests(log, options, art, kAchPlayer2SelftestPhase); }},
+      {"boss", [&] { versus_selftests(log, options, art, kBossSelftestPhase); }},
+      {"pace", [&] { versus_selftests(log, options, art, kPaceSelftestPhase); }},
+      {"packaging", [&] { packaging_selftests(log, options, art); }},
+      {"blk", [&] { blk_selftests(log, options, art); }},
+      {"pink", [&] { pink_selftests(log, options, art); }},
+      {"rank-gauge", [&] { games_gadget_selftests(log, options, art, kRankGaugeSelftestPhase); }},
+      {"blk-gadgets", [&] { games_gadget_selftests(log, options, art, kBlkGadgetsSelftestPhase); }},
+      {"pink-gadgets", [&] { games_gadget_selftests(log, options, art, kPinkGadgetsSelftestPhase); }},
+      {"blk-ach-plain", [&] { games_ach_selftests(log, options, kBlkAchPlainSelftestPhase); }},
       {"blk-ach", [&] { games_ach_selftests(log, options, kBlkAchSelftestPhase); }},
+      {"pink-ach-plain", [&] { games_ach_selftests(log, options, kPinkAchPlainSelftestPhase); }},
+      {"pink-ach-six", [&] { games_ach_selftests(log, options, kPinkAchSixSelftestPhase); }},
       {"pink-ach", [&] { games_ach_selftests(log, options, kPinkAchSelftestPhase); }},
-      {"session", [&] { session_selftests(log, options, first); }},
-      {"loudness", [&] { loudness_selftests(log, options, first); }},
+      {"session-ibara", [&] { session_selftests(log, options, art, kSessionSelftestFirst); }},
+      {"session-blk", [&] { session_selftests(log, options, art, kSessionSelftestFirst + 1); }},
+      {"session-pink", [&] { session_selftests(log, options, art, kSessionSelftestFirst + 2); }},
+      {"session-none", [&] { session_selftests(log, options, art, kSessionSelftestFirst + 3); }},
+      {"loudness", [&] { loudness_selftests(log, options, art); }},
       {"select", select},
-      {"zip", [&] { zip_selftests(log, options, first); }},
-      {"drop-ibara", [&] { drop_selftests(log, options, first, kDropIbaraSelftestPhase); }},
-      {"drop-blk", [&] { drop_selftests(log, options, first, kDropBlkSelftestPhase); }},
-      {"drop-pink", [&] { drop_selftests(log, options, first, kDropPinkSelftestPhase); }},
-      {"drop-replays", [&] { drop_selftests(log, options, first, kDropReplaySelftestPhase); }},
+      {"zip", [&] { zip_selftests(log, options, art); }},
+      {"drop-ibara", [&] { drop_selftests(log, options, art, kDropIbaraSelftestPhase); }},
+      {"drop-blk", [&] { drop_selftests(log, options, art, kDropBlkSelftestPhase); }},
+      {"drop-pink", [&] { drop_selftests(log, options, art, kDropPinkSelftestPhase); }},
+      {"drop-replays", [&] { drop_selftests(log, options, art, kDropReplaySelftestPhase); }},
   };
   const char *only = SDL_getenv("ROSEGARDEN_SELFTEST_GROUP");
   const std::string group = only ? only : "";

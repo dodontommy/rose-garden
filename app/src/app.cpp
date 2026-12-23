@@ -1195,7 +1195,8 @@ int App::run() {
 
   if (selftest_mode()) selftest_begin();
   // The game the command line names, at its title menu; with none named, the game select (app_start.cpp).
-  if (!open_named_game() && selftest_mode() && opt_.selftest_phase <= 1) return selftest_bad_set_exit();
+  if (!open_named_game() && selftest_mode() && (opt_.selftest_phase <= 1 || opt_.selftest_phase == kArtSelftestPhase))
+    return selftest_bad_set_exit();
 
   while (!quit_) {
     ++ui_frames_;
