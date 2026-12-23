@@ -1,5 +1,5 @@
-"""Build the C++ tree with MSVC and Ninja (on a Mac: Apple Clang). Gate machinery: locked, changed only by a
-person."""
+"""Build the C++ tree with MSVC and Ninja (on a Mac: Apple Clang; on Linux: GCC). Gate machinery: locked, changed only
+by a person."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ def runner_exe(tree: Path) -> Path:
 
 
 def msvc_environment() -> dict[str, str]:
-    if sys.platform == "darwin":
+    if os.name != "nt":
         return dict(os.environ)
     program_files = os.environ.get("PROGRAMFILES(X86)", "C:\\Program Files (x86)")
     vswhere = Path(program_files) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
@@ -45,17 +45,27 @@ def msvc_environment() -> dict[str, str]:
 CHECK_EXE = "RoseGardenCheck.exe"  # the copy of RoseGarden.exe the checks and the workers run
 
 
-def build_mac(tree: Path, universal: bool) -> bool:
-    """For this Mac's processor, or both in one program, as packaging/macos/build.py makes the release (the self-test's
-    group `release` checks that). ccache, where it is there, keeps what other worktrees built."""
+def program(tree: Path) -> Path:
+    """RoseGarden as the build leaves it."""
+    out = tree / "build" / "release"
+    if sys.platform == "darwin":
+        return out / "RoseGarden.app" / "Contents" / "MacOS" / "RoseGarden"
+    return out / ("RoseGarden.exe" if os.name == "nt" else "RoseGarden")
+
+
+def build_unix(tree: Path, universal: bool) -> bool:
+    """For the owner's Mac or Linux machine. A Mac's program is for its own processor, or for both, as
+    packaging/macos/build.py makes the release (the self-test's group `release` checks that). ccache, where it is there,
+    keeps what other worktrees built."""
     archs = "arm64;x86_64" if universal else os.uname().machine
+    apple = [f"-DCMAKE_OSX_ARCHITECTURES={archs}", "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0"]
     kept = shutil.which("ccache") is not None
     cache = [f"-DCMAKE_{language}_COMPILER_LAUNCHER=ccache" for language in ("C", "CXX") if kept]
     env = {**os.environ, "CCACHE_BASEDIR": str(tree), "CCACHE_NOHASHDIR": "1"}
     out = tree / "build" / "release"
     steps = (
         ["cmake", "-S", str(tree), "-B", str(out), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
-         f"-DCMAKE_OSX_ARCHITECTURES={archs}", "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0", *cache,
+         *(apple if sys.platform == "darwin" else []), *cache,
          f"-DIBARA_ROM_DIR={home.rom_dir().as_posix()}"],
         ["cmake", "--build", str(out), "-j", str(JOBS)],
     )
@@ -65,8 +75,7 @@ def build_mac(tree: Path, universal: bool) -> bool:
             print((r.stdout + r.stderr)[-4000:])
             return False
     # The names the workers are allowed to run and are told of, for one that works here.
-    app = out / "RoseGarden.app" / "Contents" / "MacOS" / "RoseGarden"
-    for name, target in ((CHECK_EXE, app), ("ibara-headless.exe", out / "ibara-headless")):
+    for name, target in ((CHECK_EXE, program(tree)), ("ibara-headless.exe", out / "ibara-headless")):
         script = out / name
         script.write_text(f'#!/bin/sh\nexec "{target}" "$@"\n', encoding="utf-8")
         script.chmod(0o755)
@@ -82,8 +91,8 @@ def build(tree: Path, universal: bool = False) -> bool:
 def build_alone(tree: Path, universal: bool) -> bool:
     """Configure and build (``universal``: a Mac's program for both processors). True when the build succeeded.
     Raises InfraError when the toolchain is missing."""
-    if sys.platform == "darwin":
-        return build_mac(tree, universal)
+    if os.name != "nt":
+        return build_unix(tree, universal)
     env = msvc_environment()
     path = next((v for k, v in env.items() if k.lower() == "path"), "")
     cmake = shutil.which("cmake.exe", path=path)

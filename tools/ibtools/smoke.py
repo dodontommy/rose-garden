@@ -32,14 +32,12 @@ GROUP_SECONDS = 900  # the longest group takes about a quarter of this with ever
 
 
 def exe(tree: Path) -> Path:
-    if sys.platform == "darwin":
-        return tree / "build" / "release" / "RoseGarden.app" / "Contents" / "MacOS" / "RoseGarden"
-    return tree / "build" / "release" / "RoseGarden.exe"
+    return build.program(tree)
 
 
 def check_exe(tree: Path) -> Path:
     """The copy the self-test runs from (build.CHECK_EXE), so no process is named RoseGarden.exe for long."""
-    return exe(tree) if sys.platform == "darwin" else tree / "build" / "release" / build.CHECK_EXE
+    return exe(tree) if os.name != "nt" else tree / "build" / "release" / build.CHECK_EXE
 
 
 def _run(cmd: list[str], seconds: int, group: str = "") -> tuple[int | None, str]:
@@ -48,6 +46,8 @@ def _run(cmd: list[str], seconds: int, group: str = "") -> tuple[int | None, str
     # self-test can run its steps for the other games whose sets are there.
     env = {**os.environ, "ROSEGARDEN_SELFTEST_ROMS": str(home.local().romset.parent),
            "ROSEGARDEN_SELFTEST_GROUP": group}
+    if sys.platform.startswith("linux"):  # no display there, as packaging/linux/build.py runs it
+        env.update(SDL_VIDEO_DRIVER="offscreen", SDL_RENDER_DRIVER="software")
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds,
                            creationflags=low, env=env)
