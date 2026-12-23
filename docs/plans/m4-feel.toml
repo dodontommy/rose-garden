@@ -729,8 +729,11 @@ Self-test steps: `log-start` (a start's log holds the lines above in order, home
 user's name nowhere in it), `log-rom-refused` (a damaged set: the file, its sum and the expected one),
 `log-crash` (a child start told by a hidden self-test argument to crash leaves the crash line and its stage),
 `log-kept` (the second start keeps the first's log and no third; the size limit holds), `log-no-folder` (a data
-folder that cannot be written: the program runs)."""
-allowed_paths = ["app/**", "packaging/**", "README.md", "docs/notes/findings.md"]
+folder that cannot be written: the program runs).
+
+The conductor has put a small fix into this worktree (runner/sh3_bus.h, runner/sh3.cpp): `fast-board` and
+`recomp-blocks` did not build with GCC once merged with `linux-build`. It is tested on Linux. Keep it as it is."""
+allowed_paths = ["app/**", "runner/sh3.cpp", "runner/sh3_bus.h", "packaging/**", "README.md", "docs/notes/findings.md"]
 
 [[task]]
 id = "linux-release"
@@ -769,8 +772,11 @@ checklist at its end; never copy that file into the repository). Hold to them.
   data is on GitHub). It makes no release.
 
 Proof in findings.md: `build.py --package --selftest` on this PC, 0 failed, with the two files' names, sizes
-and sums; the `ldd` of the packed program."""
-allowed_paths = ["app/**", "packaging/**", ".github/workflows/**", "recomplauncher.json", "README.md",
+and sums; the `ldd` of the packed program.
+
+The conductor has put a small fix into this worktree (runner/sh3_bus.h, runner/sh3.cpp): `fast-board` and
+`recomp-blocks` did not build with GCC once merged with `linux-build`. It is tested on Linux. Keep it as it is."""
+allowed_paths = ["app/**", "runner/sh3.cpp", "runner/sh3_bus.h", "packaging/**", ".github/workflows/**", "recomplauncher.json", "README.md",
                  "THIRD_PARTY.md", "docs/notes/findings.md"]
 
 [[task]]
