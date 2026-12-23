@@ -88,7 +88,7 @@ frames a second before and after for the whole machine on both engines, on a qui
 longest frame. If the target cannot be met, say what stands in the way, with numbers, and keep what was gained.
 
 `uv run ibara check` passes unchanged, and `uv run python runner/recomp/prove.py` gives 20 of 20."""
-allowed_paths = ["runner/**", "app/src/app_selftest.cpp", "docs/notes/findings.md"]
+allowed_paths = ["runner/**", "app/src/app_selftest.cpp", "app/src/selftest_states.cpp", "docs/notes/findings.md"]
 
 [[task]]
 id = "screen-picker"
