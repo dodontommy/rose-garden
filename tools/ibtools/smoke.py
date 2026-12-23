@@ -27,7 +27,7 @@ REQUIRED = Path("app") / "selftest-steps.txt"  # one step name a line: the steps
 GROUPS = Path("app") / "selftest-groups.txt"  # the groups they run in, and what each needs first
 # The groups with a step that measures real time (pace-by-clock): they go before the other checks' processes, or a full
 # PC holds the board under its speed and fails them.
-BY_CLOCK = ("gadgets", "first-starts", "clip", "input-delay")
+BY_CLOCK = ("gadgets", "first-starts", "clip", "input-delay", "practice", "practice-boss")
 GROUP_SECONDS = 900  # the longest group takes about a quarter of this with every slot in use
 
 
