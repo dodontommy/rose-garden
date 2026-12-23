@@ -3,6 +3,9 @@
 # name: the groups that must have run before it. The longest come first, so they start first.
 base:
 engine-same:
+museum:
+museum-blk:
+museum-pink:
 first-starts:
 release:
 blk: base

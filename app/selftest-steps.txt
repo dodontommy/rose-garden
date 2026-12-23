@@ -147,3 +147,9 @@ tall-blk-pages
 tall-blk-play
 tall-pink-pages
 tall-pink-play
+museum-ibara
+museum-ibara-game
+museum-ibarablk
+museum-ibarablk-game
+museum-pinkswts
+museum-pinkswts-game

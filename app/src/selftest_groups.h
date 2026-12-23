@@ -158,6 +158,10 @@ void drop_selftests(SelftestLog &log, const Options &options, const std::filesys
 // not refused, and cpu_engine = "interpreter"; phases 51 to 53). `first`: the folder Ibara's art is copied from.
 void engine_same_selftests(SelftestLog &log, const Options &options);
 void engine_fallback_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// The museum's engine (museum_selftest.cpp), one game a group (`museum` Ibara, `museum-blk`, `museum-pink`): the
+// game's catalogue made by the museum's job, the machine alone, no start; checked, and ten of it against what the game
+// draws and plays.
+void museum_selftests(SelftestLog &log, const Options &options, const std::string &game_id);
 // The screen picker (selftest_screens.cpp), the group `screen-picker`: two starts on made-up screens (their window stays
 // hidden and is only asked for): one on a remembered screen of two of the same name, with the Screen row, choices kept,
 // answered and run out, every window mode, a credit whose screen is pulled out and one whose size changes; then one

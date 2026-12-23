@@ -2538,3 +2538,96 @@ right and the step's rule too narrow, because the credit its script played went 
   seconds and wants the middle reading within 59.5 to 60.5 (59.95 of 25,723 readings, 59.85 to 60.30, alone here). Its
   frame count is as before; one run here while the PC was busy got 76 turns of the loop a second and 517 frames, and
   failed on that, as it should.
+
+## The museum (the `museum-engine` task, 2026-12-23)
+
+`app/src/museum.*` (the engine), `app/src/museum_recipes.cpp` (the places and sizes), groups `museum` (Ibara),
+`museum-blk`, `museum-pink`. Nothing is drawn yet; the catalogue is made from the player's set on a worker thread
+(`MuseumJob`) and kept as `{data}/<game>/cache/museum-<version>.bin` (magic `RGMUS1`, keyed by the set's CRCs and the
+recipe's version). A cache that cannot be read whole (cut short by a full disk or a crash, or of another set) is read
+into a catalogue of its own and thrown away: the job's catalogue stays empty and is made afresh, never doubled. The
+repository holds phrase numbers, frames of a run and rectangles of video RAM only.
+
+**Sounds: how they were found.**
+- Every phrase of the chip's table (`u23`+`u24`, 4 bytes a phrase at 0: bits 4-6 of the first byte the parameter
+  table, the other three the offset in bytes / 8) is one entry, decoded by the machine's own `mpeg_audio` as
+  `Ymz770::sound_stream_update` does (blocks until one fails, is empty, or is short). Phrases that point at the same
+  data, or decode to the same samples, are one entry with the others in `also`. Lengths come from that decode; the
+  catalogue plays them through a `Ymz770` of its own (`PhrasePlayer`), keyed as the game keys them.
+- **Music or not** is told by the chip's sequence table (at 0x400, 4 bytes a sequence; register/data pairs, 0x0e a wait
+  of `timer * 32 + 32` samples, 0x0f the end; 0x40+4c phrase, 0x41 volume, 0x42 pan, 0x43 key-on with bit 0 the loop):
+  a phrase some sequence keys on is music. Every music sequence keys channel 0 with the loop bit and then waits exactly
+  the phrase's length. In play the games start music only through sequencer 0 on channel 0, and key every other phrase
+  on channels 1 to 7 themselves, without the loop bit (seen by watching the chip's state every frame: long credits of
+  random play with continues through all six stages, 140,000 frames of Ibara, 120,000 of Black Label, 140,000 of Pink
+  Sweets, beside the stage counters at 0x0C392B08, 0x0C3C4170 and 0x0C5C00CA).
+- **Titles** are only what the game uses the piece for, from those credits: the stage counter when channel 0 was keyed,
+  the game-over and score-table screens. A stage's music is an opening phrase played once (its sequence's end, then the
+  next) and a body that loops: "Stage 1 (opening)", then "Stage 1". Ibara: stages 1-6 are phrases 15/16, 19/20, 21/22,
+  17/18, 23/24, 25/26; the boss 9/10, the stage 6 boss 7/8, the last boss 33, after it 2, game over 6, the score table
+  4/5. Black Label: the ship select 0; stages 27/28, 19/20, 21/22, 31/32, 29/30, 25/26; the rest as Ibara. Pink Sweets:
+  the character select 10; stages 0/1, 2/3, 4/5, 21/22, 23/24, 18/19; bosses of stages 1-2 14/15 and of 3-5 16/17; stage
+  clear 20; game over 8; score table 12/13. A body was "seen to loop" where it ran past its length; Ibara's and Black
+  Label's 2 ran 2.3 s and the game moved on to its second loop. Music never heard in those credits keeps its number
+  ("Music 11"): Ibara 0, 1, 3, 11, 12, 27-32; Black Label 3, 11, 12; Pink Sweets 6, 7, 9, 11, 25-30.
+- **Effects and voices**: no table of them in the program ROM (the numbers are immediates in the code). GUESS: the split
+  is by where the table keeps them and how they sound. In Ibara and Black Label phrases 57-125 are 0.2-2.2 s and
+  unpitched (mean autocorrelation over 40 ms windows about 0.04), 128-193 are 1-4.6 s and pitched like speech (about
+  0.35); Pink Sweets' 35-95 are short and unpitched, 96-255 2-7 s and pitched (0.3-0.8). So voices are from 128 (Ibara,
+  Black Label) and from 96 (Pink Sweets); `MuseumRecipe::voices_from`.
+- The chip is set as all three games set it: register 0x01 (main volume) 64, register 0x02 0x30 (no boost, clip
+  limiter 3), unmuted. Channel volumes are the commonest the games gave: music 70 (Ibara), 110 (Black Label), 45 (Pink
+  Sweets); effects 28, 20, 16; voices 56, 56, 35. The pan is the middle (0x08 → 64).
+- **Coverage**: every phrase with something in it. Ibara 167 entries (32 music, 69 effects, 66 voices); Black Label
+  166 (31, 69, 66); Pink Sweets 254 (31, 63, 160). Phrases 34-56, 126-127 and 194-255 of Ibara and Black Label all
+  point at one empty entry (atbl 2), and are left out.
+
+**Pictures: how they were found.**
+- The blitter's operation list for the frame lies in work RAM at the blitter's own list address (read from its saved
+  state); its draws (`0x1xxx`, ten words) copy a rectangle of video RAM onto the screen, the screen's top-left in video
+  RAM being the clip shadow registers (Ibara and Black Label alternate 416,136 and 32,136; Pink Sweets 32,128 and
+  416,128). A picture is the plain draws (no blending; tints applied as the blitter applies them) whose source lies in
+  the recipe's rectangles, on the screen at all, each drawn whole in the list's order, upright, cropped. Draws that
+  blend all but opaquely (source mode 0, destination mode 4, both alphas 0x1c or more: Ibara's sea, the ship select's
+  portraits) count as copies at the source alpha. Where several things are drawn from the same art, the draws that
+  touch one another nearest a point of the screen are one thing; an animation follows it frame to frame and keeps its
+  first draw still.
+- The run is one credit from power-on (the menus' clock, a fresh EEPROM) with the museum's own presses
+  (`MuseumPresses`, seed 1). The rectangles and frames were found by listing the draw list at frames of that run (a
+  research tool under `local/`), grouping touching draws by the 256 x 256 block of video RAM they come from, and looking
+  at each group's picture. The art for a stage is uploaded to the same place every run, the run being the same.
+- **Coverage**: Ibara 10 (the stage 1 boss with its wings, the player's ship, the ship select's pilot, stage 1's
+  ground, a spinning blade animated over 4 frames, a gold pod, a harbour turret, a tank; stage 2's ground and its great
+  tank); Black Label 10 (the stage 1 boss with its wings' pods, the select's pilot and ship, the player's ship, stage
+  1's ground, a fortress, a hovercraft, a spinning blade animated; stage 2's ground and its great tank); Pink Sweets 9
+  (the select's faces and a select figure, the heroines' cut-in, the player animated, a round robot, a large flyer,
+  stage 1's ground, the stage 1 boss; stage 2's sea and rocks). The run is one credit of 14,600 frames (Ibara), 13,600
+  (Black Label) and 12,600 (Pink Sweets): through stage 1's boss (in the fight from 6870, 7183 and 9117) into stage 2
+  (from 11973, 10848 and 11932), about 40 s each. Not covered: stage 2's boss and stages 3-6, their bosses and the
+  endings. The credit plays every stage in real time (Ibara's stage 2 boss had not come by frame 18,500), so stage 3
+  would be some 40,000 frames in; and no way of starting a later stage was found: writing the stage counters (Ibara
+  0x0C392B08 to 4 at 1870 or 1885, Pink Sweets' 0x0C5C00CA to 1 at 2059) or the candidates beside them (Ibara
+  0x0C38C54C, 0x0C38C91D; Black Label 0x0C3C4162) before the stage loads does not change the stage loaded. A later
+  task that finds the stage's index (or uses saved states made on the player's PC) can add them to the recipes.
+- A thing is taken where it stands wholly inside the screen: Black Label's boss at 7220 (at 7400 it sways out at the
+  right, and its outer left wing was missing from the picture), Pink Sweets' large flyer at 6780. Pink Sweets' boss
+  reaches above the screen through its fight; its draws are each drawn whole, so the picture shows its crown whole.
+  The boss's wing pods (Black Label, video RAM 2816,2304 and 2048,2560) are drawn only until they are shot off.
+- Pink Sweets' stage 2 sea is drawn into video RAM beside the screen (draws with the clip register's screen bit off),
+  then copied to the screen a line at a time (from 864,136-456, 324 or 328 wide), each line shifted for the waves; the
+  picture takes those lines and the rocks drawn over them.
+- Left out: the floating mines of Ibara and Black Label (at that frame less than a fifth of what their draws wrote
+  was still on the screen: later draws cover them), and Black Label's tanks at 4000 (the group nearest was a shadow).
+- GUESS: Pink Sweets' ground differs from the screen the game drew in about 0.2% of the pixels its draws were last to
+  write (at frame 2600; 2.6% at 4001; its stage 2 sea at 12500 in 24 of 65,183), at the edges of scrolling scenery.
+  The cause is not established; the game may rebuild the start of its list in place before the frame ends. Ibara's
+  and Black Label's pictures, and Pink Sweets' sprites, match the screen exactly.
+
+**The self-test** (`museum`, `museum-blk`, `museum-pink`, a game a group, about 45 s each here): every recipe entry
+made, none blank, none cut off (no plain draw of nearby art drawn among a picture's own and over it is left out: it
+caught the Ibara boss's wings and wing tips and Black Label's wing pods; and none of its own art drawn wholly off the
+screen touching it: it caught Pink Sweets' large flyer at 6600), none twice, the cache read back the same and, cut
+short at each tenth, refused without a thing read into the catalogue; and ten or more of each game against the game in the
+same run: each picture against the screen as the list drew it (the list replayed for which draw wrote each pixel last),
+three sounds against the speaker by normalised correlation (0.83-0.99: the game's effects sound over them). Pictures:
+`museum-<game>.png`, one sheet a game.
