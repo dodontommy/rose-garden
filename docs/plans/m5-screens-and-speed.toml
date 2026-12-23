@@ -1,0 +1,153 @@
+# Milestone 5, version 0.3.0: choose the screen, and light on weak machines (the owner, 2026-12-23: "lets start working
+# on 0.3"). The recompiler came early, in 0.2.0. His PC has a 2560 x 1440 main monitor, a 1920 x 1080 one, and one
+# standing upright (1080 x 1920), where an upright shooter belongs.
+
+[[task]]
+id = "fast-blitter"
+kind = "app"
+goal = """The blitter draws at least twice as fast, computing exactly the same thing.
+
+With the CPU on the recompiler, the blitter is a third of a frame in the cache timing players use and over half in
+the interpreter timing (docs/notes/findings.md, "The games on the recompiler", the table of where the time goes).
+Make `runner/cv1k_blitter.*` faster without changing one computed value: video RAM, the picture, the busy time and
+the frame each thing happens at, save states and replays stay bit for bit what they are.
+
+- Measure first and record it in findings.md: which kinds of draw (flip, transparency, tint, each blend mode, size)
+  take the time over the three games' long plays, and how much of it is waiting on memory.
+- Then what the measurement says: for instance one loop per combination that matters instead of tests per pixel,
+  several pixels at a time with SSE2 on x86-64 and NEON on arm64 behind one small wrapper, plain C++ kept for
+  everything else and as the reference. x86-64's baseline only: no AVX, no check of the processor at run time. It
+  builds with MSVC, GCC and Clang, on arm64 too.
+- Pixel rounding and saturation come from the code that is there, for every input: prove each fast path against the
+  plain one over all channel values it can meet (exhaustive where that is feasible, and say where it is not), as a
+  mode of an existing developer tool or a small one beside it, not a unit test.
+- If the cache model's misses are then a larger share than the blitter, they may be made faster in the same way.
+
+Target: the blitter's share of time at most half of what it was, in the cache timing, for all three games. Give
+frames a second before and after for the whole machine on both engines, on a quiet machine, two turns, and the
+longest frame. If the target cannot be met, say what stands in the way, with numbers, and keep what was gained.
+
+`uv run ibara check` passes unchanged, and `uv run python runner/recomp/prove.py` gives 20 of 20."""
+allowed_paths = ["runner/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "screen-picker"
+kind = "app"
+goal = """The player chooses which screen the game is on.
+
+Today the window opens where the system puts it and goes full screen there. Settings > Display gets one row, Screen,
+above the window mode: "Automatic" (today's behaviour, the default) and each connected screen by number, name and size
+("2: LG ULTRAGEAR, 2560 x 1440"; the numbers follow the screens from left to right). The row is absent when only
+one screen is connected and none is remembered (a Steam Deck in its game mode).
+
+- Choosing one moves the game there at once, in every window mode: full screen on it, or centred on it in a window at
+  a size that fits it. F11 and Alt+Enter keep to it. The next start opens on it, without showing on another first.
+- The player may have chosen a screen that is switched off or out of sight: after the move a small panel on the new
+  screen asks to keep it, counts down ten seconds and goes back by itself if not answered. Keyboard, pad and mouse
+  answer it.
+- settings.toml remembers it by what survives a restart (name, size, place), not by SDL's number of the moment. Two
+  screens of the same name are told apart by their place. When the remembered one is not connected, the game opens
+  as Automatic does, keeps the choice, and the row says that the screen is not connected.
+- A screen unplugged while the game is on it: the game stays running and visible on one that is left, paused if a
+  credit is being played, and nothing is lost. Plugged in again: it goes back at the next start or choice, not by
+  itself. A change of a screen's size or scale leaves a right picture.
+- Screens of different scale (100%, 150%) and refresh rate: the picture is sharp and the game's speed is right on each.
+- The log file says which screen was chosen and which was used, without a serial number.
+- Wayland does not let a program place a window: full screen on a chosen screen works there, a window goes where the
+  system puts it. Say so only in findings.md.
+
+The list of screens is read through one small interface, so the self-test can give a made-up set (the self-test's
+window stays hidden and must never show or move on a real screen). Self-test step `screen-picker`: with made-up
+screens, the row's words, a choice kept and one that runs out, the remembered one missing, two of the same name, one
+unplugged during a credit; and which screen and size the window was asked for each time, in all three window modes.
+Pictures of the row and of the panel. English and Japanese."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "tall-screen"
+kind = "app"
+depends_on = ["screen-picker"]
+goal = """Everything looks designed for it on a screen that stands upright.
+
+The three games are upright shooters, and the owner has a monitor turned upright (1080 x 1920). The menus and the
+gadgets are laid out for wide screens only: sizes follow the height, so on an upright screen words and cards run past
+the sides, and the gadgets, which live left and right of the game, find no room.
+
+On a screen taller than wide (1080 x 1920, 1200 x 1920, 1440 x 2560, 2160 x 3840; also a narrow window):
+- **In play.** The game is as large as the width allows (whole-number scaling still a choice), and the room left goes
+  above and below it: the side art is composed for those two bands, and the gadgets sit in them, in rows. The left
+  column's gadgets go above and the right column's below unless the pictures show a better rule; the settings keep
+  their words sensible (a gadget's place reads as above and below there). What does not fit is left out in the
+  order it is left out today, and the page says so. The marks for replays, speed and casual credits, and notes, find
+  a place that covers neither the game nor a gadget.
+- **Every menu and screen**: title, game select, pause, settings (all pages), records, replays, states, the operator
+  help, ROM check and game data, first-start guide, messages, About and licences. Each is laid out for the upright
+  shape, not shrunk to a strip: text at the size it has on a wide screen of the same width at least, nothing cut,
+  overlapped or past an edge, in English and Japanese, for each of the three games' looks. The art is recomposed
+  as docs/spec/app.md asks ("Menus"), never stretched.
+- The rotation setting still works: a wide screen with the picture turned is what it was, and an upright screen
+  with a turned picture is right too.
+- Moving between a wide and an upright screen, or resizing the window across the square, lays everything out again at
+  once, with the place in the menu kept.
+- **On a wide screen nothing changes**: every picture the self-test takes there stays pixel for pixel what it was,
+  apart from those that hold the time or another moving thing; say how you compared them.
+
+Self-test group `tall`: every screen above at 1080 x 1920, the game with full, compact and no gadgets for each of the
+three games, and the main ones at 2160 x 3840 and 800 x 1280; a step fails when words lie outside their panel or the
+screen, or a gadget over the game. Read every one of those pictures yourself and fix what looks cramped or empty."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "gadget-screen"
+kind = "app"
+depends_on = ["tall-screen"]
+goal = """The gadgets can have a screen of their own.
+
+With two or more screens, Settings > Gadgets gets one row, Gadget screen: "With the game" (the default) or another
+connected screen, named as the Screen row names them. A second window then fills that screen, borderless, with the
+game's art behind and all the gadgets the player has switched on, larger and spread out: a dashboard to be read at a
+glance from the corner of the eye, laid out for a wide or an upright screen, never the game's side column blown up.
+The game's own screen shows its side art without gadgets.
+
+- The game comes first. The second window never takes the keyboard or the focus, is not in the taskbar as a second
+  program, does not minimise or cover the game, and closes with it. Drawing it never makes the game's loop wait: no
+  vertical sync wait there, drawn at most once per board frame and only when something it shows changed. Measure the
+  loop's frame times with and without it, on screens of the same and of different refresh rates as far as this PC's
+  hidden windows allow, and record them in findings.md.
+- In the menus it shows the game's art and logo quietly, with nothing that needs reading; paused, the gadgets as they
+  stand. Before a ROM set is chosen it is not shown.
+- It is remembered as the game's screen is, with the same rules for one that is not connected or is unplugged: the
+  gadgets go back beside the game. Choosing the game's own screen for it means "With the game", and moving the game onto
+  the gadgets' screen does too.
+- Changing the row shows the result at once. The ten-second question is not needed: the game stays where it was.
+- Screenshots "as shown" stay the game's screen.
+
+Self-test step `gadget-screen` with made-up screens (nothing is ever shown on a real one): each game's dashboard in
+play at 1920 x 1080 and 1080 x 1920, a boss up, the menu's picture, the gadgets back beside the game when the
+screen goes; the numbers there are those the gadgets beside the game would show. English and Japanese."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "light-frame"
+kind = "app"
+depends_on = ["gadget-screen", "fast-blitter"]
+goal = """The program around the board costs little enough for a Steam Deck's battery.
+
+The board now takes 1.5 ms of a frame's 16.7 on the developer's PC. What the rest of the program takes in play is not
+measured: uploading the picture, the filters, side art, gadgets and their words, sound, input, achievements, the
+replay being recorded, the log. Measure it, then cut what is large.
+
+- Measure per part, the play thread's CPU time and calls to the renderer per frame, for each game with full gadgets
+  and side art, at 1280 x 800, 1920 x 1080 and 3840 x 2160, filters off and on; and the time while paused, in the
+  menus and while the window is not in front. Record before and after in findings.md, on one PC and said to be so.
+- Then what the numbers ask for: words and panels drawn again only when they change, textures kept, no memory taken
+  per frame, nothing computed for what is not shown, no spinning while waiting for the next frame, and a slower
+  redraw while paused or hidden, as long as input still answers at once.
+- Target: outside the board, under 1 ms of the play thread's CPU time a frame at 1920 x 1080 with full gadgets, and no
+  more than a tenth of a core while paused or in a menu at rest.
+- The picture does not change: the self-test's pictures are pixel for pixel what they were, apart from moving things.
+  Input delay does not grow by any amount, nor does the sound's queue.
+
+Self-test step `light-frame`: a played stretch with full gadgets counts the draw calls and textures made per frame
+and fails above a limit set from the measurement (counts, not times, so a busy PC cannot fail it)."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
