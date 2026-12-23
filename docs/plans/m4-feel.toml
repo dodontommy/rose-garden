@@ -1024,3 +1024,37 @@ Self-test steps: `engine-same` (in each game a credit of at least 3,000 frames g
 on both engines, and a state saved on one goes on alike on the other) and `engine-fallback` (executable memory
 refused, by a test switch: the game plays on the interpreter and About says so)."""
 allowed_paths = ["runner/**", "app/**", "THIRD_PARTY.md", "docs/notes/findings.md"]
+
+[[task]]
+id = "release-0-2-0"
+kind = "app"
+depends_on = ["recomp-play", "mac-ci", "linux-release", "linux-log", "drop-order"]
+goal = """Version 0.2.0: Linux, the Mac and the recompiler, said right.
+
+Set app/VERSION to 0.2.0, with everything that states the version following from it as it does today, on all
+three systems.
+
+README.md still says the recompiler is not built. Bring it up to date with what is merged, in its present voice
+and length, and keep its pictures and sections:
+- "Next" goes (or names nothing that is not decided); "How it works" says that the program in the player's own
+  ROM set is turned into machine code on their computer, in memory, as the game runs; that nothing made from the
+  game is shipped or written to disk; and that the interpreter remains as the reference and as the fallback where a
+  system does not allow it. Speeds only as findings.md measured them, and said to be one PC's.
+- The checks table gains the recompiler: compared with the interpreter, work memory, picture and sound the same in
+  every frame of every scenario. Do not claim more: the games themselves have been compared on Windows and Linux;
+  on the Mac only the recompiler's own test programs have.
+- The drop panel is named as the program names it now (Drop Order), Windows, Linux and the Mac are named wherever
+  systems are, and the log file section stays.
+- Say plainly what has not been tried on real hardware (see findings.md) only if it is still so there.
+
+SLJIT ships in the program now. Its licence text gets a file of its own in the packages' `licences/`, as the other
+libraries have (packaging/make_release.cmake, and the Linux and Mac packages if they list their own), and the
+self-test step that checks the package's contents looks for it.
+
+docs/release-notes/0.2.0.md: the text for the GitHub release, short, for players: what is new since 0.1.1 (Linux
+and Steam Deck builds, Mac builds and how to open an app that is not notarized, the recompiler, the Drop Order
+panel, the log file, and any fix a player would notice, from the commits since the v0.1.1 tag), which file to
+download for which system, and that no game data is included. No invented claims.
+
+Nothing about how the games run changes in this task."""
+allowed_paths = ["app/**", "packaging/**", "README.md", "docs/release-notes/**", "docs/notes/findings.md"]
