@@ -39,9 +39,37 @@ Rose Garden contains no game data and no code from the game.
   `packaging/make_release.cmake` copies them from the compiler's redistributable folder into the release zip, so the
   program starts on a Windows that has never had the runtime installed.
 
+- **libcurl** (part of the player's Linux system; nothing of it is in the repository or the program). The update
+  check's one request on Linux, loaded at run time.
+
 The release zip carries each licence text in `licences/`: Rose Garden's, MAME's BSD-3-Clause with the copyright
 holders of each adapted file, SDL's, miniz's, stb_truetype's, the fonts' OFL, and Recomp Achievements', rcheevos'
-and cJSON's.
+and cJSON's. The Linux tarball and AppImage carry the same, and `licences/AppImage-runtime.txt` (below).
+
+## The Linux AppImage's runtime (part of the AppImage file, not of the program)
+
+- **AppImage type-2 runtime** (https://github.com/AppImage/type2-runtime, release `20251108`, `runtime-x86_64`,
+  SHA-256 `2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d`), MIT licence, copyright probonopd.
+  The start of `RoseGarden-<version>-linux-x86_64.AppImage`: the part that mounts or unpacks the rest of the file
+  (`--appimage-extract`). Not stored in the repository: `packaging/linux/build.py` fetches it at that release and
+  checks its SHA-256, and appimagetool puts it in front of the AppImage's SquashFS. The tarball and the program do not
+  contain it. As its licence says, it contains, linked statically:
+  - **musl libc** 1.2.5 (https://musl.libc.org), MIT licence;
+  - **libfuse** 3.15.0 (https://github.com/libfuse/libfuse), **GNU LGPL 2.1**: the only part of any release under
+    the GPL family, and only inside the AppImage file's runtime. Its source, and the runtime's (whose build scripts
+    at that release fetch libfuse 3.15.0 and apply one patch, `patches/libfuse/mount.c.diff`), are at those
+    addresses; its licence text is in `licences/AppImage-runtime.txt`;
+  - **squashfuse** 0.5.2 (https://github.com/vasi/squashfuse), BSD-2-Clause;
+  - **Zstandard** 1.5.6 (https://github.com/facebook/zstd), BSD licence;
+  - **zlib** 1.3.1 (https://zlib.net), zlib licence.
+
+  `licences/AppImage-runtime.txt` holds each of these texts, fetched by `build.py` at the versions above, each
+  checked by its SHA-256 (musl's `COPYRIGHT` from a GitHub mirror of its repository, `kraj/musl` at `v1.2.5`).
+- **appimagetool** 1.9.1 (https://github.com/AppImage/appimagetool), MIT licence. Makes the AppImage; nothing of it
+  is in any release. Fetched by `build.py` at that release (`appimagetool-x86_64.AppImage`, SHA-256
+  `ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0`).
+- The AppImage's icon, `rose-garden.png`, is drawn by `packaging/linux/package.py` (a rose curve in the menus'
+  colours); nothing of the games'.
 
 The achievement list (`packaging/achievements/ibara.json`, its titles, descriptions and choices) is this project's
 own, written for it; it is not taken from RetroAchievements or any other set.

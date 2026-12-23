@@ -1,5 +1,6 @@
 #include "update.h"
 
+#include <cstdlib>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -12,6 +13,8 @@
 #else
 #include <dlfcn.h>
 #endif
+
+#include "json.h"
 
 // The version comes from one place, app/VERSION, through the build (app/CMakeLists.txt).
 #ifndef ROSEGARDEN_VERSION
@@ -171,6 +174,46 @@ std::optional<std::string> json_string(const std::string &json, const std::strin
 
 const char *program_version() { return ROSEGARDEN_VERSION; }
 
+ReleaseSystem this_release_system() {
+#ifdef _WIN32
+  return ReleaseSystem::kWindows;
+#elif defined(__APPLE__)
+  return ReleaseSystem::kMac;
+#else
+  // An AppImage's AppRun runs with APPDIR set, by the AppImage's own runtime or by a launcher that unpacked it.
+  const char *appdir = std::getenv("APPDIR");
+  return appdir && *appdir ? ReleaseSystem::kLinuxAppImage : ReleaseSystem::kLinuxTarball;
+#endif
+}
+
+std::string release_file_for(const std::vector<std::string> &names, ReleaseSystem system) {
+  const auto ends = [](const std::string &s, const std::string &tail) {
+    return s.size() > tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
+  };
+  const auto first = [&](const std::string &tail) -> std::string {
+    for (const std::string &n : names)
+      if (n.rfind("RoseGarden-", 0) == 0 && ends(n, tail)) return n;
+    return {};
+  };
+  const std::string tar = "-linux-x86_64.tar.gz", appimage = "-linux-x86_64.AppImage";
+  switch (system) {
+    case ReleaseSystem::kWindows: return first("-windows-x64.zip");
+    case ReleaseSystem::kLinuxTarball: {
+      const std::string t = first(tar);
+      return t.empty() ? first(appimage) : t;
+    }
+    case ReleaseSystem::kLinuxAppImage: {
+      const std::string a = first(appimage);
+      return a.empty() ? first(tar) : a;
+    }
+    case ReleaseSystem::kMac: {
+      const std::string m = first("-macos-arm64.zip");
+      return m.empty() ? first("-macos-x86_64.zip") : m;
+    }
+  }
+  return {};
+}
+
 std::optional<Release> parse_release(const std::string &json) {
   std::optional<std::string> tag = json_string(json, "tag_name");
   if (!tag || tag->empty()) return std::nullopt;
@@ -183,6 +226,13 @@ std::optional<Release> parse_release(const std::string &json) {
   r.version = (*tag)[0] == 'v' || (*tag)[0] == 'V' ? tag->substr(1) : *tag;
   if (r.version.empty() || r.version[0] < '0' || r.version[0] > '9') return std::nullopt;
   r.url = std::string("https://github.com/") + kRepo + "/releases/tag/" + *tag;
+  // Its files: the names of the release's assets. An answer that is not JSON as a whole names none.
+  std::string err;
+  std::vector<std::string> names;
+  if (const std::optional<json::Value> v = json::parse(json, err))
+    if (const json::Value *assets = v->get("assets"); assets && assets->is(json::Value::Type::kArray))
+      for (const json::Value &a : assets->array) names.push_back(a.str("name"));
+  r.file = release_file_for(names, this_release_system());
   return r;
 }
 

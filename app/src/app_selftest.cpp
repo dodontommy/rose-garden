@@ -3246,9 +3246,17 @@ void App::add_launcher_steps() {
     return true;
   });
   S_.push_back(wait(20));
+  // The newer release carries a file for each system, as the release workflow attaches them, each with its .sha256.
+  static const std::vector<std::string> kFiles = {
+      "RoseGarden-99.1.0-windows-x64.zip",     "RoseGarden-99.1.0-windows-x64.zip.sha256",
+      "RoseGarden-99.1.0-linux-x86_64.tar.gz", "RoseGarden-99.1.0-linux-x86_64.tar.gz.sha256",
+      "RoseGarden-99.1.0-linux-x86_64.AppImage", "RoseGarden-99.1.0-linux-x86_64.AppImage.sha256"};
   S_.push_back([this] {
     st_->upd_not_offered = ui_->page() == Page::kTitle && !offer_;
-    update_answer(R"({"tag_name": "v99.1.0"})", false);
+    std::string assets;
+    for (const std::string &f : kFiles)
+      assets += (assets.empty() ? "" : ", ") + std::string(R"({"name": ")") + f + R"(", "size": 1})";
+    update_answer(R"({"tag_name": "v99.1.0", "assets": [)" + assets + "]}", false);
     return true;
   });
   S_.push_back(wait(20));
@@ -3260,6 +3268,76 @@ void App::add_launcher_steps() {
              "\" to settings.toml; v99.0.0 answered again " +
              (st_->upd_not_offered ? "was not offered" : "WAS OFFERED AGAIN") + "; v99.1.0 " +
              (newer_offered ? "was offered" : "was NOT offered"));
+    return true;
+  });
+  // update-file-for-system: the offer names the release's file for this system, and the dialog says it; the choice
+  // itself for each system, from the same files and from releases that lack some.
+  S_.push_back(wait(kSettle));
+  S_.push_back([=, this] {
+    InkLog &ink = ink_log();
+    ink.boxes.clear();
+    ink.regions.clear();
+    ink.on = true;
+    render();
+    ink.on = false;
+    const std::vector<InkBox> boxes = std::move(ink.boxes);
+    ink.boxes.clear();
+    present();
+    const ReleaseSystem sys = this_release_system();
+    const char *sys_name = sys == ReleaseSystem::kWindows        ? "Windows"
+                           : sys == ReleaseSystem::kLinuxTarball  ? "Linux, not started from an AppImage"
+                           : sys == ReleaseSystem::kLinuxAppImage ? "Linux, started from an AppImage"
+                                                                  : "macOS";
+    const std::string want = sys == ReleaseSystem::kWindows         ? kFiles[0]
+                             : sys == ReleaseSystem::kLinuxTarball  ? kFiles[2]
+                             : sys == ReleaseSystem::kLinuxAppImage ? kFiles[4]
+                                                                    : std::string();
+    const std::string got = offered_ ? offered_->file : "";
+    const std::string line = format(tr(S::kUpdateFile), {want});
+    bool said = false;
+    for (const InkBox &b : boxes)
+      said = said || (b.text.find(want) != std::string::npos && b.region == "the dialog");
+    // Every system's choice: from all six files, from a release with the Windows zip alone, with one Linux file
+    // missing, with the Linux files alone, and with nothing for any system.
+    const std::vector<std::string> windows_only = {kFiles[0], kFiles[1]}, tar_only = {kFiles[0], kFiles[2], kFiles[3]};
+    const std::vector<std::string> appimage_only = {kFiles[0], kFiles[4]}, linux_only = {kFiles[2], kFiles[4]};
+    const std::vector<std::string> none = {"RoseGarden-99.1.0-source.tar.gz"};
+    struct Case {
+      const char *what;
+      const std::vector<std::string> *names;
+      ReleaseSystem sys;
+      std::string want;
+    };
+    const Case cases[] = {
+        {"Windows, every file", &kFiles, ReleaseSystem::kWindows, kFiles[0]},
+        {"Linux tarball, every file", &kFiles, ReleaseSystem::kLinuxTarball, kFiles[2]},
+        {"Linux AppImage, every file", &kFiles, ReleaseSystem::kLinuxAppImage, kFiles[4]},
+        {"Linux tarball, the Windows zip alone", &windows_only, ReleaseSystem::kLinuxTarball, ""},
+        {"Linux AppImage, the Windows zip alone", &windows_only, ReleaseSystem::kLinuxAppImage, ""},
+        {"Linux AppImage, no AppImage", &tar_only, ReleaseSystem::kLinuxAppImage, kFiles[2]},
+        {"Linux tarball, no tarball", &appimage_only, ReleaseSystem::kLinuxTarball, kFiles[4]},
+        {"Windows, the Linux files alone", &linux_only, ReleaseSystem::kWindows, ""},
+        {"macOS, no Mac file", &kFiles, ReleaseSystem::kMac, ""},
+        {"Linux tarball, a source archive alone", &none, ReleaseSystem::kLinuxTarball, ""},
+    };
+    std::vector<std::string> wrong;
+    for (const Case &c : cases)
+      if (const std::string f = release_file_for(*c.names, c.sys); f != c.want)
+        wrong.push_back(std::string(c.what) + ": \"" + f + "\", not \"" + c.want + "\"");
+    const bool ok = ui_->page() == Page::kUpdate && !want.empty() && got == want && said && wrong.empty();
+    std::string note = std::string("on ") + sys_name + ", the offer of v99.1.0 (with a Windows zip, a Linux tarball " +
+                       "and a Linux AppImage, each with its .sha256) names " +
+                       (got.empty() ? "NO FILE" : got) + (got == want ? "" : " (NOT " + want + ")") +
+                       "; the dialog " + (said ? "says \"" + line + "\"" : "does NOT say " + want) + "; " +
+                       std::to_string(std::size(cases) - wrong.size()) + " of " + std::to_string(std::size(cases)) +
+                       " choices right (on Linux the other Linux file when one is missing, never the Windows zip; " +
+                       "nothing for a system with no file)" + (wrong.empty() ? "" : ": WRONG: " + [&] {
+                         std::string w;
+                         for (const std::string &s : wrong) w += (w.empty() ? "" : "; ") + s;
+                         return w;
+                       }());
+    const bool wrote = shoot("update-file-for-system.png", note);
+    step("update-file-for-system", ok && wrote, "update-file-for-system.png", note);
     return true;
   });
   select_entry(1);  // Later
@@ -3843,8 +3921,14 @@ int run_selftest(const Options &options) {
     start(kPathsSelftestPhase, options.data, false);
     return write_json() ? 0 : 1;
   }
+  const char *only = SDL_getenv("ROSEGARDEN_SELFTEST_GROUP");
+  const std::string group = only ? only : "";
   if (!options.game) {
-    start(4, fresh("selftest-noset"), false);
+    // With no ROM set: the start that asks for one, or the group `release`, which needs none (the CI workflow's).
+    if (group == "release")
+      release_selftests(log, options);
+    else
+      start(4, fresh("selftest-noset"), false);
     return write_json() ? 0 : 1;
   }
   // The self-test in groups (app/selftest-groups.txt names each and the groups it needs before it), so the smoke gate
@@ -3927,6 +4011,7 @@ int run_selftest(const Options &options) {
       {"boss", [&] { versus_selftests(log, options, art, kBossSelftestPhase); }},
       {"pace", [&] { versus_selftests(log, options, art, kPaceSelftestPhase); }},
       {"packaging", [&] { packaging_selftests(log, options, art); }},
+      {"release", [&] { release_selftests(log, options); }},
       {"blk", [&] { blk_selftests(log, options, art); }},
       {"pink", [&] { pink_selftests(log, options, art); }},
       {"rank-gauge", [&] { games_gadget_selftests(log, options, art, kRankGaugeSelftestPhase); }},
@@ -3951,8 +4036,6 @@ int run_selftest(const Options &options) {
       {"log", [&] { log_selftests(log, options, false); }},
       {"log-crash", [&] { log_selftests(log, options, true); }},
   };
-  const char *only = SDL_getenv("ROSEGARDEN_SELFTEST_GROUP");
-  const std::string group = only ? only : "";
   bool found = group.empty();
   for (const auto &[name, run] : groups) {
     if (!group.empty() && group != name) continue;

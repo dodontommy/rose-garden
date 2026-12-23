@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/dodontommy/rose-garden/releases/latest"><b>Download the latest release</b></a>
-  · Windows x64 · also on RecompLauncher
+  · Windows x64 · Linux x86_64 (tarball or AppImage) · also on RecompLauncher
 </p>
 
 <p align="center">
@@ -37,9 +37,10 @@ the sets for the games you own.
 
 1. Have your own ROM set for the game, as MAME names it (for Ibara, `ibara.zip`). A zip or an unzipped folder
    both work.
-2. Either install Rose Garden through [RecompLauncher](https://recomplauncher.com), or download the zip from
-   [Releases](https://github.com/dodontommy/rose-garden/releases/latest), unzip it anywhere and start
-   `RoseGarden.exe`.
+2. Either install Rose Garden through [RecompLauncher](https://recomplauncher.com), or download it from
+   [Releases](https://github.com/dodontommy/rose-garden/releases/latest): on Windows unzip the `-windows-x64.zip`
+   anywhere and start `RoseGarden.exe`; on Linux (glibc 2.35 or newer, a Steam Deck included) unpack the
+   `-linux-x86_64.tar.gz` into a folder and start `./RoseGarden`, or keep the `-linux-x86_64.AppImage` and start it.
 3. Choose your ROM set once. Every file is checked, and a wrong or incomplete set is named file by file.
 
 ## A look around
@@ -119,6 +120,9 @@ uv run ibara check      # compare the machine with MAME
 ```
 
 `ibara.local.example.toml` shows where to point the checks at MAME and your ROM set.
+
+The Linux build and its release run in a Docker container (`uv run python packaging/linux/build.py --package`):
+see [packaging/README.md](packaging/README.md).
 
 ## Licence and credits
 

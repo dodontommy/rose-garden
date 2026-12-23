@@ -20,8 +20,6 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from build import WINDOWS_ZIP_STEPS  # packaging/linux/build.py, beside this file
-
 WORD = re.compile(r"[^\s,;()\"]+")
 
 
@@ -61,10 +59,8 @@ def main() -> int:
     for name in list(win) + [n for n in lin if n not in win]:
         w, x = win.get(name), lin.get(name)
         if w is None or x is None:
-            why = WINDOWS_ZIP_STEPS.get(name, "") if x is None else ""
-            print(f"== {name}: only on {'Linux' if w is None else 'Windows'}" + (f" (the Windows zip's: {why})"
-                                                                                  if why else ""))
-            bad += not why
+            print(f"== {name}: only on {'Linux' if w is None else 'Windows'}")
+            bad += 1
             continue
         state = "both ok" if w["ok"] and x["ok"] else f"Windows {'ok' if w['ok'] else 'FAILED'}, Linux " \
                                                     f"{'ok' if x['ok'] else 'FAILED'}"

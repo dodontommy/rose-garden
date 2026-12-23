@@ -58,7 +58,9 @@
   ],
   "start": {
     "program": [
-      "RoseGarden.exe"
+      "RoseGarden.exe",
+      "RoseGarden-x86_64.AppImage",
+      "RoseGarden"
     ],
     "args": [
       "--data",

@@ -3,6 +3,10 @@
 #   cmake -DBUILD_DIR=build/release [-DOUT_DIR=DIR] [-DRUNTIME_DIR=DIR] [-DSDL_LICENSE=FILE] [-DRL_ACH_DIR=DIR]
 #         -P packaging/make_release.cmake
 #
+# With -DSYSTEM=linux it makes OUT_DIR/stage alone, the Linux release's folder (no zip): the program RoseGarden in
+# place of RoseGarden.exe and the Microsoft runtime, packaging/linux/README.txt as README.txt, the rest the same;
+# packaging/linux/package.py packs that one folder as the tarball and the AppImage (packaging/linux/build.py --package).
+#
 # Writes OUT_DIR/RoseGarden-<version>-windows-x64.zip and its .sha256 (OUT_DIR: BUILD_DIR/package). The zip holds, at
 # its top, what a player needs and nothing else:
 #
@@ -29,8 +33,22 @@ if(NOT OUT_DIR)
   set(OUT_DIR "${BUILD_DIR}/package")
 endif()
 get_filename_component(OUT_DIR "${OUT_DIR}" ABSOLUTE)
-if(NOT EXISTS "${BUILD_DIR}/RoseGarden.exe")
-  message(FATAL_ERROR "${BUILD_DIR}/RoseGarden.exe is not there: build the release first")
+if(NOT SYSTEM)
+  set(SYSTEM windows)
+endif()
+if(SYSTEM STREQUAL "windows")
+  set(PROGRAM RoseGarden.exe)
+  set(README_IN "${CMAKE_CURRENT_LIST_DIR}/README.txt")
+  set(README_NEWLINES CRLF)
+elseif(SYSTEM STREQUAL "linux")
+  set(PROGRAM RoseGarden)
+  set(README_IN "${CMAKE_CURRENT_LIST_DIR}/linux/README.txt")
+  set(README_NEWLINES UNIX)
+else()
+  message(FATAL_ERROR "SYSTEM is windows or linux, not `${SYSTEM}`")
+endif()
+if(NOT EXISTS "${BUILD_DIR}/${PROGRAM}")
+  message(FATAL_ERROR "${BUILD_DIR}/${PROGRAM} is not there: build the release first")
 endif()
 
 file(STRINGS "${ROOT}/app/VERSION" VERSION LIMIT_COUNT 1)
@@ -40,20 +58,25 @@ if(NOT VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+")
 endif()
 set(NAME "RoseGarden-${VERSION}-windows-x64.zip")
 
-# The Visual C++ runtime the program needs beside it (a fresh Windows has none).
-if(NOT RUNTIME_DIR AND DEFINED ENV{VCToolsRedistDir})
+# The Visual C++ runtime the program needs beside it (a fresh Windows has none). Linux needs none: the program links
+# its C++ runtime in and needs glibc alone.
+set(RUNTIME_DLLS "")
+if(SYSTEM STREQUAL "windows" AND NOT RUNTIME_DIR AND DEFINED ENV{VCToolsRedistDir})
   file(GLOB _crt LIST_DIRECTORIES true "$ENV{VCToolsRedistDir}/x64/Microsoft.VC*.CRT")
   list(SORT _crt)
   list(REVERSE _crt)
   list(GET _crt 0 RUNTIME_DIR)
 endif()
-if(NOT RUNTIME_DIR OR NOT EXISTS "${RUNTIME_DIR}/vcruntime140.dll")
-  message(FATAL_ERROR "the Visual C++ runtime was not found (`${RUNTIME_DIR}`): run from a Developer prompt "
-                      "(vcvars64), or give its Microsoft.VC*.CRT folder as -DRUNTIME_DIR")
+if(SYSTEM STREQUAL "windows")
+  if(NOT RUNTIME_DIR OR NOT EXISTS "${RUNTIME_DIR}/vcruntime140.dll")
+    message(FATAL_ERROR "the Visual C++ runtime was not found (`${RUNTIME_DIR}`): run from a Developer prompt "
+                        "(vcvars64), or give its Microsoft.VC*.CRT folder as -DRUNTIME_DIR")
+  endif()
+  # The C++ runtime proper (not vccorlib, which is for C++/CX): the self-test checks every DLL the program imports is
+  # Windows' own or one of these.
+  file(GLOB RUNTIME_DLLS "${RUNTIME_DIR}/msvcp140*.dll" "${RUNTIME_DIR}/vcruntime140*.dll"
+       "${RUNTIME_DIR}/concrt140.dll")
 endif()
-# The C++ runtime proper (not vccorlib, which is for C++/CX): the self-test checks every DLL the program imports is
-# Windows' own or one of these.
-file(GLOB RUNTIME_DLLS "${RUNTIME_DIR}/msvcp140*.dll" "${RUNTIME_DIR}/vcruntime140*.dll" "${RUNTIME_DIR}/concrt140.dll")
 
 if(NOT SDL_LICENSE)
   set(SDL_LICENSE "${BUILD_DIR}/_deps/sdl3-src/LICENSE.txt")
@@ -76,15 +99,17 @@ set(STAGE "${OUT_DIR}/stage")
 file(REMOVE_RECURSE "${STAGE}")
 file(MAKE_DIRECTORY "${STAGE}/assets/legal" "${STAGE}/lang" "${STAGE}/licences")
 
-file(COPY "${BUILD_DIR}/RoseGarden.exe" DESTINATION "${STAGE}")
+file(COPY "${BUILD_DIR}/${PROGRAM}" DESTINATION "${STAGE}")
 file(COPY "${ROOT}/recomplauncher.json" DESTINATION "${STAGE}")
-configure_file("${CMAKE_CURRENT_LIST_DIR}/README.txt" "${STAGE}/README.txt" @ONLY NEWLINE_STYLE CRLF)
+configure_file("${README_IN}" "${STAGE}/README.txt" @ONLY NEWLINE_STYLE ${README_NEWLINES})
 file(COPY "${ROOT}/app/assets/" DESTINATION "${STAGE}/assets")
 file(COPY "${ROOT}/THIRD_PARTY.md" "${ROOT}/LICENSE" DESTINATION "${STAGE}/assets/legal")
 file(COPY "${ROOT}/packaging/achievements/" DESTINATION "${STAGE}/assets/achievements")
 file(GLOB LANGS "${ROOT}/app/lang/*.toml")
 file(COPY ${LANGS} DESTINATION "${STAGE}/lang")
-file(COPY ${RUNTIME_DLLS} DESTINATION "${STAGE}")
+if(RUNTIME_DLLS)
+  file(COPY ${RUNTIME_DLLS} DESTINATION "${STAGE}")
+endif()
 
 # licences/: each licence as its own file.
 configure_file("${ROOT}/LICENSE" "${STAGE}/licences/RoseGarden.txt" COPYONLY)
@@ -164,6 +189,11 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ")
+
+if(SYSTEM STREQUAL "linux")
+  message(STATUS "${STAGE}: the Linux release's folder (packaging/linux/package.py packs it)")
+  return()
+endif()
 
 # The zip: the stage's top-level entries, stored with paths from the stage (so the manifest is at the top).
 file(GLOB _top RELATIVE "${STAGE}" "${STAGE}/*")

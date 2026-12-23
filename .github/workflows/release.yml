@@ -1,7 +1,14 @@
-# The release (docs/spec/launcher.md, "The release"; packaging/README.md). On a version tag: build RoseGarden.exe on
-# GitHub's Windows runner, pack the zip with packaging/make_release.cmake (the build's rosegarden-zip target runs it),
-# check the zip's manifest against RecompLauncher's pinned schema, and attach the zip and its SHA-256 to a draft
-# release. There is no ROM set here, and nothing in the build reads one.
+# The release (docs/spec/launcher.md, "The release"; packaging/README.md). On a version tag:
+#   - windows-x64: build RoseGarden.exe on GitHub's Windows runner, pack the zip with packaging/make_release.cmake
+#     (the build's rosegarden-zip target runs it), check the zip's manifest against RecompLauncher's pinned schema;
+#   - linux-x86_64: on GitHub's ubuntu-22.04 runner, build in the same container image as on the owner's PC
+#     (packaging/linux/Dockerfile, its base image by digest) with packaging/linux/build.py, pack the tarball and the
+#     AppImage from one folder, run the self-test's steps that need no ROM set on them (the release's own checks among
+#     them), and check their manifest against the same schema;
+#   - publish-windows and publish-linux: attach each job's files and their SHA-256 to the version's draft release
+#     (packaging/publish_release.py), one at a time: whichever comes first makes the draft, the other adds to it, and
+#     each writes the notes again from every file the draft holds.
+# There is no ROM set here, and nothing in the build reads one.
 name: release
 
 on:
@@ -46,19 +53,106 @@ jobs:
           python -c "import json, sys, jsonschema; jsonschema.Draft7Validator(json.load(open(sys.argv[1], encoding='utf-8'))).validate(json.load(open(sys.argv[2], encoding='utf-8'))); print('valid')" $schema build/release/package/stage/recomplauncher.json
           if ($LASTEXITCODE -ne 0) { throw "the manifest does not hold to the schema" }
 
-      - name: A draft release with the zip and its SHA-256
+      - name: The zip and its SHA-256, for the draft release
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           $name = "RoseGarden-$env:VERSION-windows-x64.zip"
           $zip = "build/release/package/$name"
           $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           if ((Get-Content "$zip.sha256" -TotalCount 1) -ne "$sha  $name") { throw "$name.sha256 does not match the zip" }
-          $notes = @(
-            "Rose Garden $env:VERSION for Windows (x64). Unzip anywhere and start RoseGarden.exe; README.txt says which ROM sets it takes. No game data is included.",
-            "",
-            "$name  SHA-256 $sha"
-          ) -join "`n"
-          gh release create $env:TAG --draft --title "Rose Garden $env:VERSION" --notes $notes $zip "$zip.sha256"
-          if ($LASTEXITCODE -ne 0) { throw "the draft release could not be made" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x64
+          path: |
+            build/release/package/RoseGarden-*-windows-x64.zip
+            build/release/package/RoseGarden-*-windows-x64.zip.sha256
+          if-no-files-found: error
+
+  linux-x86_64:
+    runs-on: ubuntu-22.04
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The tag is the program's version (app/VERSION)
+        run: |
+          version=$(head -n 1 app/VERSION | tr -d '[:space:]')
+          if [ "$TAG" != "v$version" ]; then echo "the tag $TAG is not v$version, the version in app/VERSION"; exit 1; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Build in the container, pack the tarball and the AppImage, run the self-test's steps that need no ROM set
+        run: uv run python packaging/linux/build.py --package --selftest build/linux/selftest-noroms
+
+      - name: The manifest packed in both, against RecompLauncher's schema
+        run: |
+          schema=build/linux/gcc/package/recomplauncher.schema.json
+          url=$(sed -n 's/^url = //p' packaging/schema.pin)
+          pinned=$(sed -n 's/^sha256 = //p' packaging/schema.pin)
+          [ -f "$schema" ] || curl -fsSL "$url" -o "$schema"
+          echo "$pinned  $schema" | sha256sum -c -
+          python3 -m pip install --disable-pip-version-check --only-binary :all: jsonschema==4.23.0
+          python3 -c "import json, sys, jsonschema; jsonschema.Draft7Validator(json.load(open(sys.argv[1], encoding='utf-8'))).validate(json.load(open(sys.argv[2], encoding='utf-8'))); print('valid')" "$schema" build/linux/gcc/package/stage/recomplauncher.json
+
+      - name: Each file's SHA-256 beside it
+        working-directory: build/linux/gcc/package
+        run: |
+          for f in "RoseGarden-$VERSION-linux-x86_64.tar.gz" "RoseGarden-$VERSION-linux-x86_64.AppImage"; do
+            sha256sum -c "$f.sha256"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x86_64
+          path: |
+            build/linux/gcc/package/RoseGarden-*-linux-x86_64.tar.gz
+            build/linux/gcc/package/RoseGarden-*-linux-x86_64.tar.gz.sha256
+            build/linux/gcc/package/RoseGarden-*-linux-x86_64.AppImage
+            build/linux/gcc/package/RoseGarden-*-linux-x86_64.AppImage.sha256
+          if-no-files-found: error
+
+  publish-windows:
+    needs: windows-x64
+    runs-on: ubuntu-22.04
+    concurrency:
+      group: release-publish-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows-x64
+          path: files
+      - name: Attach the zip and its SHA-256 to the draft release
+        run: |
+          version="${TAG#v}"
+          python3 packaging/publish_release.py "$TAG" "$version" "files/RoseGarden-$version-windows-x64.zip"
+
+  publish-linux:
+    needs: linux-x86_64
+    runs-on: ubuntu-22.04
+    concurrency:
+      group: release-publish-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-linux-x86_64
+          path: files
+      - name: Attach the tarball, the AppImage and their SHA-256 to the draft release
+        run: |
+          version="${TAG#v}"
+          python3 packaging/publish_release.py "$TAG" "$version" \
+            "files/RoseGarden-$version-linux-x86_64.tar.gz" "files/RoseGarden-$version-linux-x86_64.AppImage"

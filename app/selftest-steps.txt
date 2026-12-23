@@ -50,6 +50,7 @@ game-data-panel
 game-data-check-bad
 update-dialog
 update-skipped
+update-file-for-system
 language-files
 idle-redraw
 mame-import-roundtrip

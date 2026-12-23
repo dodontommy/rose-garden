@@ -1867,3 +1867,91 @@ old runner wrote at frame 9000, loaded into the new one, plays on to frame 18,00
   the data folder's, 159 characters under `/data`, short of the 160 it means to show; its folder name is now
   lengthened to at least 200 characters of path. Clang 15 with GCC 12's library refused `json::Value` holding a map of
   itself, its special members declared in the class; they are now defined in `json.cpp`.
+
+## The Linux release (the `linux-release` task, 2026-12-23)
+
+- **What RecompLauncher asks of a Linux release** (its developer guide, "Releases that install cleanly", "Where your
+  game writes", "AppImages", "Your AppImage has to run unpacked"; read from the owner's copy, not kept here): a
+  tarball and an AppImage of the same folder, built once portably (an `ubuntu:22.04` container), each running from
+  wherever it is unpacked; the system and processor in each file's name; `recomplauncher.json` at the top of the
+  tarball and at the AppImage's root; one `start.program` entry per system, the first in the release made for the
+  player's system running (`.exe`/`.cmd`/`.bat` on Windows, anything else on Linux); an `.AppImage` entry finds the
+  installed AppImage under any name and, since the launcher never runs an AppImage but unpacks it with its own
+  reader, starts its `AppRun` with `APPDIR` set and `APPIMAGE` unset; links inside the AppImage kept, relative and
+  inside it; nothing written beside the program (`{install}/...`), only to `{data}`. So `start.program` is now
+  `["RoseGarden.exe", "RoseGarden-x86_64.AppImage", "RoseGarden"]`: from the Windows zip the launcher runs
+  `RoseGarden.exe` as before, from the AppImage its `AppRun`, from the tarball `RoseGarden`. Nothing else in the
+  manifest changed; it holds to the pinned schema (commit 39e0b4fd6829).
+- **The packing** (`packaging/linux/build.py --package`): `make_release.cmake -DSYSTEM=linux` stages the one
+  folder with the Windows zip's rules (the same licence texts, MAME's holders read from `runner/`), with `RoseGarden`
+  for `RoseGarden.exe`, no Microsoft runtime, and `packaging/linux/README.txt` (how to start each, where files go:
+  `$XDG_DATA_HOME/RoseGarden` or `~/.local/share/RoseGarden`, or `--data`). `packaging/linux/package.py` (Python's
+  standard library, in the container with no network) adds `licences/AppImage-runtime.txt`, writes the tarball
+  (ustar, the folder at its top, `RoseGarden` 755, everything else 644, no links) and makes the AppImage with
+  appimagetool 1.9.1 and the type-2 runtime of release 20251108 (`--runtime-file`, so appimagetool fetches nothing
+  itself), zstd SquashFS, the AppDir being the same folder with `AppRun -> RoseGarden`, `rose-garden.desktop`,
+  `rose-garden.png` (a rose curve drawn by `package.py`) and `.DirIcon -> rose-garden.png`. AppRun is a link, not a
+  script: the program finds its files from `/proc/self/exe` (SDL_GetBasePath), which resolves the link to the
+  folder's own `RoseGarden`, and needs no library path. Each tool and licence text is fetched once into
+  `build/linux/tools/` and checked against its pinned SHA-256 on every use (`TOOLS` in `build.py`; the two binaries'
+  sums equal the digests GitHub's API gives for those release assets). The base image is `ubuntu:22.04` by digest
+  (`sha256:f8094bc5...`), the same in both workflows.
+- **The AppImage runtime ships, and holds LGPL code.** The runtime at the head of the AppImage file is MIT, but its
+  own licence says it links statically musl 1.2.5 (MIT), squashfuse 0.5.2 (BSD-2), zstd 1.5.6 (BSD), zlib 1.3.1, and
+  **libfuse 3.15.0 under the LGPL 2.1** (versions from type2-runtime's build scripts at the tag). Every type-2
+  AppImage made with AppImage's runtime carries it. Nothing of it is in the repository or in the program; it is only
+  in the `.AppImage` file. Its texts (the LGPL's included) are in `licences/AppImage-runtime.txt`, and THIRD_PARTY.md
+  names it with where its source is. For the owner to decide: if a release must hold nothing under the GPL family
+  at all, the AppImage needs another runtime (none checked here) or is left out and the tarball alone shipped (the
+  launcher installs the tarball when there is no AppImage).
+- **The self-test's release steps on Linux** (group `release`, now on its own on both systems; `selftest_packaging.cpp`):
+  `manifest-valid` reads the tarball's manifest (the AppImage's must be the same file) against the schema and the
+  program; `release-zip-contents` unpacks the tarball with the program's own reader (gzip with its CRC-32 and size,
+  ustar with each header's checksum, names that would land outside refused) and the AppImage by running it with
+  `--appimage-extract`, then checks: the tarball's files exactly (nothing missing, nothing else, assets and lang as
+  the build has them, the program the build's own, its mode 755 and nothing else executable); the AppImage's the same
+  files byte for byte plus its four, its two links and nothing else, `AI\x02` at byte 8 (type 2); README.txt's Linux
+  words; the program's ELF needs (DT_NEEDED: only glibc's own libraries, the x86-64 loader, glibc symbols no newer
+  than 2.35); which `start.program` entry the launcher runs from each; each `.sha256` (one line, a line feed, the
+  file's own sum, taken by a SHA-256 of the program's own on Linux); then each program started from an empty working
+  folder as the launcher starts Ibara's tile (with a ROM set: start 7, the first start's guide, art cut, settings and
+  EEPROM in the fresh data folder) or Play on the release with no set (without one: the screen that asks for one,
+  reporting the data folder given and its own folder): the tarball's `RoseGarden`, and the unpacked AppImage's
+  `AppRun` with `APPIMAGE` unset and `APPDIR`, `OWD`, `ARGV0` set as the launcher sets them. Each own folder is
+  unchanged afterwards and the working folder still empty. On Linux the container runs as root, so the folder is not
+  made read-only as on Windows: that it is unchanged is what is checked. Windows' step also now checks that the
+  launcher runs `RoseGarden.exe` from the zip, and runs with no ROM set too.
+- **The update check** names the release's file for this system (`release_file_for`, from the assets of GitHub's
+  answer): the Windows zip on Windows; on Linux the tarball, or the AppImage when started through an AppImage's
+  `AppRun` (`APPDIR` set), each the other Linux file when one is missing, never the Windows zip, nothing when the
+  release has no file for the system. The dialog says "The download for this PC: <file>"; Open still opens the
+  release page. Step `update-file-for-system` (group `first-starts`): the offer and the dialog's words, and ten
+  choices from releases with some files missing.
+- **Workflows.** `release.yml` keeps the Windows job's build and schema steps; its zip, and the Linux job's files,
+  go to `publish-windows` and `publish-linux`, which share a concurrency group so one runs at a time: the first makes
+  the draft, the other adds to it, each writing the notes from every `.sha256` the draft holds
+  (`packaging/publish_release.py`). The Linux job (ubuntu-22.04 runner) runs `build.py --package --selftest` with no
+  ROM set and checks the packed manifest with `jsonschema` against the pinned schema. `ci.yml` (by hand, or a push to
+  `ci/**`) builds both and runs the steps that need no ROM set (`packaging/selftest_noroms.py`; on Linux in the
+  container); it makes no release. Not run on GitHub from here: tried on this PC, the Windows no-ROM run (6 steps,
+  0 failed) and the Linux one (6 steps, 0 failed). `build.py` now caps Docker's `--cpus` at the machine's count
+  (GitHub's runners have 4; Docker refuses more). The containers run as root: on a Linux host (GitHub's runners, unlike
+  Docker Desktop here) what they write in a bind-mounted folder is root's, and the host's user could not move the
+  self-test's pictures out of the folders the program made, nor remove them. `build.py` gives each such folder back
+  to its own user after the containers write in it (`give_back`: `chown -R` in the image; nothing to do on
+  Windows), and `selftest_noroms.py` copies the pictures rather than moving them. Tried in the image: an unprivileged
+  user's move out of a root-made folder was refused, and allowed after that `chown`.
+- **Proof on this PC**, `uv run python packaging/linux/build.py --package --selftest build/linux/selftest --roms
+  C:/Tools/mame/roms`: **132 steps, 0 failed**, every step of
+  `app/selftest-steps.txt` (`release`: 20 s; the longest group, `first-starts`, 540 s). The files (`app/VERSION`
+  0.1.1):
+  - `RoseGarden-0.1.1-linux-x86_64.tar.gz`, 17,936,151 bytes, SHA-256
+    `70951737a9634f8a452d3e8015e10b65f9d755f01660d8df807c9e813a088dac` (25 files);
+  - `RoseGarden-0.1.1-linux-x86_64.AppImage`, 18,295,288 bytes, SHA-256
+    `8d3bc2b13f6406c60b7cad4230bbe2255bd195693e2b8b0b1ea119c6008975d0` (the same 25 and its 4).
+
+  The times in both are the build's, so each packing has its own sums (`package.py` takes `SOURCE_DATE_EPOCH` for them when it is set; not tried). `ldd` of the
+  packed program, unpacked from the tarball in the build image (`-rwxr-xr-x`, 11,828,624 bytes): `linux-vdso.so.1`,
+  `libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6`, `libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6`,
+  `/lib64/ld-linux-x86-64.so.2`; the newest glibc symbol it asks for, GLIBC_2.35. On Windows, `ibara smoke --only` with the groups
+  `first-starts`, `release` and `packaging` passed with the manifest's new `start.program`.

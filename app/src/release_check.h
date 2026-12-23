@@ -18,8 +18,52 @@ struct Options;  // app.h
 // The zip the build makes beside the program: <exe dir>/package/RoseGarden-<version>-windows-x64.zip.
 std::filesystem::path release_zip(const std::filesystem::path &exe_dir);
 
-// The SHA-256 of the file `p`, in lower-case hex, by Windows' own (CNG) hashing. Returns what went wrong, or "".
+// The Linux release packaging/linux/build.py --package makes beside the program, from one folder:
+// <exe dir>/package/RoseGarden-<version>-linux-x86_64.tar.gz and RoseGarden-<version>-linux-x86_64.AppImage.
+std::filesystem::path release_tarball(const std::filesystem::path &exe_dir);
+std::filesystem::path release_appimage(const std::filesystem::path &exe_dir);
+
+// The SHA-256 of the file `p`, in lower-case hex: by Windows' own (CNG) hashing on Windows, by the program's own
+// (FIPS 180-4) elsewhere. Returns what went wrong, or "".
 std::string file_sha256(const std::filesystem::path &p, std::string &hex);
+
+// One entry of a tar file: its path ('/'), its type ('0' a file, '2' a symbolic link, '5' a folder), its mode bits and
+// a link's target.
+struct TarEntry {
+  std::string name;
+  char type = '0';
+  unsigned mode = 0;
+  std::string link;
+};
+
+// Unpacks the gzip-compressed tar file `tgz` (ustar, as packaging/linux/package.py writes it) into `to` (emptied
+// first), files with their mode bits and links as links. `entries`: every entry, folders too, sorted by name. A name
+// that would land outside `to`, an entry of another type or a damaged file is refused. Returns what went wrong, or "".
+std::string unpack_tar_gz(const std::filesystem::path &tgz, const std::filesystem::path &to,
+                          std::vector<TarEntry> &entries);
+
+// What a Linux program (64-bit ELF) needs to start: the shared libraries it names (DT_NEEDED), its interpreter, and
+// the newest glibc symbol version it asks for ("GLIBC_2.35"). Returns what went wrong, or "".
+struct ElfNeeds {
+  std::vector<std::string> libraries;
+  std::string interpreter;
+  std::string newest_glibc;
+};
+std::string elf_needs(const std::filesystem::path &exe, ElfNeeds &out);
+
+// Whether every Linux with glibc has the shared library `soname`: glibc's own (libc.so.6, libm.so.6, the x86-64
+// loader...). Anything else must be beside the program.
+bool stock_library(const std::string &soname);
+
+// Below 0, 0 or above 0 as glibc version name `a` ("GLIBC_2.34") is older than, the same as or newer than `b`.
+int compare_glibc(const std::string &a, const std::string &b);
+
+// The entry of the manifest's start.program the launcher runs from a release whose files are `files`, on Windows or
+// on Linux (the launcher's guide, "start"): of the entries in the release, the first made for that system (a .exe,
+// .cmd or .bat on Windows, any other elsewhere), else the first in it. `appimage`: the release is an AppImage, which
+// an .AppImage entry finds under any name (and starts its AppRun, unpacked). "" when no entry is in it.
+std::string launcher_program(const json::Value &manifest, const std::vector<std::string> &files, bool windows,
+                             bool appimage);
 
 // Unpacks `zip` into `to` (emptied first). `names`: every file in it, folders joined with '/'. Returns what went
 // wrong, or "".

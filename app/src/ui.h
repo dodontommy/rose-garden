@@ -66,9 +66,10 @@ struct GameDataView {
   bool message_bad = false;
 };
 
-// A newer release found (UiState::update): its version, and this program's.
+// A newer release found (UiState::update): its version, this program's, and the release's file for this system
+// (empty when it has none).
 struct UpdateView {
-  std::string version, current;
+  std::string version, current, file;
 };
 
 // A save-state slot as the menus show it.

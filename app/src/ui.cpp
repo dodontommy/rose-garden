@@ -4262,8 +4262,10 @@ void Ui::draw_game_data(const UiState &st) {
 void Ui::draw_update(const UiState &st) {
   const float u = s_;
   draw_under(st, 0.6f);
-  draw_dialog(tr(S::kUpdateTitle), {format(tr(S::kUpdateBody), {st.update.version, st.update.current})},
-              Page::kUpdate, 1000 * u);
+  // The release's file made for this system, named when it has one (on Linux the tarball or the AppImage).
+  std::vector<std::string> body = {format(tr(S::kUpdateBody), {st.update.version, st.update.current})};
+  if (!st.update.file.empty()) body.push_back(format(tr(S::kUpdateFile), {st.update.file}));
+  draw_dialog(tr(S::kUpdateTitle), body, Page::kUpdate, 1000 * u);
   draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kUpdateLater)}});
 }
 

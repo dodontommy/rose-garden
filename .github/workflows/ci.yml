@@ -1,0 +1,58 @@
+# The build on GitHub, by hand (workflow_dispatch) or on a push to a branch named ci/...: the Windows build and the
+# Linux build, each as the release workflow builds it, and on each the self-test's steps that need no ROM set (no game
+# data is on GitHub): the start that asks for a set and its screens, and the group `release`, which checks the release
+# the build packed (the Windows zip; the Linux tarball and AppImage) and starts its unpacked program
+# (packaging/selftest_noroms.py). It makes no release; the pictures are kept as the run's artifacts.
+name: ci
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["ci/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the release and pack the zip (MSVC, Ninja)
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"
+          call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release || exit /b 1
+          cmake --build build/release || exit /b 1
+
+      - name: The self-test's steps that need no ROM set
+        shell: pwsh
+        run: |
+          python packaging/selftest_noroms.py build/release/RoseGarden.exe build/ci-selftest
+          if ($LASTEXITCODE -ne 0) { throw "the self-test failed" }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-windows-x64
+          path: build/ci-selftest
+          if-no-files-found: ignore
+
+  linux-x86_64:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Build in the container, pack the tarball and the AppImage, run the self-test's steps that need no ROM set
+        run: uv run python packaging/linux/build.py --package --selftest build/linux/ci-selftest
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-linux-x86_64
+          path: build/linux/ci-selftest
+          if-no-files-found: ignore

@@ -893,7 +893,7 @@ UiState App::ui_state() const {
   for (size_t i = 0; i < games().size(); ++i)
     if (const auto it = refused_sets_.find(games()[i].id); it != refused_sets_.end())
       s.refused_sets[i] = path_to_utf8(path_from_utf8(shown_path(it->second.path)).filename());
-  if (offered_) s.update = {offered_->version, program_version()};
+  if (offered_) s.update = {offered_->version, program_version(), offered_->file};
   s.updates_by_launcher = launcher_;
   s.update_checking = update_manual_ && update_.running();
   return s;

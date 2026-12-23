@@ -70,7 +70,7 @@ namespace rg {
   X(GdFolderKey) X(GdPicking) X(GdInUse) X(GdLaterGame) X(GdMegabytes) X(GdScores) X(GdScoresNone) X(GdScoresKept) \
   X(GdImportedNew) X(GdNoSetFile) \
   X(CheckUpdates) X(CheckUpdatesNote) X(CheckNow) X(CheckNowNote) X(UpdatesByLauncher) X(UpdateChecking) \
-  X(UpdateNone) X(UpdateFailed) X(UpdateTitle) X(UpdateBody) X(UpdateOpen) X(UpdateOpenNote) X(UpdateLater) \
+  X(UpdateNone) X(UpdateFailed) X(UpdateTitle) X(UpdateBody) X(UpdateFile) X(UpdateOpen) X(UpdateOpenNote) X(UpdateLater) \
   X(UpdateLaterNote) X(UpdateSkip) X(UpdateSkipNote) X(UpdateSkipped) X(AboutVersion) \
   X(IoCannotWrite) X(IoCannotReplace) X(IoCannotMakeFolder) X(IoCannotRead) X(EepromUnreadable) \
   X(ReplayInputIncomplete) X(ReplayInputAtZero) X(ReplayLineNotPair) X(ReplayLineBadValue) \

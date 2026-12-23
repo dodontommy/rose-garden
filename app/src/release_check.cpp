@@ -103,24 +103,287 @@ std::filesystem::path release_zip(const std::filesystem::path &exe_dir) {
   return exe_dir / "package" / ("RoseGarden-" + std::string(program_version()) + "-windows-x64.zip");
 }
 
+std::filesystem::path release_tarball(const std::filesystem::path &exe_dir) {
+  return exe_dir / "package" / ("RoseGarden-" + std::string(program_version()) + "-linux-x86_64.tar.gz");
+}
+
+std::filesystem::path release_appimage(const std::filesystem::path &exe_dir) {
+  return exe_dir / "package" / ("RoseGarden-" + std::string(program_version()) + "-linux-x86_64.AppImage");
+}
+
+#ifndef _WIN32
+namespace {
+
+// SHA-256 as FIPS 180-4 gives it.
+void sha256(const std::vector<uint8_t> &data, uint8_t out[32]) {
+  static const uint32_t k[64] = {
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
+      0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+      0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8,
+      0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+      0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819,
+      0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+      0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+      0xc67178f2};
+  uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+  const auto rotr = [](uint32_t x, int n) { return (x >> n) | (x << (32 - n)); };
+  // The message, a 1 bit, zeros to 56 bytes past a multiple of 64, and its length in bits (big-endian).
+  std::vector<uint8_t> m = data;
+  const uint64_t bits = static_cast<uint64_t>(data.size()) * 8;
+  m.push_back(0x80);
+  while (m.size() % 64 != 56) m.push_back(0);
+  for (int i = 7; i >= 0; --i) m.push_back(static_cast<uint8_t>(bits >> (8 * i)));
+  for (size_t at = 0; at < m.size(); at += 64) {
+    uint32_t w[64];
+    for (int i = 0; i < 16; ++i)
+      w[i] = static_cast<uint32_t>(m[at + 4 * i]) << 24 | static_cast<uint32_t>(m[at + 4 * i + 1]) << 16 |
+             static_cast<uint32_t>(m[at + 4 * i + 2]) << 8 | m[at + 4 * i + 3];
+    for (int i = 16; i < 64; ++i) {
+      const uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+      const uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+    for (int i = 0; i < 64; ++i) {
+      const uint32_t t1 = hh + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + k[i] + w[i];
+      const uint32_t t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
+      hh = g;
+      g = f;
+      f = e;
+      e = d + t1;
+      d = c;
+      c = b;
+      b = a;
+      a = t1 + t2;
+    }
+    h[0] += a;
+    h[1] += b;
+    h[2] += c;
+    h[3] += d;
+    h[4] += e;
+    h[5] += f;
+    h[6] += g;
+    h[7] += hh;
+  }
+  for (int i = 0; i < 8; ++i)
+    for (int j = 0; j < 4; ++j) out[4 * i + j] = static_cast<uint8_t>(h[i] >> (24 - 8 * j));
+}
+
+}  // namespace
+#endif
+
 std::string file_sha256(const std::filesystem::path &p, std::string &hex) {
   hex.clear();
   std::vector<uint8_t> d;
   if (!read_file(p, d)) return "cannot read " + path_to_utf8(p);
-#ifdef _WIN32
   uint8_t sum[32] = {};
+#ifdef _WIN32
   const NTSTATUS st = BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, d.data(), static_cast<ULONG>(d.size()), sum,
                                  sizeof sum);
   if (st < 0) return "Windows could not hash " + path_to_utf8(p) + " (status " + std::to_string(st) + ")";
+#else
+  sha256(d, sum);
+#endif
   static const char *digits = "0123456789abcdef";
   for (const uint8_t b : sum) {
     hex += digits[b >> 4];
     hex += digits[b & 15];
   }
   return {};
-#else
-  return "a file's SHA-256 is taken on Windows only";
-#endif
+}
+
+std::string unpack_tar_gz(const std::filesystem::path &tgz, const std::filesystem::path &to,
+                          std::vector<TarEntry> &entries) {
+  entries.clear();
+  std::vector<uint8_t> z;
+  if (!read_file(tgz, z)) return "cannot read " + path_to_utf8(tgz);
+  // The gzip wrapper (RFC 1952): its header, the deflate stream, the CRC-32 and size of what it holds.
+  if (z.size() < 18 || z[0] != 0x1f || z[1] != 0x8b || z[2] != 8) return path_to_utf8(tgz) + " is not gzip";
+  const uint8_t flags = z[3];
+  size_t at = 10;
+  if (flags & 4) at += 2 + (z[at] | (z[at + 1] << 8));  // FEXTRA
+  for (const uint8_t f : {uint8_t{8}, uint8_t{16}})      // FNAME, FCOMMENT: zero-ended
+    if (flags & f) {
+      while (at < z.size() && z[at]) ++at;
+      ++at;
+    }
+  if (flags & 2) at += 2;  // FHCRC
+  if (at + 8 > z.size()) return path_to_utf8(tgz) + ": its gzip header runs past its end";
+  size_t size = 0;
+  void *raw = tinfl_decompress_mem_to_heap(z.data() + at, z.size() - at - 8, &size, 0);
+  if (!raw) return path_to_utf8(tgz) + ": its deflate stream cannot be read";
+  std::vector<uint8_t> tar(static_cast<uint8_t *>(raw), static_cast<uint8_t *>(raw) + size);
+  mz_free(raw);
+  const size_t tail = z.size() - 8;
+  const uint32_t crc = z[tail] | z[tail + 1] << 8 | z[tail + 2] << 16 | static_cast<uint32_t>(z[tail + 3]) << 24;
+  const uint32_t isize = z[tail + 4] | z[tail + 5] << 8 | z[tail + 6] << 16 | static_cast<uint32_t>(z[tail + 7]) << 24;
+  if (static_cast<uint32_t>(mz_crc32(MZ_CRC32_INIT, tar.data(), tar.size())) != crc ||
+      static_cast<uint32_t>(tar.size()) != isize)
+    return path_to_utf8(tgz) + ": what it holds does not match its CRC-32 and size";
+
+  std::error_code ec;
+  std::filesystem::remove_all(to, ec);
+  std::filesystem::create_directories(to, ec);
+  if (ec) return "cannot make " + path_to_utf8(to) + ": " + ec.message();
+  const auto field = [&](size_t h, size_t off, size_t len) {
+    std::string s(reinterpret_cast<const char *>(tar.data() + h + off), len);
+    return s.substr(0, s.find('\0'));
+  };
+  const auto octal = [&](size_t h, size_t off, size_t len) {
+    uint64_t v = 0;
+    for (const char c : field(h, off, len))
+      if (c >= '0' && c <= '7') v = v * 8 + static_cast<uint64_t>(c - '0');
+    return v;
+  };
+  for (size_t h = 0; h + 512 <= tar.size();) {
+    if (std::all_of(tar.begin() + static_cast<std::ptrdiff_t>(h), tar.begin() + static_cast<std::ptrdiff_t>(h + 512),
+                    [](uint8_t b) { return b == 0; }))
+      break;  // the end: two blocks of zeros
+    // Its header's checksum: the sum of its bytes with the checksum's own eight as spaces.
+    uint64_t sum = 0;
+    for (size_t i = 0; i < 512; ++i) sum += (i >= 148 && i < 156) ? ' ' : tar[h + i];
+    if (sum != octal(h, 148, 8)) return "the entry at byte " + std::to_string(h) + " has a damaged header";
+    if (field(h, 257, 5) != "ustar") return "the entry at byte " + std::to_string(h) + " is not ustar";
+    TarEntry e;
+    const std::string prefix = field(h, 345, 155);
+    e.name = (prefix.empty() ? "" : prefix + "/") + field(h, 0, 100);
+    e.type = tar[h + 156] ? static_cast<char>(tar[h + 156]) : '0';
+    e.mode = static_cast<unsigned>(octal(h, 100, 8));
+    e.link = field(h, 157, 100);
+    const uint64_t length = octal(h, 124, 12);
+    const size_t data = h + 512;
+    if (data + length > tar.size()) return e.name + " runs past the end of the tar file";
+    h = data + static_cast<size_t>((length + 511) / 512 * 512);
+    while (!e.name.empty() && e.name.back() == '/') e.name.pop_back();
+    const bool unsafe = e.name.empty() || e.name[0] == '/' || e.name.find('\\') != std::string::npos ||
+                        ("/" + e.name + "/").find("/../") != std::string::npos ||
+                        ("/" + e.name + "/").find("/./") != std::string::npos;
+    if (unsafe) return "the tar file holds an entry named \"" + e.name + "\", which would land outside its folder";
+    const std::filesystem::path out = to / path_from_utf8(e.name);
+    if (e.type == '5') {
+      std::filesystem::create_directories(out, ec);
+    } else if (e.type == '0') {
+      std::filesystem::create_directories(out.parent_path(), ec);
+      std::ofstream f(out, std::ios::binary | std::ios::trunc);
+      f.write(reinterpret_cast<const char *>(tar.data() + data), static_cast<std::streamsize>(length));
+      f.close();
+      if (!f) return "cannot write " + path_to_utf8(out);
+    } else if (e.type == '2') {
+      // A link stays a link, and only to a place inside the folder.
+      if (e.link.empty() || e.link[0] == '/' || ("/" + e.link + "/").find("/../") != std::string::npos)
+        return e.name + " is a link out of its folder (" + e.link + ")";
+      std::filesystem::create_directories(out.parent_path(), ec);
+      std::filesystem::create_symlink(path_from_utf8(e.link), out, ec);
+      if (ec) return "cannot make the link " + path_to_utf8(out) + ": " + ec.message();
+    } else {
+      return e.name + " is a tar entry of type '" + std::string(1, e.type) + "', which a plain folder does not hold";
+    }
+    if (e.type != '2')
+      std::filesystem::permissions(out, static_cast<std::filesystem::perms>(e.mode & 07777),
+                                   std::filesystem::perm_options::replace, ec);
+    entries.push_back(e);
+  }
+  std::sort(entries.begin(), entries.end(), [](const TarEntry &a, const TarEntry &b) { return a.name < b.name; });
+  return {};
+}
+
+std::string elf_needs(const std::filesystem::path &exe, ElfNeeds &out) {
+  out = ElfNeeds{};
+  std::vector<uint8_t> d;
+  if (!read_file(exe, d)) return "cannot read " + path_to_utf8(exe);
+  const auto u16 = [&](size_t at) -> uint64_t { return at + 2 <= d.size() ? d[at] | (d[at + 1] << 8) : 0; };
+  const auto u32 = [&](size_t at) -> uint64_t { return at + 4 <= d.size() ? u16(at) | (u16(at + 2) << 16) : 0; };
+  const auto u64 = [&](size_t at) -> uint64_t { return at + 8 <= d.size() ? u32(at) | (u32(at + 4) << 32) : 0; };
+  if (d.size() < 64 || d[0] != 0x7f || d[1] != 'E' || d[2] != 'L' || d[3] != 'F')
+    return path_to_utf8(exe) + " is not a Linux program (no ELF header)";
+  if (d[4] != 2 || d[5] != 1) return path_to_utf8(exe) + " is not a 64-bit little-endian ELF";
+  if (u16(18) != 62) return path_to_utf8(exe) + " is not an x86-64 program";
+  const size_t phoff = static_cast<size_t>(u64(32)), phentsize = static_cast<size_t>(u16(54));
+  const size_t phnum = static_cast<size_t>(u16(56));
+  struct Load {
+    uint64_t vaddr, offset, size;
+  };
+  std::vector<Load> loads;
+  uint64_t dyn_off = 0, dyn_size = 0;
+  for (size_t i = 0; i < phnum; ++i) {
+    const size_t p = phoff + i * phentsize;
+    const uint64_t type = u32(p), offset = u64(p + 8), vaddr = u64(p + 16), filesz = u64(p + 32);
+    if (type == 1) loads.push_back({vaddr, offset, filesz});  // PT_LOAD
+    if (type == 2) {                                          // PT_DYNAMIC
+      dyn_off = offset;
+      dyn_size = filesz;
+    }
+    if (type == 3 && offset < d.size()) {  // PT_INTERP
+      const auto b = d.begin() + static_cast<std::ptrdiff_t>(offset);
+      out.interpreter.assign(b, std::find(b, d.end(), 0));
+    }
+  }
+  if (!dyn_size) return path_to_utf8(exe) + " has no dynamic section (linked statically?)";
+  const auto file_offset = [&](uint64_t vaddr) -> uint64_t {
+    for (const Load &l : loads)
+      if (vaddr >= l.vaddr && vaddr < l.vaddr + l.size) return l.offset + (vaddr - l.vaddr);
+    return 0;
+  };
+  uint64_t strtab = 0, strsz = 0;
+  std::vector<uint64_t> needed;
+  for (uint64_t at = dyn_off; at + 16 <= dyn_off + dyn_size && at + 16 <= d.size(); at += 16) {
+    const uint64_t tag = u64(static_cast<size_t>(at)), val = u64(static_cast<size_t>(at + 8));
+    if (tag == 0) break;
+    if (tag == 1) needed.push_back(val);  // DT_NEEDED
+    if (tag == 5) strtab = val;           // DT_STRTAB
+    if (tag == 10) strsz = val;           // DT_STRSZ
+  }
+  const uint64_t str = file_offset(strtab);
+  if (!str || str + strsz > d.size()) return path_to_utf8(exe) + ": its dynamic string table is not in the file";
+  for (const uint64_t n : needed) {
+    if (n >= strsz) return path_to_utf8(exe) + " names a library outside its string table";
+    const auto b = d.begin() + static_cast<std::ptrdiff_t>(str + n);
+    out.libraries.emplace_back(b, std::find(b, d.begin() + static_cast<std::ptrdiff_t>(str + strsz), 0));
+  }
+  // The version names it asks for are strings of the same table ("GLIBC_2.34"); the newest of glibc's is its need.
+  const std::string table(reinterpret_cast<const char *>(d.data() + str), static_cast<size_t>(strsz));
+  for (size_t at = 0; at < table.size(); at += std::strlen(table.c_str() + at) + 1) {
+    const std::string s = table.c_str() + at;
+    if (s.rfind("GLIBC_2.", 0) == 0 && (out.newest_glibc.empty() || compare_glibc(s, out.newest_glibc) > 0))
+      out.newest_glibc = s;
+  }
+  return {};
+}
+
+int compare_glibc(const std::string &a, const std::string &b) {
+  const auto strip = [](const std::string &s) { return s.rfind("GLIBC_", 0) == 0 ? s.substr(6) : s; };
+  return compare_versions(strip(a), strip(b));
+}
+
+bool stock_library(const std::string &soname) {
+  // glibc's own libraries (every glibc system has them, and the program needs nothing newer than glibc 2.35:
+  // packaging/linux/build.py builds against Ubuntu 22.04's) and the x86-64 loader.
+  static const char *const glibc[] = {"libc.so.6",      "libm.so.6",       "libdl.so.2",       "libpthread.so.0",
+                                      "librt.so.1",     "libresolv.so.2",  "libutil.so.1",     "ld-linux-x86-64.so.2",
+                                      "libanl.so.1",    "libmvec.so.1"};
+  for (const char *g : glibc)
+    if (soname == g) return true;
+  return false;
+}
+
+std::string launcher_program(const json::Value &manifest, const std::vector<std::string> &files, bool windows,
+                             bool appimage) {
+  std::vector<std::string> there;
+  if (const json::Value *start = manifest.get("start"))
+    if (const json::Value *p = start->get("program"); p && p->is(json::Value::Type::kArray))
+      for (const json::Value &v : p->array) {
+        const std::string l = lower(v.string);
+        const bool is_appimage = l.size() > 9 && l.substr(l.size() - 9) == ".appimage";
+        if (appimage ? is_appimage : std::find(files.begin(), files.end(), v.string) != files.end())
+          there.push_back(v.string);
+      }
+  for (const std::string &p : there) {
+    const std::string l = lower(p);
+    const std::string ext = l.size() > 4 ? l.substr(l.size() - 4) : "";
+    const bool for_windows = ext == ".exe" || ext == ".cmd" || ext == ".bat";
+    if (for_windows == windows) return p;
+  }
+  return there.empty() ? std::string() : there.front();
 }
 
 std::string unpack_zip(const std::filesystem::path &zip, const std::filesystem::path &to, std::vector<std::string> &names) {
@@ -517,11 +780,21 @@ std::vector<std::string> manifest_problems(const json::Value &m) {
   using T = json::Value::Type;
   std::vector<std::string> out;
   if (m.get("game")) out.push_back("it has the top-level `game`, which the launcher no longer wants (an input instead)");
-  // The program it starts.
-  bool program = false;
+  // The program it starts, one entry for each release: the Windows zip's RoseGarden.exe first, then the Linux
+  // AppImage (an .AppImage entry finds it under any name), then the Linux tarball's RoseGarden. Each release's own
+  // files decide which the launcher runs (launcher_program): the self-test's release step checks that on them.
+  std::vector<std::string> programs;
   if (const json::Value *start = m.get("start"); start && start->get("program"))
-    for (const json::Value &p : start->get("program")->array) program = program || p.string == "RoseGarden.exe";
-  if (!program) out.push_back("start.program does not name RoseGarden.exe");
+    for (const json::Value &p : start->get("program")->array) programs.push_back(p.string);
+  const std::vector<std::string> zip = {"RoseGarden.exe"}, tarball = {"RoseGarden"};
+  if (programs.empty() || programs[0] != "RoseGarden.exe")
+    out.push_back("start.program does not name RoseGarden.exe first");
+  if (launcher_program(m, zip, true, false) != "RoseGarden.exe")
+    out.push_back("start.program would not run RoseGarden.exe from the Windows zip");
+  if (launcher_program(m, tarball, false, false) != "RoseGarden")
+    out.push_back("start.program would not run RoseGarden from the Linux tarball");
+  if (const std::string a = lower(launcher_program(m, {}, false, true)); a.size() < 9 || a.substr(a.size() - 9) != ".appimage")
+    out.push_back("start.program names no .AppImage entry for the Linux AppImage");
   // Its inputs, by id.
   std::map<std::string, const json::Value *> inputs;
   std::map<std::string, int> listed;

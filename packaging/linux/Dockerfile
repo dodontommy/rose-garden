@@ -2,7 +2,9 @@
 # 2.35 and runs on a stock Ubuntu 22.04 and on a Steam Deck (SteamOS 3). It holds the compilers, CMake and Ninja, and
 # the headers SDL needs to build its back ends (X11, Wayland, PipeWire, PulseAudio, ALSA...), which SDL itself loads
 # at run time from the player's system: the program links none of them. Nothing of a ROM set is ever in it.
-FROM ubuntu:22.04
+# The base image by digest (ubuntu:22.04's index on 2026-12-23), so this PC and the release and CI workflows build on
+# the same one.
+FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \

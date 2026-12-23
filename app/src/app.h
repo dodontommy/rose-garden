@@ -98,9 +98,13 @@ int run_selftest(const Options &options);
 // The group `base`'s one start: Ibara's art cut and kept, for every other group to copy (app_selftest.cpp).
 constexpr int kArtSelftestPhase = 50;
 // The packaging self-test (selftest_packaging.cpp), after the other starts: --play and --rom as the launcher gives
-// them, no game named, then the release zip and its manifest. `first`: the folder Ibara's art is copied from
-// rather than cut again (the group `base`'s).
+// them, no game named, the data folder chosen each way. `first`: the folder Ibara's art is copied from rather than
+// cut again (the group `base`'s).
 void packaging_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// The group `release` (selftest_packaging.cpp): the release the build packed, its manifest and files, and its
+// program started as the launcher starts it: the zip on Windows, the tarball and the AppImage on Linux. Runs with no
+// ROM set too (then each unpacked program is started with none).
+void release_selftests(SelftestLog &log, const Options &options);
 // Ibara Kuro Black Label's self-test (selftest_blk.cpp), after those: its starts when ROSEGARDEN_SELFTEST_ROMS holds
 // ibarablk.zip, else its steps reported skipped.
 void blk_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);

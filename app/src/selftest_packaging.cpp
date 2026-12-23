@@ -8,16 +8,27 @@
 // then the program started again as a process of its own, from an empty working folder, once for each way its data
 // folder is chosen (with --data, RECOMPLAUNCHER_DATA, none: %APPDATA% on Windows, $XDG_DATA_HOME or ~/.local/share on
 // Linux), each start reporting the data folder it used and the files it found beside itself (portable-paths);
-// then, on Windows, with no start of its own, the release the build packed (packaging/make_release.cmake):
-//   - its recomplauncher.json against RecompLauncher's schema and against this program (manifest-valid);
-//   - its files, the .sha256 beside it (one line, its sum the zip's, a line feed and no carriage return), and the
-//     program unpacked from it started the way the launcher starts Ibara's tile, from a folder it
-//     cannot write to and with a fresh data folder (release-zip-contents). That start is start 7, a process of its
-//     own, which reports release-start in a selftest.json of its own.
+// The group `release` (release_selftests), on its own, checks the release the build packed:
+//   - on Windows the zip (packaging/make_release.cmake): its recomplauncher.json against RecompLauncher's schema and
+//     against this program (manifest-valid); its files, the program the launcher runs from it, the .sha256 beside it
+//     (one line, its sum the zip's, a line feed and no carriage return), and the program unpacked from it started the
+//     way the launcher starts Ibara's tile, from a folder it cannot write to and with a fresh data folder
+//     (release-zip-contents). That start is start 7, a process of its own, which reports release-start in a
+//     selftest.json of its own;
+//   - on Linux the tarball and the AppImage (packaging/linux/build.py --package), packed from one folder: the
+//     manifest at the top of each (manifest-valid); each file's list, nothing else in it, its .sha256, every shared
+//     library the program needs a stock system's or beside it, the program the launcher runs from each, and each
+//     started where it was unpacked (the AppImage by --appimage-extract, then env -u APPIMAGE squashfs-root/AppRun)
+//     from another working folder, writing nothing in its own (release-zip-contents).
+// With no ROM set (the CI workflow has none), each unpacked program is started as Play on the release with no set
+// chosen, and reports paths-start: the screen asking for a set, the data folder it was given, its own folder.
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <optional>
 #include <set>
 
 #include "app.h"
@@ -93,7 +104,174 @@ bool inside(const SDL_FRect &outer, const SDL_FRect &r) {
          r.y + r.h <= outer.y + outer.h + 1;
 }
 
-// manifest-valid and release-zip-contents: the zip beside the program, unpacked under `work`.
+// The .sha256 beside a release file: exactly `<sum>  <file name>` and a line feed, the sum the file's own, no carriage
+// return (sha256sum -c on Linux and macOS reads one as part of the name). What is wrong goes into `bad`; the words for
+// the step's note when it is right.
+std::string check_sum_file(const std::filesystem::path &file, std::vector<std::string> &bad) {
+  std::error_code ec;
+  const std::filesystem::path sum_file = file.parent_path() / (file.filename().string() + ".sha256");
+  std::string sum, why = file_sha256(file, sum);
+  const std::string expect = sum + "  " + file.filename().string() + "\n";
+  const std::string line = std::filesystem::is_regular_file(sum_file, ec) ? read_text(sum_file) : "";
+  if (!std::filesystem::is_regular_file(sum_file, ec)) {
+    bad.push_back(sum_file.filename().string() + " is NOT beside " + file.filename().string());
+  } else if (!why.empty()) {
+    bad.push_back(file.filename().string() + "'s SHA-256 could not be taken: " + why);
+  } else if (line.find('\r') != std::string::npos) {
+    bad.push_back(sum_file.filename().string() + " holds a CARRIAGE RETURN");
+  } else if (line != expect) {
+    const size_t nl = line.find('\n');
+    const bool one_line = nl != std::string::npos && nl + 1 == line.size();
+    const std::string first = line.substr(0, std::min(nl, line.size()));
+    bad.push_back(sum_file.filename().string() +
+                  (!one_line                    ? " is NOT exactly one line ended by a line feed (" +
+                                                      std::to_string(line.size()) + " bytes)"
+                   : first.substr(0, 64) != sum ? " does NOT hold the file's sum (" + sum + "): \"" + first + "\""
+                                                : " is NOT `<sum>  <file name>`: \"" + first + "\""));
+  } else {
+    return "; " + sum_file.filename().string() + " beside it is the one line \"" + sum.substr(0, 12) + "...  " +
+           file.filename().string() + "\" and a line feed (" + std::to_string(line.size()) +
+           " bytes, no carriage return), its sum the file's own";
+  }
+  return {};
+}
+
+// The program unpacked from a release, started as RecompLauncher starts it: `exe` (the program, or an AppImage's
+// AppRun) from the working folder `cwd`, with the manifest's arguments ({install} the unpacked `folder`), RECOMPLAUNCHER=1
+// and RECOMPLAUNCHER_DATA, and a fresh data folder `data`. With a ROM set, as Ibara's tile starts it: start 7, which
+// reports release-start (the first start's guide). Without one, as Play on the release with no set chosen: the start
+// portable-paths makes, which reports paths-start (the screen asking for a set, the data and program folders it used).
+struct ReleaseStart {
+  int code = -1;
+  std::string error, line, child_note, data_note;
+  bool child_ok = false, data_ok = false, cwd_untouched = true;
+  std::vector<std::string> changed;  // what changed in `folder` while it ran
+  std::string shot;                  // its picture, copied into the self-test's folder, or ""
+  bool ok() const { return code == 0 && child_ok && data_ok && changed.empty() && cwd_untouched; }
+  std::string said() const {
+    return (code == 0 ? "it ended with 0" : error.empty() ? "it ended with " + std::to_string(code) : error) +
+           "; it reported " + (child_note.empty() ? "NOTHING" : child_note) +
+           (child_ok || child_note.empty() ? "" : " (NOT ok)") + "; its own folder " +
+           (changed.empty() ? "is unchanged" : "CHANGED: " + listed(changed)) + "; " + data_note +
+           (cwd_untouched ? "" : "; it WROTE in its working folder");
+  }
+};
+
+ReleaseStart start_released(SelftestLog &log, const Options &options, const json::Value &manifest,
+                            const std::filesystem::path &exe, const std::filesystem::path &folder,
+                            const std::filesystem::path &cwd, const std::filesystem::path &data,
+                            const std::filesystem::path &out, std::vector<std::pair<std::string, std::string>> env,
+                            const std::string &shot_as) {
+  ReleaseStart r;
+  std::error_code ec;
+  const bool with_game = options.game.has_value();
+  std::filesystem::create_directories(data, ec);
+  std::filesystem::create_directories(cwd, ec);
+  const bool cwd_empty = cwd != folder && std::filesystem::is_empty(cwd, ec);
+  std::map<std::string, std::filesystem::path> inputs;
+  if (with_game) inputs["rom-ibara"] = *options.game;
+  const std::vector<std::string> given = launcher_args(manifest, with_game ? "ibara" : "", folder, data, inputs);
+  for (const std::string &a : given) r.line += (r.line.empty() ? "" : " ") + a;
+  std::vector<std::string> args = {"--selftest", path_to_utf8(out)};
+  args.insert(args.end(), given.begin(), given.end());
+  env.push_back({"RECOMPLAUNCHER", "1"});
+  env.push_back({"RECOMPLAUNCHER_DATA", path_to_utf8(data)});
+  env.push_back({kChildVar, with_game ? "1" : ""});
+  env.push_back({"ROSEGARDEN_SELFTEST_PATHS", with_game ? "" : "1"});
+  env.push_back({"ROSEGARDEN_SELFTEST_GROUP", ""});
+  const auto before = snapshot(folder);
+  r.code = run_program(exe, args, cwd, env, 300, r.error);
+  const auto after = snapshot(folder);
+  for (const auto &[rel, f] : after)
+    if (!before.count(rel) || !(before.at(rel) == f)) r.changed.push_back(rel);
+  for (const auto &[rel, f] : before)
+    if (!after.count(rel)) r.changed.push_back(rel + " (gone)");
+  if (cwd_empty) r.cwd_untouched = std::filesystem::is_empty(cwd, ec);
+  // What it reported.
+  const std::string want = with_game ? "release-start" : "paths-start";
+  std::string err;
+  if (const auto report = json::parse(read_text(out / "selftest.json"), err))
+    if (const json::Value *steps = report->get("steps"))
+      for (const json::Value &s : steps->array)
+        if (s.str("name") == want) {
+          const json::Value *ok = s.get("ok");
+          r.child_ok = ok && ok->boolean;
+          r.child_note = s.str("note");
+          if (const std::string shot = s.str("shot"); !shot.empty())
+            if (std::filesystem::copy_file(out / shot, log.out / shot_as,
+                                           std::filesystem::copy_options::overwrite_existing, ec))
+              r.shot = shot_as;
+        }
+  if (with_game) {
+    const bool settings = std::filesystem::is_regular_file(data / "settings.toml", ec);
+    const bool saves = std::filesystem::is_regular_file(eeprom_path(data, "ibara"), ec);
+    r.data_ok = settings && saves;
+    r.data_note = std::string("the fresh data folder now holds ") + (settings ? "settings.toml" : "NO settings.toml") +
+                  (saves ? " and ibara/saves/eeprom.nv" : ", NO saves");
+  } else {
+    // It took the data folder it was given and its own folder as the one it was unpacked to.
+    const std::string data_said = "data folder: " + path_to_utf8(data.lexically_normal()) + ";";
+    const std::string own_said = "program folder: " + path_to_utf8((folder / "").lexically_normal()) + ";";
+    const bool used = r.child_note.find(data_said) != std::string::npos;
+    const bool own = r.child_note.find(own_said) != std::string::npos;
+    r.data_ok = used && own && std::filesystem::is_directory(data, ec);
+    r.data_note = std::string("it ") + (used ? "used the data folder it was given" : "did NOT use the data folder given") +
+                  " and " + (own ? "took the unpacked folder as its own" : "did NOT take the unpacked folder as its own");
+  }
+  return r;
+}
+
+// The entries of start.program, as written.
+std::string programs_listed(const json::Value &manifest) {
+  std::string out;
+  if (const json::Value *start = manifest.get("start"))
+    if (const json::Value *p = start->get("program"))
+      for (const json::Value &v : p->array) out += (out.empty() ? "" : ", ") + v.string;
+  return "[" + out + "]";
+}
+
+// manifest-valid's words on a manifest read from a release: against RecompLauncher's schema and against this program.
+// `ok` says whether both found nothing wrong.
+std::string manifest_note(const std::optional<json::Value> &manifest, const std::string &parse_error,
+                          const std::filesystem::path &exe_dir, const std::string &from, bool &ok) {
+  std::error_code ec;
+  std::string serr;
+  ok = false;
+  const std::filesystem::path schema_file = exe_dir / "package" / "recomplauncher.schema.json";
+  const std::optional<json::Value> schema = std::filesystem::is_regular_file(schema_file, ec)
+                                                ? json::parse(read_text(schema_file), serr)
+                                                : std::nullopt;
+  // The commit it was taken from (app/CMakeLists.txt writes it beside the schema, from packaging/schema.pin).
+  std::string source;
+  const std::string pin = read_text(exe_dir / "package" / "recomplauncher.schema.source");
+  if (const size_t at = pin.find("commit = "); at != std::string::npos) source = pin.substr(at + 9, 12);
+  if (!manifest) return from + " is not JSON: " + parse_error;
+  if (!schema)
+    return "RecompLauncher's schema is not beside the program (" + path_to_utf8(schema_file) + ")" +
+           (serr.empty() ? ": the build could not fetch it" : ": " + serr);
+  const std::vector<std::string> by_schema = json::validate(*schema, *manifest);
+  const std::vector<std::string> by_program = manifest_problems(*manifest);
+  const json::Value *g = manifest->get("games");
+  std::string ids;
+  if (g)
+    for (const json::Value &e : g->array) ids += (ids.empty() ? "" : ", ") + e.str("id");
+  ok = by_schema.empty() && by_program.empty();
+  return from + ": " + std::to_string(g ? g->array.size() : 0) + " games (" + ids +
+         "); against RecompLauncher's schema (commit " + (source.empty() ? "?" : source) + "): " +
+         (by_schema.empty() ? "valid" : std::to_string(by_schema.size()) + " PROBLEMS: " + listed(by_schema)) +
+         "; against the program: " +
+         (by_program.empty()
+              ? "start.program " + programs_listed(*manifest) + " runs RoseGarden.exe from the Windows zip, the "
+                "AppImage (its AppRun) from the Linux AppImage and RoseGarden from the Linux tarball; "
+                "the release's saves are the settings file; each game is the program's own, with its own "
+                "required ROM set input (a zip or a folder, labelled with the game and the file) and its "
+                "saves and replays folders where the program keeps them; Play on a game's tile is read by "
+                "the program as --play <id> with the set as that game's (and no set when none is chosen), "
+                "Play on the release as no game named and exactly the sets chosen (all three, any two, none)"
+              : std::to_string(by_program.size()) + " PROBLEMS: " + listed(by_program));
+}
+
+// manifest-valid and release-zip-contents on Windows: the zip beside the program, unpacked under `work`.
 [[maybe_unused]] void release_steps(SelftestLog &log, const Options &options) {
   SelftestLog::Step valid{"manifest-valid", false, "", ""}, contents{"release-zip-contents", false, "", ""};
   const char *base = SDL_GetBasePath();
@@ -115,45 +293,10 @@ bool inside(const SDL_FRect &outer, const SDL_FRect &r) {
   }
 
   // --- manifest-valid: the zip's recomplauncher.json, against RecompLauncher's schema and against this program.
-  std::optional<json::Value> manifest;
-  {
-    std::string err, serr;
-    const std::filesystem::path schema_file = exe_dir / "package" / "recomplauncher.schema.json";
-    manifest = json::parse(read_text(program / "recomplauncher.json"), err);
-    const std::optional<json::Value> schema = std::filesystem::is_regular_file(schema_file, ec)
-                                                  ? json::parse(read_text(schema_file), serr)
-                                                  : std::nullopt;
-    // The commit it was taken from (app/CMakeLists.txt writes it beside the schema, from packaging/schema.pin).
-    std::string source;
-    const std::string pin = read_text(exe_dir / "package" / "recomplauncher.schema.source");
-    if (const size_t at = pin.find("commit = "); at != std::string::npos) source = pin.substr(at + 9, 12);
-    if (!manifest) {
-      valid.note = "the zip's recomplauncher.json is not JSON: " + err;
-    } else if (!schema) {
-      valid.note = "RecompLauncher's schema is not beside the program (" + path_to_utf8(schema_file) + ")" +
-                   (serr.empty() ? ": the build could not fetch it" : ": " + serr);
-    } else {
-      const std::vector<std::string> by_schema = json::validate(*schema, *manifest);
-      const std::vector<std::string> by_program = manifest_problems(*manifest);
-      const json::Value *g = manifest->get("games");
-      std::string ids;
-      if (g)
-        for (const json::Value &e : g->array) ids += (ids.empty() ? "" : ", ") + e.str("id");
-      valid.ok = by_schema.empty() && by_program.empty();
-      valid.note = "the zip's recomplauncher.json: " + std::to_string(g ? g->array.size() : 0) + " games (" + ids +
-                   "); against RecompLauncher's schema (commit " + (source.empty() ? "?" : source) + "): " +
-                   (by_schema.empty() ? "valid" : std::to_string(by_schema.size()) + " PROBLEMS: " + listed(by_schema)) +
-                   "; against the program: " +
-                   (by_program.empty()
-                        ? "the release's saves are the settings file; each game is the program's own, with its own "
-                          "required ROM set input (a zip or a folder, labelled with the game and the file) and its "
-                          "saves and replays folders where the program keeps them; Play on a game's tile is read by "
-                          "the program as --play <id> with the set as that game's (and no set when none is chosen), "
-                          "Play on the release as no game named and exactly the sets chosen (all three, any two, none)"
-                        : std::to_string(by_program.size()) + " PROBLEMS: " + listed(by_program));
-    }
-    log.steps.push_back(valid);
-  }
+  std::string err;
+  const std::optional<json::Value> manifest = json::parse(read_text(program / "recomplauncher.json"), err);
+  valid.note = manifest_note(manifest, err, exe_dir, "the zip's recomplauncher.json", valid.ok);
+  log.steps.push_back(valid);
 
   // --- release-zip-contents: the files, exactly; then the program started from them.
   std::vector<std::string> bad;
@@ -199,43 +342,23 @@ bool inside(const SDL_FRect &outer, const SDL_FRect &r) {
   }
   if (!unmet.empty()) bad.push_back("the program needs DLLs a fresh Windows lacks: " + listed(unmet));
   if (runtime.empty()) bad.push_back("no Visual C++ runtime beside the program");
-
-  // The .sha256 beside the zip: exactly `<sum>  <zip name>` and a line feed, the sum the zip's own, no carriage
-  // return (sha256sum -c on Linux and macOS reads one as part of the name).
-  std::string sum_note;
-  {
-    const std::filesystem::path sum_file = zip.parent_path() / (zip.filename().string() + ".sha256");
-    std::string sum, why = file_sha256(zip, sum);
-    const std::string expect = sum + "  " + zip.filename().string() + "\n";
-    const std::string line = std::filesystem::is_regular_file(sum_file, ec) ? read_text(sum_file) : "";
-    if (!std::filesystem::is_regular_file(sum_file, ec)) {
-      bad.push_back(sum_file.filename().string() + " is NOT beside the zip");
-    } else if (!why.empty()) {
-      bad.push_back("the zip's SHA-256 could not be taken: " + why);
-    } else if (line.find('\r') != std::string::npos) {
-      bad.push_back(sum_file.filename().string() + " holds a CARRIAGE RETURN");
-    } else if (line != expect) {
-      const size_t nl = line.find('\n');
-      const bool one_line = nl != std::string::npos && nl + 1 == line.size();
-      const std::string first = line.substr(0, std::min(nl, line.size()));
-      bad.push_back(sum_file.filename().string() +
-                    (!one_line                           ? " is NOT exactly one line ended by a line feed (" +
-                                                               std::to_string(line.size()) + " bytes)"
-                     : first.substr(0, 64) != sum        ? " does NOT hold the zip's sum (" + sum + "): \"" + first + "\""
-                                                         : " is NOT `<sum>  <zip name>`: \"" + first + "\""));
-    } else {
-      sum_note = "; " + sum_file.filename().string() + " beside it is the one line \"" + sum.substr(0, 12) +
-                 "...  " + zip.filename().string() + "\" and a line feed (" + std::to_string(line.size()) +
-                 " bytes, no carriage return), its sum the zip's own";
-    }
+  // The program the launcher runs from this zip on Windows: the manifest's first entry, RoseGarden.exe.
+  std::string runs;
+  if (manifest) {
+    runs = launcher_program(*manifest, names, true, false);
+    const json::Value *p = manifest->get("start") ? manifest->get("start")->get("program") : nullptr;
+    const bool first = p && !p->array.empty() && p->array[0].string == "RoseGarden.exe";
+    if (runs != "RoseGarden.exe" || !first)
+      bad.push_back("start.program " + programs_listed(*manifest) + " does NOT run RoseGarden.exe first on Windows" +
+                    (runs.empty() ? "" : " (it runs " + runs + ")"));
   }
+  const std::string sum_note = check_sum_file(zip, bad);
 
-  // The program from the unpacked zip, as the launcher starts Ibara's tile: its manifest's arguments for the game,
-  // RECOMPLAUNCHER=1, a fresh data folder; its own folder one this user cannot write to.
+  // The program from the unpacked zip, as the launcher starts it (Ibara's tile with a set; Play on the release with
+  // none), RECOMPLAUNCHER=1, a fresh data folder; its own folder one this user cannot write to.
   std::string start_note;
   bool started = false;
-  if (manifest && options.game) {
-    std::filesystem::create_directories(data, ec);
+  if (manifest) {
     ReadOnlyFolder lock;
     const std::string locked = lock.lock(program);
     std::string refused;
@@ -252,67 +375,262 @@ bool inside(const SDL_FRect &outer, const SDL_FRect &r) {
       std::filesystem::remove(program / "write-probe.tmp", dec);
       std::filesystem::remove(program / "probe-folder", dec);
     }
-    const auto before = snapshot(program);
-    std::vector<std::string> args = {"--selftest", path_to_utf8(out)};
-    const std::vector<std::string> tile = launcher_args(*manifest, "ibara", program, data, {{"rom-ibara", *options.game}});
-    args.insert(args.end(), tile.begin(), tile.end());
-    std::string run_error = locked.empty() && refused.empty() ? "" : "it was NOT started";
-    const int code = run_error.empty()
-                         ? run_program(program / "RoseGarden.exe", args, program,
-                                       {{"RECOMPLAUNCHER", "1"}, {"RECOMPLAUNCHER_DATA", path_to_utf8(data)},
-                                        {kChildVar, "1"}},
-                                       300, run_error)
-                         : -1;
-    const auto after = snapshot(program);
+    ReleaseStart r;
+    if (locked.empty() && refused.empty())
+      r = start_released(log, options, *manifest, program / "RoseGarden.exe", program, program, data, out, {},
+                         "release-start.png");
+    else
+      r.error = "it was NOT started";
     const std::string unlocked = lock.unlock();
-    // What it reported, and what it left.
-    std::string err, child_note;
-    bool child_ok = false;
-    if (const auto report = json::parse(read_text(out / "selftest.json"), err))
-      if (const json::Value *steps = report->get("steps"))
-        for (const json::Value &s : steps->array)
-          if (s.str("name") == "release-start") {
-            const json::Value *ok = s.get("ok");
-            child_ok = ok && ok->boolean;
-            child_note = s.str("note");
-            if (const std::string shot = s.str("shot"); !shot.empty())
-              if (std::filesystem::copy_file(out / shot, log.out / "release-start.png",
-                                             std::filesystem::copy_options::overwrite_existing, ec))
-                contents.shot = "release-start.png";
-          }
-    std::vector<std::string> changed;
-    for (const auto &[rel, f] : after)
-      if (!before.count(rel) || !(before.at(rel) == f)) changed.push_back(rel);
-    for (const auto &[rel, f] : before)
-      if (!after.count(rel)) changed.push_back(rel + " (gone)");
-    const bool settings = std::filesystem::is_regular_file(data / "settings.toml", ec);
-    const bool saves = std::filesystem::is_regular_file(eeprom_path(data, "ibara"), ec);
-    std::string line;
-    for (const std::string &a : tile) line += (line.empty() ? "" : " ") + a;
-    started = locked.empty() && refused.empty() && unlocked.empty() && code == 0 && child_ok && changed.empty() &&
-              settings && saves;
+    contents.shot = r.shot;
+    started = locked.empty() && refused.empty() && unlocked.empty() && r.ok();
     start_note = "unpacked into a folder this user cannot write to (" +
                  (!locked.empty()   ? "NOT: " + locked
                   : refused.empty() ? "a test file and a test folder in it were refused"
                                     : refused) +
-                 "), started from there as the launcher starts Ibara's tile (" + line + ") with RECOMPLAUNCHER=1: " +
-                 (code == 0 ? "it ended with 0" : run_error.empty() ? "it ended with " + std::to_string(code) : run_error) +
-                 "; it reported " + (child_note.empty() ? "NOTHING" : child_note) +
-                 (child_ok || child_note.empty() ? "" : " (NOT ok)") + "; its own folder " +
-                 (changed.empty() ? "is unchanged (" + std::to_string(after.size()) + " entries)"
-                                  : "CHANGED: " + listed(changed)) +
-                 "; the fresh data folder now holds " +
-                 (settings ? "settings.toml" : "NO settings.toml") + (saves ? " and ibara/saves/eeprom.nv" : ", NO saves") +
-                 (unlocked.empty() ? "" : "; " + unlocked);
+                 "), started from there as the launcher starts " +
+                 (options.game ? "Ibara's tile" : "the release with no ROM set chosen") + " (" + r.line +
+                 ") with RECOMPLAUNCHER=1: " + r.said() + (unlocked.empty() ? "" : "; " + unlocked);
   } else {
-    start_note = !manifest ? "not started: the manifest cannot be read" : "not started: no ROM set given";
+    start_note = "not started: the manifest cannot be read";
   }
   contents.ok = bad.empty() && started;
   contents.note = zip.filename().string() + ": " + std::to_string(names.size()) + " files; RoseGarden.exe (the " +
                   "build's own), recomplauncher.json and README.txt at its top, assets/ (with the achievement lists of all "
-                  "three games) and lang/ as the build has them, licences/ (7 texts), the Visual C++ runtime (" + listed(runtime) + "); the program imports " +
-                  std::to_string(imports.size()) + " DLLs, each Windows' own or beside it" + sum_note +
+                  "three games) and lang/ as the build has them, licences/ (10 texts), the Visual C++ runtime (" + listed(runtime) + "); the program imports " +
+                  std::to_string(imports.size()) + " DLLs, each Windows' own or beside it; the launcher runs " +
+                  (runs.empty() ? "NOTHING" : runs) + " of start.program " +
+                  (manifest ? programs_listed(*manifest) : std::string("?")) + " from it" + sum_note +
                   (bad.empty() ? "; nothing else is in it" : "; PROBLEMS: " + listed(bad)) + "; " + start_note;
+  log.steps.push_back(contents);
+}
+
+// Every file and link under `dir`, by its path from it ('/'), sorted; links not followed, their targets in `links`.
+[[maybe_unused]] std::vector<std::string> tree_files(const std::filesystem::path &dir, std::map<std::string, std::string> &links) {
+  std::vector<std::string> out;
+  std::error_code ec;
+  for (auto it = std::filesystem::recursive_directory_iterator(dir, ec); !ec && it != std::filesystem::end(it);
+       it.increment(ec)) {
+    // lexically: std::filesystem::relative would follow a link to what it names.
+    const std::u8string g = it->path().lexically_relative(dir).generic_u8string();
+    const std::string rel(reinterpret_cast<const char *>(g.data()), g.size());
+    if (it->is_symlink(ec)) {
+      links[rel] = path_to_utf8(std::filesystem::read_symlink(it->path(), ec));
+      out.push_back(rel);
+    } else if (it->is_regular_file(ec)) {
+      out.push_back(rel);
+    }
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+// manifest-valid and release-zip-contents on Linux: the tarball and the AppImage beside the program, both packed from
+// one folder (packaging/linux/package.py), unpacked under `work`; each program started from where it was unpacked.
+[[maybe_unused]] void linux_release_steps(SelftestLog &log, const Options &options) {
+  SelftestLog::Step valid{"manifest-valid", false, "", ""}, contents{"release-zip-contents", false, "", ""};
+  const std::filesystem::path exe_dir = program_dir();
+  const std::filesystem::path tgz = release_tarball(exe_dir), app = release_appimage(exe_dir);
+  const std::filesystem::path work = options.data / "selftest-release";
+  const std::filesystem::path tar_dir = work / "tarball", app_work = work / "appimage";
+  const std::filesystem::path root = app_work / "squashfs-root";
+  std::error_code ec;
+  std::filesystem::remove_all(work, ec);
+  std::filesystem::create_directories(app_work, ec);
+  std::vector<std::string> bad;
+
+  // The tarball, unpacked by the program's own reader: its files with their modes.
+  std::vector<TarEntry> entries;
+  const std::string untarred = std::filesystem::is_regular_file(tgz, ec)
+                                   ? unpack_tar_gz(tgz, tar_dir, entries)
+                                   : "the build made no tarball (" + path_to_utf8(tgz) + " is not there: " +
+                                         "packaging/linux/build.py --package makes it)";
+  // The AppImage, unpacked as RecompLauncher's guide says to try it: --appimage-extract, by its own runtime.
+  std::string extracted;
+  const std::filesystem::path app_copy = app_work / app.filename();
+  if (!std::filesystem::is_regular_file(app, ec)) {
+    extracted = "the build made no AppImage (" + path_to_utf8(app) + " is not there)";
+  } else {
+    std::filesystem::copy_file(app, app_copy, std::filesystem::copy_options::overwrite_existing, ec);
+    std::filesystem::permissions(app_copy, std::filesystem::perms::owner_all | std::filesystem::perms::group_read |
+                                               std::filesystem::perms::group_exec | std::filesystem::perms::others_read |
+                                               std::filesystem::perms::others_exec,
+                                 std::filesystem::perm_options::replace, ec);
+    std::string error;
+    const int code = run_program(app_copy, {"--appimage-extract"}, app_work, {{"APPIMAGE", ""}}, 120, error);
+    if (code != 0 || !std::filesystem::is_directory(root, ec))
+      extracted = app.filename().string() + " --appimage-extract " +
+                  (code != 0 ? "ended with " + std::to_string(code) + (error.empty() ? "" : " (" + error + ")")
+                             : "made no squashfs-root");
+  }
+  if (!untarred.empty() || !extracted.empty()) {
+    const std::string why = untarred + (untarred.empty() || extracted.empty() ? "" : "; ") + extracted;
+    valid.note = "the manifest is read from the Linux release: " + why;
+    contents.note = why;
+    log.steps.push_back(valid);
+    log.steps.push_back(contents);
+    return;
+  }
+
+  // --- manifest-valid: the tarball's recomplauncher.json, against RecompLauncher's schema and against this program;
+  // the AppImage's at its root the same file.
+  std::string err;
+  const std::optional<json::Value> manifest = json::parse(read_text(tar_dir / "recomplauncher.json"), err);
+  valid.note = manifest_note(manifest, err, exe_dir, "the tarball's recomplauncher.json", valid.ok);
+  const bool same_manifest = same_file(tar_dir / "recomplauncher.json", root / "recomplauncher.json");
+  valid.ok = valid.ok && same_manifest;
+  valid.note += same_manifest ? "; the AppImage's, at its root, is the same file"
+                              : "; the AppImage's recomplauncher.json is NOT the same file (or not at its root)";
+  log.steps.push_back(valid);
+
+  // --- release-zip-contents: both files' lists, exactly, and nothing else in them.
+  std::vector<std::string> names, links_in_tar;
+  std::string modes_bad;
+  for (const TarEntry &e : entries) {
+    if (e.type == '5') continue;
+    names.push_back(e.name);
+    if (e.type == '2') links_in_tar.push_back(e.name);
+    const bool exec = (e.mode & 0111) != 0;
+    if (e.name == "RoseGarden" ? (e.mode & 0755) != 0755 : exec)
+      modes_bad += (modes_bad.empty() ? "" : "; ") + e.name + " has mode " + [&] {
+        char b[8];
+        std::snprintf(b, sizeof b, "%o", e.mode);
+        return std::string(b);
+      }();
+  }
+  std::sort(names.begin(), names.end());
+  const std::set<std::string> want = {"RoseGarden", "recomplauncher.json", "README.txt",
+                                      "licences/RoseGarden.txt", "licences/THIRD_PARTY.md", "licences/MAME.txt",
+                                      "licences/SDL3.txt", "licences/miniz.txt", "licences/stb_truetype.txt",
+                                      "licences/Noto-fonts-OFL.txt", "licences/RecompAchievements.txt",
+                                      "licences/rcheevos.txt", "licences/cJSON.txt", "licences/AppImage-runtime.txt",
+                                      "assets/achievements/ibara.json", "assets/achievements/ibarablk.json",
+                                      "assets/achievements/pinkswts.json"};
+  std::set<std::string> same;  // files the release must hold as the build has them beside the program
+  for (const char *dir : {"assets", "lang"})
+    for (const auto &[rel, facts] : snapshot(exe_dir / dir))
+      if (facts.size >= 0) same.insert(std::string(dir) + "/" + rel);
+  std::vector<std::string> unexpected, missing, differ;
+  for (const std::string &n : names)
+    if (!want.count(n) && !same.count(n)) unexpected.push_back(n);
+  const std::set<std::string> *const lists[] = {&want, &same};
+  for (const std::set<std::string> *s : lists)
+    for (const std::string &n : *s)
+      if (!std::binary_search(names.begin(), names.end(), n)) missing.push_back(n);
+  for (const std::string &n : same)
+    if (std::binary_search(names.begin(), names.end(), n) &&
+        !same_file(exe_dir / path_from_utf8(n), tar_dir / path_from_utf8(n)))
+      differ.push_back(n);
+  if (!same_file(this_program(), tar_dir / "RoseGarden")) differ.push_back("RoseGarden");
+  for (const std::string &n : want)
+    if (n.rfind("licences/", 0) == 0 && std::filesystem::file_size(tar_dir / path_from_utf8(n), ec) < 200)
+      bad.push_back(n + " is next to empty");
+  if (!unexpected.empty()) bad.push_back("files in the tarball that do not belong: " + listed(unexpected));
+  if (!missing.empty()) bad.push_back("MISSING from the tarball: " + listed(missing));
+  if (!differ.empty()) bad.push_back("not as the build has them: " + listed(differ));
+  if (!links_in_tar.empty()) bad.push_back("links in the tarball: " + listed(links_in_tar));
+  if (!modes_bad.empty()) bad.push_back("modes: " + modes_bad + " (the program 755, nothing else executable)");
+  // README.txt: the version, and the Linux words (how to start it, where its files go), not Windows'.
+  const std::string readme = read_text(tar_dir / "README.txt");
+  std::vector<std::string> readme_lacks;
+  for (const std::string &w : {"Rose Garden " + std::string(program_version()), std::string("./RoseGarden"),
+                              std::string("~/.local/share/RoseGarden"), std::string("$XDG_DATA_HOME"),
+                              std::string("AppImage"), std::string("--data")})
+    if (readme.find(w) == std::string::npos) readme_lacks.push_back(w);
+  for (const std::string w : {"RoseGarden.exe", "%APPDATA%", "\r"})
+    if (readme.find(w) != std::string::npos) readme_lacks.push_back("no \"" + (w == "\r" ? "CR" : w) + "\"");
+  if (!readme_lacks.empty()) bad.push_back("README.txt lacks: " + listed(readme_lacks));
+  // What the program needs to start: libraries every Linux has, or beside it; glibc no newer than Ubuntu 22.04's.
+  ElfNeeds needs;
+  std::vector<std::string> unmet;
+  if (std::string e = elf_needs(tar_dir / "RoseGarden", needs); !e.empty()) bad.push_back(e);
+  for (const std::string &l : needs.libraries)
+    if (!stock_library(l) && !std::binary_search(names.begin(), names.end(), l)) unmet.push_back(l);
+  if (!unmet.empty()) bad.push_back("the program needs libraries a stock Linux lacks: " + listed(unmet));
+  if (needs.interpreter != "/lib64/ld-linux-x86-64.so.2") bad.push_back("its loader is " + needs.interpreter);
+  if (needs.newest_glibc.empty() || compare_glibc(needs.newest_glibc, "GLIBC_2.35") > 0)
+    bad.push_back("it asks for " + (needs.newest_glibc.empty() ? "no glibc version" : needs.newest_glibc) +
+                  ", newer than Ubuntu 22.04's GLIBC_2.35");
+
+  // The AppImage: a type-2 image of the same folder, with what an AppImage adds at its root.
+  std::map<std::string, std::string> links;
+  const std::vector<std::string> app_names = tree_files(root, links);
+  const std::set<std::string> extra = {"AppRun", "rose-garden.desktop", "rose-garden.png", ".DirIcon"};
+  std::vector<std::string> app_unexpected, app_missing, app_differ;
+  for (const std::string &n : app_names)
+    if (!extra.count(n) && !std::binary_search(names.begin(), names.end(), n)) app_unexpected.push_back(n);
+  for (const std::string &n : names)
+    if (!std::binary_search(app_names.begin(), app_names.end(), n)) app_missing.push_back(n);
+    else if (!same_file(tar_dir / path_from_utf8(n), root / path_from_utf8(n))) app_differ.push_back(n);
+  for (const std::string &n : extra)
+    if (!std::binary_search(app_names.begin(), app_names.end(), n)) app_missing.push_back(n);
+  if (!app_unexpected.empty()) bad.push_back("files in the AppImage that do not belong: " + listed(app_unexpected));
+  if (!app_missing.empty()) bad.push_back("MISSING from the AppImage: " + listed(app_missing));
+  if (!app_differ.empty()) bad.push_back("the AppImage's differ from the tarball's: " + listed(app_differ));
+  const bool apprun_link = links.count("AppRun") && links["AppRun"] == "RoseGarden";
+  const bool diricon_link = links.count(".DirIcon") && links[".DirIcon"] == "rose-garden.png";
+  if (!apprun_link || !diricon_link || links.size() != 2)
+    bad.push_back("its links are not AppRun -> RoseGarden and .DirIcon -> rose-garden.png alone");
+  const std::string desktop = read_text(root / "rose-garden.desktop");
+  for (const char *w : {"[Desktop Entry]", "Name=Rose Garden", "Exec=RoseGarden", "Icon=rose-garden", "Type=Application"})
+    if (desktop.find(w) == std::string::npos) bad.push_back("rose-garden.desktop has no " + std::string(w));
+  const std::string head = read_text(app).substr(0, 11);
+  const bool type2 = head.size() == 11 && head.compare(0, 4, "\x7f" "ELF") == 0 && head[8] == 'A' && head[9] == 'I' &&
+                     head[10] == 2;
+  if (!type2) bad.push_back(app.filename().string() + " is NOT a type-2 AppImage (no 'AI' 2 at byte 8)");
+  // The program the launcher runs from each: the tarball's own program, the AppImage's AppRun.
+  std::string from_tar, from_app;
+  if (manifest) {
+    from_tar = launcher_program(*manifest, names, false, false);
+    from_app = launcher_program(*manifest, app_names, false, true);
+    const std::string l = lower(from_app);
+    if (from_tar != "RoseGarden")
+      bad.push_back("from the tarball the launcher runs " + (from_tar.empty() ? "NOTHING" : from_tar) + " of " +
+                    programs_listed(*manifest) + ", not RoseGarden");
+    if (l.size() < 9 || l.substr(l.size() - 9) != ".appimage")
+      bad.push_back("from the AppImage the launcher runs " + (from_app.empty() ? "NOTHING" : from_app) + " of " +
+                    programs_listed(*manifest) + ", not the AppImage (its AppRun)");
+  }
+  const std::string sum_note = check_sum_file(tgz, bad) + check_sum_file(app, bad);
+
+  // Each program started from where it was unpacked, from another working folder, as the launcher starts it: the
+  // tarball's RoseGarden, and the AppImage's AppRun with APPIMAGE unset and APPDIR, OWD and ARGV0 as the launcher sets
+  // them. Neither may write in its own folder.
+  std::string start_note;
+  bool started = false;
+  if (manifest) {
+    const std::filesystem::path elsewhere_tar = work / "elsewhere-tarball", elsewhere_app = work / "elsewhere-appimage";
+    const ReleaseStart t = start_released(log, options, *manifest, tar_dir / "RoseGarden", tar_dir, elsewhere_tar,
+                                          work / "data-tarball", work / "out-tarball", {}, "release-start.png");
+    const ReleaseStart a =
+        start_released(log, options, *manifest, root / "AppRun", root, elsewhere_app, work / "data-appimage",
+                       work / "out-appimage", {{"APPIMAGE", ""}, {"APPDIR", path_to_utf8(root)},
+                                               {"OWD", path_to_utf8(elsewhere_app)}, {"ARGV0", "AppRun"}},
+                       "release-appimage-start.png");
+    contents.shot = t.shot;
+    started = t.ok() && a.ok();
+    const std::string how = options.game ? "Ibara's tile" : "the release with no ROM set chosen";
+    start_note = "the tarball's RoseGarden started from " + path_to_utf8(elsewhere_tar) + " as the launcher starts " +
+                 how + " (" + t.line + ") with RECOMPLAUNCHER=1: " + t.said() +
+                 "; the unpacked AppImage's AppRun started with env -u APPIMAGE from " + path_to_utf8(elsewhere_app) +
+                 ", APPDIR its folder: " + a.said() + (a.shot.empty() ? "" : " (" + a.shot + ")");
+  } else {
+    start_note = "not started: the manifest cannot be read";
+  }
+  contents.ok = bad.empty() && started;
+  contents.note =
+      tgz.filename().string() + " (" + std::to_string(std::filesystem::file_size(tgz, ec)) + " bytes): " +
+      std::to_string(names.size()) + " files; RoseGarden (the build's own, mode 755), recomplauncher.json and " +
+      "README.txt (the Linux words) at its top, assets/ (with the achievement lists of all three games) and lang/ as " +
+      "the build has them, licences/ (11 texts); the program needs " + listed(needs.libraries) + " (each glibc's own" +
+      (unmet.empty() ? "" : ", NOT all") + "), loader " + needs.interpreter + ", glibc symbols up to " +
+      needs.newest_glibc + "; " + app.filename().string() + " (" + std::to_string(std::filesystem::file_size(app, ec)) +
+      " bytes, " + (type2 ? "type 2" : "NOT type 2") + "): the same " + std::to_string(names.size()) +
+      " files, byte for byte, and AppRun -> RoseGarden, .DirIcon -> rose-garden.png, rose-garden.desktop and " +
+      "rose-garden.png at its root; the launcher runs " + (from_tar.empty() ? "NOTHING" : from_tar) +
+      " from the tarball and " + (from_app.empty() ? "NOTHING" : from_app) + " (its AppRun) from the AppImage, of " +
+      "start.program " + (manifest ? programs_listed(*manifest) : std::string("?")) + sum_note +
+      (bad.empty() ? "; nothing else is in either" : "; PROBLEMS: " + listed(bad)) + "; " + start_note;
   log.steps.push_back(contents);
 }
 
@@ -476,8 +794,16 @@ void packaging_selftests(SelftestLog &log, const Options &options, const std::fi
     app.run();
   }
   paths_step(log, options);
+}
+
+void release_selftests(SelftestLog &log, const Options &options) {
 #ifdef _WIN32
-  release_steps(log, options);  // the release zip is the Windows release: elsewhere the build makes none
+  release_steps(log, options);  // the zip
+#elif !defined(__APPLE__)
+  linux_release_steps(log, options);  // the tarball and the AppImage
+#else
+  (void)log;
+  (void)options;
 #endif
 }
 
