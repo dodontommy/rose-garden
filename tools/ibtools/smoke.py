@@ -27,7 +27,7 @@ REQUIRED = Path("app") / "selftest-steps.txt"  # one step name a line: the steps
 GROUPS = Path("app") / "selftest-groups.txt"  # the groups they run in, and what each needs first
 # The groups with a step that measures real time (pace-by-clock): they go before the other checks' processes, or a full
 # PC holds the board under its speed and fails them.
-BY_CLOCK = ("gadgets", "first-starts")
+BY_CLOCK = ("gadgets", "first-starts", "clip", "input-delay")
 GROUP_SECONDS = 900  # the longest group takes about a quarter of this with every slot in use
 
 
@@ -46,8 +46,8 @@ def _run(cmd: list[str], seconds: int, group: str = "") -> tuple[int | None, str
     # self-test can run its steps for the other games whose sets are there.
     env = {**os.environ, "ROSEGARDEN_SELFTEST_ROMS": str(home.local().romset.parent),
            "ROSEGARDEN_SELFTEST_GROUP": group}
-    if sys.platform.startswith("linux"):  # no display there, as packaging/linux/build.py runs it
-        env.update(SDL_VIDEO_DRIVER="offscreen", SDL_RENDER_DRIVER="software")
+    if sys.platform.startswith("linux"):
+        env["SDL_VIDEO_DRIVER"] = "offscreen"  # no display there; drawn by its graphics chip, if it has one
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds,
                            creationflags=low, env=env)

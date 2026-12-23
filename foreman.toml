@@ -43,6 +43,7 @@ counterexample_arg = "--counterexample ${path}"
 [[gate]]
 name = "smoke"
 cmd = "uv run ibara smoke"
+fast_cmd = "uv run ibara mac --or-here smoke"  # while a task is worked on; a merge runs it here, in full
 infra_exit_codes = [3]
 timeout_minutes = 40
 

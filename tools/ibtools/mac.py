@@ -11,6 +11,9 @@ now, committed or not, into a tree of this worktree's own there, so its builds a
 worktrees may use the Mac at once; ibtools' slots over there share it out. The Mac holds the owner's ROM sets and a
 copy of the reference traces made here (it has no MAME). Nothing of the game comes back but the self-test's pictures.
 
+With `--or-here` the check goes where there is room: to this PC when the Mac is away or already has ROOM self-tests. The
+Windows program is built first in any case, so what only MSVC refuses is still found at once.
+
 Exit codes are the command's own; 3 when there is no Mac or it does not answer: run the check here instead.
 """
 
@@ -29,7 +32,8 @@ from pathlib import Path
 from ibtools import home
 
 BASE = "rose-garden"  # in the Mac's home folder: main/ (config, corpus, slots) and trees/<worktree>/
-TREES = 5  # the worktrees' copies kept there, the last used
+TREES = 14  # the worktrees' copies kept there, the last used
+ROOM = 3  # self-tests of gates there at once
 SSH = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4")
 COMMANDS = {
     "smoke": ["ibara", "smoke"],
@@ -99,6 +103,11 @@ def _send(host: str, tree: Path, there: str) -> str:
     if r.returncode != 0:
         raise home.InfraError(f"the tree could not be copied to the Mac: {r.stderr.decode(errors='replace')[-300:]}")
     return r.stdout.decode().strip()
+
+
+def has_room() -> bool:
+    r = _ssh(_host(), "pgrep -f '^caffeinate -i nice -n 5 uv run ibara smoke' | wc -l")
+    return r.returncode == 0 and int(r.stdout or b"0") < ROOM
 
 
 def _send_references(host: str) -> None:
