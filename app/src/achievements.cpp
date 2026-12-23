@@ -7,6 +7,7 @@
 #include "machine.h"
 #include "replay.h"
 #include "rl_achievements.h"
+#include "run_log.h"
 
 #ifndef ROSEGARDEN_VERSION
 #define ROSEGARDEN_VERSION "0.0.0"
@@ -140,7 +141,7 @@ void Achievements::report(const AchHappening &h) {
   }
   reported_.push_back(h);
   if (changed) {
-    if (std::string e = save_ach_records(file, list_.game, rec); !e.empty()) std::fprintf(stderr, "%s\n", e.c_str());
+    if (std::string e = save_ach_records(file, list_.game, rec); !e.empty()) runlog::warn(e);
   }
 }
 

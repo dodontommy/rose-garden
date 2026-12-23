@@ -37,6 +37,8 @@ class Sh3Bus {
   virtual bool writable(uint32_t address) const = 0;
 };
 
+static_assert(std::endian::native == std::endian::little || std::endian::native == std::endian::big);
+
 // N (1, 2 or 4) big-endian bytes.
 template <int N>
 inline uint32_t load_be(const uint8_t *p) {
@@ -75,8 +77,6 @@ inline void store_be(uint8_t *p, uint32_t v) {
 #else
       v = __builtin_bswap32(v);
 #endif
-    } else {
-      static_assert(std::endian::native == std::endian::big);
     }
     std::memcpy(p, &v, 4);
   }

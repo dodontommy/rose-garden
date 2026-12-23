@@ -129,3 +129,8 @@ blk-ach-plain
 pink-ach-plain
 pink-ach-six
 art-cache-kept
+log-start
+log-rom-refused
+log-crash
+log-kept
+log-no-folder

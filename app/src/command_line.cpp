@@ -36,6 +36,7 @@ std::string unknown_game(std::string_view id, const char *option) {
 
 std::string parse_options(int argc, char **argv, Options &out) {
   bool data = false;
+  if (argc > 1) out.args.assign(argv + 1, argv + argc);
   for (int i = 1; i < argc; ++i) {
     std::string name = argv[i], value;
     bool has_value = false;
@@ -46,7 +47,8 @@ std::string parse_options(int argc, char **argv, Options &out) {
         has_value = true;
       }
     }
-    if (name != "--game" && name != "--data" && name != "--selftest" && name != "--play" && name != "--rom")
+    if (name != "--game" && name != "--data" && name != "--selftest" && name != "--play" && name != "--rom" &&
+        name != "--selftest-child")
       return "unknown option `" + name + "`; " + kUsage;
     if (!has_value) {
       if (i + 1 >= argc) return "option " + name + " needs a value; " + kUsage;
@@ -63,6 +65,11 @@ std::string parse_options(int argc, char **argv, Options &out) {
     } else if (name == "--selftest") {
       if (out.selftest) return "option --selftest given twice";
       out.selftest = path_from_utf8(value);
+    } else if (name == "--selftest-child") {
+      // Hidden: the log's self-test starting the program again (log_selftest.cpp).
+      if (value != "log-start" && value != "crash-fault" && value != "crash-terminate" && value != "crash-exception")
+        return "unknown option `" + name + "`; " + kUsage;
+      out.selftest_child = value;
     } else if (name == "--play") {
       if (out.play) return "option --play given twice";
       if (!game_by_id(value)) return unknown_game(value, "--play");
@@ -79,6 +86,7 @@ std::string parse_options(int argc, char **argv, Options &out) {
       out.roms[id] = path_from_utf8(value.substr(eq + 1));
     }
   }
+  if (!out.selftest_child.empty() && !out.selftest) return "unknown option `--selftest-child`; " + std::string(kUsage);
   if (!data) out.data = default_data_dir();
   return {};
 }

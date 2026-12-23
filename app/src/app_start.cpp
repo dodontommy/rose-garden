@@ -9,12 +9,13 @@
 
 #include "app.h"
 #include "romset.h"
+#include "run_log.h"
 #include "utf8.h"
 
 namespace rg {
 namespace {
 
-void warn(const std::string &s) { std::fprintf(stderr, "RoseGarden: %s\n", s.c_str()); }
+void warn(const std::string &s) { runlog::warn(s); }
 
 }  // namespace
 

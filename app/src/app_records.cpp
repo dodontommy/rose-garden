@@ -4,13 +4,14 @@
 #include <cstdio>
 
 #include "app.h"
+#include "run_log.h"
 #include "selftest_state.h"
 #include "utf8.h"
 
 namespace rg {
 namespace {
 
-void warn(const std::string &s) { std::fprintf(stderr, "RoseGarden: %s\n", s.c_str()); }
+void warn(const std::string &s) { runlog::warn(s); }
 
 // `pattern` with its first %s replaced by `arg`.
 std::string fmt_one(const std::string &pattern, const std::string &arg) {

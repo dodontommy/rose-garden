@@ -9,8 +9,11 @@
 
 #if defined(_MSC_VER)
 #define IBARA_INLINE __forceinline
+#define IBARA_INLINE_SHARED __forceinline
 #else
 #define IBARA_INLINE inline __attribute__((always_inline))
+// Inlined here, and kept as a function too for runner/recomp/, which calls it (GCC and Clang drop it otherwise).
+#define IBARA_INLINE_SHARED inline __attribute__((always_inline, used))
 #endif
 
 namespace ibara {
@@ -970,38 +973,38 @@ void Sh3::report_unimplemented(uint16_t opcode) {
 // With cache timing each access then pays access_penalty, after the device has seen it, as the recompiler's memory
 // accessors call it after the read or write (drc_access).
 // Plain RAM and ROM are read and written directly (Sh3Bus::Direct), the rest through the bus.
-IBARA_INLINE uint8_t Sh3::read_byte(uint32_t a) {
+IBARA_INLINE_SHARED uint8_t Sh3::read_byte(uint32_t a) {
   const uint32_t pa = a >= 0xe0000000 ? a : a & SH34_AM;
   uint32_t v;
   if (!direct_read<1>(direct_, pa, v)) v = bus_.read8(pa);
   if (cache_timing_) drc_access(a, false);
   return static_cast<uint8_t>(v);
 }
-IBARA_INLINE uint16_t Sh3::read_word(uint32_t a) {
+IBARA_INLINE_SHARED uint16_t Sh3::read_word(uint32_t a) {
   const uint32_t pa = a >= 0xe0000000 ? a : a & SH34_AM;
   uint32_t v;
   if (!direct_read<2>(direct_, pa, v)) v = bus_.read16(pa);
   if (cache_timing_) drc_access(a, false);
   return static_cast<uint16_t>(v);
 }
-IBARA_INLINE uint32_t Sh3::read_long(uint32_t a) {
+IBARA_INLINE_SHARED uint32_t Sh3::read_long(uint32_t a) {
   const uint32_t pa = a >= 0xe0000000 ? a : a & SH34_AM;
   uint32_t v;
   if (!direct_read<4>(direct_, pa, v)) v = bus_.read32(pa);
   if (cache_timing_) drc_access(a, false);
   return v;
 }
-IBARA_INLINE void Sh3::write_byte(uint32_t a, uint8_t d) {
+IBARA_INLINE_SHARED void Sh3::write_byte(uint32_t a, uint8_t d) {
   const uint32_t pa = a >= 0xe0000000 ? a : a & SH34_AM;
   if (!direct_write<1>(direct_, pa, d)) bus_.write8(pa, d);
   if (cache_timing_) drc_access(a, true);
 }
-IBARA_INLINE void Sh3::write_word(uint32_t a, uint16_t d) {
+IBARA_INLINE_SHARED void Sh3::write_word(uint32_t a, uint16_t d) {
   const uint32_t pa = a >= 0xe0000000 ? a : a & SH34_AM;
   if (!direct_write<2>(direct_, pa, d)) bus_.write16(pa, d);
   if (cache_timing_) drc_access(a, true);
 }
-IBARA_INLINE void Sh3::write_long(uint32_t a, uint32_t d) {
+IBARA_INLINE_SHARED void Sh3::write_long(uint32_t a, uint32_t d) {
   const uint32_t pa = a >= 0xe0000000 ? a : a & SH34_AM;
   if (!direct_write<4>(direct_, pa, d)) bus_.write32(pa, d);
   if (cache_timing_) drc_access(a, true);
@@ -1981,7 +1984,7 @@ void Sh3::SHLD(uint16_t opcode) {
 
 // ---- Dispatch (sh.cpp and sh4.cpp): the decode is at the top of this file ----
 
-IBARA_INLINE void Sh3::execute_one(uint16_t opcode) { execute_op(kOpTable.op[opcode], opcode); }
+IBARA_INLINE_SHARED void Sh3::execute_one(uint16_t opcode) { execute_op(kOpTable.op[opcode], opcode); }
 
 IBARA_INLINE void Sh3::execute_op(uint32_t op, uint16_t opcode) {
   const uint32_t m = REG_M(opcode), n = REG_N(opcode);

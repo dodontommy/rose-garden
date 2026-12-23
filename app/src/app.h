@@ -83,6 +83,11 @@ struct Options {
   // The self-test runs the program several times in one process (app_selftest.cpp): which start this is.
   int selftest_phase = 0;
   SelftestLog *log = nullptr;
+  // --selftest-child WHAT, a hidden option taken only with --selftest: this process is a start the log's self-test
+  // (log_selftest.cpp) made, to do WHAT (log-start, crash-fault, crash-terminate, crash-exception).
+  std::string selftest_child;
+  // The arguments as given, for the log.
+  std::vector<std::string> args;
 };
 
 // Returns an error text, or an empty string with `out` filled.
@@ -151,6 +156,13 @@ bool selftest_release_child();
 // numbers (the next-drop steps' are 46 to 49, the art's 50), which other tasks add to one after another.
 constexpr int kPathsSelftestPhase = 90;
 bool selftest_paths_child();
+// The log file's self-test (log_selftest.cpp): the group `log` (`crash` false: log-start, log-rom-refused, log-kept,
+// log-no-folder) or `log-crash`. Its starts: to the first picture and out (kLogSelftestPhase), the same with a data
+// folder that cannot be written (kLogNoFolderSelftestPhase).
+constexpr int kLogSelftestPhase = 91, kLogNoFolderSelftestPhase = 92;
+void log_selftests(SelftestLog &log, const Options &options, bool crash);
+// This process is a start the log's self-test made (--selftest-child): its one start. Returns its exit code.
+int log_selftest_child(SelftestLog &log, const Options &options);
 
 class App {
  public:
@@ -170,6 +182,7 @@ class App {
  private:
   enum class Mode { kMessage, kMenu, kGame };
 
+  int run_loop();  // run()'s start and loop, inside the log run() keeps (run_log.h)
   bool init_sdl();
   // The first screen (app_start.cpp): every --rom remembered for its game; the game --play names (or --game's set)
   // at its title menu; with no game named, the game select. Returns false when the set of the game named cannot be
@@ -283,6 +296,7 @@ class App {
   void add_before_rom_steps();
   void add_hold_start_steps();
   void add_zip_steps();  // zip-in-zip (selftest_zip.cpp)
+  void add_log_steps();  // a start of the log's self-test: its first picture, then out (log_selftest.cpp)
   bool before_rom_look(std::string &note);
   // What is wrong with a picture of the message screen `m`, read back dot by dot; empty: nothing.
   std::string board_problems(const std::vector<uint8_t> &rgb, int w, int h, const Message &m, bool waiting);
@@ -471,6 +485,9 @@ class App {
   std::function<Message()> message_make_;  // rebuilds the message (in another language)
   bool message_fit_ = false;               // the last message drawn fitted whole (draw_message)
   bool quit_ = false;
+  // The log (run_log.h): the start's first picture said; how run() ended (-1: on an error, which it said).
+  bool picture_logged_ = false;
+  int exit_code_ = -1;
   bool fullscreen_ = false;             // the window is full screen now
   WindowMode last_full_ = WindowMode::kBorderless;  // the full-screen kind F11 returns to from a window
   int vsync_ = -1;                      // as last set on the renderer

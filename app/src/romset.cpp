@@ -10,6 +10,7 @@
 
 #include "crc32.h"
 #include "miniz.h"
+#include "run_log.h"
 #include "utf8.h"
 
 namespace rg {
@@ -268,7 +269,58 @@ std::string zip_shown(std::string s) {
 
 }  // namespace
 
+namespace {
+
+// One file of the set as the check found it, for the log: what it is against what it should be.
+struct FileFact {
+  std::string name;
+  bool found = false;
+  uint64_t size = 0, want_size = 0;
+  std::optional<uint32_t> crc;
+  uint32_t want_crc = 0;
+  std::string result;
+};
+
+RomSetResult check_rom_set(const std::filesystem::path &path, const GameDesc *want, const RomProgress &progress,
+                           std::vector<FileFact> &facts);
+std::string describe_with(const RomProblem &p, const char *(*t)(S), const std::string &game);
+
+}  // namespace
+
 RomSetResult read_rom_set(const std::filesystem::path &path, const GameDesc *want, const RomProgress &progress) {
+  // In the log: the set, each file's name, size and CRC-32 against what they should be, and the outcome. Nothing of
+  // the files' contents beyond that.
+  runlog::line("ROM check of " + runlog::shown(path) + (want ? std::string(" for ") + want->title_en : ""));
+  std::vector<FileFact> facts;
+  RomSetResult r = check_rom_set(path, want, progress, facts);
+  if (!r.inner.empty()) runlog::line("ROM check: read as the zip inside it, " + r.inner);
+  for (const FileFact &f : facts) {
+    const std::string expected = "expected " + grouped(f.want_size) + " bytes, CRC-32 " + hex8(f.want_crc);
+    if (!f.found) {
+      runlog::line("ROM check: " + f.name + ": not there (" + expected + "): " + f.result);
+      continue;
+    }
+    runlog::line("ROM check: " + f.name + ": " + grouped(f.size) + " bytes, CRC-32 " +
+                 (f.crc ? hex8(*f.crc) : std::string("not read")) + " (" + expected + "): " + f.result);
+  }
+  std::string set_level;
+  for (const RomProblem &p : r.problems) {
+    bool of_file = false;
+    for (const FileFact &f : facts) of_file = of_file || (f.name == p.file && p.kind != RomProblem::Kind::kSetOfOtherGame);
+    if (!of_file) set_level += describe(std::vector<RomProblem>{p});
+  }
+  if (!set_level.empty()) runlog::line("ROM check: of the set as a whole:\n" + set_level);
+  const std::string as = r.game ? std::string(r.game->title_en) + " (MAME " + r.game->mame_set + ")" : "no game";
+  runlog::line(r.problems.empty() ? "ROM check: good, the set is " + as
+                                  : "ROM check: refused, " + std::to_string(r.problems.size()) + " problem" +
+                                        (r.problems.size() == 1 ? "" : "s") + ", checked as " + as);
+  return r;
+}
+
+namespace {
+
+RomSetResult check_rom_set(const std::filesystem::path &path, const GameDesc *want, const RomProgress &progress,
+                           std::vector<FileFact> &facts) {
   RomSetResult result;
   // A set that cannot be read is said of the game it was given for (else the default one).
   result.game = want ? want : &default_game();
@@ -404,6 +456,30 @@ RomSetResult read_rom_set(const std::filesystem::path &path, const GameDesc *wan
       if (!pick || (e.size == spec.size && e.crc == spec.crc)) pick = &e;
     }
     RomProblem p{spec.name};
+    FileFact fact;
+    fact.name = spec.name;
+    fact.want_size = spec.size;
+    fact.want_crc = spec.crc;
+    if (pick) {
+      fact.found = true;
+      fact.size = pick->size;
+      fact.crc = pick->crc;
+    }
+    // Said in English, as the log is written; after the last problem was added, or "good".
+    struct Said {
+      std::vector<FileFact> &facts;
+      FileFact &fact;
+      const std::vector<RomProblem> &problems;
+      size_t before;
+      ~Said() {
+        const RomProblem *p = problems.size() > before ? &problems.back() : nullptr;
+        // The sums are on the line already: a wrong one is said in a few words.
+        fact.result = !p                                    ? "good"
+                      : p->kind == RomProblem::Kind::kBadCrc ? "the CRC-32 does not match: damaged, or another version"
+                                                             : describe_with(*p, tr_en, p->game_en);
+        facts.push_back(fact);
+      }
+    } said{facts, fact, result.problems, result.problems.size()};
     if (!pick) {
       // Another game's file in the same slot (its name ends the same way, as ibarablk_u4 does ibara_u4) says which
       // set this is.
@@ -454,6 +530,7 @@ RomSetResult read_rom_set(const std::filesystem::path &path, const GameDesc *wan
       continue;
     }
     const uint32_t crc = ibara::crc32(0, data.data(), data.size());
+    fact.crc = crc;
     if (crc != spec.crc) {
       crc_problem(crc);
       continue;
@@ -464,8 +541,6 @@ RomSetResult read_rom_set(const std::filesystem::path &path, const GameDesc *wan
   if (!result.problems.empty()) result.files = RomFiles{};
   return result;
 }
-
-namespace {
 
 // The problem in words from the language `t` gives (the one in use, or English for the log); `game` is the other
 // game's name in that language.

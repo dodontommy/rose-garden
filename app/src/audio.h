@@ -33,6 +33,7 @@ class Audio {
   // the program then runs without sound.
   bool open();
   bool ok() const { return stream_ != nullptr; }
+  SDL_AudioDeviceID device() const { return device_; }  // 0 when none is open (for the log)
 
   // Queues the game's samples. Returns false if SDL refused them.
   bool push(const std::vector<int16_t> &samples);

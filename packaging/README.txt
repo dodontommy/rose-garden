@@ -65,3 +65,11 @@ domain) and the Noto fonts (SIL Open Font Licence). The Microsoft Visual C++ run
 (msvcp140*.dll, vcruntime140*.dll and the like) are Microsoft's, redistributed as Visual Studio allows.
 
 https://github.com/dodontommy/rose-garden
+
+
+THE LOG FILE
+------------
+
+Each start writes rose-garden.log in the data folder (above: %APPDATA%\RoseGarden on Windows,
+~/.local/share/RoseGarden on Linux), and keeps the start before's as rose-garden.old.log. Attach it to a problem
+report: it holds no names, and nothing is ever sent anywhere.

@@ -1571,6 +1571,8 @@ void App::selftest_begin() {
     add_session_steps();  // ach_session_selftest.cpp
   if (opt_.selftest_phase >= kDropIbaraSelftestPhase && opt_.selftest_phase <= kDropPinkSelftestPhase)
     add_drop_steps();  // drop_selftest.cpp
+  if (opt_.selftest_phase == kLogSelftestPhase || opt_.selftest_phase == kLogNoFolderSelftestPhase)
+    add_log_steps();  // log_selftest.cpp
 }
 
 void App::add_display_steps() {
@@ -3829,6 +3831,10 @@ int run_selftest(const Options &options) {
     return app.run();
   };
 
+  if (!options.selftest_child.empty()) {  // one start the log's self-test made (log_selftest.cpp)
+    const int code = log_selftest_child(log, options);
+    return write_json() && code == 0 ? 0 : 1;
+  }
   if (selftest_release_child()) {  // one start, from the unpacked release (selftest_packaging.cpp)
     start(7, options.data, true);
     return write_json() ? 0 : 1;
@@ -3942,6 +3948,8 @@ int run_selftest(const Options &options) {
       {"drop-blk", [&] { drop_selftests(log, options, art, kDropBlkSelftestPhase); }},
       {"drop-pink", [&] { drop_selftests(log, options, art, kDropPinkSelftestPhase); }},
       {"drop-replays", [&] { drop_selftests(log, options, art, kDropReplaySelftestPhase); }},
+      {"log", [&] { log_selftests(log, options, false); }},
+      {"log-crash", [&] { log_selftests(log, options, true); }},
   };
   const char *only = SDL_getenv("ROSEGARDEN_SELFTEST_GROUP");
   const std::string group = only ? only : "";

@@ -5,14 +5,36 @@
 #include <cstdio>
 
 #include "ink_log.h"
+#include "log_info.h"
 #include "power_on_clock.h"
+#include "run_log.h"
 #include "selftest_state.h"
 #include "utf8.h"
 
 namespace rg {
 namespace {
 
-void warn(const std::string &s) { std::fprintf(stderr, "RoseGarden: %s\n", s.c_str()); }
+void warn(const std::string &s) { runlog::warn(s); }
+
+// The arguments as one line, each with spaces in it quoted.
+std::string args_line(const std::vector<std::string> &args) {
+  if (args.empty()) return "(none)";
+  std::string out;
+  for (const std::string &a : args) {
+    if (!out.empty()) out += ' ';
+    out += a.find(' ') == std::string::npos && !a.empty() ? a : "\"" + a + "\"";
+  }
+  return out;
+}
+
+// SDL's own warnings and errors, in the log too (as SDL would put them out anyway).
+SDL_LogOutputFunction g_sdl_log = nullptr;
+void *g_sdl_log_data = nullptr;
+void SDLCALL sdl_log(void *, int category, SDL_LogPriority priority, const char *message) {
+  if (priority >= SDL_LOG_PRIORITY_WARN && message)
+    runlog::line(std::string("SDL ") + (priority >= SDL_LOG_PRIORITY_ERROR ? "error: " : "warning: ") + message);
+  if (g_sdl_log) g_sdl_log(g_sdl_log_data, category, priority, message);
+}
 
 // `pattern` with its %s replaced by `arg`.
 std::string fmt_one(const char *pattern, const std::string &arg) {
@@ -67,6 +89,15 @@ App::~App() {
   if (renderer_) SDL_DestroyRenderer(renderer_);
   if (window_) SDL_DestroyWindow(window_);
   SDL_Quit();
+  if (g_sdl_log) SDL_SetLogOutputFunction(g_sdl_log, g_sdl_log_data);
+  g_sdl_log = nullptr;
+  // The log's last line: a clean exit as such; a start that ended on an error has said it.
+  if (exit_code_ == 0)
+    runlog::close("exit: clean, the program ends normally");
+  else if (exit_code_ > 0)
+    runlog::close("exit: the program ends with exit code " + std::to_string(exit_code_));
+  else
+    runlog::close();
 }
 
 bool App::init_sdl() {
@@ -76,10 +107,16 @@ bool App::init_sdl() {
     // The self-test's window is hidden, so it never has the focus: SDL would drop the virtual pad's presses.
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
   }
+  if (!g_sdl_log) {
+    SDL_GetLogOutputFunction(&g_sdl_log, &g_sdl_log_data);
+    SDL_SetLogOutputFunction(sdl_log, nullptr);
+  }
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
     warn(std::string("SDL could not start: ") + SDL_GetError());
     return false;
   }
+  runlog::log_sdl();
+  runlog::log_displays();
   int w = 1280, h = 720;
   if (const SDL_DisplayID display = SDL_GetPrimaryDisplay()) {
     SDL_Rect usable;
@@ -94,11 +131,15 @@ bool App::init_sdl() {
     warn(std::string("cannot open a window: ") + SDL_GetError());
     return false;
   }
+  runlog::stage("window", "window made, " + std::to_string(w) + " x " + std::to_string(h) +
+                              (selftest_mode() ? " (hidden: a self-test)" : ""));
   renderer_ = SDL_CreateRenderer(window_, nullptr);
   if (!renderer_) {
     warn(std::string("cannot draw in the window: ") + SDL_GetError());
     return false;
   }
+  runlog::log_renderer(renderer_);
+  runlog::stage("renderer", std::string("renderer ready (") + SDL_GetRendererName(renderer_) + ")");
   if (selftest_mode()) {
     SDL_SetRenderVSync(renderer_, 0);  // as fast as it goes: nobody is watching
   } else {
@@ -118,10 +159,14 @@ bool App::init_sdl() {
 
   const std::filesystem::path assets = program_dir() / "assets";
   if (std::string e = text_.init(renderer_, assets / "fonts"); !e.empty()) warn(e + "; using plain type");
-  if (!audio_.open()) warn(std::string("no sound: ") + SDL_GetError());
+  const bool sound = audio_.open();
+  if (!sound) warn(std::string("no sound: ") + SDL_GetError());
+  runlog::log_audio(audio_.device());
+  runlog::stage("sound", sound ? "sound open" : "no sound: the program goes on without it");
   ui_ = std::make_unique<Ui>(renderer_, text_, art_, audio_, settings_);
   ui_->load_legal(assets / "legal");
   if (!ui_->legal_ok()) warn("the licence texts are missing from " + path_to_utf8(assets / "legal"));
+  runlog::stage("menus", std::string("menus ready") + (text_.ok() ? "" : " (in plain type: the fonts are missing)"));
   return true;
 }
 
@@ -144,7 +189,10 @@ void App::apply_window() {
   if (selftest_mode() || !window_ || !renderer_) return;
   const int vsync = settings_.vsync ? 1 : 0;
   if (vsync != vsync_) {
-    if (!SDL_SetRenderVSync(renderer_, vsync)) warn(std::string("cannot change vertical sync: ") + SDL_GetError());
+    if (!SDL_SetRenderVSync(renderer_, vsync))
+      warn(std::string("cannot change vertical sync: ") + SDL_GetError());
+    else
+      runlog::line(std::string("vertical sync ") + (vsync ? "on" : "off"));
     vsync_ = vsync;
   }
   const bool full = settings_.fullscreen();
@@ -241,9 +289,10 @@ bool App::open_rom_set(const std::filesystem::path &path, const GameDesc *want) 
   const std::string shown = shown_path(path);
   RomSetResult r = read_shown(path, want);
   if (!r.problems.empty()) {
-    std::fprintf(stderr, "RoseGarden: the ROM set %s%s cannot be played:\n%s", shown.c_str(),
-                 r.inner.empty() ? "" : (" (read as the zip inside it, " + r.inner + ")").c_str(),
-                 describe(r.problems).c_str());
+    std::string said = describe(r.problems);
+    if (!said.empty() && said.back() == '\n') said.pop_back();
+    warn("the ROM set " + shown + (r.inner.empty() ? "" : " (read as the zip inside it, " + r.inner + ")") +
+         " cannot be played:\n" + said);
     const std::vector<RomProblem> problems = r.problems;
     const GameDesc *game = r.game;
     const std::string inner = r.inner;
@@ -302,6 +351,8 @@ void App::start_game(RomSetResult r, const std::string &shown, bool menu) {
   screen_.set_art(nullptr);
   art_job_.start(*game_, roms, game_dir(opt_.data, game_->id) / "cache");
   start_machine(std::move(roms));
+  runlog::stage("game", "game started: " + std::string(game_->title_en) + " (MAME " + game_->mame_set + ") from " +
+                            runlog::scrub(shown));
   mode_ = Mode::kMenu;
   if (menu) ui_->open(settings_.first_run_done ? Page::kTitle : Page::kWelcome);
   if (!selftest_mode()) SDL_ShowCursor();
@@ -404,6 +455,7 @@ void App::pad_event(const SDL_Event &e) {
   // in play pauses the game, so the player is not left without one.
   if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
     const int player = input_.player_of_pad(e.gdevice.which);
+    runlog::line("pad unplugged" + (player >= 0 ? ": player " + std::to_string(player + 1) + "'s" : std::string()));
     input_.handle(e);
     if (player < 0) return;
     const std::string who = std::to_string(player + 1);
@@ -420,6 +472,8 @@ void App::pad_event(const SDL_Event &e) {
   const int player = input_.player_of_pad(e.gdevice.which);
   const char *name = SDL_GetGamepadNameForID(e.gdevice.which);
   const std::string shown = name && *name ? name : tr(S::kGamepad);
+  runlog::line("pad plugged in: " + std::string(name && *name ? name : "a pad with no name") +
+               (player >= 0 ? ", player " + std::to_string(player + 1) + "'s" : std::string(", no player's")));
   if (player >= 0)
     show_note(fmt_one(fmt_one(tr(S::kPadJoined), std::to_string(player + 1)).c_str(), shown));
   else if (input_.waiting_pads() > 0)
@@ -1160,14 +1214,36 @@ bool App::handle_actions() {
 }
 
 int App::run() {
+  // The log is the first thing once the data folder is known (run_log.h): without it the program goes on.
+  runlog::open(opt_.data);
+  runlog::line("arguments: " + args_line(opt_.args));
+  try {
+    exit_code_ = run_loop();
+  } catch (const std::exception &e) {
+    // A line that ends the log: written even past the 1 MB at which ordinary lines stop.
+    runlog::end_line(std::string("error: the program stops on an error: ") + e.what());
+    exit_code_ = -1;
+    throw;
+  } catch (...) {
+    runlog::end_line("error: the program stops on an error of an unknown kind");
+    exit_code_ = -1;
+    throw;
+  }
+  return exit_code_;
+}
+
+int App::run_loop() {
   start_ns_ = SDL_GetTicksNS();
   {
     std::error_code ec;
     std::filesystem::create_directories(opt_.data, ec);
-    if (ec) warn("cannot make the data folder " + path_to_utf8(opt_.data) + ": " + ec.message());
+    if (ec) warn("cannot make the data folder " + runlog::shown(opt_.data) + ": " + ec.message());
     std::string warning;
     settings_ = load_settings(opt_.data, warning);
     if (!warning.empty()) warn(warning);
+    runlog::stage("settings", std::filesystem::exists(settings_path(opt_.data), ec)
+                                  ? "settings read from " + runlog::shown(settings_path(opt_.data))
+                                  : "settings: none kept yet, so the defaults");
     // Saves of the first versions, from before each game had a folder, belong to Ibara.
     std::string error;
     const std::string moved = carry_over_legacy_saves(opt_.data, default_game().id, error);
@@ -1186,6 +1262,11 @@ int App::run() {
   // RECOMPLAUNCHER_DATA for one with a manifest (its DEVELOPERS.md: never update yourself when RECOMPLAUNCHER=1).
   if (const char *env = SDL_getenv("RECOMPLAUNCHER"); env && std::string(env) == "1") launcher_ = true;
   if (const char *env = SDL_getenv("RECOMPLAUNCHER_DATA"); env && *env) launcher_ = true;
+  runlog::line(launcher_ ? "started by RecompLauncher" + (opt_.play ? " for " + *opt_.play : std::string())
+                         : std::string("not started by RecompLauncher"));
+  if (selftest_mode())
+    runlog::line("a self-test start (phase " + std::to_string(opt_.selftest_phase) + ")" +
+                 (opt_.selftest_child.empty() ? "" : ", " + opt_.selftest_child));
   if (!init_sdl()) return 1;
   apply_settings(true);
   // Is a newer release out? Asked once, on a thread of its own: starting does not wait, and offline nothing is said.
@@ -1264,6 +1345,15 @@ int App::run() {
     collect_screenshots();
     if (st_ && ran) selftest_after_frame(machine_->frame());
     if (draw) present();
+    if (draw && !picture_logged_) {
+      // The start's last stage: its first screen is up.
+      picture_logged_ = true;
+      runlog::stage("picture", "first picture shown: " +
+                                   (mode_ == Mode::kMessage ? "the message \"" + message_.title + "\""
+                                    : mode_ == Mode::kGame  ? std::string("the game")
+                                    : machine_              ? std::string("the menus, the game behind them")
+                                                            : std::string("the menus")));
+    }
     if (handle_actions()) poke();
     if (quit_) break;
     if (!draw && idle_waits()) {

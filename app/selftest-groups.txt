@@ -15,6 +15,8 @@ gadgets: base
 play-gadgets: base
 packaging: base
 zip: base
+log:
+log-crash:
 ach-records: ach-off ach-play
 pink-ach-six: pink
 pink-ach-plain: pink

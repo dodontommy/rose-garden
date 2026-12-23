@@ -9,13 +9,14 @@
 #include <utility>
 
 #include "app.h"
+#include "run_log.h"
 #include "selftest_state.h"
 #include "utf8.h"
 
 namespace rg {
 namespace {
 
-void warn(const std::string &s) { std::fprintf(stderr, "RoseGarden: %s\n", s.c_str()); }
+void warn(const std::string &s) { runlog::warn(s); }
 
 // A file's last change in local time, as the menus show a time.
 std::string shown_mtime(const std::filesystem::path &p) {

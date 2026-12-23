@@ -10,11 +10,17 @@
 #include <string>
 
 #include "app.h"
+#include "run_log.h"
 
 int main(int argc, char *argv[]) {
+  // What is printed on stderr (the machine's warnings too) and a crash are written in the log (run_log.h), once one is
+  // open.
+  rg::runlog::capture_stderr();
+  rg::runlog::install_crash_handlers();
   try {
     rg::Options options;
     if (std::string e = rg::parse_options(argc, argv, options); !e.empty()) {
+      // No data folder is known yet, so no log: stderr and the message box say it.
       std::fprintf(stderr, "RoseGarden: %s\n", e.c_str());
       bool hidden = false;  // the self-test shows no window, not even this one
       for (int i = 1; i < argc; ++i) hidden = hidden || std::string(argv[i]) == "--selftest";
@@ -29,7 +35,11 @@ int main(int argc, char *argv[]) {
     rg::App app(std::move(options));
     return app.run();
   } catch (const std::exception &e) {
+    // App::run has written it in the log as it ended.
     std::fprintf(stderr, "RoseGarden: %s\n", e.what());
+    return 1;
+  } catch (...) {
+    std::fprintf(stderr, "RoseGarden: the program stopped on an error of an unknown kind\n");
     return 1;
   }
 }

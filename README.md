@@ -128,3 +128,9 @@ BSD 3-Clause ([LICENSE](LICENSE)). Third-party code is listed in [THIRD_PARTY.md
 - The blitter's timing follows "CV1000 Blitter Research" by buffi, through MAME's implementation of it.
 
 Rose Garden is not affiliated with or endorsed by Cave. Ibara and Pink Sweets are trademarks of their owners.
+
+## The log file
+
+Each start writes `rose-garden.log` in the data folder (`%APPDATA%\RoseGarden` on Windows,
+`~/.local/share/RoseGarden` on Linux, or the launcher's data folder for the game), keeping the start before's as
+`rose-garden.old.log`. Attach it to a problem report: it holds no names, and nothing is ever sent anywhere.
