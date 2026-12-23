@@ -896,12 +896,49 @@ allowed_paths = ["runner/recomp/**", "runner/CMakeLists.txt", "runner/sh3.h", "T
                  "docs/notes/findings.md"]
 
 [[task]]
+id = "recomp-fast"
+kind = "app"
+depends_on = ["recomp-blocks", "fast-board"]
+goal = """The recompiler's machine code is fast, still proven the same.
+
+`recomp-blocks` made the translator and proved it on every block of every scenario (findings.md, "The recompiler's
+blocks"; runner/recomp/README.md). It is exact but slow: 2.5x the old interpreter on blocks alone, 0.94-1.60x over
+whole plays, and `fast-board` has since made the interpreter itself faster. In this state it is not worth using. Make
+it worth it, in runner/recomp/ alone; `recomp-play` then puts it in the machine.
+
+- Measure first, on the merged tree, in the cache timing (what players use) with no trace hashing in the figure:
+  interpreter against recompiler over the three long plays, and where a frame's time goes: blocks, their calls out,
+  the engine between blocks, the cache model, blitter, sound, bus. The CPU's share sets what is possible; write it
+  down before changing anything.
+- Then take what the profile says, largest first. Known candidates: every register is loaded from and stored to
+  memory at each instruction (keep the block's busiest in host registers, written back wherever anything outside can
+  look); every access is a call through the bus (work RAM and ROM directly, as `Sh3Bus::Direct` in runner/sh3_bus.h
+  does now, with the dirty-page flag it keeps); every block ends in the engine (jump from block to block, a loop to
+  itself above all, where the slice and interrupts allow); a memcmp before each run (fast-board's page flags may tell
+  when a page was written at all); two page-protection changes a block; the cache timing's walk worked out at every
+  instruction where it is known when translating.
+- What is computed does not change: cycles at every bus access and block end, slices, interrupts, the cache model's
+  state. Any part that cannot keep that is left out. The README's promises are kept true.
+- Proof: `check_blocks.py` over every scenario, both timings, no difference, on the final code. Extend the check for
+  what is new (linked blocks, registers held across an access that reaches a device). It must also cover code written
+  over: no scenario does it, so add small made-up programs of your own (no ROM bytes) that write over a block from
+  inside it, from another block and by a DMA. While working, use pieces of a scenario; the whole proof is for the end.
+- At most 8 processes at once, at low priority, each run holding a slot (tools/ibtools/slots.py): other tasks' checks
+  share this PC.
+- findings.md: the same measurements after, each kept change with its gain, what was tried and dropped. Target: the
+  CPU's share at least 3x as fast as the interpreter `fast-board` left, in the cache timing, on all three long plays.
+  If it is not reached, say plainly what stands in the way and how far it got."""
+allowed_paths = ["runner/recomp/**", "runner/CMakeLists.txt", "runner/sh3.h", "runner/sh3_bus.h",
+                 "docs/notes/findings.md"]
+
+[[task]]
 id = "recomp-play"
 kind = "app"
-depends_on = ["recomp-blocks", "fast-board", "linux-build"]
+depends_on = ["recomp-fast", "linux-build"]
 goal = """The games run on the recompiler, computing exactly what the interpreter computes.
 
-`recomp-blocks` proved the translator alone (runner/recomp/, findings.md). Now the machine uses it.
+`recomp-blocks` proved the translator alone and `recomp-fast` made it fast (runner/recomp/, findings.md). Now the
+machine uses it.
 
 - `Machine` takes a CPU engine: the recompiler or the interpreter. `ibara-headless --engine recomp|interpreter`, the
   interpreter by default, so every existing case stays what it is. RoseGarden uses the recompiler where the system
