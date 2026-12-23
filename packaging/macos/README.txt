@@ -71,8 +71,8 @@ LICENCES
 --------
 
 Rose Garden is under the BSD 3-Clause licence. The folder licences/ holds its licence and those of everything it
-is built with: parts adapted from MAME (BSD 3-Clause), SDL 3 (zlib), miniz (MIT), stb_truetype (MIT or public
-domain), the Noto fonts (SIL Open Font Licence) and Recomp Achievements with rcheevos and cJSON. Everything else it
+is built with: parts adapted from MAME (BSD 3-Clause), SDL 3 (zlib), SLJIT (BSD 2-Clause), miniz (MIT),
+stb_truetype (MIT or public domain), the Noto fonts (SIL Open Font Licence) and Recomp Achievements with rcheevos and cJSON. Everything else it
 uses is part of macOS.
 
 https://github.com/dodontommy/rose-garden

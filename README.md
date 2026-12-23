@@ -66,13 +66,15 @@ fast-forwarded self-test, so their speed readout is above 60.
 **The arcade game, as the board runs it**
 - Picture and sound match MAME 0.289's, frame for frame and sample for sample.
 - Slowdown follows MAME's standard timing, including the CPU's cache, so busy scenes drag as they do there.
+- The game's program runs as machine code made on your computer as it plays (see below).
 - Upright or rotated screens, whole-number scaling, scanline and arcade-monitor filters.
 - The operator menu, with scores and settings kept between sessions.
 
 **Around the game**
-- Gadgets beside the playfield, read from the game's own memory: speed, inputs, rank, medal chain, bombs, next
-  item drop, boss health and time, score pace. Each game shows the ones that make sense for it; Black Label has
-  shot power in place of rank, and Pink Sweets has ships in stock, shield and ship speed.
+- Gadgets beside the playfield, read from the game's own memory: speed, inputs, rank, medal chain, bombs, Drop
+  Order (the item the next carrier or count of kills gives, and the ones after it), boss health and time, score
+  pace. Each game shows the ones that make sense for it; Black Label has shot power in place of rank, and Pink
+  Sweets has ships in stock, shield and ship speed.
 - Save states with ten slots, each with a thumbnail.
 - A replay of every credit, played back exactly.
 - Fast-forward, slow motion and frame advance. Credits that use them, or a loaded state, are marked *Casual*.
@@ -82,17 +84,20 @@ fast-forwarded self-test, so their speed readout is above 60.
 - In RecompLauncher: one-step setup, and achievements and leaderboards for each game. Casual credits and replays
   never count.
 
-**Next**
-- A recompiler in place of the interpreter (see below).
-
 ## How it works
 
 The board has one SH-3 processor, a 2D blitter and a sound chip. Rose Garden is a small reimplementation of that
 one board, written for these games only, with the hardware layer adapted from MAME's BSD-3-Clause CV1000 code.
 
-Today the game's SH-3 program runs on an interpreter inside that layer. The next milestone is a recompiler: it will
-turn the program in your own ROM set into machine code on your PC, in memory, as the game starts. It is not built
-yet. The interpreter already runs the game at close to three times real speed on one core.
+The game's SH-3 program, from your own ROM set, is turned into machine code on your computer, in memory, as the game
+runs, a block at a time ([SLJIT](https://github.com/zherczeg/sljit) writes it, for x86-64 or arm64). Nothing of
+that code is shipped with Rose Garden or written to disk. The interpreter remains, as the reference the recompiler
+is checked against, and as the fallback where a system does not let a program make code: the game is the same
+there, only slower. System > About says which one runs.
+
+On one PC (16 logical cores, Windows 11), the emulated board alone, with no window or sound, ran each game's
+five-minute session at 674-753 frames a second on the recompiler and 304-360 on the interpreter, in the timing
+players use (with the CPU's cache), against the arcade's 60. Those figures are that PC's, not a promise for yours.
 
 ### How it is checked
 
@@ -105,9 +110,16 @@ MAME's, for all three games:
 | Picture | MAME's interpreter | Identical, every frame |
 | Sound | MAME's recorded output | Identical, every sample |
 | Slowdown (pace) | MAME's recompiler | Every picture within 4 frames |
+| The recompiler: work memory, picture and sound | The interpreter, given the same inputs | Identical, every frame of every scenario |
 
-The longest case for each game is a five-minute played session of 18,000 frames. The program around the machine
-has its own hidden self-test, which drives every screen and saves a picture of each.
+The longest case for each game is a five-minute played session of 18,000 frames. The recompiler has been compared
+with the interpreter over the games themselves on Windows and Linux; on the Mac, only over its own test programs,
+which run every integer instruction form it translates. The program around the machine has its own hidden
+self-test, which drives every screen and saves a picture of each.
+
+Not tried yet: Linux has run only in a container, with no display or sound device, not on a Linux desktop or a Steam
+Deck; on a Mac, only GitHub's test machine has run the program, with no ROM set, sound or pad, and the Intel app only
+through Rosetta 2.
 
 ### How it is made
 

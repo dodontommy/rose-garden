@@ -16,7 +16,7 @@ The release zip and what checks it (docs/spec/launcher.md, "The release").
   image pinned by digest), so it needs no glibc newer than 2.35: `uv run python packaging/linux/build.py [--compiler
   gcc|clang]` builds into `build/linux/<compiler>/`. With `--package` it makes the Linux release in its `package/`:
   `make_release.cmake -DSYSTEM=linux` stages the one folder (the program `RoseGarden`, `recomplauncher.json`,
-  `linux/README.txt` as `README.txt`, assets, lang, licences) and `linux/package.py` packs it as
+  `linux/README.txt` as `README.txt`, assets, lang, licences, SLJIT's among them) and `linux/package.py` packs it as
   `RoseGarden-<version>-linux-x86_64.tar.gz` (the folder at its top) and `RoseGarden-<version>-linux-x86_64.AppImage`
   (type 2: the same folder with `AppRun`, a link to the program, a `.desktop` file and an icon at its root), each with
   its `.sha256`. appimagetool and the AppImage runtime are fetched at pinned versions, their SHA-256 checked
@@ -51,7 +51,8 @@ The release zip and what checks it (docs/spec/launcher.md, "The release").
   each build: on Windows directly, on Linux in the build container (`linux/build.py --recomp-check`), on the Mac
   natively (arm64) and the x86_64 half through Rosetta 2 (`--arch arm64 --arch x86_64`).
 - `publish_release.py TAG VERSION FILE...`: attaches release files and their sums to the version's draft release,
-  making it if there is none, and writes the notes from every file it holds (the release workflow's publish jobs).
+  making it if there is none, and writes the notes: `docs/release-notes/<version>.md` when there is one, then every
+  file it holds with its sum (the release workflow's publish jobs).
 
 `recomplauncher.json` serves every release: `start.program` is `RoseGarden.exe` (the Windows zip, first), then
 `RoseGarden.app` (the Mac zips; the launcher's guide puts the app before an AppImage), then

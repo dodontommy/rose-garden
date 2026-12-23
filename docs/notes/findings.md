@@ -2343,5 +2343,8 @@ The machine runs its CPU on the recompiler when asked, and computes what the int
   and both pass there (the recompiler's `mmap`/`mprotect` memory; 27 s and 97 s, the latter drawing with SDL's software
   renderer).
 - **SLJIT ships now**: its BSD-2-Clause text is in THIRD_PARTY.md (shown on About, and copied into the release's
-  `licences/`). A file of its own in `licences/`, as the other libraries have, is for `packaging/make_release.cmake`,
-  outside this task's paths.
+  `licences/`). Since 0.2.0 (the `release-0-2-0` task) it also has a file of its own there, `licences/SLJIT.txt`, the
+  `LICENSE` of the fetched commit (`packaging/make_release.cmake`, `-DSLJIT_LICENSE`, by default
+  `BUILD_DIR/_deps/sljit-src/LICENSE`), in the Windows zip, the Linux tarball and AppImage and the Mac zips; the
+  self-test's `release-zip-contents` requires it on each system and that it is SLJIT's text (its name, its author's
+  and the binary-redistribution clause).

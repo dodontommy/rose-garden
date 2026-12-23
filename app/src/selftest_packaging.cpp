@@ -104,6 +104,25 @@ bool runtime_dll(const std::string &name) {
   return l.rfind("msvcp140", 0) == 0 || l.rfind("vcruntime140", 0) == 0 || l.rfind("concrt140", 0) == 0;
 }
 
+// The release's licences/ as unpacked in `dir`: each text `want` names there holds something (200 bytes at least), and
+// SLJIT's, which the recompiler links into the program, is SLJIT's own licence (its name and its author's). What is
+// wrong goes into `bad`, each line led by `at`; the count of texts for the step's note.
+size_t check_licences(const std::filesystem::path &dir, const std::set<std::string> &want, const std::string &at,
+                      std::vector<std::string> &bad) {
+  std::error_code ec;
+  size_t texts = 0;
+  for (const std::string &n : want) {
+    if (n.rfind("licences/", 0) != 0) continue;
+    ++texts;
+    if (std::filesystem::file_size(dir / path_from_utf8(n), ec) < 200 || ec) bad.push_back(at + n + " is next to empty");
+  }
+  const std::string sljit = read_text(dir / "licences" / "SLJIT.txt");
+  if (sljit.find("Stack-less Just-In-Time compiler") == std::string::npos ||
+      sljit.find("Zoltan Herczeg") == std::string::npos || sljit.find("Redistributions in binary form") == std::string::npos)
+    bad.push_back(at + "licences/SLJIT.txt is NOT SLJIT's licence");
+  return texts;
+}
+
 // What the self-test knows of the words drawn: the box holding `text`, if it was drawn.
 const InkBox *drawn(const std::vector<InkBox> &boxes, const std::string &text) {
   for (const InkBox &b : boxes)
@@ -330,7 +349,7 @@ std::string manifest_note(const std::optional<json::Value> &manifest, const std:
                                 "licences/RoseGarden.txt", "licences/THIRD_PARTY.md", "licences/MAME.txt",
                                 "licences/SDL3.txt",       "licences/miniz.txt",      "licences/stb_truetype.txt",
                                 "licences/Noto-fonts-OFL.txt", "licences/RecompAchievements.txt",
-                                "licences/rcheevos.txt",       "licences/cJSON.txt",
+                                "licences/rcheevos.txt",       "licences/cJSON.txt",      "licences/SLJIT.txt",
                                 // Each game's own achievement list.
                                 "assets/achievements/ibara.json", "assets/achievements/ibarablk.json",
                                 "assets/achievements/pinkswts.json"};
@@ -351,9 +370,7 @@ std::string manifest_note(const std::optional<json::Value> &manifest, const std:
     if (std::binary_search(names.begin(), names.end(), n) && !same_file(exe_dir / path_from_utf8(n), program / path_from_utf8(n)))
       differ.push_back(n);
   if (!same_file(exe_dir / "RoseGarden.exe", program / "RoseGarden.exe")) differ.push_back("RoseGarden.exe");
-  for (const std::string &n : want)
-    if (n.rfind("licences/", 0) == 0 && std::filesystem::file_size(program / path_from_utf8(n), ec) < 200)
-      bad.push_back(n + " is next to empty");
+  const size_t licence_texts = check_licences(program, want, "", bad);
   if (read_text(program / "README.txt").find("Rose Garden " + std::string(program_version())) == std::string::npos)
     bad.push_back("README.txt does not name version " + std::string(program_version()));
   if (!unexpected.empty()) bad.push_back("files that do not belong: " + listed(unexpected));
@@ -423,7 +440,8 @@ std::string manifest_note(const std::optional<json::Value> &manifest, const std:
   contents.ok = bad.empty() && started;
   contents.note = zip.filename().string() + ": " + std::to_string(names.size()) + " files; RoseGarden.exe (the " +
                   "build's own), recomplauncher.json and README.txt at its top, assets/ (with the achievement lists of all "
-                  "three games) and lang/ as the build has them, licences/ (10 texts), the Visual C++ runtime (" + listed(runtime) + "); the program imports " +
+                  "three games) and lang/ as the build has them, licences/ (" + std::to_string(licence_texts) +
+                  " texts, SLJIT's among them), the Visual C++ runtime (" + listed(runtime) + "); the program imports " +
                   std::to_string(imports.size()) + " DLLs, each Windows' own or beside it; the launcher runs " +
                   (runs.empty() ? "NOTHING" : runs) + " of start.program " +
                   (manifest ? programs_listed(*manifest) : std::string("?")) + " from it" + sum_note +
@@ -530,7 +548,7 @@ std::string manifest_note(const std::optional<json::Value> &manifest, const std:
                                       "licences/SDL3.txt", "licences/miniz.txt", "licences/stb_truetype.txt",
                                       "licences/Noto-fonts-OFL.txt", "licences/RecompAchievements.txt",
                                       "licences/rcheevos.txt", "licences/cJSON.txt", "licences/AppImage-runtime.txt",
-                                      "assets/achievements/ibara.json", "assets/achievements/ibarablk.json",
+                                      "licences/SLJIT.txt", "assets/achievements/ibara.json", "assets/achievements/ibarablk.json",
                                       "assets/achievements/pinkswts.json"};
   std::set<std::string> same;  // files the release must hold as the build has them beside the program
   for (const char *dir : {"assets", "lang"})
@@ -548,9 +566,7 @@ std::string manifest_note(const std::optional<json::Value> &manifest, const std:
         !same_file(exe_dir / path_from_utf8(n), tar_dir / path_from_utf8(n)))
       differ.push_back(n);
   if (!same_file(this_program(), tar_dir / "RoseGarden")) differ.push_back("RoseGarden");
-  for (const std::string &n : want)
-    if (n.rfind("licences/", 0) == 0 && std::filesystem::file_size(tar_dir / path_from_utf8(n), ec) < 200)
-      bad.push_back(n + " is next to empty");
+  const size_t licence_texts = check_licences(tar_dir, want, "", bad);
   if (!unexpected.empty()) bad.push_back("files in the tarball that do not belong: " + listed(unexpected));
   if (!missing.empty()) bad.push_back("MISSING from the tarball: " + listed(missing));
   if (!differ.empty()) bad.push_back("not as the build has them: " + listed(differ));
@@ -648,7 +664,7 @@ std::string manifest_note(const std::optional<json::Value> &manifest, const std:
       tgz.filename().string() + " (" + std::to_string(std::filesystem::file_size(tgz, ec)) + " bytes): " +
       std::to_string(names.size()) + " files; RoseGarden (the build's own, mode 755), recomplauncher.json and " +
       "README.txt (the Linux words) at its top, assets/ (with the achievement lists of all three games) and lang/ as " +
-      "the build has them, licences/ (11 texts); the program needs " + listed(needs.libraries) + " (each glibc's own" +
+      "the build has them, licences/ (" + std::to_string(licence_texts) + " texts, SLJIT's among them); the program needs " + listed(needs.libraries) + " (each glibc's own" +
       (unmet.empty() ? "" : ", NOT all") + "), loader " + needs.interpreter + ", glibc symbols up to " +
       needs.newest_glibc + "; " + app.filename().string() + " (" + std::to_string(std::filesystem::file_size(app, ec)) +
       " bytes, " + (type2 ? "type 2" : "NOT type 2") + "): the same " + std::to_string(names.size()) +
@@ -760,7 +776,7 @@ bool mac_system_library(const std::string &path) {
                                 "licences/THIRD_PARTY.md", "licences/MAME.txt", "licences/SDL3.txt", "licences/miniz.txt",
                                 "licences/stb_truetype.txt", "licences/Noto-fonts-OFL.txt",
                                 "licences/RecompAchievements.txt", "licences/rcheevos.txt", "licences/cJSON.txt",
-                                app + "MacOS/RoseGarden", app + "_CodeSignature/CodeResources",
+                                "licences/SLJIT.txt", app + "MacOS/RoseGarden", app + "_CodeSignature/CodeResources",
                                 app + "Resources/assets/achievements/ibara.json",
                                 app + "Resources/assets/achievements/ibarablk.json",
                                 app + "Resources/assets/achievements/pinkswts.json"};
@@ -803,9 +819,7 @@ bool mac_system_library(const std::string &path) {
     if (!missing.empty()) bad.push_back(at + "MISSING: " + listed(missing));
     if (!differ.empty()) bad.push_back(at + "not as the build has them: " + listed(differ));
     if (!z.links.empty()) bad.push_back(at + "links, where the app has none: " + listed(z.links));
-    for (const std::string &n : want)
-      if (n.rfind("licences/", 0) == 0 && std::filesystem::file_size(z.dir / path_from_utf8(n), ec) < 200)
-        bad.push_back(at + n + " is next to empty");
+    const size_t licence_texts = check_licences(z.dir, want, at, bad);
     const std::filesystem::path bundle = z.dir / "RoseGarden.app", exe = bundle / "Contents" / "MacOS" / "RoseGarden";
     const std::string bundle_s = path_to_utf8(bundle), exe_s = path_to_utf8(exe);
     const std::string plist_s = path_to_utf8(bundle / "Contents" / "Info.plist");
@@ -877,7 +891,8 @@ bool mac_system_library(const std::string &path) {
              ", Info.plist's " + std::to_string(std::size(plist) - plist_wrong.size()) + " of " +
              std::to_string(std::size(plist)) + " values right, linking " + std::to_string(linked.size()) +
              " libraries, each macOS's own" + (foreign.empty() ? "" : " (NOT all)") + ") with recomplauncher.json, " +
-             "README.txt (the Mac words) and licences/ (10 texts) beside it; the launcher runs " +
+             "README.txt (the Mac words) and licences/ (" + std::to_string(licence_texts) +
+             " texts, SLJIT's among them) beside it; the launcher runs " +
              (runs.empty() ? "NOTHING" : runs) + " from it" + sum;
   }
 

@@ -6,8 +6,9 @@ Run by .github/workflows/release.yml once for the Windows zip, once for the Linu
 two Mac zips, one run at a time (the jobs share a concurrency group): whichever comes first makes the draft, the others
 add to it. Each FILE must
 have its .sha256 beside it, the one line `<sum>  <name>` and a line feed, its sum the file's own; both are attached
-(an attachment of the same name is replaced). Then the release notes are written again from every .sha256 the release
-holds, so they list every file and its sum. A release that is already published is never touched. Needs the GitHub
+(an attachment of the same name is replaced). Then the release notes are written again: docs/release-notes/VERSION.md
+when there is one (else a line for each system's files), and every .sha256 the release holds, so they list every
+file and its sum. A release that is already published is never touched. Needs the GitHub
 CLI (gh) with GH_TOKEN, and Python's standard library.
 """
 
@@ -19,6 +20,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+# The notes' words for players, one file a version (<version>.md); a version with none gets the lines below.
+RELEASE_NOTES = Path(__file__).resolve().parent.parent / "docs" / "release-notes"
 
 # What each system's files are, for the notes.
 ABOUT = (
@@ -56,11 +60,16 @@ def notes(tag: str, version: str) -> str:
             text = f.read_text(encoding="utf-8").split()
             if len(text) == 2:
                 lines[text[1]] = text[0]
-    out = [f"Rose Garden {version}. README.txt in each download says which ROM sets it takes and where its files go. "
-           "No game data is included.", ""]
-    for tail, about in ABOUT:
-        if any(n.endswith(tail) for n in lines):
-            out.append(f"- {about}")
+    written = RELEASE_NOTES / f"{version}.md"
+    if written.is_file():
+        # The version's own words for players (docs/release-notes), then the files.
+        out = [written.read_text(encoding="utf-8").strip()]
+    else:
+        out = [f"Rose Garden {version}. README.txt in each download says which ROM sets it takes and where its files "
+               "go. No game data is included.", ""]
+        for tail, about in ABOUT:
+            if any(n.endswith(tail) for n in lines):
+                out.append(f"- {about}")
     out += ["", "Files and their SHA-256:", ""]
     out += [f"    {name}  SHA-256 {sha}" for name, sha in sorted(lines.items())]
     return "\n".join(out) + "\n"

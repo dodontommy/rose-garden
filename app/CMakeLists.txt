@@ -227,6 +227,8 @@ endif()
 string(REPLACE ";" "\n" rg_pin_text "${RG_SCHEMA_PIN}")
 file(WRITE ${RG_PACKAGE_DIR}/recomplauncher.schema.source "${rg_pin_text}\n")
 
+# SLJIT's source, as runner/recomp fetched it: its licence goes into the release's licences/.
+FetchContent_GetProperties(sljit SOURCE_DIR rg_sljit_src)
 # The release zip, remade whenever the program or anything packed with it changes (target rosegarden-zip), with the
 # Visual C++ runtime the program is linked against beside it.
 set(RG_RUNTIME_DIR "")
@@ -252,7 +254,7 @@ if(RG_RUNTIME_DIR)
             $<TARGET_FILE_DIR:RoseGarden>/assets/achievements
     COMMAND ${CMAKE_COMMAND} -DBUILD_DIR=$<TARGET_FILE_DIR:RoseGarden> -DOUT_DIR=${RG_PACKAGE_DIR}
             -DRUNTIME_DIR=${RG_RUNTIME_DIR} -DSDL_LICENSE=${sdl3_SOURCE_DIR}/LICENSE.txt
-            -DRL_ACH_DIR=${rl_achievements_SOURCE_DIR}
+            -DRL_ACH_DIR=${rl_achievements_SOURCE_DIR} -DSLJIT_LICENSE=${rg_sljit_src}/LICENSE
             -P ${PROJECT_SOURCE_DIR}/packaging/make_release.cmake
     DEPENDS RoseGarden ${rg_packed} ${rg_lists} ${CMAKE_CURRENT_SOURCE_DIR}/VERSION
             ${PROJECT_SOURCE_DIR}/recomplauncher.json
@@ -282,6 +284,7 @@ elseif(APPLE)
     COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/recomplauncher.json ${RG_PACKAGE_DIR}/recomplauncher.json
     COMMAND ${CMAKE_COMMAND} -DSYSTEM=macos -DBUILD_DIR=$<TARGET_BUNDLE_DIR:RoseGarden>/.. -DOUT_DIR=${RG_PACKAGE_DIR}
             -DSDL_LICENSE=${sdl3_SOURCE_DIR}/LICENSE.txt -DRL_ACH_DIR=${rl_achievements_SOURCE_DIR}
+            -DSLJIT_LICENSE=${rg_sljit_src}/LICENSE
             -P ${PROJECT_SOURCE_DIR}/packaging/make_release.cmake
     COMMAND ${CMAKE_COMMAND} -E touch ${RG_MAC_STAMP}
     DEPENDS RoseGarden ${rg_packed} ${rg_lists} ${CMAKE_CURRENT_SOURCE_DIR}/VERSION

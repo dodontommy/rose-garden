@@ -1,7 +1,7 @@
 # Builds the release zip from a release build (docs/spec/launcher.md, "The release"):
 #
 #   cmake -DBUILD_DIR=build/release [-DOUT_DIR=DIR] [-DRUNTIME_DIR=DIR] [-DSDL_LICENSE=FILE] [-DRL_ACH_DIR=DIR]
-#         -P packaging/make_release.cmake
+#         [-DSLJIT_LICENSE=FILE] -P packaging/make_release.cmake
 #
 # With -DSYSTEM=linux it makes OUT_DIR/stage alone, the Linux release's folder (no zip): the program RoseGarden in
 # place of RoseGarden.exe and the Microsoft runtime, packaging/linux/README.txt as README.txt, the rest the same;
@@ -105,6 +105,13 @@ foreach(_f LICENSE sdk/third_party/rcheevos/LICENSE sdk/third_party/cjson/LICENS
     message(FATAL_ERROR "Recomp Achievements' ${_f} is not in ${RL_ACH_DIR}: give its source as -DRL_ACH_DIR")
   endif()
 endforeach()
+# SLJIT's source as the build fetched it (runner/recomp/CMakeLists.txt): the recompiler links it into the program.
+if(NOT SLJIT_LICENSE)
+  set(SLJIT_LICENSE "${BUILD_DIR}/_deps/sljit-src/LICENSE")
+endif()
+if(NOT EXISTS "${SLJIT_LICENSE}")
+  message(FATAL_ERROR "SLJIT's licence is not at ${SLJIT_LICENSE}: give it as -DSLJIT_LICENSE")
+endif()
 
 # The folder as it goes into the zip, made afresh.
 set(STAGE "${OUT_DIR}/stage")
@@ -137,6 +144,7 @@ configure_file("${ROOT}/app/assets/fonts/OFL.txt" "${STAGE}/licences/Noto-fonts-
 configure_file("${RL_ACH_DIR}/LICENSE" "${STAGE}/licences/RecompAchievements.txt" COPYONLY)
 configure_file("${RL_ACH_DIR}/sdk/third_party/rcheevos/LICENSE" "${STAGE}/licences/rcheevos.txt" COPYONLY)
 configure_file("${RL_ACH_DIR}/sdk/third_party/cjson/LICENSE" "${STAGE}/licences/cJSON.txt" COPYONLY)
+configure_file("${SLJIT_LICENSE}" "${STAGE}/licences/SLJIT.txt" COPYONLY)
 # stb_truetype keeps its licence at the end of the header.
 file(READ "${ROOT}/app/third_party/stb/stb_truetype.h" _stb)
 string(FIND "${_stb}" "This software is available under 2 licenses" _from)
