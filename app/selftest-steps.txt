@@ -117,3 +117,7 @@ stray-file-marks-nothing
 zip-in-zip
 ach-session-game
 ach-other-game-said
+next-drop-ibara
+next-drop-blk
+next-drop-pink
+next-drop-replays

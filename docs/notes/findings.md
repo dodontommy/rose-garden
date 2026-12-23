@@ -893,7 +893,9 @@ game in every run (`gadget-rank-moves`, `gadget-medal-chain`, `gadget-item-order
   starts again from the first. Codes (the switch at 0x0C06B76E): 0, 2, 4-7 the kind of that number; 1 an option of a
   type picked by chance; 3 a medal at the chain's step; 8-14 an option of type code - 8. Verified: the place moved on
   at frames 2379, 2653, 2689, 2998 and 3587, and each time the item that came into the air was the one the gadget
-  showed the frame before (power, medal of step 0, power, medal of step 1, option of type 5).
+  showed the frame before (power, medal of step 0, power, medal of step 1, option of type 5). Not only carriers take
+  from it, most items never do, and the place is indexed by a byte, not picked by a flag: "What takes from the drop
+  order" below.
 - **Left out.** The other two games' are in "Gadgets for Black Label and Pink Sweets". The option types' names are not
   known: the gadget says OPTION. Player 2's values are at the same offsets in their block but were not checked; the
   gadgets show player 1's.
@@ -1053,7 +1055,8 @@ Drawn by 0x0C0703C0, called from 0x0C06CA14.
 - **Items**: 0x160 slots of 0x6C bytes from 0x0C5B68EC; in the air with the flags 0xC0800000 and a kind of 0 power, 1
   option, 2 medal, 3 1UP, 4 bonus (handlers from 0x0C1087F4). The order is 8 pairs, kind and type, at 0x0C108E36: power,
   medal, power, medal, power, medal, option, medal; its place 0x0C4240A4 (+ the demonstration's byte 0x0C3AE11C).
-  Verified: 10 drops of 10, one more taken by the ship in the very frame it came.
+  Verified: 10 drops of 10, one more taken by the ship in the very frame it came. The 1UP rule is the spawn's, for any
+  item made in the upper half, not the carrier's: "What takes from the drop order" below.
 - **No medal gadget.** A step byte (0x0C5C0162) exists, but Pink Sweets has no medal chain as Ibara has it.
 - **Shield**: the charge grows by one a frame from 20 frames after the shot (from the start of a short press) to 0x80, and
   goes to 0 when the shot is pressed; a full one is let go as the rose (0x0C0984B0). Verified: 655 changes, and the bar on
@@ -1161,7 +1164,8 @@ continues and a credit without, `--cpu-timing cache`:
 - **Correction to the gadgets' findings: the byte at 0x0C21CA15 is not the stage.** It stays 0 through every stage of
   a credit and is 1 in the attract demo; the code at 0x0C06B868 uses it ×8 into 0x0C21CC8C, likely the ship chosen.
   (The drop-order place it indexes is then per ship, not per stage; the gadget does not depend on it.) Not used as a
-  demo flag: the counter (0 in the demo) is.
+  demo flag: the counter (0 in the demo) is. The drop order's spawn indexes its place and its kill count by this byte's
+  value; the gadget now reads them so ("What takes from the drop order").
 
 **Events, lists and scores.** 27 achievements (450 points), each an event the tracker fires at its frame, at most
 once a credit (`ach_tracker_events`): each stage's clear and boss, the game cleared, one-credit stage 1, stage 3 and
@@ -1405,3 +1409,76 @@ sample values; LUFS is ITU-R BS.1770 integrated loudness of the mono signal, res
   999,000 once the ship is in play (`Machine::poke_work_ram`, the gadgets' lives and score), so the first life lost
   ends it quickly and the next points fire `score_1m`, an event all three lists have. Started for Ibara, Black Label's
   and Pink Sweets' credits then put no line at all on the pipe; Ibara's sends `boss_1`, `score_1m` and its score.
+
+## What takes from the drop order (the `drop-order` task, 2026-12-22)
+
+The owner, after playing Ibara and Pink Sweets: the next-item gadget was "either updating too slow or just wrong".
+Read in each game's program (work RAM dumped by the headless runner, read with unidasm, callers found by their literal
+pools), then counted in play: the runner's `--watch` on the order's place, the kill counts and the flags and kinds of
+every item slot over a credit of 22,000 frames with the achievements' presses and a coin and Start every 300 frames
+(`--cpu-timing cache`, the runner's clock), and the caller of each kind of item named by `--cputrace` of the frames it
+came in (scripts under local/, thrown away); then in the program over a credit through the first boss of each game and
+the owner's two replays (`next-drop-ibara`, `next-drop-blk`, `next-drop-pink`, `next-drop-replays`,
+`app/src/drop_selftest.cpp`).
+
+- **The spawn** (Ibara 0x0C06B730, Black Label 0x0C07CC00, Pink Sweets 0x0C082AB0) takes a code. Code 0 takes the order's
+  next and moves the place on; any other code is that item, and the order is left alone. The place is the byte at
+  `drop_place` + the value of the index byte (0x0C21CA15, 0x0C22E015, 0x0C3AE11C), which was 0 in every credit and 1
+  in the title's demonstration. The gadget added 1 when that byte was not 0, which gives the same place for those two
+  values; it now adds the value, as the spawn does.
+- **Only two things give code 0.** Ibara's enemy death routine 0x0C06CB10 (called from the death handlers, e.g.
+  0x0C0A1030; Black Label's 0x0C07DCE0), for an enemy that dies within 104 pixels of the playfield's middle across and
+  more than 64 above its foot: one whose flags hold 0x04000000, an item carrier, takes from the order at once and sets
+  the count to 0; any other adds one to the count (the byte at 0x0C27DFF4 + the index byte; Black Label 0x0C297A38), and
+  the fifth takes from the order and sets it to 0. Black Label also takes on every kill while the long at 0x0C297498 is
+  above 6 (read in the code only: the long went 0 to 3 in the credit, up as options were taken and to 0 as lives were
+  lost; what it is was not looked for). Pink Sweets' 0x0C083AC0 counts at 0x0C453AAC + the index byte and the tenth
+  takes, while the byte at 0x0C3B298C is 0 (0 in every credit seen); its carriers call 0x0C083CD0 with code 0 (traced at
+  its call 0x0C083D66).
+- **Everything else is a fixed code** (Ibara, each traced): the ship hit scatters its own level (4), options (13, 1) and
+  bombs (5) through 0x0C06CC20 from 0x0C064A3A to 0x0C064B76; bonuses are code 7 through 0x0C06CC20 from 0x0C0A9F12;
+  ground targets give pieces (2) and medals (3) through 0x0C06CE70 (flags 0xD0000010) from 0x0C0A0A7E and 0x0C0A7730;
+  an enemy's part gives a medal through 0x0C06CD90 (flags 0xD0004000) from 0x0C07782E. Black Label's are the same
+  routines at 0x0C07CD80, 0x0C07DE60 and 0x0C07DF30.
+- **Counted over the runner's credits** (items after the coin):
+
+  | | Items | From the order, as shown the frame before | Of them the last of the count / a carrier | From elsewhere |
+  |---|---|---|---|---|
+  | Ibara | 1,004 | 55 of 55, 1 more taken in the frame it came | 34 / 22 | 949: 607 bonus, 203 pieces, 66 options, 37 levels, 18 medals, 11 bombs, 7 more in a frame the order moved |
+  | Black Label | 557 | 33 of 33 | 24 / 9 | 524: 279 bonus, 133 pieces, 47 options, 33 levels, 22 medals, 8 bombs, 2 more |
+  | Pink Sweets | 89 | 22 of 22, 3 more taken in the frame they came | 11 / 14 | 67: 64 bonus, 2 options, 1 medal |
+
+- **In the program** (each frame's reading of the panel against `drop_selftest.cpp`'s own reading of the game), four
+  groups of the self-test, each a start of its own and under two minutes alone (80, 76, 92 and 104 s on the worker's
+  machine; a first try that watched the other groups' credits and played the replays after the whole run put the
+  self-test past the gate's time). Each credit has the achievements' presses, continued, fast-forwarded 24 board frames
+  to a drawing; stage 1's boss's health is set to 2 once it has been fought 900 of the game's frames, and Pink Sweets'
+  hits for a 1UP are set 700 frames after the coin and again after each 1UP (three times). Ibara's
+  (`next-drop-ibara`, 6,934 frames of play, the boss from 7,221, beaten at 8,757), 341 items: 16 of 16 from the order
+  shown the frame before (7 power, 6 medals, 3 options), 325 from elsewhere (215 bonus, 60 pieces, 32 options, 14
+  levels, 4 bombs), the panel's order unchanged by each. Black Label's (`next-drop-blk`, 6,864 frames, the boss from
+  7,154 to 8,501), 150: 23 of 23 (10 power, 9 medals, 4 options), 127 elsewhere (82 pieces, 19 bonus, 15 options, 9
+  levels, 2 bombs). Pink Sweets' (`next-drop-pink`, 10,027 frames, the boss from 11,184 to 12,094), 15: 14 of 14
+  with three 1UPs from the upper half (5 power, 5 medals, 1 option, 3 1UPs), 1 more taken in the frame it came, 1
+  bonus. The owner's replays (`next-drop-replays`, 60 board frames to a drawing): Ibara's (ibara-20261221-160352,
+  3,335 frames of play), 133 items: 13 of 13 from the order (6 power, 5 medals, 2 options), 120 from elsewhere (54
+  bonus, 52 pieces, 9 options, 4 levels, 1 bomb); Pink Sweets' (pinkswts-20261221-160751, 7,096 frames of play), 38:
+  18 of 18 from the order (9 medals, 7 power, 2 options), 20 from elsewhere (15 bonus, 4 options, 1 medal). In every
+  frame of play the panel's place and kill count were the game's.
+- **So the gadget was never wrong about the order, and claimed what the order does not give.** Its title ("NEXT DROP")
+  and its settings line ("what the next item carrier drops") named every drop; 9 in 10 of the items in the owner's Ibara
+  credit and half in Pink Sweets' came from elsewhere, and the order moved once every 256 frames of play there, so it
+  looked slow and wrong. No reading was late: the panel reads after every board frame and draws the last. The place
+  moved with no item seen only when the ship took it in the same frame (1 and 3 times above); the panel follows the
+  place in that frame. No table was wrong.
+- **Pink Sweets' 1UP is the spawn's** (0x0C082AB0, before it looks at the code): past 2,500 hits, in any mode but 3 (the
+  byte at 0x0C4535F6), an item made higher than 0xA0 is a 1UP whatever its code, and the place does not move. So with
+  the hits there the next item made in the upper half is the 1UP, carrier or not, and the order's next comes lower down.
+- **The panel now** ("DROP ORDER", the Gadgets page's "Drop order"): the order's next item large, its place in the order
+  in the title band (Full only: Compact's band has room for the title alone), the kills counted toward the next as pips
+  beside it (5 or 10, the last ringed; all lit while Black Label takes on every kill; left out where the words on their
+  line leave no room), a line saying who takes it ("CARRIER OR 5TH KILL", "CARRIER OR 10TH KILL"), and the items
+  after it. With Pink Sweets' hits there: "1UP" and "TOP HALF", and under it "LOWER" and the order's item. Items from
+  elsewhere do not touch it. Pictures (the panel as it was the frame before, over the board the frame after):
+  `next-drop-<game id>-order.png` (before an order's drop), `next-drop-<game id>-other.png` (before another's),
+  `next-drop-pinkswts-1up.png`.

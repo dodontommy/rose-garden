@@ -1540,6 +1540,8 @@ void App::selftest_begin() {
     add_zip_steps();  // selftest_zip.cpp
   if (opt_.selftest_phase >= kSessionSelftestFirst && opt_.selftest_phase <= kSessionSelftestLast)
     add_session_steps();  // ach_session_selftest.cpp
+  if (opt_.selftest_phase >= kDropIbaraSelftestPhase && opt_.selftest_phase <= kDropPinkSelftestPhase)
+    add_drop_steps();  // drop_selftest.cpp
 }
 
 void App::add_display_steps() {
@@ -3446,7 +3448,8 @@ void App::selftest_tick() {
   SelfTest &t = *st_;
   if (opt_.selftest_phase == kGadgetSelftestPhase) gadget_tick();
   if (opt_.selftest_phase == kPlayGadgetSelftestPhase) play_gadget_tick();
-  ach_tick();  // the achievements' starts' presses (ach_selftest.cpp)
+  ach_tick();   // the achievements' starts' presses (ach_selftest.cpp)
+  drop_tick();  // the drop order's pictures, in its credits (drop_selftest.cpp)
   if (machine_ && mode_ == Mode::kGame && opt_.selftest_phase == 1) {
     // The game's inputs, by the machine's frame (the next frame to run is frame() + 1).
     const uint64_t frame = machine_->frame() + 1;
@@ -3856,6 +3859,10 @@ int run_selftest(const Options &options) {
       {"loudness", [&] { loudness_selftests(log, options, first); }},
       {"select", select},
       {"zip", [&] { zip_selftests(log, options, first); }},
+      {"drop-ibara", [&] { drop_selftests(log, options, first, kDropIbaraSelftestPhase); }},
+      {"drop-blk", [&] { drop_selftests(log, options, first, kDropBlkSelftestPhase); }},
+      {"drop-pink", [&] { drop_selftests(log, options, first, kDropPinkSelftestPhase); }},
+      {"drop-replays", [&] { drop_selftests(log, options, first, kDropReplaySelftestPhase); }},
   };
   const char *only = SDL_getenv("ROSEGARDEN_SELFTEST_GROUP");
   const std::string group = only ? only : "";

@@ -35,6 +35,10 @@ struct App::SelfTest {
   uint64_t stage_frames = 0;  // loops spent in this stage
   bool waiting_for_art = true;
   bool hold_machine() const { return waiting_for_art; }
+  // Board frames a loop runs fast-forwarded where a start draws nothing it looks at (0: kFastForward, as the player's).
+  int fast_frames = 0;
+  // A start wants a picture of the frame just run: the loop runs no more frames (cleared each loop, drop_tick).
+  bool stop_loop = false;
 
   SDL_JoystickID pad_id = 0;  // the virtual pad that presses fire and walks the menus
   SDL_Joystick *pad = nullptr;

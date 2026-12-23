@@ -628,8 +628,10 @@ bool App::pump_events() {
 int App::frames_due() {
   const bool slow = slow_ && !fast_ && mode_ == Mode::kGame;
   if (selftest_mode() && !real_timing_) {
-    // As fast as it goes, nobody watching: one frame a loop, three fast-forwarded, one every other in slow motion.
+    // As fast as it goes, nobody watching: one frame a loop, three fast-forwarded (or as many as a start that looks at
+    // no picture asks), one every other in slow motion.
     if (slow) return (slow_phase_ = !slow_phase_) ? 1 : 0;
+    if (fast_ && st_ && st_->fast_frames > 0) return st_->fast_frames;
     return fast_ ? kFastForward : 1;
   }
   const uint64_t now = SDL_GetTicksNS();
@@ -679,8 +681,8 @@ void App::run_frame(bool live) {
   if (player_) {
     player_->apply(*machine_);  // a replay: the inputs it recorded, not the player's
   } else {
-    // Four self-tests' presses, by the frame; nothing outside them.
-    if (st_) ach_inputs(), versus_inputs(), games_gadget_inputs(), games_ach_inputs(), session_inputs();
+    // The self-tests' presses, by the frame; nothing outside them.
+    if (st_) ach_inputs(), versus_inputs(), games_gadget_inputs(), games_ach_inputs(), session_inputs(), drop_inputs();
     input_.apply(*machine_, live);
     rec_.note(*machine_);  // what the board is given, frame by frame, for the credit's replay
   }
@@ -688,7 +690,7 @@ void App::run_frame(bool live) {
   const bool plain = !player_ && !rec_.casual;
   gadgets_.after_frame(*machine_, SDL_GetTicksNS(), plain);  // they read; they change nothing
   if (const std::string e = gadgets_.take_problem(); !e.empty()) warn(e);
-  if (st_) versus_after_frame(), games_gadget_after_frame(), games_ach_after_frame();
+  if (st_) versus_after_frame(), games_gadget_after_frame(), games_ach_after_frame(), drop_after_frame();
   ach_.after_frame(*machine_, plain);  // reads too; reports a plain credit's
   sound_.clear();
   machine_->take_sound(sound_);
@@ -1244,7 +1246,8 @@ int App::run() {
           steps_ = 0;
           last_tick_ns_ = SDL_GetTicksNS();
         } else {
-          for (int n = frames_due(); n > 0 && !replay_done_; --n, ++ran) run_frame(live);
+          // A self-test that wants a picture of the frame just run ends the loop's frames there.
+          for (int n = frames_due(); n > 0 && !replay_done_ && !(st_ && st_->stop_loop); --n, ++ran) run_frame(live);
         }
       }
       if (ran) update_picture();

@@ -147,8 +147,9 @@ PlayReading read_play(const ibara::Machine &m, const GadgetMemory *mem) {
     p.speeds_up = round < 3;
   }
   if (mem->hits) {
+    // The spawn (0x0C082AB0) gives the 1UP past 2,500 hits, in any mode but 3, to an item made higher than 0xA0.
     p.hits = static_cast<int>(ram.u16(mem->hits)) - static_cast<int>(ram.u16(mem->hits_less));
-    p.extend_next = p.hits >= kExtendHits;
+    p.extend_next = p.hits >= kExtendHits && !(mem->extend_mode && ram.u8(mem->extend_mode) == 3);
   }
   if (mem->medal_step) {
     p.medal_step = std::min(static_cast<int>(ram.u8(mem->medal_step)), kMedalSteps - 1);
@@ -168,7 +169,15 @@ PlayReading read_play(const ibara::Machine &m, const GadgetMemory *mem) {
     p.items_sub[i] = static_cast<int>(ram.u32(a + 8));
     p.medals_out += p.items_out[i] == kItemMedal;
   }
-  p.drop_place = static_cast<int>(ram.u8(mem->drop_place + (ram.u8(mem->demo) ? 1 : 0)));
+  // The spawn's own reading (Ibara's 0x0C06B742): the place is the byte at drop_place + the index byte's value, which is
+  // 0 in a credit of player 1 and 1 in the demonstration; the kills it counts toward the next, at kills + that value.
+  const uint32_t index = ram.u8(mem->drop_index);
+  p.drop_place = static_cast<int>(ram.u8(mem->drop_place + index));
+  if (mem->kills && !(mem->kills_off && ram.u8(mem->kills_off) != 0)) {
+    p.kills_every = mem->kills_every;
+    p.kills = std::min(static_cast<int>(ram.u8(mem->kills + index)), mem->kills_every - 1);
+    p.every_kill = mem->every_kill && static_cast<int32_t>(ram.u32(mem->every_kill)) > 6;
+  }
   std::vector<uint8_t> order;
   if (mem->drop_pairs) {
     for (uint32_t i = 0; i < kPinkDrops; ++i)
@@ -183,6 +192,7 @@ PlayReading read_play(const ibara::Machine &m, const GadgetMemory *mem) {
       order.push_back(static_cast<uint8_t>(c));
     }
   }
+  p.drop_length = static_cast<int>(order.size());
   if (!order.empty())
     for (size_t i = static_cast<size_t>(p.drop_place); p.next_codes.size() < 6; ++i) {
       if (i >= order.size()) i = 0;
@@ -443,34 +453,94 @@ void Gadgets::draw_lives(const SDL_FRect &box, bool full) {
     fill_rect(r_, {b.x, b.y, std::max(1.0f, std::round(b.w * static_cast<float>(have) / static_cast<float>(need))), b.h}, rgb(kGold));
 }
 
+// The drop order (findings.md, "What takes from the drop order"): what it gives next, large; who takes it (an item
+// carrier shot down, or the last kill of a count, whose kills so far stand as pips); and what it gives after. Items from
+// anything else never move it, so the panel neither claims nor follows them. Pink Sweets' 1UP, when the hits are there,
+// comes instead of whatever is made next in the upper half: the panel then says both, the 1UP up there and the order's
+// item lower down.
 void Gadgets::draw_items(const SDL_FRect &box, bool full) {
   const float u = u_;
-  header(box, "NEXT DROP", full ? 46.0f : 42.0f);
+  header(box, "DROP ORDER", full ? 46.0f : 42.0f);
   const PlayReading &p = play_;
   const float left = box.x + std::round(24 * u), right = box.x + box.w - std::round(24 * u);
   const SDL_FColor dim = rgb(kCream, 0.62f);
-  const float y0 = box.y + std::round((full ? 66 : 56) * u);
+  const float y0 = box.y + std::round((full ? 60 : 52) * u);
   const int nk = full ? 4 : 3;
   if (!p.in_play || p.next_codes.empty()) {
     waiting(box, y0, nk);
     return;
   }
-  // The next carrier's drop, large, in its colour; a medal's worth beside it.
+  // Where the order stands, in the title band (Compact's band has room for the title alone). A place at or past the
+  // order's end gives the first next (read_play wraps the codes the same way), so it is shown as the first.
+  if (full && p.drop_length > 0) {
+    const int at = p.drop_place >= 0 && p.drop_place < p.drop_length ? p.drop_place : 0;
+    band_right(box, std::to_string(at + 1) + "/" + std::to_string(p.drop_length), full, rgb(0xffffff, 0.85f));
+  }
+  // What comes next, large, in its colour.
+  const bool extend = p.extend_next && p.next_codes.size() > 1;
   const GadgetDrop next = gadget_drop(p.next_codes[0], p.medal_step);
   float x = type(gadget_item_name(next.kind), left, y0, 0, nk, rgb(item_colour(next.kind)));
   const float base = y0 + type_h(0, nk) - type_h(0, 2);
-  if (next.kind == kItemMedal && p.medal_value) type(std::to_string(p.medal_value), x + std::round(14 * u), base, 0, 2, rgb(0xffffff, 0.9f));
-  // Pink Sweets' 1UP comes only from a carrier shot down in the upper half (higher than 0xA0); one lower drops what the
-  // order has next, which stands first below.
-  if (full || p.extend_next) {
-    const std::string place = p.extend_next ? "TOP HALF" : "#" + std::to_string(p.drop_place + 1);
-    type(place, right - type_w(place, 0, 2), base, 0, 2, p.extend_next ? rgb(0xffffff, 0.9f) : dim);
+  const float ly = y0 + type_h(0, nk) + std::round((full ? 12 : 9) * u), lh = type_h(0, 2);
+  if (extend) type("TOP HALF", right - type_w("TOP HALF", 0, 2), base, 0, 2, rgb(kGold));
+
+  // The kills counted toward the next, as pips at the right: beside the item, or (under Pink Sweets' 1UP) on the line
+  // below, wherever the words on that line leave them room. The last pip is the kill that takes from the order.
+  float pips_x = right, pw = 0, pg = 0;
+  if (p.kills_every > 0) {
+    pw = std::round((p.kills_every > 5 ? (full ? 9 : 5) : (full ? 16 : 11)) * u);
+    pg = std::round((p.kills_every > 5 ? (full ? 4 : 2) : (full ? 5 : 4)) * u);
+    pips_x = right - (pw + pg) * static_cast<float>(p.kills_every) + pg;
   }
+  const float clear = std::round(12 * u);
+  float words_end = extend ? left : x;  // where the words on the pips' line end
+  // A medal's worth beside it, where it has room before the pips.
+  if (!extend && next.kind == kItemMedal && p.medal_value) {
+    const std::string worth = std::to_string(p.medal_value);
+    if (x + std::round(14 * u) + type_w(worth, 0, 2) + clear <= pips_x)
+      words_end = type(worth, x + std::round(14 * u), base, 0, 2, rgb(0xffffff, 0.9f));
+  }
+  const float room = right - left;
+  if (extend) {
+    // Lower down the order's own.
+    const GadgetDrop low = gadget_drop(p.next_codes[1], p.medal_step);
+    const float lx = type("LOWER", left, ly, 0, 2, dim) + std::round(10 * u);
+    words_end = type(gadget_item_name(low.kind), lx, ly, 0, 2, rgb(item_colour(low.kind)));
+  } else {
+    // In the panel's own words: an item carrier, or the last of the count of other kills.
+    const std::string nth = std::to_string(p.kills_every) + "TH KILL";
+    std::vector<std::string> says;
+    if (p.kills_every == 0)
+      says = {"ITEM CARRIER", "CARRIER"};
+    else if (p.every_kill)
+      says = {"CARRIER OR ANY KILL", "ANY KILL"};
+    else
+      says = {"CARRIER OR " + nth, "CARRIER/" + nth, "CARRIER/KILL " + std::to_string(p.kills_every), nth};
+    for (const std::string &s : says)
+      if (type_w(s, 0, 2) <= room || &s == &says.back()) {
+        type(s, left, ly, 0, 2, dim);
+        break;
+      }
+  }
+  if (p.kills_every > 0 && words_end + clear <= pips_x) {
+    const float ph = std::round(lh * 0.75f);
+    const float py = (extend ? ly : base) + std::round((lh - ph) / 2);
+    for (int i = 0; i < p.kills_every; ++i) {
+      const SDL_FRect pip{pips_x + (pw + pg) * static_cast<float>(i), py, pw, ph};
+      if (p.every_kill || i < p.kills)
+        fill_rect(r_, pip, rgb(kGold, 0.95f));
+      else if (i == p.kills_every - 1)
+        outline(r_, pip, std::max(1.0f, std::round(2 * u)), rgb(kGold, 0.8f));
+      else
+        fill_rect(r_, pip, rgb(kCream, 0.16f));
+    }
+  }
+
   // After it, in order, as chips.
-  const float cy = y0 + type_h(0, nk) + std::round((full ? 22 : 12) * u), ch = std::round((full ? 34 : 26) * u);
+  const float cy = ly + lh + std::round((full ? 12 : 9) * u), ch = std::round((full ? 32 : 24) * u);
   x = type("THEN", left, cy + std::round((ch - type_h(0, 2)) / 2), 0, 2, dim) + std::round(14 * u);
   const float pad = std::round((full ? 10 : 7) * u), gap = std::round((full ? 8 : 6) * u);
-  for (size_t i = 1; i < p.next_codes.size(); ++i) {
+  for (size_t i = extend ? 2 : 1; i < p.next_codes.size(); ++i) {
     const GadgetDrop d = gadget_drop(p.next_codes[i], p.medal_step);
     const char *name = gadget_item_name(d.kind);
     const float cw = type_w(name, 0, 2) + 2 * pad;

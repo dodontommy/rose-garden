@@ -5,6 +5,7 @@ blk: base
 pink: base
 ach: base
 boss: base
+drop-ibara: base
 pace: base
 rank-gauge: base
 gadgets: base
@@ -12,6 +13,9 @@ play-gadgets: base
 packaging: base
 zip: base
 pink-ach: pink
+drop-pink: pink
+drop-blk: blk
+drop-replays: blk pink
 loudness: blk pink
 blk-ach: blk
 pink-gadgets: pink

@@ -134,6 +134,13 @@ void session_selftests(SelftestLog &log, const Options &options, const std::file
 // data folder (its art is copied).
 constexpr int kZipSelftestPhase = 40, kZipAgainSelftestPhase = 41;
 void zip_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// The drop order's panel (drop_selftest.cpp), a group for each of these: a credit to stage 1's boss of Ibara, of Black
+// Label and of Pink Sweets (each other game's where ROSEGARDEN_SELFTEST_ROMS holds its set, else its step reported
+// skipped), and a start for each game's owner's replay where one is found (else that game reported skipped). `phase`:
+// which. `first`: the first start's data folder (Ibara's art is copied; the other games' from their groups' folders).
+constexpr int kDropIbaraSelftestPhase = 46, kDropReplaySelftestPhase = 47, kDropBlkSelftestPhase = 48,
+              kDropPinkSelftestPhase = 49;
+void drop_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int phase);
 // This process was started by the release-zip-contents step, from the unpacked release, for one start of its own.
 bool selftest_release_child();
 
@@ -301,6 +308,11 @@ class App {
   void add_games_gadget_steps();
   void games_gadget_inputs();
   void games_gadget_after_frame();
+  // The drop order's panel against every item that comes into the air (drop_selftest.cpp), the same way.
+  void add_drop_steps();
+  void drop_inputs();
+  void drop_tick();
+  void drop_after_frame();
   // Their achievements (games_ach_selftest.cpp), the same way.
   void add_games_ach_steps();
   void games_ach_inputs();
