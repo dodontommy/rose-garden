@@ -31,7 +31,8 @@ from pathlib import Path
 
 from ibtools import home
 
-BASE = "rose-garden"  # in the Mac's home folder: main/ (config, corpus, slots) and trees/<worktree>/
+BASE = "rose-garden"  # in the Mac's home folder: main/ (config, corpus, slots) and checked/<worktree>/
+COPIES = "checked"  # was trees/, which older worktrees' tools empty down to five: one was taken away under a gate
 TREES = 14  # the worktrees' copies kept there, the last used
 ROOM = 3  # self-tests of gates there at once
 SSH = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4")
@@ -121,12 +122,12 @@ def _send_references(host: str) -> None:
 def run(tree: Path, command: str, args: list[str]) -> int:
     host = _host()
     name = f"{re.sub(r'[^A-Za-z0-9-]', '-', tree.name)}-{hashlib.sha256(str(tree).lower().encode()).hexdigest()[:8]}"
-    there = f"{BASE}/trees/{name}"
+    there = f"{BASE}/{COPIES}/{name}"
     changed = _send(host, tree, f"~/{there}")
     if command == "check":
         _send_references(host)
     # The oldest copies go; one in use was touched just now.
-    _ssh(host, f"cd {BASE}/trees && ls -t | tail -n +{TREES + 1} | while read -r d; do rm -rf \"./$d\"; done")
+    _ssh(host, f"cd {BASE}/{COPIES} && ls -t | tail -n +{TREES + 1} | while read -r d; do rm -rf \"./$d\"; done")
     print(f"on the Mac ({changed} files changed there):", flush=True)
     line = " ".join(["uv", "run", *COMMANDS[command], *(shlex.quote(a.replace("\\", "/")) for a in args)])
     script = (f"{PATHS}; cd {there} && export FOREMAN_REPO_ROOT=$HOME/{BASE}/main && "
