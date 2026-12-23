@@ -29,6 +29,11 @@ and Linux (the same way each time on the Mac):
 3. If after 1 the credit is the same on every system, keep the cases that failed covered some other way (a scripted
    event), so the rules in 2 are tried.
 
+4. After a start that ended in a crash (the self-test's own `log-crash` makes some), macOS asks "RoseGarden quit
+   unexpectedly while reopening windows; reopen them?" at the next start and waits, before the program can draw: the
+   program has no windows to bring back, so it should never ask a player that, nor hold up a self-test
+   (`ApplePersistenceIgnoreState` and `NSQuitAlwaysKeepsWindows` for the program itself, set before SDL starts).
+
 Also README.md's "Not tried yet" paragraph: the games have now been compared on a Mac too (Apple Silicon, as above) and
 all three play in the self-test there; what is still untried is a person playing on it (sound, pad, full screen), the
 Intel app on an Intel Mac, and Linux on a desktop or a Steam Deck. Update "How it is checked" and findings.md to match."""
@@ -60,7 +65,7 @@ frames a second before and after for the whole machine on both engines, on a qui
 longest frame. If the target cannot be met, say what stands in the way, with numbers, and keep what was gained.
 
 `uv run ibara check` passes unchanged, and `uv run python runner/recomp/prove.py` gives 20 of 20."""
-allowed_paths = ["runner/**", "docs/notes/findings.md"]
+allowed_paths = ["runner/**", "app/src/app_selftest.cpp", "docs/notes/findings.md"]
 
 [[task]]
 id = "screen-picker"
@@ -330,3 +335,87 @@ Record in findings.md each game's rank rules as found, with the program addresse
 Self-test group `rank-story`: for each game a scripted credit in which each cause happens at least once: the sum of
 the causes is the rank's change to the last unit at every stage's end; the same story from its replay."""
 allowed_paths = ["app/**", "runner/**", "docs/notes/findings.md"]
+
+# ---- 0.5.0 (the owner, 2026-12-23: "yes" to starting it): the parts without screens. Each is a module of its own.
+
+[[task]]
+id = "bullets-found"
+kind = "app"
+goal = """Can enemy bullets be told apart, reliably, in all three games? Find out, and build the part that knows.
+
+The wish: an option to recolour or outline enemy bullets so that they are easier to see. Picture only; the game and
+its score untouched. First the question whether it can be done right:
+- Find how each game keeps its bullets (a list in work RAM with places, kinds and states; `uv run ibara cputrace`, the
+  headless runner, findings.md's enemy slots as an example of how it was done there), and how they reach the
+  screen: which draws of the blitter's list are bullets, by their source in video RAM and by the object they belong
+  to. Tell bullets from medals, items, options, explosions, enemies' parts and the player's own shots.
+- Measure it: over each game's long play and boss fights, every bullet the memory holds against every draw taken for
+  one; count the missed and the wrongly taken, and show pictures of the worst frames (self-test pictures, not kept in
+  the repository). The bar for offering it to a player: none missed that can hit, and no other thing marked in more
+  than one frame in a thousand.
+- If it holds: a module `app/src/bullets.*` that gives, for a frame, each enemy bullet's place, size and kind, and one
+  that draws over the finished picture (never into the board's own video RAM) an outline or a colour in a given
+  style, cheap enough for every frame (say what it costs with 500 bullets). No menu entry yet.
+- If a game does not hold to the bar, say so with the numbers and why, and leave that game out.
+Self-test group `bullets`: what the bar asks, on a stretch of each game that passes it."""
+allowed_paths = ["app/**", "runner/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "clip-engine"
+kind = "app"
+goal = """The last thirty seconds as a video file (the engine; its button comes later).
+
+A replay is exact, so nothing has to be recorded while playing: a clip is a stretch of the credit played again in
+the background and written out. A module of its own, `app/src/clip.*`, with nothing drawn:
+- From a replay (the present credit's so far, too) and a range of frames, a worker thread at low priority plays it on a
+  machine of its own and writes a video with sound that people can post: it must open in a browser, in Discord and on a
+  phone. Look for an encoder that is free to ship in a BSD-3-Clause program (no GPL or LGPL, no patent fee: say what you
+  found about each candidate), small, and built from source on Windows, Linux and the Mac; or the system's own encoder
+  where there is one (Media Foundation, VideoToolbox) with a free one elsewhere. Pin what is fetched, with its licence
+  text beside the others.
+- The picture is the board's, scaled by a whole number (3x: 720 x 960) with hard edges, at the board's own rate
+  (60.024 a second; how players round it, checked), the sound the board's own, in step to a frame at the end too.
+- Written to `{data}/<game id>/clips` through a temporary file; progress and cancelling; a clear error when the disk is
+  full. Play stays at full speed while it works, on a computer four times slower too (measure).
+Self-test group `clip`: for each game a ten-second clip made, then read back by a decoder of the test's own or the
+system's: frames, size, length, the picture close to the board's at given frames, the sound in step."""
+allowed_paths = ["app/**", "packaging/**", "THIRD_PARTY.md", "docs/notes/findings.md"]
+
+[[task]]
+id = "museum-engine"
+kind = "app"
+goal = """A museum of each game's own art and music, from the player's ROM set (the engine; its screens come later).
+
+A module of its own, `app/src/museum.*`, with nothing drawn, for the three games:
+- **Music and sounds**: every phrase in the sound chip's ROMs, playable by number with the chip's own decoder: a list
+  with length and whether it loops, which are music (stage, boss, select, ending) and which are effects or voices, told
+  by how the game asks for them in play (findings.md, the sound chip). Titles only where the game itself shows them;
+  otherwise "Stage 1" and such. No titles from memory or from a soundtrack's sleeve.
+- **Pictures**: the characters, bosses, enemies, ships and backgrounds, cut from video RAM as the menus' art is
+  (`app/src/art.*`), put together as the game puts them (a boss of many parts as it stands on the screen), with their
+  animation where it is a plain run of frames. A catalogue by game: what it is, where it comes from, how it was found.
+- All of it is made on the player's PC from their set, on a worker thread, at the first visit, and kept as the menus'
+  art is; the repository gets places and sizes only, never a picture or a sound.
+Record in findings.md how things were found and how much of each game is covered.
+Self-test group `museum`: every entry of each game's catalogue made; none blank, none cut off, none twice; ten of each
+game against what the game itself draws or plays; one sheet of pictures a game for a person to look over."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "ghost-engine"
+kind = "app"
+goal = """A ghost: a second run beside yours, in step (the engine; its screen comes later).
+
+A module of its own, `app/src/ghost.*`, with nothing drawn, for the three games:
+- From a replay, a small track of the ship: its place each frame, whether it is on, hit or bombing, shooting, the
+  score, and the marks that keep two runs in step (each stage's start, each boss's coming and end, by the game's own
+  frame counter; findings.md). Made on a worker thread; kept beside the replay; a few hundred kilobytes a credit at most
+  and stated. It holds no game data and can be shared: a versioned file with a check sum, refused politely when it is
+  damaged, too new or for another game; every number in it is checked before use, as it may come from a stranger.
+- Given the present credit and a track, where the ghost is now: aligned at the start of each stage and boss, so a run
+  that was faster there does not drift away; what to show when one of the two is in a boss and the other is not; the
+  difference in score at each mark.
+- It reads only; the credit is not Casual for having a ghost.
+Self-test group `ghost`: for each game a credit against its own track (same place in every frame) and against another
+credit's; the marks against the game's memory; damaged and foreign files refused, by a thousand made-up ones."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]

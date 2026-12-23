@@ -25,6 +25,9 @@ from ibtools import build, home, slots
 
 REQUIRED = Path("app") / "selftest-steps.txt"  # one step name a line: the steps the program must report
 GROUPS = Path("app") / "selftest-groups.txt"  # the groups they run in, and what each needs first
+# The groups with a step that measures real time (pace-by-clock): they go before the other checks' processes, or a full
+# PC holds the board under its speed and fails them.
+BY_CLOCK = ("first-starts",)
 GROUP_SECONDS = 900  # the longest group takes about a quarter of this with every slot in use
 
 
@@ -40,7 +43,7 @@ def check_exe(tree: Path) -> Path:
 
 
 def _run(cmd: list[str], seconds: int, group: str = "") -> tuple[int | None, str]:
-    low = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+    low = getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0) if group in BY_CLOCK else home.priority()
     # ROSEGARDEN_SELFTEST_ROMS: the folder holding this machine's ROM set zips (ibara.zip, ibarablk.zip...), so the
     # self-test can run its steps for the other games whose sets are there.
     env = {**os.environ, "ROSEGARDEN_SELFTEST_ROMS": str(home.local().romset.parent),
@@ -113,7 +116,8 @@ def run(tree: Path, only: list[str] | None = None) -> int:
     except (OSError, ValueError) as e:
         print(f"FAIL  {e}")
         return 1
-    if not build.build(tree) or not exe(tree).is_file():
+    # On a Mac the release the group `release` checks holds both processors; a quick look needs only this one.
+    if not build.build(tree, universal="release" in groups) or not exe(tree).is_file():
         print("FAIL  RoseGarden.exe was not built")
         return 1
     out = tree / "local" / "selftest"

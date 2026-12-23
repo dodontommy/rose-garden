@@ -138,7 +138,7 @@ def run_mame(sc: Scenario, out: Path, snaps: dict[int, Path] | None = None,
     busy. Used by the pace comparison only."""
     cfg = home.local()
     flags = tuple(f for f in MAME_FLAGS if not (drc and f == "-nodrc"))
-    low = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+    low = home.priority()
     with tempfile.TemporaryDirectory(prefix="ibara-mame-") as tmp:
         t = Path(tmp)
         raw = t / "trace.txt"
