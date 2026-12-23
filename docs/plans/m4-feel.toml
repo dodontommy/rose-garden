@@ -691,6 +691,48 @@ self-test's result file and pictures under build/linux/ as well as the Windows o
 allowed_paths = ["app/**", "runner/**", "packaging/**", "docs/notes/findings.md"]
 
 [[task]]
+id = "log-file"
+kind = "app"
+depends_on = ["linux-build"]
+goal = """The program keeps a log file a player can send with a report.
+
+A player reported "doesn't work" and the launcher's own log held only Proton's start lines: nothing said whether
+the program started, what drew its picture or what it thought of the ROM set. Today it only prints to stderr.
+
+- `{data}/rose-garden.log` in the data folder in use (data_dir.h), opened as the first thing once the folder is
+  known. Each start begins a new file; the one before is kept as `rose-garden.old.log`, and no more. Every line is
+  written through at once, so a crash loses nothing. It stays small: a line said again and again is written once
+  with its count, and the file stops growing at 1 MB with a line that says so.
+- Plain English lines with the seconds since the start. In it: the version and build (Windows or Linux, the
+  compiler), the system's name and version and, when the Windows build runs under Wine or Proton, that and Wine's
+  version (`wine_get_version` in ntdll); processor name and thread count, memory; the start arguments; SDL's
+  version, video driver, renderer and its name, the graphics card where the system tells it, audio driver and
+  format, displays and their sizes, pads as they come and go; whether the launcher started it; each stage of the
+  start as it is reached (settings, window, renderer, sound, menus, game started, first picture shown), so the last
+  line says how far a failed start got; the ROM check: each file's name, size, CRC-32 and expected CRC-32 and the
+  result; every warning and error now printed to stderr (which still go there too); a clean exit as such.
+- A crash is written too: an exception that ends the program, `std::terminate`, and an unhandled exception
+  (Windows) or fatal signal (elsewhere) with its code and the address as an offset in its module. The handler
+  does only what is safe in one, and the system's own crash handling still follows.
+- A failure before the data folder is known or when it cannot be written never stops the program: it goes on
+  without a log and says so on stderr.
+- Private things stay out: the player's home folder is written as `~` wherever a path is logged; no user or
+  computer name, no achievements account or token, nothing of a ROM set's contents beyond names, sizes and sums.
+  Nothing is ever sent anywhere.
+- The program does not wait on the disk while a game plays: nothing is logged per frame.
+- README.md and the packaged README.txt say in one or two sentences where the file is on each system and to attach
+  it to a report. Give them a short section
+  of their own at the end, away from other text: the Linux release task edits the same two files at the same time,
+  as it does packaging/linux and the release self-test; leave those to it. The Game Data panel or Help page (whichever already names folders) names it, in both languages.
+
+Self-test steps: `log-start` (a start's log holds the lines above in order, home folder shown as `~`, the
+user's name nowhere in it), `log-rom-refused` (a damaged set: the file, its sum and the expected one),
+`log-crash` (a child start told by a hidden self-test argument to crash leaves the crash line and its stage),
+`log-kept` (the second start keeps the first's log and no third; the size limit holds), `log-no-folder` (a data
+folder that cannot be written: the program runs)."""
+allowed_paths = ["app/**", "packaging/**", "README.md", "docs/notes/findings.md"]
+
+[[task]]
 id = "linux-release"
 kind = "app"
 depends_on = ["linux-build"]
@@ -734,7 +776,7 @@ allowed_paths = ["app/**", "packaging/**", ".github/workflows/**", "recomplaunch
 [[task]]
 id = "mac-build"
 kind = "app"
-depends_on = ["linux-release"]
+depends_on = ["linux-release", "log-file"]
 goal = """Rose Garden for the Mac: RoseGarden.app, Apple Silicon and Intel.
 
 Nothing on this PC can build or run a Mac program. The proof here is GitHub's macOS runner (the ci.yml
