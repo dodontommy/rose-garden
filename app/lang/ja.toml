@@ -547,3 +547,18 @@ check_more = "ほかに {1} 行（画面に収まりません）"
 # ガイドボタンのないパッドからポーズメニューを開く
 hold_start = "スタート長押し"
 hold_start_note = "1P パッドで 1 秒長押しするとポーズメニュー。"
+
+# 設定 > 画面 > 画面の選択と、別の画面に移った後の確認
+screen_pick = "画面"
+screen_pick_note = "ゲームを映す画面。自動ではシステムに任せます。"
+screen_auto = "自動"
+screen_label = "{1}: {2}、{3} x {4}"
+screen_missing = "{1}（未接続）"
+screen_unnamed = "名前のない画面"
+screen_keep_title = "この画面にしますか？"
+screen_keep_body = "{1} 秒後に元の画面に戻ります。"
+screen_keep = "この画面にする"
+screen_revert = "元に戻す"
+screen_gone = "画面が外れました。{1} に移しました。"
+screen_gone_paused = "画面が外れました。{1} で一時停止中です。"
+screen_back = "{1} に戻しました。"

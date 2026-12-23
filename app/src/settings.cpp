@@ -202,6 +202,20 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
       s.filter_strength = static_cast<int>(std::clamp<long long>((v.i + 5) / 10 * 10, 10, 100));
     } else if (key == "display.brightness" && v.type == T::kInt) {
       s.brightness = static_cast<int>(std::clamp<long long>((v.i + 2) / 5 * 5, 50, 150));
+    } else if (key == "display.screen" && v.type == T::kString && pick(v.s, {"auto", "chosen"}) >= 0) {
+      s.screen.automatic = v.s == "auto";
+    } else if (key == "display.screen_name" && v.type == T::kString) {
+      s.screen.name = v.s;
+    } else if ((key == "display.screen_width" || key == "display.screen_height" || key == "display.screen_x" ||
+                key == "display.screen_y") &&
+               v.type == T::kInt) {
+      const int n = static_cast<int>(std::clamp<long long>(v.i, -1000000, 1000000));
+      (key == "display.screen_width"    ? s.screen.w
+       : key == "display.screen_height" ? s.screen.h
+       : key == "display.screen_x"      ? s.screen.x
+                                        : s.screen.y) = n;
+    } else if (key == "display.screen_same_name" && v.type == T::kInt) {
+      s.screen.same_name = static_cast<int>(std::clamp<long long>(v.i, 0, 64));
     } else if (key == "display.vsync" && v.type == T::kBool) {
       s.vsync = v.b;
     } else if (key == "display.side_panels" && v.type == T::kString && pick(v.s, {"off", "plain", "art"}) >= 0) {
@@ -278,6 +292,9 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
     }
     if (!used) bad.push_back(std::to_string(n));
   }
+  // A screen chosen with nothing to know it by again is Automatic.
+  if (!s.screen.automatic && s.screen.name.empty() && (s.screen.w <= 0 || s.screen.h <= 0)) s.screen = ScreenChoice{};
+  if (s.screen.automatic) s.screen = ScreenChoice{};
   if (!bad.empty()) {
     warning = path_to_utf8(settings_path(data_dir)) + ": line";
     if (bad.size() > 1) warning += "s";
@@ -306,6 +323,17 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   o << "filter_strength = " << s.filter_strength << "  # percent, 10 to 100\n";
   o << "brightness = " << s.brightness << "  # percent, 50 to 150\n";
   o << "window = " << quoted(windows[static_cast<int>(s.window)]) << "  # window, borderless or exclusive\n";
+  o << "screen = " << quoted(s.screen.automatic ? "auto" : "chosen")
+    << "  # auto: where the system puts the window; chosen: the screen below, found by its name, size and place\n";
+  if (!s.screen.automatic) {
+    o << "screen_name = " << quoted(s.screen.name) << "\n";
+    o << "screen_width = " << s.screen.w << "  # pixels\n";
+    o << "screen_height = " << s.screen.h << "\n";
+    o << "screen_x = " << s.screen.x << "  # its place on the desktop\n";
+    o << "screen_y = " << s.screen.y << "\n";
+    if (s.screen.same_name > 1)
+      o << "screen_same_name = " << s.screen.same_name << "  # screens of that name then; with fewer, only its place\n";
+  }
   o << "vsync = " << (s.vsync ? "true" : "false") << "\n";
   o << "side_panels = " << quoted(panels[static_cast<int>(s.side_panels)]) << "  # off, plain or art\n\n";
   o << "[gadgets]\n";

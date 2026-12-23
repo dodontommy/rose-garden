@@ -121,16 +121,53 @@ std::string App::init_sdl() {
   }
   runlog::log_sdl();
   runlog::log_displays();
+  // The screens: the system's, or under --selftest a made-up set (its window never shows or moves on a real one).
+  static MadeUpScreens one_screen;
+  if (one_screen.set.empty()) {
+    ScreenInfo s;
+    s.id = 1;
+    s.name = "Rose Garden self-test screen";
+    s.bounds = s.usable = {0, 0, 1920, 1080};
+    s.mode_w = 1920;
+    s.mode_h = 1080;
+    s.refresh = 60;
+    s.primary = true;
+    one_screen.set = {s};
+  }
+  screen_list_ = opt_.screens ? opt_.screens : selftest_mode() ? &one_screen : &system_screens();
+  refresh_screens();
+  // The window opens hidden, on the screen chosen (else where the system puts it), at a size that fits that screen;
+  // it shows once it is full screen there (apply_window), so it never shows on another first.
+  const int chosen = find_screen(settings_.screen, screens_);
   int w = 1280, h = 720;
-  if (const SDL_DisplayID display = SDL_GetPrimaryDisplay()) {
-    SDL_Rect usable;
-    if (SDL_GetDisplayUsableBounds(display, &usable)) {
-      w = std::max(960, usable.w * 3 / 4);
-      h = std::max(540, usable.h * 3 / 4);
+  {
+    int at = chosen;
+    for (size_t i = 0; i < screens_.size() && at < 0; ++i)
+      if (screens_[i].primary) at = static_cast<int>(i);
+    if (at >= 0) {
+      const SDL_Point size = window_size_for(screens_[static_cast<size_t>(at)]);
+      w = size.x;
+      h = size.y;
     }
   }
+  window_size_ = {w, h};
   SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
-  window_ = SDL_CreateWindow("Rose Garden", w, h, flags);
+  if (selftest_mode()) {
+    window_ = SDL_CreateWindow("Rose Garden", 1280, 720, flags);  // hidden, wherever: the screens are made up
+  } else {
+    const SDL_PropertiesID p = SDL_CreateProperties();
+    SDL_SetStringProperty(p, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Rose Garden");
+    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, w);
+    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, h);
+    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, static_cast<Sint64>(flags));
+    if (chosen >= 0) {
+      const SDL_DisplayID d = screens_[static_cast<size_t>(chosen)].id;
+      SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_X_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(d));
+      SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(d));
+    }
+    window_ = SDL_CreateWindowWithProperties(p);
+    SDL_DestroyProperties(p);
+  }
   if (!window_) {
     return fail(std::string("cannot open a window: ") + SDL_GetError());
   }
@@ -142,13 +179,11 @@ std::string App::init_sdl() {
   }
   runlog::log_renderer(renderer_);
   runlog::stage("renderer", std::string("renderer ready (") + SDL_GetRendererName(renderer_) + ")");
-  if (selftest_mode()) {
-    SDL_SetRenderVSync(renderer_, 0);  // as fast as it goes: nobody is watching
-  } else {
-    // Borderless full screen by default (docs/spec/app.md); F11 or Alt+Enter switches to a window and back.
-    apply_window();
-    SDL_ShowWindow(window_);
-  }
+  if (selftest_mode()) SDL_SetRenderVSync(renderer_, 0);  // as fast as it goes: nobody is watching
+  // Borderless full screen by default (docs/spec/app.md), on the screen chosen; F11 or Alt+Enter switches to a window
+  // and back. Under --selftest the window is only asked for (window_asks_) and stays hidden.
+  apply_window("start");
+  if (!selftest_mode()) SDL_ShowWindow(window_);
   game_tex_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, kGameWidth,
                                 kGameHeight);
   if (!game_tex_) {
@@ -186,42 +221,11 @@ void App::apply_game_sound() {
   audio_.set_game(game_ ? game_->sound_gain : 1.0f, static_cast<float>(settings_.volume_of(game_id())) / 100.0f);
 }
 
-void App::apply_window() {
-  if (selftest_mode() || !window_ || !renderer_) return;
-  const int vsync = settings_.vsync ? 1 : 0;
-  if (vsync != vsync_) {
-    if (!SDL_SetRenderVSync(renderer_, vsync))
-      warn(std::string("cannot change vertical sync: ") + SDL_GetError());
-    else
-      runlog::line(std::string("vertical sync ") + (vsync ? "on" : "off"));
-    vsync_ = vsync;
-  }
-  const bool full = settings_.fullscreen();
-  if (full) last_full_ = settings_.window;
-  if (window_applied_ == static_cast<int>(settings_.window)) return;
-  window_applied_ = static_cast<int>(settings_.window);
-  if (settings_.window == WindowMode::kExclusive) {
-    // Exclusive: the display's own mode at the desktop's size and refresh, owned by the program while it is shown.
-    const SDL_DisplayID d = SDL_GetDisplayForWindow(window_);
-    const SDL_DisplayMode *desk = d ? SDL_GetDesktopDisplayMode(d) : nullptr;
-    SDL_DisplayMode m{};
-    if (desk && SDL_GetClosestFullscreenDisplayMode(d, desk->w, desk->h, desk->refresh_rate, true, &m))
-      SDL_SetWindowFullscreenMode(window_, &m);
-    else
-      warn(std::string("no exclusive full-screen mode; borderless is used: ") + SDL_GetError());
-  } else {
-    SDL_SetWindowFullscreenMode(window_, nullptr);  // borderless: the desktop as it is
-  }
-  if (!SDL_SetWindowFullscreen(window_, full)) warn(std::string("cannot change the window: ") + SDL_GetError());
-  fullscreen_ = full;
-  if (fullscreen_ && mode_ == Mode::kGame)
-    SDL_HideCursor();
-  else
-    SDL_ShowCursor();
-}
-
 void App::save_settings_now() {
-  if (std::string e = save_settings(opt_.data, settings_); !e.empty()) {
+  // A screen not yet kept is not written: a start after a crash or a quit meanwhile opens on the screen before.
+  Settings s = settings_;
+  if (keep_.on) s.screen = keep_.before;
+  if (std::string e = save_settings(opt_.data, s); !e.empty()) {
     warn(e);
     if (st_) st_->settings_error = e;
   }
@@ -620,6 +624,9 @@ void App::poll_pad_directions() {
 bool App::pump_events() {
   SDL_Event e;
   bool any = false;
+  // Before the events are read (reading them is when the system's list of screens changes): the screen the window is
+  // on, so a screen pulled out from under it is known even with Automatic.
+  shown_on_ = window_display();
   while (SDL_PollEvent(&e)) {
     any = true;
     switch (e.type) {
@@ -633,9 +640,20 @@ bool App::pump_events() {
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
             (e.key.scancode == SDL_SCANCODE_F11 ||
              (e.key.scancode == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT)))) {
-          settings_.window = fullscreen_ ? WindowMode::kWindowed : last_full_;
-          apply_window();
+          // On the screen it is kept to, either way (apply_window). The self-test's hidden window goes by what it
+          // was asked to be.
+          const bool full = selftest_mode() ? window_applied_ > static_cast<int>(WindowMode::kWindowed) : fullscreen_;
+          settings_.window = full ? WindowMode::kWindowed : last_full_;
+          apply_window(e.key.scancode == SDL_SCANCODE_F11 ? "F11" : "Alt+Enter");
           save_settings_now();
+          break;
+        }
+        if (e.type >= SDL_EVENT_DISPLAY_FIRST && e.type <= SDL_EVENT_DISPLAY_LAST) {
+          // A screen came, went or changed: looked at once every event of this loop is read.
+          screens_dirty_ = true;
+          if (e.type == SDL_EVENT_DISPLAY_DESKTOP_MODE_CHANGED || e.type == SDL_EVENT_DISPLAY_CONTENT_SCALE_CHANGED ||
+              e.type == SDL_EVENT_DISPLAY_MOVED)
+            screen_resized_ = e.display.displayID;
           break;
         }
         if (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED) {
@@ -684,6 +702,11 @@ bool App::pump_events() {
         break;
       }
     }
+  }
+  if (screens_dirty_) {
+    screens_dirty_ = false;
+    screens_changed();
+    any = true;
   }
   if (mode_ == Mode::kMenu) poll_pad_directions();
   // Player 1's pad Start held for a second opens the pause menu, for a stick with no Guide button.
@@ -835,6 +858,8 @@ UiState App::ui_state() const {
   s.screen_full = ui_->wants_screen_preview() ? preview_ : nullptr;
   s.screen_w = canvas_w_;
   s.screen_h = canvas_h_;
+  s.screens = screens_;
+  s.screen_ask_left = keep_.on ? std::max(0.0f, keep_.until - ui_now()) : -1.0f;
   s.art_progress = art_job_.running() ? art_job_.progress() : -1.0f;
   s.restart_progress = restart_.on && machine_ ? static_cast<float>(machine_->frame()) /
                                                      static_cast<float>(std::max<uint64_t>(1, restart_.show_at))
@@ -1225,7 +1250,14 @@ bool App::handle_actions() {
         save_settings_now();
         ui_->open(Page::kTitle);
         break;
+      case Action::kKeepScreen: keep_screen(true); break;
+      case Action::kRevertScreen: keep_screen(false); break;
     }
+  }
+  // A screen moved to and not answered for: back to the one before.
+  if (keep_.on && ui_now() >= keep_.until) {
+    keep_screen(false, true);
+    any = true;
   }
   return any;
 }

@@ -2348,3 +2348,50 @@ The machine runs its CPU on the recompiler when asked, and computes what the int
   `BUILD_DIR/_deps/sljit-src/LICENSE`), in the Windows zip, the Linux tarball and AppImage and the Mac zips; the
   self-test's `release-zip-contents` requires it on each system and that it is SLJIT's text (its name, its author's
   and the binary-redistribution clause).
+
+## Choosing the screen (the `screen-picker` task, 2026-12-23)
+
+- **One small interface reads the screens** (`app/src/displays.h`, `ScreenList`): the program's own reads SDL
+  (`SDL_GetDisplays`, each one's bounds, usable bounds, desktop mode, content scale, refresh and name); the self-test
+  hands `Options::screens` a made-up set instead. Under `--selftest` with no set given, the program sees one made-up
+  1920 x 1080 screen, so no group ever depends on the PC's screens, and its hidden window is only ever *asked* to move
+  (the asks are recorded and logged; `place_window`, which calls SDL, is skipped).
+- **Numbering**: screens are numbered left to right by their bounds' x (then y), from 1, whatever SDL's display ids or
+  the system's own numbering are. The row's words are "2: LG ULTRAGEAR, 2560 x 1440", the size the desktop mode's
+  pixels (a 3840 x 2160 screen at 150% is "3840 x 2160", not its 2560 x 1440 of points).
+- **settings.toml** keeps `[display] screen = "auto"` or `"chosen"` with `screen_name`, `screen_width`,
+  `screen_height`, `screen_x`, `screen_y` (pixels, place = the bounds' top left). Finding it again: the screens of that
+  name; one is it; of several the nearest place wins, the same size first. When two or more had the name as it was
+  chosen, `screen_same_name` says how many; with fewer of that name connected, only one at the place remembered is it
+  (with two alike and the chosen one off, the other is not taken for it). A name no screen has is "not connected":
+  the program opens as Automatic, keeps the choice on disk, and the row says "DELL P2419H (not connected)" until another
+  is chosen. SDL's display id is never written (it changes from start to start). A screen whose name is empty is shown
+  as "Unnamed screen" and remembered by size and place.
+- **The next start** creates the window on the chosen screen (`SDL_WINDOWPOS_CENTERED_DISPLAY(id)` in the creation
+  properties, sized to fit that screen's usable area), still hidden; it goes full screen there before
+  `SDL_ShowWindow`, so nothing appears on another screen first.
+- **Moving**: windowed keeps its size if it fits the new screen's usable area (less 40 px for a title bar), else 3/4 of
+  that area (at least 960 x 540 where there is room), centred; borderless full screen covers the screen's bounds;
+  exclusive asks the closest mode of the new screen to its desktop size and refresh. Leaving full screen before moving
+  to another screen and syncing (`SDL_SyncWindow`) is what makes Windows move it rather than snap back.
+- **Sharp picture and speed on another scale or refresh**: the window is high pixel density and the canvas is the
+  renderer's output size in pixels, read again each frame, so a move between 100% and 150% screens redraws at the new
+  pixel size; the board's frames are paced by the clock and the sound queue, not by the screen's refresh, so a 144 Hz
+  screen plays at the board's 60.024 Hz like a 60 Hz one. A screen's mode or scale changing under the window re-asks
+  the same mode on it ("resized" in the log).
+- **Unplugged**: on `SDL_EVENT_DISPLAY_REMOVED` (any display event re-reads the list) the window goes to the primary
+  screen in the mode it had, a credit in play pauses (the pause menu), and a note says where it went; the choice on disk
+  is untouched, so the next start (or choosing it again) goes back. Plugged in again, nothing moves by itself. A keep
+  question pending for a screen that goes away goes back at once. With Automatic the screen the window is on is read
+  (`SDL_GetDisplayForWindow`) before each loop's events: once SDL has dropped a display, it names the nearest one left
+  for a window that was on it, so asking afterwards would never see the window's screen gone.
+- **The log** says `screen: chosen 4: DELL P2419H, 1920 x 1080 at 6400,0, 60 Hz; used ...` at start and at each
+  choice, and `window: <mode> on screen ... (why)` at each move; names only, no serial number (SDL's display name is
+  the monitor's model name from EDID; the serial is not in it).
+- **Wayland** does not let a program place its window: there full screen on the chosen screen works
+  (`SDL_SetWindowFullscreenMode` with that display's mode, or the borderless full screen SDL puts on the window's
+  display after the centred-display position is asked), but a window goes where the compositor puts it, whatever
+  position is asked. The program asks the same way there and does not say anything about it on screen.
+- **The self-test**: `screen-picker` (its own group, about 10 s), four made-up screens with two "DELL P2419H" told apart
+  by place, English and Japanese pictures of the row, of the row saying "not connected", and of the keep question
+  (`screen-row-*.png`, `screen-keep-*.png`, `screen-picker.png` on one sheet).

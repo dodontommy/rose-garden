@@ -552,3 +552,18 @@ check_more = "Lines not shown for lack of room: {1}"
 # The pause menu from a pad with no Guide button.
 hold_start = "Hold Start"
 hold_start_note = "One second on player 1's pad opens the pause menu."
+
+# Settings > Display > Screen, and the question after the game moves to another screen.
+screen_pick = "Screen"
+screen_pick_note = "Which screen the game is on. Automatic leaves it to the system."
+screen_auto = "Automatic"
+screen_label = "{1}: {2}, {3} x {4}"
+screen_missing = "{1} (not connected)"
+screen_unnamed = "Unnamed screen"
+screen_keep_title = "Keep this screen?"
+screen_keep_body = "Going back to the last screen in {1} seconds."
+screen_keep = "Keep"
+screen_revert = "Go back"
+screen_gone = "The screen was disconnected. The game is now on {1}."
+screen_gone_paused = "The screen was disconnected. Paused on {1}."
+screen_back = "Back on {1}."

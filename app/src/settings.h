@@ -22,6 +22,18 @@ enum class GadgetLayout { kOff, kCompact, kFull };
 // Where one of the play gadgets (gadgets.h, kPlayGadgets) sits: not shown, left or right of the game.
 enum class GadgetPlace { kOff, kLeft, kRight };
 
+// The screen the game is on (displays.h): Automatic (where the system puts it), or one screen, remembered by what
+// survives a restart: its name, its size in pixels and its place on the desktop.
+struct ScreenChoice {
+  bool automatic = true;
+  std::string name;
+  int w = 0, h = 0;
+  int x = 0, y = 0;
+  // How many screens had its name when it was chosen: of two alike, the one left when the other is gone is not it.
+  int same_name = 0;
+  bool operator==(const ScreenChoice &) const = default;
+};
+
 struct Settings {
   // [general]
   std::string language = "auto";  // "auto" (the system's) or a language file's code: "en", "ja"
@@ -35,6 +47,7 @@ struct Settings {
   int filter_strength = 60;  // percent, 10 to 100 in tens
   int brightness = 100;      // percent, 50 to 150 in fives
   WindowMode window = WindowMode::kBorderless;
+  ScreenChoice screen;  // Automatic by default
   bool vsync = true;
   SidePanels side_panels = SidePanels::kArt;
   // [gadgets]: the layout, and each gadget on or off and its side (0 left, 1 right).

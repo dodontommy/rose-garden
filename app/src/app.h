@@ -20,6 +20,7 @@
 #include "audio.h"
 #include "card_art.h"
 #include "data_dir.h"
+#include "displays.h"
 #include "draw.h"
 #include "gadgets.h"
 #include "games.h"
@@ -91,6 +92,9 @@ struct Options {
   std::string selftest_child;
   // The arguments as given, for the log.
   std::vector<std::string> args;
+  // The screens the program reads (displays.h): null, the system's (under --selftest, one made-up screen, so no start
+  // reads or moves a real one); else the self-test's made-up set, which it changes while the program runs.
+  const ScreenList *screens = nullptr;
 };
 
 // Returns an error text, or an empty string with `out` filled.
@@ -161,6 +165,12 @@ void drop_selftests(SelftestLog &log, const Options &options, const std::filesys
 // not refused, and cpu_engine = "interpreter"; phases 51 to 53). `first`: the folder Ibara's art is copied from.
 void engine_same_selftests(SelftestLog &log, const Options &options);
 void engine_fallback_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// The screen picker (selftest_screens.cpp), the group `screen-picker`: two starts on made-up screens (their window stays
+// hidden and is only asked for): one on a remembered screen of two of the same name, with the Screen row, choices kept,
+// answered and run out, every window mode, a credit whose screen is pulled out and one whose size changes; then one
+// whose remembered screen is not connected. `first`: the folder Ibara's art is copied from.
+constexpr int kScreenSelftestPhase = 60, kScreenMissingSelftestPhase = 61;
+void screen_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // This process was started by the release-zip-contents step, from the unpacked release, for one start of its own.
 bool selftest_release_child();
 // This process was started by the portable-paths step (selftest_packaging.cpp), from another working folder and with
@@ -247,8 +257,45 @@ class App {
   void render();   // into the canvas, which stays the render target
   void present();  // the canvas onto the window, and the screenshot's note over it
   bool ensure_canvas();
-  // The window as settings_.window and settings_.vsync say (not in the self-test, whose window stays hidden).
-  void apply_window();
+  // The window as settings_.window, settings_.screen and settings_.vsync say: a new choice of screen moves it there
+  // (and asks to keep it), a new window mode is asked for on the screen it is kept to. `why` is said in the log.
+  void apply_window(const char *why = "mode");
+  // Asks for the window in settings_.window on the screen `on` (0: where the system puts it). Under --selftest the
+  // ask is only recorded (window_asks_): its window stays hidden and never moves.
+  void put_window(SDL_DisplayID on, const char *why);
+  void place_window(const WindowAsk &a);  // the real window, as asked
+  // The screens (displays.h): where they are read from, read again (true when the list changed).
+  bool refresh_screens();
+  // A screen came, went, or changed its size or scale: the window kept on one that is left (paused in play), or put
+  // again on its own at its new size.
+  void screens_changed();
+  // The screen the window is on now: the one it was last put on, else the one the system has it on.
+  SDL_DisplayID window_display() const;
+  int screen_index(SDL_DisplayID id) const;  // in screens_, or -1
+  std::string screen_shown(SDL_DisplayID id) const;  // as the menus name it ("2: LG ULTRAGEAR, 2560 x 1440")
+  // The question after a move: kept, or the screen before put back (`timed_out`: no answer in time).
+  void keep_screen(bool keep, bool timed_out = false);
+  const ScreenList *screen_list_ = nullptr;
+  std::vector<ScreenInfo> screens_;  // numbered, as last read
+  SDL_DisplayID screen_on_ = 0;      // the screen the window is kept to (0: where the system puts it)
+  SDL_DisplayID asked_on_ = 0;       // the screen it was last asked onto (0: none yet)
+  ScreenChoice screen_applied_;      // the choice the window was last put for
+  bool screen_started_ = false;      // the start's own placing is done: a later choice asks to be kept
+  SDL_Point window_size_{};          // a window's size, as last asked
+  bool screens_dirty_ = false;       // a screen event came: looked at once the events are read
+  // The screen the window was on before this loop's events were read: once a screen is gone, the system names the
+  // nearest one left for a window that was on it, so the one it was on is only known from before.
+  SDL_DisplayID shown_on_ = 0;
+  SDL_DisplayID screen_resized_ = 0;  // the screen whose size or scale changed (0: none)
+  struct KeepScreen {
+    bool on = false;
+    float until = 0;            // menu time it goes back at
+    ScreenChoice before;        // the choice before the move
+    SDL_DisplayID before_on = 0;  // and the screen the window was on
+    bool before_kept = false;   // whether that screen was the one it was kept to (else where the system put it)
+  } keep_;
+  // Every ask for the window, in order (the self-test reads them; the log says each).
+  std::vector<WindowAsk> window_asks_;
   // The Display page's preview: the screen as the game would show it now, made at the canvas's size and halved.
   void make_screen_preview();
   // A screenshot of the game: the board's picture upright at its own 240 x 320, and the screen as shown, into
@@ -309,6 +356,7 @@ class App {
   void add_before_rom_steps();
   void add_hold_start_steps();
   void add_zip_steps();  // zip-in-zip (selftest_zip.cpp)
+  void add_screen_steps();  // the screen picker's starts (selftest_screens.cpp)
   void add_log_steps();  // a start of the log's self-test: its first picture, then out (log_selftest.cpp)
   bool before_rom_look(std::string &note);
   // What is wrong with a picture of the message screen `m`, read back dot by dot; empty: nothing.

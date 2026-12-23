@@ -93,7 +93,9 @@ namespace rg {
   X(CheckWrongSize) X(CheckOtherGame) X(CheckBadCrc) X(CheckZipDamaged) X(CheckUnpackFailed) X(CheckOpenFailed) \
   X(CheckReadFailed) X(CheckLaterGame) X(CheckSetOtherGame) X(CheckMore) \
   X(HoldStart) X(HoldStartNote) \
-  X(WindowModeNoteMac) X(UpdateFileMac)
+  X(WindowModeNoteMac) X(UpdateFileMac) \
+  X(ScreenPick) X(ScreenPickNote) X(ScreenAuto) X(ScreenLabel) X(ScreenMissing) X(ScreenUnnamed) \
+  X(ScreenKeepTitle) X(ScreenKeepBody) X(ScreenKeep) X(ScreenRevert) X(ScreenGone) X(ScreenGonePaused) X(ScreenBack)
 
 enum class S {
 #define RG_ENUM(name) k##name,

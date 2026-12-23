@@ -57,6 +57,7 @@ add_executable(RoseGarden WIN32 MACOSX_BUNDLE
   src/app_games.cpp
   src/app_launcher.cpp
   src/app_records.cpp
+  src/app_screens.cpp
   src/app_selftest.cpp
   src/app_start.cpp
   src/art.cpp
@@ -67,6 +68,7 @@ add_executable(RoseGarden WIN32 MACOSX_BUNDLE
   src/controls.cpp
   src/cpu_time.cpp
   src/data_dir.cpp
+  src/displays.cpp
   src/draw.cpp
   src/boss_watch.cpp
   src/gadgets.cpp
@@ -101,6 +103,7 @@ add_executable(RoseGarden WIN32 MACOSX_BUNDLE
   src/selftest_blk.cpp
   src/selftest_pink.cpp
   src/selftest_packaging.cpp
+  src/selftest_screens.cpp
   src/selftest_select.cpp
   src/selftest_zip.cpp
   src/settings.cpp

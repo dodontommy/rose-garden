@@ -35,6 +35,10 @@ inline uint64_t start_share_ns(SDL_Renderer *r, uint64_t seconds) {
   return seconds * 1000000000ull * start_limit_seconds(r) / 240;
 }
 
+// What is wrong with the words drawn on one picture (`w` x `h`), as the ink log recorded them: a line off the screen,
+// out of its panel or cut by its list, or over another line; each problem in words (app_selftest.cpp).
+std::vector<std::string> ink_problems(const std::vector<InkBox> &boxes, int w, int h);
+
 inline void push_key(SDL_Window *window, SDL_Scancode sc, bool down) {
   SDL_Event e{};
   e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;

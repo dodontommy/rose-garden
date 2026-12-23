@@ -27,7 +27,7 @@ enum Id {
   kIdResume, kIdSave, kIdLoad, kIdRestart, kIdQuitToMenu, kIdRestartReplay, kIdStopReplay, kIdWatchAgain,
   kIdBackToReplays,
   kIdRotation, kIdWindow, kIdScaling, kIdSmoothing, kIdFilter, kIdStrength, kIdBrightness, kIdVsync, kIdSide,
-  kIdShotKey,
+  kIdShotKey, kIdScreen,
   kIdVolume, kIdGameVolume, kIdLatency, kIdUiSounds,
   kIdRebind, kIdFreePlay, kIdHoldStart, kIdSwapPads, kIdResetAll, kIdResetPage,
   kIdOperator, kIdResetScores,
@@ -194,17 +194,21 @@ std::vector<Ui::Item> Ui::items(Page p) const {
               {kIdBackToReplays, S::kBackToReplays, S::kBackToReplaysNote, K::kAction}};
     case Page::kSettings:
       switch (tab_) {
-        case 0:
-          return {{kIdRotation, S::kOrientation, S::kOrientationNote, K::kChoice},
-                  {kIdScaling, S::kScaling, S::kScalingNote, K::kChoice},
-                  {kIdSmoothing, S::kSmoothing, S::kSmoothingNote, K::kToggle},
-                  {kIdFilter, S::kScanlines, S::kScanlinesNote, K::kChoice},
-                  {kIdStrength, S::kFilterStrength, S::kFilterStrengthNote, K::kSlider},
-                  {kIdBrightness, S::kBrightness, S::kBrightnessNote, K::kSlider},
-                  {kIdSide, S::kSidePanels, S::kSidePanelsNote, K::kChoice},
-                  {kIdWindow, S::kWindowMode, on_this_system(S::kWindowModeNote, S::kWindowModeNoteMac), K::kChoice},
-                  {kIdVsync, S::kVsync, S::kVsyncNote, K::kToggle},
-                  {kIdShotKey, S::kScreenshotKey, S::kScreenshotKeyNote, K::kKey}};
+        case 0: {
+          std::vector<Item> rows = {{kIdRotation, S::kOrientation, S::kOrientationNote, K::kChoice},
+                                    {kIdScaling, S::kScaling, S::kScalingNote, K::kChoice},
+                                    {kIdSmoothing, S::kSmoothing, S::kSmoothingNote, K::kToggle},
+                                    {kIdFilter, S::kScanlines, S::kScanlinesNote, K::kChoice},
+                                    {kIdStrength, S::kFilterStrength, S::kFilterStrengthNote, K::kSlider},
+                                    {kIdBrightness, S::kBrightness, S::kBrightnessNote, K::kSlider},
+                                    {kIdSide, S::kSidePanels, S::kSidePanelsNote, K::kChoice}};
+          // The screen the game is on, above the window mode: absent with one screen and none remembered.
+          if (screen_row()) rows.push_back({kIdScreen, S::kScreenPick, S::kScreenPickNote, K::kChoice});
+          rows.push_back({kIdWindow, S::kWindowMode, on_this_system(S::kWindowModeNote, S::kWindowModeNoteMac), K::kChoice});
+          rows.push_back({kIdVsync, S::kVsync, S::kVsyncNote, K::kToggle});
+          rows.push_back({kIdShotKey, S::kScreenshotKey, S::kScreenshotKeyNote, K::kKey});
+          return rows;
+        }
         case 1:
           return {{kIdVolume, S::kMasterVolume, S::kMasterVolumeNote, K::kSlider},
                   {kIdGameVolume, S::kGameVolume, S::kGameVolumeNote, K::kSlider},
@@ -435,7 +439,7 @@ void Ui::ask_import(const std::string &body) {
 bool Ui::animating(float now) const {
   // Everything else that moves eases out within a second of what started it (an input, a page opened): the program
   // keeps drawing for that long after each (App::poke), so it is not listed here.
-  if (capture_) return true;  // the wait for a key counts down
+  if (capture_ || screen_ask_) return true;  // the wait for a key, and the question about the screen, count down
   if (now - toast_t0_ < 3.3f || now - shake_t0_ < 0.35f) return true;
   if (note_session_ && note_seen_ < kSessionNoteFor && page() == Page::kTitle) return true;  // the session note's time
   if (now - page_t0_ < 1.4f || (ask_ && now - ask_t0_ < 0.8f)) return true;
@@ -480,6 +484,7 @@ std::string Ui::row_value(S label) const {
       case kIdScaling: return tr(kScalingNames[static_cast<int>(set_.scaling)]);
       case kIdFilter: return tr(kFilterNames[static_cast<int>(set_.filter)]);
       case kIdWindow: return tr(kWindowNames[static_cast<int>(set_.window)]);
+      case kIdScreen: return screen_value(0);
       case kIdSide: return tr(kPanelNames[static_cast<int>(set_.side_panels)]);
       case kIdGadgetLayout: return tr(kGadgetLayoutNames[static_cast<int>(set_.gadget_layout)]);
       case kIdGadgetSpeedSide: return tr(set_.gadget_speed_side ? S::kSideRight : S::kSideLeft);
@@ -596,6 +601,29 @@ void Ui::adjust(const Item &it, int dir) {
     case kIdFilter: set_.filter = step3(set_.filter, dir); break;
     case kIdSide: set_.side_panels = step3(set_.side_panels, dir); break;
     case kIdWindow: set_.window = step3(set_.window, dir); break;
+    case kIdScreen: {
+      // Automatic, then each screen connected from left to right, round; and the one remembered that is not
+      // connected, while it is the choice.
+      const std::vector<ScreenInfo> none;
+      const std::vector<ScreenInfo> &list = st_ ? st_->screens : none;
+      std::vector<ScreenChoice> choices = {ScreenChoice{}};
+      for (const ScreenInfo &s : list) choices.push_back(choice_of(s, list));
+      size_t at = 0;
+      if (!set_.screen.automatic) {
+        const int i = find_screen(set_.screen, list);
+        if (i >= 0) {
+          at = static_cast<size_t>(i) + 1;
+        } else {
+          choices.push_back(set_.screen);
+          at = choices.size() - 1;
+        }
+      }
+      const int n = static_cast<int>(choices.size());
+      const size_t next = static_cast<size_t>(((static_cast<int>(at) + dir) % n + n) % n);
+      if (next == at) return;
+      set_.screen = choices[next];
+      break;
+    }
     case kIdVsync: set_.vsync = !set_.vsync; break;
     case kIdLatency: {
       int i = 0;
@@ -799,6 +827,10 @@ void Ui::activate(const Item &it) {
 void Ui::nav(Nav n, Device d) {
   if (capture_) return;  // waiting for a key or a pad input (capture_input)
   if (d != Device::kMouse) device_ = d;
+  if (screen_ask_) {  // the question over the page takes every press until it is answered
+    screen_ask_nav(n);
+    return;
+  }
   const Page p = page();
   if (n == Nav::kBack) {
     back();
@@ -938,6 +970,15 @@ void Ui::nav(Nav n, Device d) {
 
 void Ui::mouse_move(float x, float y) {
   if (capture_) return;
+  if (screen_ask_) {  // only the question's two buttons
+    for (const Hit &h : hits_)
+      if (h.kind == 9 && inside(h.r, x, y)) {
+        device_ = Device::kMouse;
+        if (h.index != screen_ask_sel_) play(UiSound::kMove);
+        screen_ask_sel_ = h.index;
+      }
+    return;
+  }
   for (const Hit &h : hits_) {
     if (!inside(h.r, x, y)) continue;
     device_ = Device::kMouse;
@@ -983,6 +1024,18 @@ bool Ui::target(int kind, int index, float &x, float &y) const {
 
 void Ui::mouse_down(float x, float y, int button) {
   device_ = Device::kMouse;
+  if (screen_ask_) {  // a button of the question, or a right click for Go back; nothing under it
+    if (button == SDL_BUTTON_RIGHT) {
+      screen_ask_nav(Nav::kBack);
+      return;
+    }
+    for (const Hit &h : hits_)
+      if (button == SDL_BUTTON_LEFT && h.kind == 9 && inside(h.r, x, y)) {
+        screen_ask_sel_ = h.index;
+        screen_ask_nav(Nav::kConfirm);
+      }
+    return;
+  }
   if (button == SDL_BUTTON_RIGHT) {
     back();
     return;
@@ -1061,6 +1114,7 @@ void Ui::mouse_down(float x, float y, int button) {
 
 void Ui::wheel(float dy) {
   device_ = Device::kMouse;
+  if (screen_ask_) return;
   if (page() == Page::kAbout) {
     scroll_ = std::clamp(scroll_ - dy * 120 * s_, 0.0f, scroll_max_);
     return;
@@ -1781,12 +1835,25 @@ void Ui::draw_rows(const std::vector<Item> &list, float x, float y, float w, flo
       }
       case K::kChoice:
       case K::kToggle: {
-        // The value between two chevrons, bright on the selected row.
-        const std::string v = row_value(it.label);
-        const float vw = type_width(v, Face::kLarge, 2, Weight::kBold, vpx);
+        // The value between two chevrons, bright on the selected row. A screen's long name is shortened to the room
+        // right of the row's name.
+        // (In the program's own face where the game's is too wide for it, and shortened only if that is too.)
+        std::string v = row_value(it.label);
+        bool plain = false;
+        if (it.id == kIdScreen) {
+          const float room = rx - 50 * u - (label_end + 48 * u);
+          if (type_width(v, Face::kLarge, 2, Weight::kBold, vpx) > room) {
+            v = screen_value(room);
+            plain = true;
+          }
+        }
+        const float vw = plain ? text_.width(v, Weight::kBold, vpx) : type_width(v, Face::kLarge, 2, Weight::kBold, vpx);
         const float arrows = on ? 1.0f : 0.35f;
         chevron(r_, rx - vw - 34 * u, cy, 9 * u, std::max(2.0f, 3 * u), -1, rgb(kGold, arrows * e));
-        type_mid(v, rx - vw - 16 * u, cy, Face::kLarge, 2, Weight::kBold, vpx, ink);
+        if (plain)
+          text_mid(text_, v, rx - vw - 16 * u, cy, Weight::kBold, vpx, ink);
+        else
+          type_mid(v, rx - vw - 16 * u, cy, Face::kLarge, 2, Weight::kBold, vpx, ink);
         chevron(r_, rx + 6 * u, cy, 9 * u, std::max(2.0f, 3 * u), +1, rgb(kGold, arrows * e));
         hits_.push_back({{rx - vw - 60 * u, ry, 40 * u, row_h}, 2, static_cast<int>(i)});
         hits_.push_back({{rx - 10 * u, ry, 40 * u, row_h}, 3, static_cast<int>(i)});
@@ -2155,9 +2222,11 @@ void Ui::draw_settings(const UiState &st) {
     draw_tabs(names, tab_, std::round(250 * u), 1);
   }
   const std::vector<Item> list = items(Page::kSettings);
-  // The Display page has ten rows and the Gadgets page eleven: set closer, so they stand clear of the keys at the foot.
+  // The Display page has ten rows (eleven with its Screen row) and the Gadgets page eleven: set closer, so they stand
+  // clear of the keys at the foot.
   const float pw = std::min(940 * u, W * 0.52f), py = 330 * u,
-              row_h = row_for(Face::kLarge, 2, (tab_ == 5 ? 54 : tab_ == 0 ? 60 : 70) * u);
+              row_h = row_for(Face::kLarge, 2,
+                              (tab_ == 5 || (tab_ == 0 && list.size() > 10) ? 54 : tab_ == 0 ? 60 : 70) * u);
   draw_rows(list, left, py, pw, row_h);
   // The Sound and Game pages' rows say what they do under them (their pictures stand where the other pages' notes are).
   if (tab_ == 1 || tab_ == 3)
@@ -2766,7 +2835,16 @@ void Ui::draw(const UiState &st, int width, int height, float now) {
   now_ = now;
   hits_.clear();
   SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
-  if (text_.ok()) draw_page(st);
+  if (text_.ok() && screen_ask_) {
+    {
+      const InkLog::Mute under(ink_log());  // under the question: its words are not the page's to measure
+      draw_page(st);
+    }
+    hits_.clear();  // the page under the question takes no clicks
+    draw_screen_ask(st);
+  } else if (text_.ok()) {
+    draw_page(st);
+  }
   last_now_ = now;
 }
 
@@ -4279,6 +4357,160 @@ void Ui::draw_update(const UiState &st) {
     body.push_back(format(tr(on_this_system(S::kUpdateFile, S::kUpdateFileMac)), {st.update.file}));
   draw_dialog(tr(S::kUpdateTitle), body, Page::kUpdate, 1000 * u);
   draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kUpdateLater)}});
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The screen the game is on: the Display page's Screen row, and the question after the game moved to another screen.
+
+bool Ui::screen_row() const { return st_ && (st_->screens.size() > 1 || !set_.screen.automatic); }
+
+std::string Ui::screen_value(float max_w) const {
+  if (set_.screen.automatic) return tr(S::kScreenAuto);
+  const std::vector<ScreenInfo> none;
+  const std::vector<ScreenInfo> &list = st_ ? st_->screens : none;
+  const int i = find_screen(set_.screen, list);
+  auto make = [&](const std::string &name) {
+    if (i >= 0) {
+      ScreenInfo s = list[static_cast<size_t>(i)];
+      s.name = name;
+      return screen_label(i + 1, s);
+    }
+    ScreenChoice c = set_.screen;
+    c.name = name;
+    return missing_label(c);
+  };
+  const std::string name = set_.screen.name;
+  std::string v = make(name);
+  // Measured in the program's own bold face at the row's size, as it is drawn when the game's face is too wide.
+  const float px = 28 * s_;
+  if (max_w <= 0 || name.empty() || text_.width(v, Weight::kBold, px) <= max_w) return v;
+  // Too long: the name shortened at its end, a character at a time, the number and the size kept whole.
+  std::vector<size_t> starts;
+  for (size_t at = 0; at < name.size();) {
+    starts.push_back(at);
+    next_code_point(name, at);
+  }
+  for (size_t keep = starts.size(); keep-- > 1;) {
+    v = make(name.substr(0, starts[keep]) + "…");
+    if (text_.width(v, Weight::kBold, px) <= max_w) break;
+  }
+  return v;
+}
+
+void Ui::ask_screen() {
+  screen_ask_ = true;
+  screen_ask_sel_ = 0;  // Keep: one press where the player can see it; nothing at all where they cannot
+  screen_ask_t0_ = now_;
+  capture_ = false;
+  play(UiSound::kPage);
+}
+
+void Ui::screen_ask_nav(Nav n) {
+  switch (n) {
+    case Nav::kLeft:
+    case Nav::kUp:
+    case Nav::kRight:
+    case Nav::kDown: {
+      const int to = n == Nav::kLeft || n == Nav::kUp ? 0 : 1;
+      if (to != screen_ask_sel_) play(UiSound::kMove, to ? 1.03f : 1.0f);
+      screen_ask_sel_ = to;
+      return;
+    }
+    case Nav::kConfirm:
+      play(screen_ask_sel_ == 0 ? UiSound::kConfirm : UiSound::kBack);
+      actions.push_back(screen_ask_sel_ == 0 ? Action::kKeepScreen : Action::kRevertScreen);
+      return;
+    case Nav::kBack:
+      play(UiSound::kBack);
+      actions.push_back(Action::kRevertScreen);
+      return;
+    default: return;
+  }
+}
+
+void Ui::draw_screen_ask(const UiState &st) {
+  const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
+  const float e = ease((now_ - screen_ask_t0_) / 0.3f);
+  // The page dimmed under it, so the question is the one thing to read.
+  fill_rect(r_, {0, 0, W, H}, rgb(kShade, 0.72f * e));
+  const float bw = std::round(std::min(840 * u, W - 80 * u)), pad = std::round(52 * u);
+  const float band_h = std::round(88 * u), bar_h = std::max(2.0f, std::round(6 * u));
+  const float left = std::clamp(st.screen_ask_left, 0.0f, kKeepScreenSeconds);
+  const std::string secs = std::to_string(static_cast<int>(std::ceil(left - 1e-3f)));
+  const std::string where = screen_value(0);
+  // The words as they wrap with the most digits they will have, so the panel keeps its size as the seconds go.
+  const size_t body_lines =
+      text_.wrap(format(tr(S::kScreenKeepBody), {"10"}), Weight::kRegular, 24 * u, bw - 2 * pad).size();
+  const std::vector<std::string> body =
+      text_.wrap(format(tr(S::kScreenKeepBody), {secs}), Weight::kRegular, 24 * u, bw - 2 * pad);
+  const float line_h = std::round(36 * u), btn_h = row_for(Face::kLarge, 2, 66 * u), keys_h = std::round(44 * u);
+  const float where_h = std::max(std::round(46 * u), std::ceil(type_depth(Face::kLarge, 2)) + 12 * u);
+  const float bh = std::round(band_h + bar_h + 34 * u + where_h + 10 * u +
+                              line_h * static_cast<float>(std::max(body_lines, body.size())) + 34 * u + btn_h + 26 * u +
+                              keys_h + 20 * u);
+  const SDL_FRect box{std::round((W - bw) / 2), std::round((H - bh) / 2 + (1 - e) * 22 * u), bw, bh};
+  screen_ask_rect_ = box;
+  const InkLog::Region in_box(ink_log(), "the screen question", box);  // the self-test's measure
+  // A shadow, the deep body, the title on the grey-teal band with the crimson rule at its left.
+  fill_rect(r_, {box.x + 10 * u, box.y + 24 * u, bw, bh}, rgb(0x000000, 0.45f * e));
+  fill_rect(r_, box, rgb(kDeepNavy, 0.98f * e));
+  stroke_rect(r_, box, std::max(1.0f, std::round(1.5f * u)), rgb(kCream, 0.18f * e));
+  fill_gradient_v(r_, {box.x, box.y, bw, band_h}, rgb(kTealLight, 0.95f * e), rgb(kTealDark, 0.95f * e));
+  fill_rect(r_, {box.x, box.y, bw, std::max(1.0f, 1.5f * u)}, rgb(kTealRule, 0.6f * e));
+  fill_rect(r_, {box.x, box.y, std::round(6 * u), band_h}, rgb(kCrimson, e));
+  {
+    const std::string title = tr(S::kScreenKeepTitle);
+    const int k = fit_scale({title}, Face::kLarge, 3, bw - 2 * pad);
+    type_mid(title, box.x + pad - (1 - e) * 20 * u, box.y + band_h / 2, Face::kLarge, k, Weight::kDisplay, 42 * u,
+             rgb(kCream, e));
+  }
+  // The time left, draining along the band's foot.
+  const float by = box.y + band_h;
+  fill_rect(r_, {box.x, by, bw, bar_h}, rgb(kCream, 0.10f * e));
+  fill_rect(r_, {box.x, by, std::round(bw * left / kKeepScreenSeconds), bar_h}, rgb(kGold, 0.95f * e));
+  // Which screen this is, then when it goes back.
+  float y = by + bar_h + 34 * u;
+  // (In the program's own face where the game's is too wide for the panel, as on the row.)
+  if (type_width(where, Face::kLarge, 2, Weight::kBold, 28 * u) <= bw - 2 * pad)
+    type_mid(where, box.x + pad, std::round(y + where_h / 2), Face::kLarge, 2, Weight::kBold, 28 * u, rgb(kGold, e));
+  else
+    text_mid(text_, screen_value(bw - 2 * pad), box.x + pad, std::round(y + where_h / 2), Weight::kBold, 28 * u,
+             rgb(kGold, e));
+  y += where_h + 10 * u;
+  for (const std::string &l : body) {
+    text_mid(text_, l, box.x + pad, std::round(y + line_h / 2), Weight::kRegular, 24 * u, rgb(kCream, 0.88f * e));
+    y += line_h;
+  }
+  y = box.y + bh - 20 * u - keys_h - 26 * u - btn_h;
+  // Keep and Go back, side by side; the one selected on the band.
+  const S labels[2] = {S::kScreenKeep, S::kScreenRevert};
+  const float gap = std::round(24 * u), btn_w = std::floor((bw - 2 * pad - gap) / 2);
+  const int k = fit_scale({tr(labels[0]), tr(labels[1])}, Face::kLarge, 2, btn_w - 48 * u);
+  for (int i = 0; i < 2; ++i) {
+    const bool on = i == screen_ask_sel_;
+    const SDL_FRect b{box.x + pad + static_cast<float>(i) * (btn_w + gap), std::round(y), btn_w, std::round(btn_h)};
+    if (on) {
+      fill_gradient_v(r_, b, rgb(kTealLight, 0.95f * e), rgb(kTealDark, 0.95f * e));
+      fill_rect(r_, {b.x, b.y + b.h - std::round(4 * u), b.w, std::round(4 * u)}, rgb(kCrimson, e));
+    } else {
+      fill_rect(r_, b, rgb(kNavy, 0.95f * e));
+      stroke_rect(r_, b, std::max(1.0f, std::round(1.5f * u)), rgb(kCream, 0.22f * e));
+    }
+    const std::string label = tr(labels[i]);
+    const float lw = type_width(label, Face::kLarge, k, on ? Weight::kBold : Weight::kRegular, 28 * u);
+    type_mid(label, b.x + (b.w - lw) / 2, b.y + b.h / 2, Face::kLarge, k, on ? Weight::kBold : Weight::kRegular,
+             28 * u, on ? SDL_FColor{1, 1, 1, e} : rgb(kCream, 0.8f * e));
+    hits_.push_back({b, 9, i});
+  }
+  // The keys that answer it, along the panel's foot.
+  float kx = box.x + pad;
+  const float ky = std::round(box.y + bh - 20 * u - keys_h / 2);
+  const std::pair<std::string, std::string> keys[2] = {{cap(Nav::kConfirm), tr(S::kSelect)},
+                                                        {cap(Nav::kBack), tr(S::kScreenRevert)}};
+  for (const auto &[key, what] : keys) {
+    kx = type_mid(key, kx, ky, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kGold, e));
+    kx = type_mid(what, kx + 12 * u, ky, Face::kSmall, 2, Weight::kRegular, 22 * u, rgb(kCream, 0.82f * e)) + 40 * u;
+  }
 }
 
 }  // namespace rg

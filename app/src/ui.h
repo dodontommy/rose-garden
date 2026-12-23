@@ -14,6 +14,7 @@
 
 #include "art.h"
 #include "audio.h"
+#include "displays.h"
 #include "draw.h"
 #include "games.h"
 #include "records_view.h"
@@ -47,7 +48,9 @@ enum class Action { kPlay, kResume, kRestartCredit, kQuitToMenu, kQuit, kOperato
                     // a check of that set, and the game starts from it (its title menu) when it checks out.
                     kSwitchGame,
                     // Updates: asked for now; the newer release's page opened; its version skipped.
-                    kCheckUpdatesNow, kOpenRelease, kSkipVersion };
+                    kCheckUpdatesNow, kOpenRelease, kSkipVersion,
+                    // The question after the game moved to the screen chosen: kept, or back to the one before.
+                    kKeepScreen, kRevertScreen };
 
 // The game data panel's facts about one game, from the program.
 struct GameDataView {
@@ -119,6 +122,10 @@ struct UiState {
   // size (screen_w x screen_h, the canvas's size), else null.
   SDL_Texture *screen_preview = nullptr, *screen_full = nullptr;
   int screen_w = 0, screen_h = 0;
+  // The screens connected, numbered left to right (displays.h), for the Display page's Screen row; and while the
+  // game asks to keep the screen it moved to, the seconds left before it goes back (else -1).
+  std::vector<ScreenInfo> screens;
+  float screen_ask_left = -1;
   float art_progress = -1;          // 0..1 while the art is being made, else -1
   float restart_progress = 0;       // 0..1 while a credit restarts
   std::string pad_name;             // the first pad, or empty
@@ -227,6 +234,15 @@ class Ui {
   int asking() const { return ask_; }
   // A newer release found: the dialog over the menu now.
   void offer_update() { push(Page::kUpdate); }
+  // The game moved to the screen chosen: a small panel over the page asks to keep it (Keep or Go back; Back and a
+  // right click go back), counting down UiState::screen_ask_left. The program closes it.
+  void ask_screen();
+  void end_screen_ask() { screen_ask_ = false; }
+  bool asking_screen() const { return screen_ask_; }
+  int screen_ask_selection() const { return screen_ask_sel_; }  // 0 Keep, 1 Go back
+  SDL_FRect screen_ask_rect() const { return screen_ask_rect_; }  // where the panel was drawn last
+  // The Display page has its Screen row: more than one screen, or one remembered.
+  bool screen_row() const;
 
   // The selection on a page (title, pause, settings rows, game cards, orientation), for the self-test and for
   // remembering where the player was.
@@ -334,6 +350,15 @@ class Ui {
   bool gadget_row_idle(int id) const;
   // Under the Game page's rows: the selected row's note.
   void draw_row_note(float x, float y, float w);
+  // The Screen row's value: the screen chosen, its name shortened to fit `max_w` when it must (0: whole).
+  std::string screen_value(float max_w) const;
+  // The question after a move to another screen (ask_screen), over the page.
+  void draw_screen_ask(const UiState &st);
+  void screen_ask_nav(Nav n);
+  bool screen_ask_ = false;
+  int screen_ask_sel_ = 0;
+  float screen_ask_t0_ = 0;
+  SDL_FRect screen_ask_rect_{};
   struct Slider {
     int value, lo, hi, step;
   };

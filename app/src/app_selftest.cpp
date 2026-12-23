@@ -622,8 +622,10 @@ bool contains(const SDL_FRect &outer, const SDL_FRect &r, float tol) {
          r.y + r.h <= outer.y + outer.h + tol;
 }
 
-// What is wrong with the words drawn on one picture (`w` x `h`): each problem in words.
-std::vector<std::string> ink_problems(const std::vector<InkBox> &boxes, int w, int h) {
+}  // namespace
+
+// What is wrong with the words drawn on one picture (`w` x `h`): each problem in words (selftest_util.h).
+std::vector<std::string> selftest::ink_problems(const std::vector<InkBox> &boxes, int w, int h) {
   std::vector<std::string> out;
   const SDL_FRect screen{0, 0, static_cast<float>(w), static_cast<float>(h)};
   std::vector<SDL_FRect> seen(boxes.size());
@@ -663,7 +665,7 @@ std::vector<std::string> ink_problems(const std::vector<InkBox> &boxes, int w, i
   return out;
 }
 
-}  // namespace
+using selftest::ink_problems;
 
 bool App::copy_fits(const std::string &file, std::string &note) {
   // What the pages need that this start may not have: two replays (one plain, one casual) and a used save-state
@@ -1574,6 +1576,8 @@ void App::selftest_begin() {
   if (opt_.selftest_phase == kLogSelftestPhase || opt_.selftest_phase == kLogNoFolderSelftestPhase)
     add_log_steps();  // log_selftest.cpp
   if (opt_.selftest_phase >= 51 && opt_.selftest_phase <= 53) add_engine_steps();  // engine_selftest.cpp
+  if (opt_.selftest_phase == kScreenSelftestPhase || opt_.selftest_phase == kScreenMissingSelftestPhase)
+    add_screen_steps();  // selftest_screens.cpp
 }
 
 void App::add_display_steps() {
@@ -4084,6 +4088,7 @@ int run_selftest(const Options &options) {
       {"log-crash", [&] { log_selftests(log, options, true); }},
       {"engine-same", [&] { engine_same_selftests(log, options); }},
       {"engine-fallback", [&] { engine_fallback_selftests(log, options, art); }},
+      {"screen-picker", [&] { screen_selftests(log, options, art); }},
   };
   bool found = group.empty();
   for (const auto &[name, run] : groups) {

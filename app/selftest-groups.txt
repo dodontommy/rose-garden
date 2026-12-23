@@ -6,6 +6,7 @@ first-starts:
 release:
 blk: base
 engine-fallback: base
+screen-picker: base
 pink: base
 ach-play: base
 ach-p2: base
