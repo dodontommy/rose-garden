@@ -35,7 +35,7 @@ BASE = "rose-garden"  # in the Mac's home folder: main/ (config, corpus, slots) 
 COPIES = "checked"  # was trees/, which older worktrees' tools empty down to five: one was taken away under a gate
 TREES = 14  # the worktrees' copies kept there, the last used
 PASSES_SINCE = "3175a45f8053f48f168d9011869a845c5869cf35"
-ROOM = 3  # self-tests of gates there at once
+ROOM = 1  # self-tests of gates there at once
 SSH = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4")
 COMMANDS = {
     "smoke": ["ibara", "smoke"],
@@ -137,7 +137,8 @@ def run(tree: Path, command: str, args: list[str]) -> int:
     _ssh(host, f"cd {BASE}/{COPIES} && ls -t | tail -n +{TREES + 1} | while read -r d; do rm -rf \"./$d\"; done")
     print(f"on the Mac ({changed} files changed there):", flush=True)
     line = " ".join(["uv", "run", *COMMANDS[command], *(shlex.quote(a.replace("\\", "/")) for a in args)])
-    script = (f"{PATHS}; cd {there} && export FOREMAN_REPO_ROOT=$HOME/{BASE}/main && "
+    # A run of this copy whose caller gave up (a gate's time limit) still goes on there: it ends first.
+    script = (f"{PATHS}; pkill -f '[c]{COPIES[1:]}/{name}/'; cd {there} && export FOREMAN_REPO_ROOT=$HOME/{BASE}/main && "
               f"exec caffeinate -i nice -n 5 {line}")
     code = subprocess.run(["ssh", *SSH, host, script], stdin=subprocess.DEVNULL).returncode
     if code == 255:
