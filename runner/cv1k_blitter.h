@@ -77,6 +77,39 @@ class Cv1kBlitter {
     uint8_t s_alpha, d_alpha;
     Clr tint;
   };
+  // Which of MAME's draw functions an operation takes (gfx_draw's choice). Unblended and untinted is the "really
+  // simple" copy; s_mode and d_mode (0-7) count only when blended.
+  struct DrawKind {
+    bool flipx = false, tinted = false, transparent = false, blended = false;
+    uint8_t s_mode = 0, d_mode = 0;
+  };
+
+  // One draw into `vram` (kVramWidth x kVramHeight pens). `plain`: MAME's loop, a pixel at a time through the colour
+  // tables, kept as the reference; otherwise the fast path (several pixels at a time where the processor allows it,
+  // cv1k_blit_simd.h), which computes the same thing for every pen the video RAM can hold. `ibara-blit prove`
+  // (blit_tool.cpp) compares the two.
+  static void draw_sprite(uint32_t *vram, const Rect &clip, const DrawParams &p, const DrawKind &k, bool plain = false);
+  // Which fast path this build has: "SSE2", "NEON" or "none" (the plain loop everywhere).
+  static const char *fast_path_name();
+
+  // For a developer's measurement (ibara-blit kinds), not for play: told when each part of the blitter's work
+  // begins and ends. Not state; null (the default) for none. A draw's begin names the draw, with the video RAM.
+  enum class Part : uint8_t { exec, delay, upload, draw, render };
+  struct DrawOp {
+    uint32_t *vram;
+    Rect clip;
+    DrawParams params;
+    DrawKind kind;
+  };
+  class Watcher {
+   public:
+    virtual ~Watcher() = default;
+    virtual void begin(Part part, const DrawOp *draw) = 0;
+    virtual void end(Part part) = 0;
+    // True: the draws take the plain path (to time it).
+    virtual bool plain() const { return false; }
+  };
+  void set_watcher(Watcher *w) { watcher_ = w; }
 
  private:
   uint16_t read_word(uint32_t &addr) const;
@@ -104,6 +137,7 @@ class Cv1kBlitter {
   uint32_t firmware_pos_ = 0;
   uint8_t firmware_port_ = 0;
   int firmware_version_ = -1;
+  Watcher *watcher_ = nullptr;
 };
 
 }  // namespace ibara

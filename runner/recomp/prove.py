@@ -2,6 +2,13 @@
 
 uv run python runner/recomp/prove.py [--only NAME ...] [--timing interpreter|cache] [--frames N] [--jobs N]
                                      [--build] [--no-states] [--out FILE]
+uv run python runner/recomp/prove.py --blit [--quick] [--build]
+uv run python runner/recomp/prove.py --blit-speed [--only NAME ...] [--timing T] [--turns N] [--frames N] [--build]
+
+--blit runs the blitter's proof instead (build/release/ibara-blit prove: its fast path, SSE2 or NEON, against its
+plain loop over every channel value; runner/blit_tool.cpp), so that `uv run ibara mac prove --blit` proves NEON there.
+--blit-speed times the whole machine with the old blitter and the new instead (blit_speed below; docs/notes/findings.md,
+"A faster blitter").
 
 Plays every scenario of `scenarios/` (the three games), in both CPU timings, through build/release/ibara-headless twice,
 `--engine interpreter` and `--engine recomp`, side by side: at most 8 runs at once, each holding one of the machine's
@@ -97,6 +104,62 @@ def fl(s: dict) -> str:
     return text
 
 
+LONG_PLAYS = ("long-play", "blk-long-play", "pink-long-play")
+
+
+def load() -> str:
+    """The system's load average over the last minute, where it says one (not Windows)."""
+    return f"{os.getloadavg()[0]:.2f}" if hasattr(os, "getloadavg") else "n/a"
+
+
+def blit_speed(tree: Path, exe: Path, args) -> int:
+    """--blit-speed: each long play (or --only's), cache timing (or --timing's), on both engines, with the old blitter
+    (`--blit plain`: MAME's loop and the old screen copy) and the new, one run at a time, `--turns` turns with the order
+    swapped each turn. Prints the machine's frames a second (run_frame alone) and its longest frames for each run, and
+    checks that the two blitters' traces are the same. Exit 1 when one differs or a run fails."""
+    work = tree / "build" / "blit-speed"
+    work.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, "IBARA_CLOCK": oracle.clock_text()}
+    timing = args.timing or "cache"
+    names = args.only or list(LONG_PLAYS)
+    print(f"{os.cpu_count()} processors; load average {load()} at the start", flush=True)
+    bad = 0
+    for name in names:
+        sc = oracle.load_scenario(tree / "scenarios" / f"{name}.toml")
+        inputs = work / f"{name}.inputs"
+        inputs.write_text(sc.flat(), encoding="utf-8")
+        frames = min(sc.frames, args.frames) if args.frames else sc.frames
+        roms = oracle.unpack_roms(sc.game)
+        for engine in ENGINES:
+            for turn in range(max(1, args.turns)):
+                order = ("plain", "fast") if turn % 2 == 0 else ("fast", "plain")
+                got: dict[str, dict] = {}
+                for blit in order:
+                    base = work / f"{name}-{timing}-{engine}-{blit}-{turn + 1}"
+                    trace, spd = base.with_suffix(".trace"), base.with_suffix(".speed")
+                    cmd = [str(exe), "--rom-dir", str(roms), "--game", sc.game, "--inputs", str(inputs),
+                           "--frames", str(frames), "--trace", str(trace), "--speed-out", str(spd),
+                           "--cpu-timing", timing, "--engine", engine, "--blit", blit]
+                    before = load()
+                    with slots.slot():
+                        r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+                    if r.returncode != 0:
+                        print(f"{name} {engine} {blit}: exit {r.returncode}: {(r.stdout + r.stderr)[-400:]}")
+                        bad += 1
+                        continue
+                    got[blit] = {**speed(spd), "trace": trace, "load": f"{before} to {load()}"}
+                if len(got) < 2:
+                    continue
+                same = got["plain"]["trace"].read_bytes() == got["fast"]["trace"].read_bytes()
+                bad += not same
+                p, f = got["plain"], got["fast"]
+                fps_p, fps_f = p["frames"] / p["seconds"], f["frames"] / f["seconds"]
+                print(f"{name:15} {engine:11} turn {turn + 1} ({order[0]} first): old {fps_p:.0f} frames/s, "
+                      f"{fl(p)}, load {p['load']}; new {fps_f:.0f} frames/s, {fl(f)}, load {f['load']}; "
+                      f"{fps_f / fps_p:.2f}x; traces {'the same' if same else 'DIFFER'}", flush=True)
+    return 1 if bad else 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", nargs="*", default=[])
@@ -106,6 +169,11 @@ def main() -> int:
     ap.add_argument("--build", action="store_true")
     ap.add_argument("--no-states", action="store_true")
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--blit", action="store_true", help="instead: the blitter's fast path against its plain loop")
+    ap.add_argument("--quick", action="store_true", help="with --blit: every 5th alpha and tint value, fewer draws")
+    ap.add_argument("--blit-speed", action="store_true",
+                    help="instead: the whole machine's frames a second, the old blitter (--blit plain) and the new")
+    ap.add_argument("--turns", type=int, default=2, help="with --blit-speed: turns, the order swapped each turn")
     args = ap.parse_args()
     jobs = max(1, min(args.jobs, MAX_JOBS))
 
@@ -113,7 +181,13 @@ def main() -> int:
     if args.build and not build.build(tree):
         print("build failed")
         return 2
+    if args.blit:
+        # ibara-blit prove (runner/blit_tool.cpp), so `uv run ibara mac prove --blit` proves the NEON path on the Mac.
+        blit = tree / "build" / "release" / ("ibara-blit.exe" if os.name == "nt" else "ibara-blit")
+        return subprocess.run([str(blit), "prove", *(["--quick"] if args.quick else [])]).returncode
     exe = tree / "build" / "release" / ("ibara-headless.exe" if os.name == "nt" else "ibara-headless")
+    if args.blit_speed:
+        return blit_speed(tree, exe, args)
     work = tree / "build" / "recomp-prove"
     work.mkdir(parents=True, exist_ok=True)
     timings = [args.timing] if args.timing else ["interpreter", "cache"]

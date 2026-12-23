@@ -2747,3 +2747,161 @@ addresses in the program are the ones below.
   cached after the first computation; states and their checks are otherwise the same. On this Mac `ibara check` fails
   the same way with these files and with the runner as it was before the task: `m1` and `m2` at frame 33, `blk` at
   43 and `pink` at 41 (the clock's copy at boot), the same CRCs either way; `m0`, `m4` and the pace cases pass.
+## A faster blitter (the `fast-blitter` task, 2026-12-23)
+
+The blitter (`runner/cv1k_blitter.*`) draws with a fast path, four pens at a time (`cv1k_blit_simd.h`: SSE2 on
+x86-64, its baseline only, no check of the processor at run time; NEON on arm64; elsewhere the plain loop), and keeps
+MAME's loop, a pen at a time through the colour tables, as the plain path and the reference (`Cv1kBlitter::draw_sprite`
+takes either). Nothing it computes moved: video RAM, picture, busy time, save states and traces are the old ones bit
+for bit (below). Worker's PC, Windows 11, MSVC release, **not quiet**: the owner was using it, and
+the same build's figures moved by up to 30% from run to run, so the ratios measured inside one run are the figures to
+read.
+
+- **Where the time went** (`ibara-blit kinds --hot`, a new developer tool, `runner/blit_tool.cpp`: each long play's
+  18,000 frames, cache timing, on the recompiler, every part of the blitter's work timed with the time stamp counter
+  through a watcher, `Cv1kBlitter::Watcher`, null in play; the old code): the blitter was 33.2, 34.6 and 37.8% of the
+  frame (Ibara, Black Label, Pink Sweets), of which draws 29.1, 30.5 and 33.4, the screen copy 1.7-1.9, the list's
+  delay walk 0.8-0.9, uploads 0.3-0.4. By what the draws do (% of the frame; time stamp ticks a pixel in play / with
+  the draw's memory in the cache):
+
+  | Game | Plain copy | Blended | Tinted, unblended | Tinted and blended |
+  | --- | --- | --- | --- | --- |
+  | Ibara | 9.2 (2.40 / 1.97) | 7.4 (7.98 / 7.27) | 6.7 (3.97 / 3.59) | 5.8 (7.83 / 7.48) |
+  | Black Label | 8.4 (2.41 / 1.94) | 7.9 (8.17 / 7.45) | 7.5 (4.40 / 3.93) | 6.8 (7.47 / 7.04) |
+  | Pink Sweets | 14.1 (2.39 / 2.32) | 7.7 (6.35 / 5.51) | 4.8 (6.06 / 5.46) | 6.8 (6.45 / 5.92) |
+
+  Transparency is nearly everything (opaque draws are Pink Sweets' copies and the small tinted sprites); flip is under
+  2.5% of the draw time. The blend modes met are source mode 0 with destination modes 0,
+  1, 4 and 7 (4 the commonest in Ibara), and a little of 1/7 (Black Label) and 2/0 (Pink Sweets). Sizes: in Ibara 44% of the
+  draw time is rows 32-63 pens wide (sprites), 16% single rows 256-511 wide, 11% columns 4-7 wide and about 200 rows
+  tall; Pink Sweets has many tall columns 2-7 wide and whole-screen layers. **Waiting on memory** is small: run again
+  with its destination put back and its memory in the cache, a draw takes about 89% (Ibara), 88.5% (Black Label) and
+  93% (Pink Sweets) of its time in play, so 7-11.5% is waiting (this understates it for tall draws, whose pages leave the
+  TLB in between: each row is 32 KB from the last, so every row is another 4 KB page and every row of a sprite falls in
+  the same set of the L1 cache). The draws were arithmetic: a pen at a time through three table lookups per channel.
+- **What was done.**
+  - *Four pens at a time.* Two pens' channels make eight 16-bit lanes; the tables become formulas: colrtable[x][y] =
+    min(x*y/31, 31), colrtable_rev[x][y] = the same with 31-x, colrtable_add[x][y] = min(x+y, 31), the division
+    rounded down as (x*y*2115) >> 16, exact for every product up to 31*63 (2115 is the only multiplier from 2100 to 2139
+    that is; 2116 is wrong for six products above 961, which the clamp hides, 2114 for 123, 76 of them after the
+    clamp). In a blend every operand
+    is 0-31, so no product there needs the clamp; only the tint's (0-63) does. One template, `draw_rows<Fast, ...>`,
+    holds MAME's clipping and row loop for both paths (520 functions each, as MAME's tables); a row is drawn four pens
+    at a time, then two, then one, a transparent pen's destination read and written back as it was.
+  - *Rows over their own source* (Pink Sweets draws some in place: 124,000 rows in its long play): four at a time
+    gives the plain loop's result when source and destination do not overlap, or (no flip) the destination starts at
+    or before the source or four or more pens after it; any other row takes the plain loop. Tested once a draw where
+    the source rows cannot reach the destination's span of video RAM, else for each row.
+  - *Four transparent pens* are not worked out (blends and tints); a transparent copy 64 pens wide or more skips four
+    transparent pens and writes four opaque ones without reading the destination.
+  - *Narrow copies take the plain loop*: rows of a copy under 8 pens wide (the tall columns) were twice as slow four
+    at a time (`ibara-blit bench`, frames 6001-6600 of Pink Sweets: opaque copies 4-7 wide 8.3 ticks a pen against
+    the plain loop's 3.8); a pen at a time they match it.
+  - *The screen copy* is two block copies a row instead of a masked index a pen (1.7-1.9% of the frame to about
+    0.4-0.5% in Ibara's A/B run, where both paths have it).
+  - Tried and dropped: prefetching the source and destination 8 rows ahead (no gain on the tall columns, within
+    the bench's noise); four transparent / four opaque shortcuts on every transparent copy (slower on Ibara's
+    32-63 wide sprites, whose edges mispredict: its transparent copies took 1.38 ticks a pen with them in one A/B
+    run, 0.96 in the final code, 2.40 a pen at a time).
+- **The proof** (`ibara-blit prove`, no ROM set): for each of the 520 kinds, every source alpha and destination alpha
+  the kind reads (32 each; one value of one it does not), every tint value 0-63 (the three channels' different), rows
+  31 or 255 pens wide holding in each channel every (source, destination) pair, and for destination mode 2 (which
+  adds the source's red to every channel) every (source red, destination red, destination value) triple, opaque bit
+  both ways: 1.92 G pens drawn both ways, alike. Every pen the video RAM holds has channels 0-31 and only the opaque
+  bit above them (uploads and draws write no other), and those are all the inputs a channel's result depends on in
+  the plain code, so this is exhaustive for the arithmetic. Then 200,000 random draws of random kinds on two copies of
+  a random video RAM: sizes of 1 to 1,200 by 64, clip windows across the video RAM's edges and far past its sides
+  (rows that run into other rows), a quarter of them over their own source a few pens either way, both flips: alike
+  (199,307 rows over their own source). 293 s; `--quick` (every 5th alpha and tint, 20,000 draws) 6 s. Faults put in
+  on purpose and taken out: rows over their own source taken four at a time (found at the 69th random draw), the
+  multiplier 2114 (480 of the 520 kinds differ); 2116 passes, rightly. **The NEON half** (arm64), built with Apple
+  Clang on the owner's Mac (Apple Silicon) and proven there by the same full proof (`uv run ibara mac prove --blit`:
+  `runner/recomp/prove.py --blit` runs `ibara-blit prove`): "fast path: NEON", the same 1.92 G pens and 200,000
+  random draws, alike, 284 s. So it is on by default on arm64 as SSE2 is on x86-64; `-DIBARA_BLIT_SIMD=OFF`
+  (`runner/CMakeLists.txt`, defining `IBARA_BLIT_NO_SIMD`) builds the plain loop alone anywhere, and then
+  `ibara-blit prove` says "fast path: none" and that nothing is proven.
+- **Bit for bit**: `ibara-headless --blit plain|fast` (fast by default) on the three long plays, cache timing, both
+  engines, two turns: 12 of 12 pairs with the same trace (work RAM and picture CRC every frame) and the same save state
+  at frame 9000, byte for byte. `uv run ibara check` 19 of 19; `runner/recomp/prove.py` 20 of 20.
+- **The blitter's share** (`ibara-recomp-check --speed --profile`, the same measurement as "The games on the
+  recompiler": the machine compiled with debug symbols for these runs only, % of the recompiler play thread's time,
+  cache timing). The profiler now also names `draw_rows`, `fast::` and `calculate_vram_accesses` as the blitter; the
+  last was "other" before, so its share then (0.24, 0.31, 0.31%) is added to the before figures. The new screen copy
+  is two `std::copy` calls a row, which the compiler makes calls of the C library's memmove, and the profile files
+  those samples under "C library and system", not under the blitter (the profiler sees the sampled instruction's
+  function only, not its caller), while "before" counted the old copy, a loop inside `render`, as the blitter. So
+  "after" here adds the screen copy's share as `ibara-blit kinds --ab` measured it in each long play (below: 0.55,
+  0.46, 0.49% of the frame):
+
+  | Game | Before | After (profile) | Screen copy | After | Half of before | Met |
+  | --- | ---: | ---: | ---: | ---: | ---: | --- |
+  | Ibara | 32.2 | 16.0 | 0.55 | 16.6 | 16.1 | **no**, by 0.5 point |
+  | Black Label | 33.2 | 15.7 | 0.46 | 16.2 | 16.6 | yes, by 0.4 point |
+  | Pink Sweets | 37.5 | 21.5 | 0.49 | 22.0 | 18.7 | **no** |
+
+  **The target is met for Black Label alone**, and that narrowly: Ibara misses it by about half a point, Pink Sweets
+  by 3.3 points. Ibara's and Black Label's margins are both inside the noise of one sampling profile on a busy PC.
+  A second A/B run (`ibara-blit kinds --ab`, the three long plays, cache timing, recompiler, the frames taking the old
+  code in full, old screen copy included, and the new in turn; the same build, the PC busier) gave the blitter 19.2
+  against 33.9% of the frame in Ibara (0.57 of before), 19.3 against 35.0 in Black Label (0.55), 22.3 against 38.6 in
+  Pink Sweets (0.58): by that run none of the three meets it. The watcher times each of its 8-9 million draws, which
+  weighs more on the fast path's shorter draws than on the plain path's, so this run overstates the after share; the
+  profile's figure is the one comparable with "before".
+
+  On the interpreter (the same runs) the blitter went from 14.6, 15.5 and 18.6% to 6.2, 6.6 and 9.5%. Draws alone
+  (`ibara-blit kinds --ab`, the frames taking the two paths in turn in one run): 2.80x faster in Ibara (0.708 against
+  1.980 M ticks a frame; the blitter as a whole 2.43x, 16.3 against 32.2% of the frame, an earlier run whose plain
+  frames had the new screen copy), 2.36-2.44x in Pink Sweets
+  (blitter 21.0-22.2% against 36.8-36.9%). By what they do (Ibara): plain copies 2.54x, tinted 2.69x, tinted and blended 2.74x,
+  blended 3.46x; by kind 1.7-4.6x, the least the flipped ones (1.7-3.2x) and the widest gains in rows 256-511
+  (4.1x).
+- **What stands in Pink Sweets' way**: its copies. Plain copies are 54% of its draw pixels (Ibara 42%) and they wait
+  on memory, not arithmetic: four at a time they gain 2.3-3.8x in rows 16 pens wide or more (`ibara-blit bench`,
+  frames 6001-6600) and nothing in the tall columns 2-7 pens wide (a row in another page and the same L1 set each
+  time: 2-3 wide, 10-18 ticks a pen on both paths; 4-7 wide, 2.9-4.3, both now the plain loop; 5.5-8.3 four at a
+  time). With
+  its draws at ~2.4x, the blitter ends at 22.0%, not 18.7. Ibara misses by less (16.6 against 16.1) for the same
+  reason in smaller measure: its plain copies (42% of its draw pixels) gain 2.54x, the least of its draws, and the
+  delay walk and uploads (1.3% of the frame) were not made faster. Large pages (2 MB, which Windows gives only with the "lock
+  pages in memory" right) or a tiled video RAM (which every reader of `vram()`, the states and the screen copy would
+  have to follow) would be the next step; neither was done. The cache model's misses (10-12% of the frame) are now
+  below the blitter in all three games, so they were left as they are.
+- **Frames a second**, the machine alone (`ibara-headless --speed-out`, run_frame only), each long play's 18,000 frames,
+  cache timing, one run at a time, two turns with the order swapped, "before" = `--blit plain` (MAME's loop: the old
+  draws, with the new screen copy), "after" = the fast path; longest frame in ms (frame) after boot (601 on) and of all.
+  The PC was busy: two pairs came out the wrong way round (Black Label interpreter turn 1, Pink Sweets interpreter turn
+  2) and Black Label's 137 ms frame in one plain run is most likely the PC's (the other turn's
+  longest is 15.5 ms).
+
+  | Game | Engine | Before fps | After fps | Ratio | Longest after boot, before | after | Longest of all, before | after |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Ibara | interpreter | 228 / 263 | 281 / 312 | 1.23 / 1.18 | 14.9 (3732) / 14.9 (3784) | 14.1 (3760) / 13.9 (3760) | 95.0 (557) / 15.0 (54) | 14.1 (3760) / 19.2 (68) |
+  | Ibara | recompiler | 710 / 580 | 888 / 887 | 1.25 / 1.53 | 8.7 (1507) / 8.9 (1507) | 8.6 (1507) / 9.3 (1507) | 18.9 (96) / 12.6 (96) | 11.7 (96) / 12.6 (96) |
+  | Black Label | interpreter | 284 / 309 | 269 / 342 | 0.94 / 1.11 | 40.1 (12082) / 11.5 (610) | 14.8 (610) / 11.6 (610) | 40.1 (12082) / 11.5 (610) | 14.8 (610) / 11.6 (62) |
+  | Black Label | recompiler | 520 / 552 | 783 / 861 | 1.51 / 1.56 | 136.8 (6477) / 9.8 (1507) | 13.5 (1507) / 27.1 (17987) | 136.8 (6477) / 15.5 (111) | 15.3 (111) / 27.1 (17987) |
+  | Pink Sweets | interpreter | 292 / 328 | 370 / 298 | 1.27 / 0.91 | 16.2 (989) / 22.2 (12648) | 17.4 (16656) / 17.1 (982) | 16.2 (989) / 22.2 (12648) | 17.4 (16656) / 17.1 (982) |
+  | Pink Sweets | recompiler | 602 / 678 | 771 / 954 | 1.28 / 1.41 | 13.7 (7237) / 7.7 (15708) | 12.8 (7237) / 6.4 (7237) | 22.6 (98) / 21.2 (98) | 21.0 (98) / 21.0 (98) |
+
+  The recompiler gains 1.25-1.56x on the whole machine, the interpreter (in the cache timing, where the CPU is 80% of
+  its frame) about 1.1-1.25x. **Not done as asked**: the goal wants these on a quiet machine; this PC is a person's
+  and was in use throughout, so the table is a busy machine's, its fps ratios good to perhaps 30% and its longest
+  frames (137 ms, 95 ms, 27 ms) not attributable to the machine. This table's "before" was `--blit plain` with the
+  new screen copy (the old one cost a further 1.6-1.9% of the recompiler's time, profile above, `render`).
+
+  **The measurement kept, for the owner to re-take on a quiet machine**: `uv run python runner/recomp/prove.py
+  --blit-speed [--turns N]` (or `uv run ibara mac prove --blit-speed` on the Mac) runs each long play, cache timing,
+  both engines, old against new one run at a time, the order swapped each turn, and prints frames a second, the
+  longest frames, the load average before and after each run (where the system has one) and whether the two traces
+  are the same. Its "old" is now the old code in full: `--blit plain` also copies the screen the old way, a masked
+  index a pen. A second try here (the owner's PC busier still: single frames of 1.8 to 8.3 s, ratios 0.73-1.26x) and
+  one on the Mac (its load average 2.3 at the start, up to 34 by the third run, other worktrees' checks arriving) gave
+  no quiet table either; every pair's traces were the same, on x86-64 (SSE2) and on arm64 (NEON).
+  - *On the Mac* (Apple Silicon, Apple Clang, NEON), the one stretch run with the load under 2, Ibara's long play on
+    the interpreter: 320 frames a second old, 321 new (1.00x), the longest frame after boot 9.4 ms both. Frames
+    1-3600 of the three long plays, one turn, as its load fell from 10 to 2.6: 1.00-1.06x on both engines (the
+    recompiler 811-875 old, 821-925 new). So on Apple Silicon the whole machine gains little or nothing: its plain
+    table loop is already fast there, and the four-at-a-time path is not a clear win on it. Measuring where its time
+    goes there (`ibara-blit kinds --ab`) is the next step; the Mac commands do not run that tool yet.
+- **The tool** (`ibara-blit`, built beside the runner): `prove [--quick]`; `kinds` (where the blitter's time goes in a
+  scenario; `--hot` the memory waits, `--plain` the plain path, `--ab` both in turn); `bench` (a stretch of play's
+  draws captured once and replayed on both paths from the same video RAM, by kind and width).

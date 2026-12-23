@@ -169,7 +169,9 @@ std::string symbol(uint64_t ip) {
 
 std::string part(const std::string &f) {
   auto has = [&f](const char *s) { return f.find(s) != std::string::npos; };
-  if (has("Cv1kBlitter") || has("draw_sprite") || has("cv1k_blitter")) return "blitter";
+  if (has("Cv1kBlitter") || has("draw_sprite") || has("draw_rows") || has("fast::") || has("blit_simd") ||
+      has("cv1k_blitter") || has("calculate_vram_accesses"))
+    return "blitter";
   if (has("Ymz770") || has("mpeg") || has("Mpeg") || has("ymz770")) return "sound chip";
   if (has("Sh7709sCache")) return "cache model";
   if (has("ShDrcCode")) return "code model (ShDrcCode)";

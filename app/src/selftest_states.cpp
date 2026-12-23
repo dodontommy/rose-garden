@@ -1,11 +1,14 @@
 // Save states (the first start), replays and play speed (the second start) (app_selftest.cpp).
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <memory>
+#include <optional>
 #include <set>
 #include <string_view>
 
@@ -140,9 +143,17 @@ void App::add_states_steps() {
   select_entry(2);  // Load state
   press(SDL_SCANCODE_RETURN);
   S_.push_back(wait(kSettle));
+  // The write runs beside the game, as long as the disk and a busy machine make it: wait for the loop to collect it
+  // (not a count of frames), but no more than a minute of the clock, so a save that never ends still fails the step.
+  S_.push_back([this, since = std::make_shared<std::optional<std::chrono::steady_clock::time_point>>()] {
+    if (!*since) *since = std::chrono::steady_clock::now();
+    const bool done = !save_job_.valid() && !ui_state().saving && !ui_->states_saving();
+    return done || std::chrono::steady_clock::now() - **since > std::chrono::seconds(60);
+  });
+  S_.push_back(wait(4));  // the page drawn once more without the saving mark
   S_.push_back([=, this] {
     // state-slots: the Load page shows slot 1 with the picture saved; the file holds the same picture and frame. The
-    // write, finished long since, was collected by the loop: the page is not still saving.
+    // write was collected by the loop: the page is not still saving.
     std::error_code ec;
     const std::filesystem::path file = state_file(opt_.data, game_id(), 0);
     const StateHead disk = read_state_head(file);

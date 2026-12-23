@@ -32,6 +32,12 @@ else()
   # GCC and Clang: the same, said their way (no contraction into fused multiply-adds, which GCC allows by default).
   target_compile_options(ibara-machine PRIVATE -Wall -Wextra -ffp-contract=off)
 endif()
+# The blitter's fast path (cv1k_blit_simd.h: SSE2 on x86-64, NEON on arm64, each proven by `ibara-blit prove`); OFF
+# draws with the plain loop alone, everywhere.
+option(IBARA_BLIT_SIMD "Draw with the blitter's SSE2 or NEON fast path" ON)
+if(NOT IBARA_BLIT_SIMD)
+  target_compile_definitions(ibara-machine PUBLIC IBARA_BLIT_NO_SIMD=1)
+endif()
 
 # ibara-headless: runs the game without a window and writes a trace (docs/spec/trace-format.md).
 add_executable(ibara-headless main.cpp)
@@ -45,3 +51,13 @@ endif()
 add_subdirectory(recomp)  # the recompiler and its proof (recomp/README.md)
 # ibara-headless --engine recomp runs the machine's CPU on the recompiler (recomp/machine_engine.h).
 target_link_libraries(ibara-headless PRIVATE ibara-recomp)
+
+# ibara-blit: the blitter's developer tool (blit_tool.cpp): proves the fast draw path against the plain one, and
+# measures where the blitter's time goes in a scenario.
+add_executable(ibara-blit blit_tool.cpp)
+target_link_libraries(ibara-blit PRIVATE ibara-machine ibara-recomp)
+if(MSVC)
+  target_compile_options(ibara-blit PRIVATE /W4 /utf-8 /fp:precise)
+else()
+  target_compile_options(ibara-blit PRIVATE -Wall -Wextra -ffp-contract=off)
+endif()

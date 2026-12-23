@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <utility>
 
+#include "cv1k_blit_simd.h"
 #include "sh3.h"
 
 namespace ibara {
@@ -151,11 +152,129 @@ inline void blend(Clr &s, const Clr &d, uint8_t s_alpha, uint8_t d_alpha) {
 
 constexpr int64_t kVramPixels = int64_t{Cv1kBlitter::kVramWidth} * Cv1kBlitter::kVramHeight;
 
+#if IBARA_BLIT_SIMD
+// The fast path's arithmetic: blend() above, four pens at a time (cv1k_blit_simd.h; ibara-blit prove compares the
+// two for every channel value).
+namespace fast {
+using namespace blit_simd;
+
+constexpr int64_t kNarrowCopy = 8;  // rows of a copy narrower than this are drawn a pen at a time (draw_rows)
+constexpr int64_t kWideCopy = 64;   // rows of a transparent copy this wide skip runs of transparent pens (row)
+
+struct Consts {  // a draw's tint and alphas (and 31 - each alpha), in every pen's lanes
+  Ch8 tint, s_alpha, d_alpha, s_alpha_inv, d_alpha_inv;
+};
+inline Consts consts(const DrawParams &p) {
+  const Ch8 sa = splat(p.s_alpha), da = splat(p.d_alpha);
+  return {colour(p.tint.r, p.tint.g, p.tint.b), sa, da, inv(sa), inv(da)};
+}
+
+// blend<S, D>: colrtable[x][y] is mul31(x, y), colrtable_rev[x][y] mul31(inv(x), y) and colrtable_add[x][y]
+// add(x, y): every operand is 0-31 here (the tint has been applied), so no product needs the clamp (mul31 is
+// symmetric where blend swaps the operands).
+template <int S, int D>
+inline Ch8 blend_lanes(Ch8 s, Ch8 d, const Consts &c) {
+  Ch8 c0;
+  if constexpr (S == 0) c0 = mul31(c.s_alpha, s);
+  else if constexpr (S == 1) c0 = mul31(s, s);
+  else if constexpr (S == 2) c0 = mul31(d, s);
+  else if constexpr (S == 3 || S == 7) c0 = s;
+  else if constexpr (S == 4) c0 = mul31(c.s_alpha_inv, s);
+  else if constexpr (S == 5) c0 = mul31(inv(s), s);
+  else c0 = mul31(inv(d), s);  // 6
+  if constexpr (D == 0) return add(c0, mul31(d, c.d_alpha));
+  else if constexpr (D == 1) return add(c0, mul31(s, d));
+  else if constexpr (D == 2) return add(red(c0), mul31(d, d));  // clr0.r for all three channels, as MAME
+  else if constexpr (D == 3 || D == 7) return add(c0, d);
+  else if constexpr (D == 4) return add(c0, mul31(c.d_alpha_inv, d));
+  else if constexpr (D == 5) return add(c0, mul31(inv(s), d));
+  else return add(c0, mul31(inv(d), d));  // 6
+}
+
+template <bool Tint, bool Blended, int S, int D>
+inline Ch8 shade(Ch8 s, Ch8 d, const Consts &c) {
+  if constexpr (Tint) s = mul(s, c.tint);  // s_clr.mul(tint_clr): a tint lane is 0-63, so this one is clamped
+  if constexpr (Blended) return blend_lanes<S, D>(s, d, c);
+  else return s;
+}
+
+// Source pens, in drawing order, as they are drawn onto the destination pens they land on (all of them: transparency
+// is the caller's). Pens: 4, or 2 (only the low half is worked out; the other two lanes are left as nonsense).
+template <int Pens, bool Tint, bool Blended, int S, int D, bool ReallySimple>
+inline Px4 pens(Px4 src, Px4 dst, const Consts &c) {
+  if constexpr (ReallySimple) {
+    (void)dst;
+    (void)c;
+    return src;
+  } else {
+    const Ch8 low = shade<Tint, Blended, S, D>(lo(src), Blended ? lo(dst) : lo(src), c);
+    const Ch8 high = Pens == 4 ? shade<Tint, Blended, S, D>(hi(src), Blended ? hi(dst) : hi(src), c) : low;
+    return pack(low, high) | opaque_bits(src);
+  }
+}
+
+// Whether a row can be drawn four pens at a time with the same result as one at a time: its source and destination
+// do not overlap, or (no flip) the destination starts at or before the source, or four or more pens after it (then
+// every pen a block reads was written, if at all, by an earlier block, as the plain loop reads it).
+template <bool FlipX>
+inline bool row_safe(const uint32_t *dst, const uint32_t *src, int64_t n) {
+  const uint32_t *src_lo = FlipX ? src - (n - 1) : src;
+  const uint32_t *src_hi = FlipX ? src : src + (n - 1);
+  if (src_hi < dst || src_lo >= dst + n) return true;
+  return !FlipX && (dst <= src || dst - src >= 4);
+}
+
+// One row of n pens: `src` is the first source pen; with FlipX the source runs down from it. A transparent pen leaves
+// its destination as it was (it is read and written back).
+template <bool FlipX, bool Tint, bool Transparent, bool Blended, int S, int D, bool ReallySimple>
+inline void row(uint32_t *dst, const uint32_t *src, int64_t n, const Consts &c) {
+  constexpr bool kReadsDst = Transparent || Blended;
+  int64_t i = 0;
+  if constexpr (ReallySimple) {
+    // A wide transparent copy (a layer of the picture) has long runs of transparent pens and of opaque ones: four
+    // transparent pens are skipped, four opaque ones written without reading the destination.
+    if (Transparent && n >= kWideCopy) {
+      for (; i + 4 <= n; i += 4) {
+        const Px4 s = FlipX ? reverse4(load4(src - i - 3)) : load4(src + i);
+        const Px4 m = opaque(s);
+        if (none(m)) continue;
+        store4(dst + i, all(m) ? s : select(m, s, load4(dst + i)));
+      }
+    }
+  }
+  for (; i + 4 <= n; i += 4) {
+    const Px4 s = FlipX ? reverse4(load4(src - i - 3)) : load4(src + i);
+    if constexpr (Transparent && !ReallySimple) {
+      if (none(opaque(s))) continue;  // four transparent pens: nothing to work out
+    }
+    const Px4 d = kReadsDst ? load4(dst + i) : s;
+    const Px4 out = pens<4, Tint, Blended, S, D, ReallySimple>(s, d, c);
+    store4(dst + i, Transparent ? select(opaque(s), out, d) : out);
+  }
+  if (n - i >= 2) {
+    const Px4 s = FlipX ? reverse2(load2(src - i - 1)) : load2(src + i);
+    const Px4 d = kReadsDst ? load2(dst + i) : s;
+    const Px4 out = pens<2, Tint, Blended, S, D, ReallySimple>(s, d, c);
+    store2(dst + i, Transparent ? select(opaque(s), out, d) : out);
+    i += 2;
+  }
+  if (n - i >= 1) {
+    const Px4 s = load1(FlipX ? src - i : src + i);
+    const Px4 d = kReadsDst ? load1(dst + i) : s;
+    const Px4 out = pens<2, Tint, Blended, S, D, ReallySimple>(s, d, c);
+    store1(dst + i, Transparent ? select(opaque(s), out, d) : out);
+  }
+}
+
+}  // namespace fast
+#endif
+
 // cv1k_v_in.ipp with cv1k_v_pixel.ipp: one draw function. MAME writes through a pointer into its 8192-pixel rows
 // without a bounds check; GUESS: a pixel that would land outside the video RAM altogether (only possible with a
-// clip window near its edge) is not written.
-template <bool FlipX, bool Tint, bool Transparent, bool Blended, int SMode, int DMode, bool ReallySimple>
-void draw_sprite(uint32_t *vram, const Rect &clip, const DrawParams &p) {
+// clip window near its edge) is not written. Fast: each row that allows it (fast::row_safe) is drawn by fast::row;
+// the others, and every row when not Fast, by MAME's loop a pixel at a time.
+template <bool Fast, bool FlipX, bool Tint, bool Transparent, bool Blended, int SMode, int DMode, bool ReallySimple>
+void draw_rows(uint32_t *vram, const Rect &clip, const DrawParams &p) {
   int src_x = p.src_x, src_y = p.src_y, dimx = p.dimx, dimy = p.dimy;
   const int dst_x_start = p.dst_x_start, dst_y_start = p.dst_y_start;
   int yf;
@@ -186,6 +305,26 @@ void draw_sprite(uint32_t *vram, const Rect &clip, const DrawParams &p) {
   if (dst_x_start < clip.min_x) startx = clip.min_x - dst_x_start;
   if (dst_x_end > clip.max_x) dimx -= (dst_x_end - 1) - clip.max_x;
 
+#if IBARA_BLIT_SIMD
+  fast::Consts c{};
+  // Whether a row's source may overlap its destination (fast::row_safe asked for each row), or the source rows lie
+  // wholly outside the span of video RAM from the first pen the draw may write to the last.
+  bool check_rows = true;
+  if constexpr (Fast) {
+    c = fast::consts(p);
+    if (starty < dimy) {
+      const int first = src_y + yf * starty, last = src_y + yf * (dimy - 1);
+      if ((first >> 12) == (last >> 12)) {  // no wrap round the video RAM's rows
+        constexpr int64_t kW = Cv1kBlitter::kVramWidth;
+        const int64_t src_lo = int64_t{std::min(first, last) & 0x0fff} * kW;
+        const int64_t src_hi = int64_t{std::max(first, last) & 0x0fff} * kW + kW - 1;
+        const int64_t dst_lo = int64_t{dst_y_start + starty} * kW + dst_x_start + startx;
+        const int64_t dst_hi = int64_t{dst_y_start + dimy - 1} * kW + dst_x_start + dimx - 1;
+        check_rows = src_hi >= dst_lo && src_lo <= dst_hi;
+      }
+    }
+  }
+#endif
   for (int y = starty; y < dimy; y++) {
     int64_t dst = int64_t{dst_y_start + y} * Cv1kBlitter::kVramWidth + dst_x_start + startx;
     int64_t end = dst + (dimx - startx);
@@ -199,6 +338,17 @@ void draw_sprite(uint32_t *vram, const Rect &clip, const DrawParams &p) {
       gfx2 += FlipX ? -skip : skip;
     }
     end = std::min(end, kVramPixels);
+#if IBARA_BLIT_SIMD
+    if constexpr (Fast) {
+      if (dst >= end) continue;
+      // A narrow copy goes faster a pen at a time (tall columns a few pens wide, measured with `ibara-blit bench`).
+      const bool narrow_copy = ReallySimple && end - dst < fast::kNarrowCopy;
+      if (!narrow_copy && (!check_rows || fast::row_safe<FlipX>(vram + dst, gfx2, end - dst))) {
+        fast::row<FlipX, Tint, Transparent, Blended, SMode, DMode, ReallySimple>(vram + dst, gfx2, end - dst, c);
+        continue;
+      }
+    }
+#endif
     for (; dst < end; ++dst, FlipX ? --gfx2 : ++gfx2) {
       const uint32_t pen = *gfx2;
       if constexpr (Transparent) {
@@ -229,30 +379,42 @@ void draw_sprite(uint32_t *vram, const Rect &clip, const DrawParams &p) {
 using DrawFn = void (*)(uint32_t *, const Rect &, const DrawParams &);
 
 // The blended function tables (f0_ti0_tr1_blit_funcs and the rest), indexed by s_mode | (d_mode << 3).
-template <bool FlipX, bool Tint, bool Transparent, size_t... I>
+template <bool Fast, bool FlipX, bool Tint, bool Transparent, size_t... I>
 constexpr std::array<DrawFn, 64> blend_table(std::index_sequence<I...>) {
-  return {&draw_sprite<FlipX, Tint, Transparent, true, static_cast<int>(I & 7), static_cast<int>(I >> 3), false>...};
+  return {&draw_rows<Fast, FlipX, Tint, Transparent, true, static_cast<int>(I & 7), static_cast<int>(I >> 3),
+                     false>...};
 }
-template <bool FlipX, bool Tint, bool Transparent>
-constexpr std::array<DrawFn, 64> kBlendTable = blend_table<FlipX, Tint, Transparent>(std::make_index_sequence<64>());
+template <bool Fast, bool FlipX, bool Tint, bool Transparent>
+constexpr std::array<DrawFn, 64> kBlendTable =
+    blend_table<Fast, FlipX, Tint, Transparent>(std::make_index_sequence<64>());
 
-// [flipx][tinted][transparent]
-const std::array<DrawFn, 64> *const kBlendTables[2][2][2] = {
-    {{&kBlendTable<false, false, false>, &kBlendTable<false, false, true>},
-     {&kBlendTable<false, true, false>, &kBlendTable<false, true, true>}},
-    {{&kBlendTable<true, false, false>, &kBlendTable<true, false, true>},
-     {&kBlendTable<true, true, false>, &kBlendTable<true, true, true>}},
+// The draw functions of one path: [flipx][tinted][transparent] blended, then the tinted unblended ones
+// (draw_sprite_f0_ti1_tr1_plain and the rest) and the "really simple" ones (cv1k_v_blit8.cpp), [flipx][transparent].
+template <bool Fast>
+struct Functions {
+  const std::array<DrawFn, 64> *blended[2][2][2] = {
+      {{&kBlendTable<Fast, false, false, false>, &kBlendTable<Fast, false, false, true>},
+       {&kBlendTable<Fast, false, true, false>, &kBlendTable<Fast, false, true, true>}},
+      {{&kBlendTable<Fast, true, false, false>, &kBlendTable<Fast, true, false, true>},
+       {&kBlendTable<Fast, true, true, false>, &kBlendTable<Fast, true, true, true>}},
+  };
+  DrawFn tinted[2][2] = {
+      {&draw_rows<Fast, false, true, false, false, 0, 0, false>, &draw_rows<Fast, false, true, true, false, 0, 0, false>},
+      {&draw_rows<Fast, true, true, false, false, 0, 0, false>, &draw_rows<Fast, true, true, true, false, 0, 0, false>},
+  };
+  DrawFn simple[2][2] = {
+      {&draw_rows<Fast, false, false, false, false, 0, 0, true>, &draw_rows<Fast, false, false, true, false, 0, 0, true>},
+      {&draw_rows<Fast, true, false, false, false, 0, 0, true>, &draw_rows<Fast, true, false, true, false, 0, 0, true>},
+  };
+  DrawFn get(const Cv1kBlitter::DrawKind &k) const {
+    if (k.blended) return (*blended[k.flipx][k.tinted][k.transparent])[(k.s_mode & 7) | ((k.d_mode & 7) << 3)];
+    return k.tinted ? tinted[k.flipx][k.transparent] : simple[k.flipx][k.transparent];
+  }
 };
-// The tinted, unblended functions (draw_sprite_f0_ti1_tr1_plain and the rest): [flipx][transparent].
-const DrawFn kTintedPlain[2][2] = {
-    {&draw_sprite<false, true, false, false, 0, 0, false>, &draw_sprite<false, true, true, false, 0, 0, false>},
-    {&draw_sprite<true, true, false, false, 0, 0, false>, &draw_sprite<true, true, true, false, 0, 0, false>},
-};
-// The "really simple" functions (cv1k_v_blit8.cpp): [flipx][transparent].
-const DrawFn kSimple[2][2] = {
-    {&draw_sprite<false, false, false, false, 0, 0, true>, &draw_sprite<false, false, true, false, 0, 0, true>},
-    {&draw_sprite<true, false, false, false, 0, 0, true>, &draw_sprite<true, false, true, false, 0, 0, true>},
-};
+const Functions<false> kPlain;
+#if IBARA_BLIT_SIMD
+const Functions<true> kFast;
+#endif
 
 // calculate_vram_accesses: VRAM is laid out in 32 x 32 pixel rows; how many a rectangle touches.
 uint16_t calculate_vram_accesses(uint16_t start_x, uint16_t start_y, uint16_t dimx, uint16_t dimy) {
@@ -275,6 +437,25 @@ int32_t int_product(int a, int b) {
 }
 
 }  // namespace
+
+void Cv1kBlitter::draw_sprite(uint32_t *vram, const Rect &clip, const DrawParams &p, const DrawKind &k, bool plain) {
+#if IBARA_BLIT_SIMD
+  if (!plain) {
+    kFast.get(k)(vram, clip, p);
+    return;
+  }
+#endif
+  (void)plain;
+  kPlain.get(k)(vram, clip, p);
+}
+
+const char *Cv1kBlitter::fast_path_name() {
+#if IBARA_BLIT_SIMD
+  return blit_simd::kName;
+#else
+  return "none";
+#endif
+}
 
 // device_start: the video RAM and the firmware buffer are zeroed (bitmap_t::allocate clears to 0), no version.
 Cv1kBlitter::Cv1kBlitter(const std::vector<uint8_t> &ram)
@@ -466,12 +647,13 @@ void Cv1kBlitter::draw(uint32_t &addr) {
   const uint16_t tint_r = read_word(addr);
   const uint16_t tint_gb = read_word(addr);
 
-  const int d_mode = attr & 0x0007;
-  const int s_mode = (attr & 0x0070) >> 4;
-  const bool trans = (attr >> 8) & 1;
-  bool blend = (attr >> 9) & 1;
+  DrawKind k;
+  k.d_mode = static_cast<uint8_t>(attr & 0x0007);
+  k.s_mode = static_cast<uint8_t>((attr & 0x0070) >> 4);
+  k.transparent = (attr >> 8) & 1;
+  k.blended = (attr >> 9) & 1;
   const bool flipy = (attr >> 10) & 1;
-  const bool flipx = (attr >> 11) & 1;
+  k.flipx = (attr >> 11) & 1;
 
   DrawParams p{};
   p.d_alpha = static_cast<uint8_t>((alpha & 0x00ff) >> 3);
@@ -486,16 +668,18 @@ void Cv1kBlitter::draw(uint32_t &addr) {
   // tint_to_clr: biases 0..0x80..0xff become 0..0x20..0x3f; 0x20 is 100%.
   p.tint = {static_cast<uint8_t>((tint_r & 0xff) >> 2), static_cast<uint8_t>(((tint_gb >> 8) & 0xff) >> 2),
             static_cast<uint8_t>((tint_gb & 0xff) >> 2)};
-  const bool tinted = p.tint.r != 0x20 || p.tint.g != 0x20 || p.tint.b != 0x20;
+  k.tinted = p.tint.r != 0x20 || p.tint.g != 0x20 || p.tint.b != 0x20;
 
-  if (s_mode == 0 && p.s_alpha == 0x1f && d_mode == 4 && p.d_alpha == 0x1f) blend = false;
+  if (k.s_mode == 0 && p.s_alpha == 0x1f && k.d_mode == 4 && p.d_alpha == 0x1f) k.blended = false;
 
-  DrawFn fn;
-  if (tinted)
-    fn = blend ? (*kBlendTables[flipx][1][trans])[s_mode | (d_mode << 3)] : kTintedPlain[flipx][trans];
-  else
-    fn = blend ? (*kBlendTables[flipx][0][trans])[s_mode | (d_mode << 3)] : kSimple[flipx][trans];
-  fn(vram_.data(), clip_, p);
+  if (watcher_) {
+    const DrawOp op{vram_.data(), clip_, p, k};
+    watcher_->begin(Part::draw, &op);
+    draw_sprite(vram_.data(), clip_, p, k, watcher_->plain());
+    watcher_->end(Part::draw);
+  } else {
+    draw_sprite(vram_.data(), clip_, p, k);
+  }
 }
 
 // gfx_exec: runs the list.
@@ -516,7 +700,9 @@ void Cv1kBlitter::exec_list() {
         break;
       case 0x2000:
         addr -= 2;
+        if (watcher_) watcher_->begin(Part::upload, nullptr);
         upload(addr);
+        if (watcher_) watcher_->end(Part::upload);
         break;
       case 0x1000:
         addr -= 2;
@@ -534,8 +720,11 @@ void Cv1kBlitter::gfx_exec_w(uint32_t data, uint32_t mask) {
   if (!(mask & 0xff) || !(data & 1)) return;
   gfx_clip_x_shadow_ = gfx_clip_x_;
   gfx_clip_y_shadow_ = gfx_clip_y_;
+  if (watcher_) watcher_->begin(Part::exec, nullptr);
   blit_delay_ns_ = 0;
+  if (watcher_) watcher_->begin(Part::delay, nullptr);
   list_delay();
+  if (watcher_) watcher_->end(Part::delay);
   // m_blit_delay_ns += std::floor(m_blit_delay_ns / 63600) * 2160: an integer division, exact in a double.
   blit_delay_ns_ += (blit_delay_ns_ / kVramHLinePeriodNs) * kVramHLineDurationNs;
   busy_ = true;
@@ -545,17 +734,35 @@ void Cv1kBlitter::gfx_exec_w(uint32_t data, uint32_t mask) {
   busy_until_ = When::after_nanoseconds(now, blit_delay_ns_);
   cpu_->abort_timeslice();
   exec_list();
+  if (watcher_) watcher_->end(Part::exec);
 }
 
 // screen_update: the visible area is the video RAM scrolled by the scroll registers (copyscrollbitmap with
 // -scroll), wrapping at its edges.
 void Cv1kBlitter::render(std::vector<uint32_t> &picture, int width, int height) const {
+  if (watcher_) watcher_->begin(Part::render, nullptr);
+  // A row is the video RAM's from the scroll position on, then (past its right edge) from its left edge.
+  const uint32_t x0 = gfx_scroll_x_ & (kVramWidth - 1);
+  const size_t first = std::min<size_t>(static_cast<size_t>(width), kVramWidth - x0);
+  if (watcher_ && watcher_->plain()) {
+    // The old copy, a masked index a pen (the same picture), so that `--blit plain` times the old code in full.
+    for (int y = 0; y < height; ++y) {
+      const uint32_t row = (static_cast<uint32_t>(y) + gfx_scroll_y_) & (kVramHeight - 1);
+      const uint32_t *src = vram_.data() + static_cast<size_t>(row) * kVramWidth;
+      uint32_t *dst = picture.data() + static_cast<size_t>(y) * width;
+      for (int x = 0; x < width; ++x) dst[x] = src[(static_cast<uint32_t>(x) + gfx_scroll_x_) & (kVramWidth - 1)];
+    }
+    watcher_->end(Part::render);
+    return;
+  }
   for (int y = 0; y < height; ++y) {
     const uint32_t row = (static_cast<uint32_t>(y) + gfx_scroll_y_) & (kVramHeight - 1);
     const uint32_t *src = vram_.data() + static_cast<size_t>(row) * kVramWidth;
     uint32_t *dst = picture.data() + static_cast<size_t>(y) * width;
-    for (int x = 0; x < width; ++x) dst[x] = src[(static_cast<uint32_t>(x) + gfx_scroll_x_) & (kVramWidth - 1)];
+    std::copy(src + x0, src + x0 + first, dst);
+    std::copy(src, src + (static_cast<size_t>(width) - first), dst + first);
   }
+  if (watcher_) watcher_->end(Part::render);
 }
 
 // fpga_w: the game shifts the FPGA's configuration in one bit per rising clock edge while CE is high.

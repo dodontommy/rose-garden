@@ -3,7 +3,7 @@
 //                [--ram-window BASE LENGTH] [--ram-every N] [--watch FILE ADDR:LENGTH[,...]]
 //                [--poke FRAME ADDR:HEX]... [--state-out FRAME FILE]... [--state-in FILE]
 //                [--cpu-timing interpreter|cache] [--engine interpreter|recomp] [--sound-trace FILE]
-//                [--speed-out FILE]
+//                [--speed-out FILE] [--blit fast|plain]
 // Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
 // --game names the game by MAME's set name (game.h: ibara, the default, ibarablk or pinkswts); DIR holds that set's
 // files as MAME names them.
@@ -22,6 +22,10 @@
 // takes at the end, the blocks made again over code written over, the times a block was left to the interpreter for
 // want of time in its frame)
 // and `made_us T1 T2 ...`, the time it spent making blocks in each frame.
+// --blit plain draws with the blitter's plain loop (MAME's, a pixel at a time through the colour tables) instead of
+// its fast path, the default (Cv1kBlitter::draw_sprite), and copies the screen as the old code did: the same video
+// RAM, picture and trace, slower. For measuring the fast path against the old code (docs/notes/findings.md, "A faster
+// blitter"; `runner/recomp/prove.py --blit-speed`).
 // --wav also writes what the sound chip gave the speaker from power-on to the end of frame N: 16,000 Hz, 16-bit
 // signed, mono (docs/spec/trace-format.md, "Sound").
 // --cputrace also writes every instruction executed in frames FIRST to LAST to FILE, one line each with PC, R0-R15,
@@ -113,6 +117,7 @@ struct Options {
   std::filesystem::path sound_trace;                     // --sound-trace: empty for none
   std::filesystem::path speed_out;                       // --speed-out: empty for none
   bool recomp = false;                                   // --engine recomp
+  bool plain_blit = false;                               // --blit plain
   ibara::Machine::CpuTiming cpu_timing = ibara::Machine::CpuTiming::interpreter;
   const ibara::Game *game = &ibara::game_ibara();
 };
@@ -283,7 +288,7 @@ std::string parse_options(int argc, char **argv, Options &out) {
     }
     if (name != "--rom-dir" && name != "--inputs" && name != "--frames" && name != "--trace" && name != "--wav" &&
         name != "--cpu-timing" && name != "--game" && name != "--state-in" && name != "--engine" &&
-        name != "--sound-trace" && name != "--speed-out")
+        name != "--sound-trace" && name != "--speed-out" && name != "--blit")
       return "unknown option `" + name + "`; " + kUsage;
     if (given.count(name)) return "option " + name + " given twice";
     if (i + 1 >= argc) return "option " + name + " needs a value";
@@ -320,6 +325,11 @@ std::string parse_options(int argc, char **argv, Options &out) {
       return "--engine takes `interpreter` or `recomp`, not `" + e + "`";
   }
   if (given.count("--speed-out")) out.speed_out = std::filesystem::path(given["--speed-out"]);
+  if (given.count("--blit")) {
+    if (given["--blit"] != "fast" && given["--blit"] != "plain")
+      return "--blit takes `fast` or `plain`, not `" + given["--blit"] + "`";
+    out.plain_blit = given["--blit"] == "plain";
+  }
   if (given.count("--sound-trace")) out.sound_trace = std::filesystem::path(given["--sound-trace"]);
   if (given.count("--game")) {
     const std::string &g = given["--game"];
@@ -355,6 +365,15 @@ std::string read_inputs(const std::filesystem::path &path, std::vector<InputEven
   return {};
 }
 
+// --blit plain: the blitter's draws and screen copy take the plain path (Cv1kBlitter::Watcher::plain); nothing else
+// is watched.
+class PlainBlit : public ibara::Cv1kBlitter::Watcher {
+ public:
+  void begin(ibara::Cv1kBlitter::Part, const ibara::Cv1kBlitter::DrawOp *) override {}
+  void end(ibara::Cv1kBlitter::Part) override {}
+  bool plain() const override { return true; }
+};
+
 int run(int argc, char **argv) {
   Options opt;
   if (std::string e = parse_options(argc, argv, opt); !e.empty()) return fail(2, e);
@@ -374,6 +393,8 @@ int run(int argc, char **argv) {
   machine.set_frame_end_ram_read(opt.cpu_first == 0);
   machine.set_sound_recording(!opt.wav.empty() || !opt.sound_trace.empty());
   machine.set_cpu_timing(opt.cpu_timing);
+  PlainBlit plain_blit;
+  if (opt.plain_blit) machine.set_blit_watcher(&plain_blit);
   if (opt.recomp && !ibara::recomp::use_recompiler(machine))
     return fail(2, "--engine recomp: this system gives the recompiler no executable memory");
   if (!opt.state_in.empty()) {

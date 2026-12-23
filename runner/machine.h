@@ -142,6 +142,9 @@ class Machine {
   // The blitter's 8192 x 4096 video RAM as it stands (Cv1kBlitter::vram): the game's uploaded pictures, before they
   // are drawn onto the screen. Reading it changes nothing.
   const std::vector<uint32_t> &video_ram() const { return bus_->blitter().vram(); }
+  // A developer's watcher of the blitter's work (Cv1kBlitter::Watcher, ibara-blit kinds); null for none. Changes
+  // nothing the machine computes.
+  void set_blit_watcher(Cv1kBlitter::Watcher *w) { bus_->blitter().set_watcher(w); }
 
   // Whether the sound the speaker gets is kept, from power-on (off by default; the chip runs either way). Set before
   // the first frame.
