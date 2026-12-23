@@ -10,6 +10,7 @@ import os
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import IO
 
 from ibtools import home
@@ -28,6 +29,17 @@ def _take(f: IO[bytes]) -> bool:
     except OSError:
         return False
     return True
+
+
+@contextmanager
+def alone(path: Path) -> Iterator[None]:
+    """Hold the lock file ``path``, waiting for it: two gates of one tree build one after the other."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("ab") as f:
+        f.seek(0)
+        while not _take(f):
+            time.sleep(0.2)
+        yield
 
 
 @contextmanager

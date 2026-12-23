@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ibtools import home
+from ibtools import home, slots
 
 JOBS = max(1, (os.cpu_count() or 2) // 2)  # half the cores: three tasks may build at once
 
@@ -74,6 +74,12 @@ def build_mac(tree: Path, universal: bool) -> bool:
 
 
 def build(tree: Path, universal: bool = False) -> bool:
+    """`build_alone`, one at a time in a tree: the gates run side by side, and more than one builds first."""
+    with slots.alone(tree / "build" / "build.lock"):
+        return build_alone(tree, universal)
+
+
+def build_alone(tree: Path, universal: bool) -> bool:
     """Configure and build (``universal``: a Mac's program for both processors). True when the build succeeded.
     Raises InfraError when the toolchain is missing."""
     if sys.platform == "darwin":
@@ -97,6 +103,10 @@ def build(tree: Path, universal: bool = False) -> bool:
             return False
     # The checks run the program from a copy under another name: RecompLauncher refuses to start the owner's own
     # RoseGarden.exe while a process of that name is running.
-    if (out / "RoseGarden.exe").is_file():
-        shutil.copy2(out / "RoseGarden.exe", out / CHECK_EXE)
+    made, copy = out / "RoseGarden.exe", out / CHECK_EXE
+    if made.is_file():
+        new, old = made.stat(), copy.stat() if copy.is_file() else None
+        # Left alone when it is the same: another gate of this tree may be running it.
+        if old is None or (old.st_size, old.st_mtime_ns) != (new.st_size, new.st_mtime_ns):
+            shutil.copy2(made, copy)
     return True

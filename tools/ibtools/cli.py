@@ -77,7 +77,7 @@ def review_context(tree: Path) -> int:
     return 0
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
     p = argparse.ArgumentParser(prog="ibara")
@@ -104,11 +104,12 @@ def main() -> int:
     sm.add_argument("--only", nargs="+", metavar="GROUP",
                     help="only these groups of app/selftest-groups.txt and what they need: a quick look, not the gate")
     mc = sub.add_parser("mac", help="run a check of this tree on the Mac (ibtools/mac.py)")
+    mc.add_argument("--or-here", action="store_true", help="when the Mac is away, run it on this PC instead")
     mc.add_argument("what", choices=sorted(mac.COMMANDS))
     mc.add_argument("args", nargs=argparse.REMAINDER, help="the check's own arguments")
     sub.add_parser("nodata", help="refuse game data in the repository")
     sub.add_parser("review-context", help="print the reviewer's input")
-    a = p.parse_args()
+    a = p.parse_args(argv)
     try:
         tree = home.tree()
         if a.cmd == "check":
@@ -137,7 +138,13 @@ def main() -> int:
         if a.cmd == "smoke":
             return smoke.run(tree, a.only)
         if a.cmd == "mac":
-            return mac.run(tree, a.what, a.args)
+            try:
+                return mac.run(tree, a.what, a.args)
+            except home.InfraError as e:
+                if not a.or_here or a.what not in ("smoke", "check"):
+                    raise
+                print(f"{e}\nrunning it on this PC", flush=True)
+                return main([a.what, *a.args])
         if a.cmd == "nodata":
             return nodata(tree)
         if os.environ.get("FOREMAN_WORKTREE"):
