@@ -36,7 +36,7 @@ BASE = "rose-garden"  # in the Mac's home folder: main/ (config, corpus, slots) 
 COPIES = "checked"  # was trees/, which older worktrees' tools empty down to five: one was taken away under a gate
 TREES = 14  # the worktrees' copies kept there, the last used
 PASSES_SINCE = "3175a45f8053f48f168d9011869a845c5869cf35"
-ROOM = 6  # a worker's session there takes one, a gate's self-test two; one self-test always has room
+ROOM = 5  # a worker's session there takes one, a gate's self-test two: beside four sessions one took 40 minutes
 SSH = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4")
 COMMANDS = {
     "smoke": ["ibara", "smoke"],
@@ -119,7 +119,7 @@ def has_room() -> bool:
     if r.returncode != 0:
         return False
     tests, workers = (int(n) for n in r.stdout.split())
-    return tests == 0 or workers + 2 * tests + 2 <= ROOM
+    return workers + 2 * tests + 2 <= ROOM
 
 
 def _send_references(host: str) -> None:
