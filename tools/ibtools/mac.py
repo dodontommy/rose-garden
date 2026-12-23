@@ -138,7 +138,8 @@ def run(tree: Path, command: str, args: list[str]) -> int:
     print(f"on the Mac ({changed} files changed there):", flush=True)
     line = " ".join(["uv", "run", *COMMANDS[command], *(shlex.quote(a.replace("\\", "/")) for a in args)])
     # A run of this copy whose caller gave up (a gate's time limit) still goes on there: it ends first.
-    script = (f"{PATHS}; pkill -f '[c]{COPIES[1:]}/{name}/'; cd {there} && export FOREMAN_REPO_ROOT=$HOME/{BASE}/main && "
+    script = (f"{PATHS}; pkill -f '[c]{COPIES[1:]}/{name}/'; "
+              f"cd {there} && export FOREMAN_REPO_ROOT=$HOME/{BASE}/main && "
               f"exec caffeinate -i nice -n 5 {line}")
     code = subprocess.run(["ssh", *SSH, host, script], stdin=subprocess.DEVNULL).returncode
     if code == 255:
