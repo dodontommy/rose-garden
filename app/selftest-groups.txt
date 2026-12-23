@@ -1,9 +1,11 @@
 # The self-test's groups (run_selftest in app/src/app_selftest.cpp): the smoke gate runs them side by side.
 # name: the groups that must have run before it. The longest come first, so they start first.
 base:
+engine-same:
 first-starts:
 release:
 blk: base
+engine-fallback: base
 pink: base
 ach-play: base
 ach-p2: base

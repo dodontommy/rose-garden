@@ -79,6 +79,7 @@ add_executable(RoseGarden WIN32 MACOSX_BUNDLE
   src/games_ach_selftest.cpp
   src/games_gadgets_selftest.cpp
   src/drop_selftest.cpp
+  src/engine_selftest.cpp
   src/score_pace.cpp
   src/game_type.cpp
   src/games.cpp
@@ -118,7 +119,9 @@ else()
   target_include_directories(RoseGarden PRIVATE third_party/stb)
   target_compile_options(RoseGarden PRIVATE -iquote ${CMAKE_CURRENT_SOURCE_DIR}/src)
 endif()
-target_link_libraries(RoseGarden PRIVATE ibara-machine SDL3::SDL3-static rg-miniz rl_achievements)
+# ibara-recomp: the recompiler, which runs the board's CPU where the system gives it executable memory
+# (runner/recomp/machine_engine.h).
+target_link_libraries(RoseGarden PRIVATE ibara-machine ibara-recomp SDL3::SDL3-static rg-miniz rl_achievements)
 # The program's version, from its one place, app/VERSION: the update check compares it with the newest release's tag,
 # About shows it, and the release zip is named by it (packaging/make_release.cmake reads the same file).
 file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/VERSION ROSEGARDEN_VERSION LIMIT_COUNT 1)

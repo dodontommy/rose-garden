@@ -2210,6 +2210,17 @@ void Ui::draw_about(const UiState &st) {
   text_.draw(format(tr(S::kAboutVersion), {program_version()}), left, y - 4 * u, Weight::kBold, 22 * u,
              rgb(kGold, 0.9f * e));
   y += 50 * u;
+  // What runs the board's CPU, under the version (no menu entry: settings.toml's cpu_engine chooses).
+  if (st.cpu_engine != CpuEngineUse::kNone) {
+    const S line = st.cpu_engine == CpuEngineUse::kRecompiler          ? S::kAboutCpuRecompiler
+                   : st.cpu_engine == CpuEngineUse::kInterpreterChosen ? S::kAboutCpuInterpreter
+                                                                       : S::kAboutCpuNoMemory;
+    for (const std::string &l : text_.wrap(tr(line), Weight::kBold, 22 * u, lw)) {
+      text_.draw(l, left, y - 18 * u, Weight::kBold, 22 * u, rgb(kGold, 0.7f * e));
+      y += 32 * u;
+    }
+    y += 24 * u;
+  }
   for (const S para : {S::kAboutLead, S::kAboutBuild, S::kAboutNoData}) {
     for (const std::string &l : text_.wrap(tr(para), Weight::kRegular, 26 * u, lw)) {
       text_.draw(l, left, y, Weight::kRegular, 26 * u, rgb(kCream, (para == S::kAboutLead ? 0.95f : 0.74f) * e));

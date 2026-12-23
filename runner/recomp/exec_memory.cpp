@@ -1,5 +1,7 @@
 #include "exec_memory.h"
 
+#include <atomic>
+
 #include "sljitLir.h"
 
 #if defined(_WIN32)
@@ -62,9 +64,15 @@ void flush_icache(uint8_t *from, size_t size) {
 #endif
 }
 
+std::atomic<bool> g_refused{false};
+
 }  // namespace
 
+void ExecMemory::set_refused(bool on) { g_refused = on; }
+bool ExecMemory::refused() { return g_refused; }
+
 ExecMemory::ExecMemory(size_t limit) : limit_(limit) {
+  if (g_refused) return;
 #if defined(_WIN32)
   SYSTEM_INFO info;
   GetSystemInfo(&info);

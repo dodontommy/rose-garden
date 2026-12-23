@@ -5,8 +5,9 @@ proven against the interpreter block by block. Nothing of a ROM is stored or shi
 the game runs and forgotten when it stops. The interpreter (`runner/sh3.cpp`) stays the reference and runs whatever is
 not translated.
 
-**Status: built and proven alone.** The machine (`ibara::Machine`, and so RoseGarden.exe and ibara-headless) does not
-use it yet; only `ibara-recomp-check` does.
+**Status: in the machine.** `ibara::Machine` runs its CPU on it when asked (`machine_engine.h`):
+`ibara-headless --engine recomp`, and RoseGarden.exe wherever the system gives it executable memory (below, "In the
+machine"). The interpreter stays the default of `ibara-headless` and the reference of every check.
 
 | File | What it is |
 | --- | --- |
@@ -25,6 +26,41 @@ use it yet; only `ibara-recomp-check` does.
 | `sh3_asm.h` | The few lines of SH-3 assembly those two programs are written in |
 | `profiler.*` | `ibara-recomp-check --profile`: where a play's time goes (Windows only) |
 | `check_blocks.py` | Plays every scenario of the three games, both timings, through the proof |
+| `machine_engine.*` | The recompiler as the machine's CPU engine (`ibara::CpuEngine`, `runner/machine.h`) |
+| `prove.py` | Plays every scenario on the machine with each engine, side by side, and compares their traces |
+
+## In the machine
+
+`ibara::Machine` (`runner/machine.h`) runs its CPU through a `CpuEngine` when it has one, else through
+`Sh3::run_until`, the interpreter. `use_recompiler(machine)` (`machine_engine.h`) gives it the recompiler: an `Engine`
+on the machine's own CPU, bus, ROM and RAM. It returns false, and the machine stays on the interpreter, where the system
+refuses executable memory (an SELinux `deny_execmem` policy; and RoseGarden's self-test refuses it on purpose,
+`refuse_exec_memory`). The engine is not state: nothing of it is saved, and a save state or a replay made on one engine
+plays on with the other. What the machine tells it:
+
+- `begin_frame()`: each video frame. **No hitch**: the engine may spend at most 3 ms of a frame translating
+  (`Engine::set_translate_budget`); once it is spent, a block not yet translated is not translated in that frame (nor
+  linked to): the interpreter's loop runs its instructions, as it runs anything the engine has no block for, and the
+  block is translated in a later frame. What is computed is the same either way. Without it, the first frames of a
+  game, the first frames of a new stage and the frame after the code memory filled up (every block forgotten) took up
+  to 54 ms (findings.md, "The games on the recompiler").
+- `ram_changed()`: work RAM written from outside (`Machine::poke_work_ram`): the epoch moves on.
+- `state_loaded()`: every block is forgotten (they were made for the code model and RAM before the load) and the epoch
+  moves on.
+
+The CPU timing may change between frames (`Machine::set_cpu_timing`): the engine forgets its blocks at the next run, as
+before. A CPU trace (`Machine::set_cpu_trace`) runs every instruction on the interpreter's loop.
+
+`ibara-headless --engine interpreter|recomp` (the interpreter by default, so every check stays what it was) and
+`--sound-trace FILE` (each frame's samples' CRC) and `--speed-out FILE` (the machine's own time, each frame's, and the
+recompiler's counts) are what `prove.py` uses:
+
+    uv run python runner/recomp/prove.py [--only SCENARIO ...] [--timing interpreter|cache] [--frames N] [--no-states]
+
+plays every scenario of `scenarios/` on both engines in both timings, at most 8 runs at once (each holding a slot, at
+low priority), and compares every frame's work RAM CRC, picture CRC and sound CRC; it names the first frame that
+differs and what differs there. Then each engine plays the second half again from the state the other saved at the
+middle, which must give the first run's lines. It prints both engines' speed and longest frames.
 
 ## What a block promises
 

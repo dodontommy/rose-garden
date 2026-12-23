@@ -28,6 +28,7 @@ add_library(ibara-recomp STATIC
   cache_layout.cpp
   translator.cpp
   engine.cpp
+  machine_engine.cpp
 )
 target_include_directories(ibara-recomp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ibara-recomp PUBLIC ibara-machine ibara-sljit)

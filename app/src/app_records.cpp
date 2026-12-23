@@ -245,6 +245,7 @@ bool App::watch_replay(const std::filesystem::path &file) {
   machine_ = std::make_unique<ibara::Machine>(std::move(roms), r.clock);
   machine_->set_sound_recording(true);
   machine_->set_cpu_timing(r.cpu_timing);  // as it was recorded, whatever Settings say now
+  apply_cpu_engine();  // either engine plays it alike
   gadgets_.reset(game_id(), opt_.data);
   ach_.board(game_id());  // a replay's board: watched, never reported
   machine_->set_eeprom(r.eeprom);

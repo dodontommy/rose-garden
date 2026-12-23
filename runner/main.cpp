@@ -2,12 +2,26 @@
 //                [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--ram FIRST LAST FILE] [--wav OUT.wav]
 //                [--ram-window BASE LENGTH] [--ram-every N] [--watch FILE ADDR:LENGTH[,...]]
 //                [--poke FRAME ADDR:HEX]... [--state-out FRAME FILE]... [--state-in FILE]
-//                [--cpu-timing interpreter|cache]
+//                [--cpu-timing interpreter|cache] [--engine interpreter|recomp] [--sound-trace FILE]
+//                [--speed-out FILE]
 // Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
 // --game names the game by MAME's set name (game.h: ibara, the default, ibarablk or pinkswts); DIR holds that set's
 // files as MAME names them.
 // --cpu-timing cache counts the CPU's time as MAME's recompiler does, with the SH7709S's cache and memory timing
 // (Machine::set_cpu_timing; docs/spec/trace-format.md, "Pace"). The default, interpreter, is MAME's interpreter's.
+// --engine recomp runs the CPU's instructions on the recompiler (runner/recomp/, machine_engine.h) instead of the
+// interpreter, the default: the same instructions at the same cycles, so the trace is the same. Where the system gives
+// no executable memory it says so and exits 2.
+// --sound-trace writes a line `S <frame> <samples> <crc>` at the end of every frame: the samples the speaker got from
+// power-on to the end of that frame (as --wav writes them) and the CRC-32 of those made during the frame, 16-bit
+// little-endian each. It changes nothing (Machine::sound). runner/recomp/prove.py compares both engines with it.
+// --speed-out FILE writes, at the end, `frames N seconds S longest_ms L at F`: the frames run, the time the machine
+// took over them (run_frame alone: no trace hashing, no files), and its longest frame and which it was; then a line
+// `us T1 T2 ...`, each frame's time in microseconds; with --engine recomp, then `made N ms M flushes F bytes B remade R
+// deferred D` (the blocks the recompiler made, the time it took, the times it forgot them all, the memory their code
+// takes at the end, the blocks made again over code written over, the times a block was left to the interpreter for
+// want of time in its frame)
+// and `made_us T1 T2 ...`, the time it spent making blocks in each frame.
 // --wav also writes what the sound chip gave the speaker from power-on to the end of frame N: 16,000 Hz, 16-bit
 // signed, mono (docs/spec/trace-format.md, "Sound").
 // --cputrace also writes every instruction executed in frames FIRST to LAST to FILE, one line each with PC, R0-R15,
@@ -42,6 +56,7 @@
 // Exit 0 when frame N is written, 2 for a bad command line or ROM set, 1 if a trace, picture or sound file cannot be
 // written.
 #include <charconv>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -58,7 +73,9 @@
 #include <vector>
 
 #include "game.h"
+#include "crc32.h"
 #include "machine.h"
+#include "machine_engine.h"
 #include "png.h"
 #include "power_on_clock.h"
 #include "roms.h"
@@ -74,7 +91,7 @@ constexpr const char *kUsage =
     "[--cputrace FIRST LAST FILE] [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--ram FIRST LAST FILE] "
     "[--wav OUT.wav] [--ram-window BASE LENGTH] [--ram-every N] [--watch FILE ADDR:LENGTH[,...]] "
     "[--poke FRAME ADDR:HEX]... [--state-out FRAME FILE]... [--state-in FILE] "
-    "[--cpu-timing interpreter|cache]";
+    "[--cpu-timing interpreter|cache] [--engine interpreter|recomp] [--sound-trace FILE] [--speed-out FILE]";
 
 struct Options {
   std::filesystem::path rom_dir, inputs, trace;
@@ -93,6 +110,9 @@ struct Options {
   std::multimap<uint64_t, std::filesystem::path> states;  // --state-out: frame -> file
   std::filesystem::path state_in;                        // --state-in: empty for power-on
   std::filesystem::path wav;                             // empty: no sound file
+  std::filesystem::path sound_trace;                     // --sound-trace: empty for none
+  std::filesystem::path speed_out;                       // --speed-out: empty for none
+  bool recomp = false;                                   // --engine recomp
   ibara::Machine::CpuTiming cpu_timing = ibara::Machine::CpuTiming::interpreter;
   const ibara::Game *game = &ibara::game_ibara();
 };
@@ -262,7 +282,8 @@ std::string parse_options(int argc, char **argv, Options &out) {
       continue;
     }
     if (name != "--rom-dir" && name != "--inputs" && name != "--frames" && name != "--trace" && name != "--wav" &&
-        name != "--cpu-timing" && name != "--game" && name != "--state-in")
+        name != "--cpu-timing" && name != "--game" && name != "--state-in" && name != "--engine" &&
+        name != "--sound-trace" && name != "--speed-out")
       return "unknown option `" + name + "`; " + kUsage;
     if (given.count(name)) return "option " + name + " given twice";
     if (i + 1 >= argc) return "option " + name + " needs a value";
@@ -291,6 +312,15 @@ std::string parse_options(int argc, char **argv, Options &out) {
     else if (t != "interpreter")
       return "--cpu-timing takes `interpreter` or `cache`, not `" + t + "`";
   }
+  if (given.count("--engine")) {
+    const std::string &e = given["--engine"];
+    if (e == "recomp")
+      out.recomp = true;
+    else if (e != "interpreter")
+      return "--engine takes `interpreter` or `recomp`, not `" + e + "`";
+  }
+  if (given.count("--speed-out")) out.speed_out = std::filesystem::path(given["--speed-out"]);
+  if (given.count("--sound-trace")) out.sound_trace = std::filesystem::path(given["--sound-trace"]);
   if (given.count("--game")) {
     const std::string &g = given["--game"];
     out.game = ibara::find_game(g);
@@ -342,8 +372,10 @@ int run(int argc, char **argv) {
   ibara::Machine machine(std::move(roms), clock);
   // `ibara cputrace`'s MAME run reads no memory at the end of a frame, unlike the reference trace's.
   machine.set_frame_end_ram_read(opt.cpu_first == 0);
-  machine.set_sound_recording(!opt.wav.empty());
+  machine.set_sound_recording(!opt.wav.empty() || !opt.sound_trace.empty());
   machine.set_cpu_timing(opt.cpu_timing);
+  if (opt.recomp && !ibara::recomp::use_recompiler(machine))
+    return fail(2, "--engine recomp: this system gives the recompiler no executable memory");
   if (!opt.state_in.empty()) {
     std::ifstream in(opt.state_in, std::ios::binary);
     if (!in) return fail(2, "cannot open the state " + opt.state_in.string());
@@ -367,12 +399,21 @@ int run(int argc, char **argv) {
     ram_out.open(opt.ram_file, std::ios::binary | std::ios::trunc);
     if (!ram_out) return fail(1, "cannot write the work RAM " + opt.ram_file.string());
   }
+  std::ofstream sound_out;
+  if (!opt.sound_trace.empty()) {
+    sound_out.open(opt.sound_trace, std::ios::binary | std::ios::trunc);
+    if (!sound_out) return fail(1, "cannot write the sound trace " + opt.sound_trace.string());
+  }
+  size_t sound_hashed = 0;  // samples before the frame's
   std::ofstream watch_out;
   std::string watch_last;
   if (!opt.watch_file.empty()) {
     watch_out.open(opt.watch_file, std::ios::binary | std::ios::trunc);
     if (!watch_out) return fail(1, "cannot write the watched RAM " + opt.watch_file.string());
   }
+  long long machine_ns = 0, longest_ns = 0;
+  uint64_t frames_run = 0, longest_at = 0;
+  std::vector<long long> frame_us, made_us;
   size_t next = 0;
   while (next < events.size() && events[next].frame <= machine.frame()) ++next;  // before the state it starts from
   for (uint64_t frame = machine.frame() + 1; frame <= opt.frames; ++frame) {
@@ -383,9 +424,37 @@ int run(int argc, char **argv) {
       for (size_t k = 0; k < it->second.second.size(); ++k)
         machine.poke_work_ram(it->second.first + static_cast<uint32_t>(k), it->second.second[k]);
     if (frame == opt.cpu_first) machine.set_cpu_trace(cpu_trace.file);
+    const auto frame_start = std::chrono::steady_clock::now();
+    const uint64_t made_before = machine.cpu_engine() ? machine.cpu_engine()->stats().make_ns : 0;
     machine.run_frame();
+    const auto frame_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() -
+                                                                               frame_start).count();
+    machine_ns += frame_ns;
+    if (!opt.speed_out.empty()) frame_us.push_back(frame_ns / 1000);
+    if (!opt.speed_out.empty() && machine.cpu_engine())
+      made_us.push_back(static_cast<long long>((machine.cpu_engine()->stats().make_ns - made_before) / 1000));
+    ++frames_run;
+    if (frame_ns > longest_ns) {
+      longest_ns = frame_ns;
+      longest_at = frame;
+    }
     if (frame == opt.cpu_last) machine.set_cpu_trace(nullptr);
     trace.frame(machine.frame(), machine.ram_crc(), machine.picture_crc());
+    if (sound_out.is_open()) {
+      const std::vector<int16_t> &samples = machine.sound();
+      std::vector<uint8_t> bytes;
+      bytes.reserve((samples.size() - sound_hashed) * 2);
+      for (size_t k = sound_hashed; k < samples.size(); ++k) {
+        bytes.push_back(static_cast<uint8_t>(samples[k]));
+        bytes.push_back(static_cast<uint8_t>(static_cast<uint16_t>(samples[k]) >> 8));
+      }
+      sound_hashed = samples.size();
+      char line[64];
+      std::snprintf(line, sizeof line, "S %llu %zu %08x\n", static_cast<unsigned long long>(machine.frame()),
+                    samples.size(), ibara::crc32(0, bytes.data(), bytes.size()));
+      sound_out << line;
+      if (!sound_out) return fail(1, "cannot write the sound trace " + opt.sound_trace.string());
+    }
     if (opt.ram_first != 0 && frame >= opt.ram_first && frame <= opt.ram_last &&
         (frame - opt.ram_first) % opt.ram_every == 0) {
       const std::vector<uint8_t> &ram = machine.work_ram();
@@ -437,6 +506,21 @@ int run(int argc, char **argv) {
   if (!trace.finish()) return fail(1, "writing the trace " + opt.trace.string() + " failed");
   if (opt.cpu_first != 0 && (machine.cpu_trace_failed() || !cpu_trace.close()))
     return fail(1, "writing the instruction trace " + opt.cpu_trace.string() + " failed");
+  if (!opt.speed_out.empty()) {
+    std::ofstream out(opt.speed_out, std::ios::binary | std::ios::trunc);
+    out << "frames " << frames_run << " seconds " << static_cast<double>(machine_ns) / 1e9 << " longest_ms "
+        << static_cast<double>(longest_ns) / 1e6 << " at " << longest_at << "\nus";
+    for (const long long t : frame_us) out << ' ' << t;
+    out << '\n';
+    if (const ibara::CpuEngine *e = machine.cpu_engine()) {
+      const ibara::CpuEngine::Stats st = e->stats();
+      out << "made " << st.blocks << " ms " << static_cast<double>(st.make_ns) / 1e6 << " flushes " << st.flushes
+          << " bytes " << st.code_bytes << " remade " << st.remade << " deferred " << st.deferred << "\nmade_us";
+      for (const long long t : made_us) out << ' ' << t;
+      out << '\n';
+    }
+    if (!out) return fail(1, "cannot write " + opt.speed_out.string());
+  }
   if (!opt.wav.empty() && !ibara::write_wav(opt.wav, machine.sound(), ibara::Ymz770::kSampleRate))
     return fail(1, "cannot write the sound " + opt.wav.string());
   return 0;

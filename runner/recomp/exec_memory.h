@@ -33,6 +33,10 @@ class ExecMemory {
 
   // Whether the system gave the first chunk and lets its pages switch to executable.
   bool available() const { return available_; }
+  // A test switch (RoseGarden's self-test, engine-fallback): while on, memory made from now on is refused as a system
+  // without executable memory refuses it (available() false).
+  static void set_refused(bool on);
+  static bool refused();
   // Writes the compiler's code into the arena and returns its entry, or null when the arena is full (the caller
   // forgets every block and calls reset) or SLJIT failed. The compiler is spent either way.
   void *generate(sljit_compiler *compiler);

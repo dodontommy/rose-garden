@@ -422,9 +422,11 @@ void Machine::load_state(const std::vector<uint8_t> &state) {
   } catch (const StateError &) {
     read(before);
     std::fill(written.begin(), written.end(), uint8_t{1});
+    if (engine_) engine_->state_loaded();
     throw;
   }
   std::fill(written.begin(), written.end(), uint8_t{1});
+  if (engine_) engine_->state_loaded();
 }
 
 }  // namespace ibara

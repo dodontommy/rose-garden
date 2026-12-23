@@ -156,6 +156,11 @@ void zip_selftests(SelftestLog &log, const Options &options, const std::filesyst
 constexpr int kDropIbaraSelftestPhase = 46, kDropReplaySelftestPhase = 47, kDropBlkSelftestPhase = 48,
               kDropPinkSelftestPhase = 49;
 void drop_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first, int phase);
+// The CPU engines (engine_selftest.cpp): the group `engine-same` (each game's credit on the interpreter and on the
+// recompiler, the machine alone, no start) and the group `engine-fallback` (three starts: executable memory refused,
+// not refused, and cpu_engine = "interpreter"; phases 51 to 53). `first`: the folder Ibara's art is copied from.
+void engine_same_selftests(SelftestLog &log, const Options &options);
+void engine_fallback_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
 // This process was started by the release-zip-contents step, from the unpacked release, for one start of its own.
 bool selftest_release_child();
 // This process was started by the portable-paths step (selftest_packaging.cpp), from another working folder and with
@@ -487,6 +492,12 @@ class App {
   ibara::Machine::CpuTiming wanted_timing() const {
     return settings_.cpu_cache_timing ? ibara::Machine::CpuTiming::cache : ibara::Machine::CpuTiming::interpreter;
   }
+  // The CPU engine a board made now takes (settings.toml, cpu_engine): the recompiler where the system gives it
+  // executable memory, else the interpreter, silently. About says which (engine_use_).
+  void apply_cpu_engine();
+  CpuEngineUse engine_use_ = CpuEngineUse::kNone;
+  // The engine-fallback step's starts (engine_selftest.cpp).
+  void add_engine_steps();
 
   Mode mode_ = Mode::kMessage;
   Message message_;

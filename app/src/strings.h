@@ -72,6 +72,7 @@ namespace rg {
   X(CheckUpdates) X(CheckUpdatesNote) X(CheckNow) X(CheckNowNote) X(UpdatesByLauncher) X(UpdateChecking) \
   X(UpdateNone) X(UpdateFailed) X(UpdateTitle) X(UpdateBody) X(UpdateFile) X(UpdateOpen) X(UpdateOpenNote) X(UpdateLater) \
   X(UpdateLaterNote) X(UpdateSkip) X(UpdateSkipNote) X(UpdateSkipped) X(AboutVersion) \
+  X(AboutCpuRecompiler) X(AboutCpuInterpreter) X(AboutCpuNoMemory) \
   X(IoCannotWrite) X(IoCannotReplace) X(IoCannotMakeFolder) X(IoCannotRead) X(EepromUnreadable) \
   X(ReplayInputIncomplete) X(ReplayInputAtZero) X(ReplayLineNotPair) X(ReplayLineBadValue) \
   X(ReplayHeadIncomplete) X(ReplayInputPastEnd) X(StateNoPicture) X(StateNotCompressed) X(PickFilterZip) \

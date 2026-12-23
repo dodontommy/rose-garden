@@ -88,13 +88,33 @@ own, written for it; it is not taken from RetroAchievements or any other set.
 ## The recompiler (`runner/recomp/`)
 
 - **SLJIT** (https://github.com/zherczeg/sljit, commit b1729af059a71966d9a40a2d145276ef27919d8c) by Zoltan Herczeg,
-  BSD-2-Clause licence. Makes the SH-3 blocks into x86-64 or arm64 machine code in memory. Not stored in the
-  repository: CMake fetches the commit's archive (SHA-256 pinned in `runner/recomp/CMakeLists.txt`) and builds
-  `sljit_src/sljitLir.c` as a static library. So far only the developer's check `ibara-recomp-check` links it; the
-  machine, and so RoseGarden.exe, do not yet. When the program does, its licence text joins `licences/` in the release.
+  BSD-2-Clause licence (below). Makes the SH-3 blocks into x86-64 or arm64 machine code in memory, as the game plays.
+  Not stored in the repository: CMake fetches the commit's archive (SHA-256 pinned in `runner/recomp/CMakeLists.txt`)
+  and builds `sljit_src/sljitLir.c` as a static library, linked into RoseGarden.exe, `ibara-headless` and the
+  developer's check `ibara-recomp-check`.
 - `runner/recomp/drc_ops.cpp`, `stepper.cpp` and `translator.cpp` repeat parts of `runner/sh3.cpp` (the last as
   machine code), which is adapted from MAME's BSD-3-Clause SH-3 sources; they keep that header and its copyright
   holders.
+
+### SLJIT's licence
+
+Stack-less Just-In-Time compiler. Copyright Zoltan Herczeg (hzmester@freemail.hu). All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+   disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+   disclaimer in the documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDER(S) AND CONTRIBUTORS ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER(S) OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Used to check the release, not part of it
 

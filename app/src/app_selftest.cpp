@@ -1573,6 +1573,7 @@ void App::selftest_begin() {
     add_drop_steps();  // drop_selftest.cpp
   if (opt_.selftest_phase == kLogSelftestPhase || opt_.selftest_phase == kLogNoFolderSelftestPhase)
     add_log_steps();  // log_selftest.cpp
+  if (opt_.selftest_phase >= 51 && opt_.selftest_phase <= 53) add_engine_steps();  // engine_selftest.cpp
 }
 
 void App::add_display_steps() {
@@ -4081,6 +4082,8 @@ int run_selftest(const Options &options) {
       {"drop-replays", [&] { drop_selftests(log, options, art, kDropReplaySelftestPhase); }},
       {"log", [&] { log_selftests(log, options, false); }},
       {"log-crash", [&] { log_selftests(log, options, true); }},
+      {"engine-same", [&] { engine_same_selftests(log, options); }},
+      {"engine-fallback", [&] { engine_fallback_selftests(log, options, art); }},
   };
   bool found = group.empty();
   for (const auto &[name, run] : groups) {

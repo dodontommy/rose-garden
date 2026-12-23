@@ -6,6 +6,7 @@
 
 #include "ink_log.h"
 #include "log_info.h"
+#include "machine_engine.h"
 #include "power_on_clock.h"
 #include "run_log.h"
 #include "selftest_state.h"
@@ -374,6 +375,7 @@ void App::start_machine(ibara::Roms roms) {
   machine_->set_sound_recording(true);
   // The CPU's timing as Settings say at power-on: a credit keeps the timing its board started with.
   machine_->set_cpu_timing(wanted_timing());
+  apply_cpu_engine();
   gadgets_.reset(game_id(), opt_.data);
   ach_.board(game_id());
   saved_eeprom_ = startup_eeprom();
@@ -395,6 +397,20 @@ void App::start_machine(ibara::Roms roms) {
   last_tick_ns_ = SDL_GetTicksNS();
   frame_credit_ = 0;
   queued_avg_ = queue_target_;
+}
+
+void App::apply_cpu_engine() {
+  const CpuEngineUse before = engine_use_;
+  if (!settings_.cpu_engine_auto)
+    engine_use_ = CpuEngineUse::kInterpreterChosen;
+  else
+    engine_use_ = ibara::recomp::use_recompiler(*machine_) ? CpuEngineUse::kRecompiler
+                                                            : CpuEngineUse::kInterpreterNoMemory;
+  if (engine_use_ == before) return;
+  runlog::line(engine_use_ == CpuEngineUse::kRecompiler        ? "cpu: the recompiler"
+               : engine_use_ == CpuEngineUse::kInterpreterChosen ? "cpu: the interpreter (settings.toml asks for it)"
+                                                                 : "cpu: the interpreter (this system gives no "
+                                                                   "executable memory for the recompiler)");
 }
 
 void App::restart_machine() {
@@ -809,6 +825,7 @@ UiState App::ui_state() const {
                   (opt_.game && shown_path(*opt_.game) == set_shown_);
   }
   s.machine_running = machine_ != nullptr;
+  s.cpu_engine = machine_ ? engine_use_ : CpuEngineUse::kNone;
   s.machine_frame = machine_ ? machine_->frame() : 0;
   s.game_tex = game_tex_;
   s.game_drawn = game_drawn_;

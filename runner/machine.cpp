@@ -60,6 +60,7 @@ Machine::Machine(Roms roms, const RtcTime &clock)
 
 void Machine::run_frame() {
   ++frame_;
+  if (engine_) engine_->begin_frame();
   // PORT_C: service 1, test (Service 2), coin 1, coin 2, start 1, start 2, then two unused bits; PORT_D and PORT_L:
   // up, down, left, right, buttons 1 to 4 of players 1 and 2. All active low.
   auto port = [this](std::initializer_list<Button> bits) {
@@ -108,6 +109,8 @@ void Machine::run_frame() {
     earliest(next);
     if (cpu_->suspended())
       cpu_->eat_until(next.cycle);
+    else if (engine_)
+      engine_->run_until(next.cycle);
     else
       cpu_->run_until(next.cycle);
     When base = next;

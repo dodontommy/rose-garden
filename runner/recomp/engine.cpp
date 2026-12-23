@@ -45,8 +45,10 @@ bool Engine::ram_same(const Block &b) { return std::memcmp(b.host, b.copy.data()
 std::unique_ptr<Block> Engine::translate(uint32_t pc, uint32_t at, int limit) {
   const auto start = std::chrono::steady_clock::now();
   std::unique_ptr<Block> made = translator_.translate(cpu_, pc, at, limit);
-  stats_.translate_ns += static_cast<uint64_t>(
+  const auto ns = static_cast<uint64_t>(
       std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
+  stats_.translate_ns += ns;
+  spent_ns_ += ns;
   return made;
 }
 
@@ -142,6 +144,10 @@ Block *Engine::block_at(uint32_t pc, uint32_t at) {
     ++stats_.retranslated;
   }
   if (!memory_.available()) return nullptr;
+  if (!may_translate()) {
+    ++stats_.deferred;
+    return nullptr;  // the interpreter's loop runs it this time
+  }
   std::unique_ptr<Block> made = translate(pc, at, Translator::kMaxInstructions);
   if (!made) {
     forget_all();
@@ -163,6 +169,10 @@ Block *Engine::next_block(uint32_t pc, uint32_t at) {
     b = it->second.get();
   } else {
     if (!memory_.available()) return nullptr;
+    if (!may_translate()) {
+      ++stats_.deferred;
+      return nullptr;  // the block leaves; the engine's loop runs the target
+    }
     std::unique_ptr<Block> made = translate(pc, at, Translator::kMaxInstructions);
     if (!made) return nullptr;  // the code memory is full: the engine forgets every block, not a link
     b = insert(std::move(made));

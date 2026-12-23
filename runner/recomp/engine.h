@@ -1,6 +1,6 @@
 // The recompiler's CPU loop: Sh3::run_until with translated blocks where they can run, and the interpreter's loop one
-// instruction at a time for the rest (README.md). ibara-recomp-check is its only user so far; the machine still runs
-// the interpreter.
+// instruction at a time for the rest (README.md). The machine runs it through machine_engine.h; ibara-recomp-check
+// proves it block by block.
 //
 // RAM checks. A block from work RAM runs only while RAM holds the bytes it was translated from. Rather than compare
 // them before every run, the engine keeps an epoch: a block whose `checked` equals the context's epoch was found alike
@@ -65,6 +65,15 @@ class Engine {
   // What the interpreter's loop does after the instruction a run stopped at (an interrupt it takes, the cache
   // timing's jump or check). True when the slice ends there.
   bool finish(const BlockContext &ctx);
+  // Play's bound on the time spent translating (README.md, "In the machine"): from now until the next call, at most
+  // `ns` nanoseconds of translating (0, the default: no bound). Once they are spent no block is translated: the code
+  // not yet translated runs on the interpreter's loop (the same instructions at the same cycles) until the bound is
+  // given again.
+  void set_translate_budget(uint64_t ns) {
+    budget_ns_ = ns;
+    spent_ns_ = 0;
+  }
+  bool may_translate() const { return budget_ns_ == 0 || spent_ns_ < budget_ns_; }
   // The links a run may take (0: none). Unbounded by default; the proof bounds them.
   void set_link_budget(uint32_t budget) { link_budget_ = budget; }
   static constexpr uint32_t kNoLinkBudget = 0xffffffffu;  // more than a slice can take
@@ -110,6 +119,7 @@ class Engine {
     uint64_t code_writes = 0;         // writes the machine code made itself into a region holding code
     uint64_t flushes = 0;             // times the code memory filled and every block was forgotten
     uint64_t translate_ns = 0;        // time spent translating
+    uint64_t deferred = 0;            // times a block was not translated because the budget was spent
     uint64_t runs = 0;                // runs the engine started
     uint64_t links = 0;               // blocks entered by a link from another, inside those runs
     uint64_t link_lookups = 0;        // links that asked the engine (Engine::link) rather than finding their cell full
@@ -121,6 +131,8 @@ class Engine {
   };
   const Stats &stats() const { return stats_; }
   Stats &stats() { return stats_; }
+  // The executable memory its blocks take now.
+  size_t code_bytes() const { return memory_.used(); }
   // Counts, by opcode, the instructions run from blocks that were handed to the interpreter (none when null).
   void set_handed_count(std::vector<uint64_t> *by_opcode) { handed_ops_ = by_opcode; }
   std::vector<uint64_t> *handed_count() const { return handed_ops_; }
@@ -163,6 +175,7 @@ class Engine {
   BlockRunner *runner_ = nullptr;
   bool blocks_on_ = true;
   uint32_t link_budget_ = kNoLinkBudget;
+  uint64_t budget_ns_ = 0, spent_ns_ = 0;  // set_translate_budget
   std::vector<uint64_t> *handed_ops_ = nullptr;
   Stats stats_;
 };

@@ -2240,3 +2240,108 @@ using it throughout, and the same build's figures moved by up to 25% from run to
   The proof reports its own epoch moves (`checker_epoch_moves`): 0 in every run. After the change, 600 frames of
   attract, blk-long-play and pink-long-play in both timings, and the written-over programs: 8 of 8 without a
   difference. With the code map's marking taken out on purpose, the written-over programs fail in both timings.
+
+## The games on the recompiler (the `recomp-play` task, 2026-12-23)
+
+The machine runs its CPU on the recompiler when asked, and computes what the interpreter computes.
+
+- **How.** `ibara::Machine` takes a CPU engine (`ibara::CpuEngine`, `runner/machine.h`): when it has one, its frame
+  loop calls the engine's `run_until` where it called `Sh3::run_until`; nothing else in the machine changed.
+  `ibara::recomp::use_recompiler(machine)` (`runner/recomp/machine_engine.h`) gives it the recompiler's `Engine` on the
+  machine's own CPU, bus, ROM and RAM, or returns false and leaves it on the interpreter where the system refuses
+  executable memory. The machine tells the engine of a poke (the epoch moves on), of a state loaded (every block
+  forgotten: they were made for the code model and RAM before it) and of each frame's start (below). The engine is not
+  state. `ibara-headless --engine interpreter|recomp`, the interpreter by default, so every case of `ibara check` runs as
+  before (19 of 19 pass on the final code).
+- **RoseGarden** runs on the recompiler where the system gives it executable memory, and on the interpreter, silently,
+  where it does not. settings.toml's `[game] cpu_engine = "auto"` (the default) or `"interpreter"` chooses; there is no
+  menu entry. System > About says under the version which runs the board ("Runs on the recompiler: ...", "Runs on the
+  interpreter, as settings.toml asks (cpu_engine).", or "Runs on the interpreter: this system does not let the
+  recompiler make code. The game is the same, only slower."), and the log file says it once per start. Every board the
+  program plays on takes it: a credit's, a restart's and a replay's (the copy of the machine that cuts the menus' art at
+  a game's first start, on a worker thread, stays on the interpreter).
+- **The proof** (`runner/recomp/prove.py`): every scenario of the three games (10), in both timings, played by
+  `ibara-headless` on each engine side by side (at most 8 runs at once, each holding a slot, at low priority), each
+  frame's work RAM CRC, picture CRC and sound CRC (`--sound-trace`, the samples the speaker got in that frame) compared;
+  the first frame that differs would be named with what differs. Then each engine plays the second half again from the
+  state the other saved at the middle, and must give the first run's lines. On the final code: **20 of 20 runs the same
+  on both engines, and from each other's states**, 163,800 frames on each engine. A replay is the inputs from power-on
+  with the clock and EEPROM it started from (`app/src/replay.h`), and holds nothing of the engine: these runs from a
+  scenario's inputs are exactly a replay's playback, so a replay recorded on one engine plays on the other to the same
+  frames; the program's own replay steps (first-starts' `replay-exact` and pink's `pink-replay-exact` among those run
+  here) pass with the program now on the recompiler.
+- **No hitch.** Translating is fast on average (25-35 us a block, 13,000-18,000 blocks in a long play, 0.4-0.5 s in
+  all) but comes in bursts: the first frames of a game, the frame a credit starts (new code), and the frame after the
+  code memory (64 MB) filled and every block was forgotten. Before the fix, Pink Sweets' long play (interpreter timing)
+  had a frame of 56 ms at frame 13,762, 54 ms of it translating, right after the code memory filled; its cache timing
+  a frame of 30 ms. The fix: at most 3 ms of a frame is spent translating (`Engine::set_translate_budget`, given at
+  each frame's start by the machine's engine); past it no block is translated or linked to in that frame, and the
+  interpreter's loop runs that code, as it runs anything the engine has no block for, until a later frame translates
+  it. What is computed is the same (the proof above ran with it). After it, no frame after boot spends more than
+  3.1 ms translating, in any long play, either timing. The code memory comes close to full in a long play (53-63 MB
+  of the 64 after 18,000 frames, 3.4-4.0 KB of machine code a block; none of the six filled it with the budget on, the
+  blocks starting at other places than before), so a longer session fills it and forgets every block now and then;
+  the refill is spread over frames the same way. (The engine's `flushes` count is 1 in each cache-timing play: that is
+  the empty table it forgets when it first sees the cache timing, not a full memory.)
+- **Frames a second**, the machine alone (`--speed-out`: `run_frame` only, no trace hashing, no files), each long
+  play's 18,000 frames, one run at a time holding one slot, two turns with the engines' order swapped; worker's PC
+  (16 logical cores, Windows 11, MSVC release), quiet this time (the two turns within 1%). The interpreter is the one
+  `fast-board` left (nothing since changed it). Longest frame: of the frames after boot (frame 601 on), and of all
+  (boot included), in ms, with the frame.
+
+  | Game | Timing | Interpreter fps | Recompiler fps | Ratio | Longest after boot, interpreter / recompiler | Longest of all, interpreter / recompiler |
+  | --- | --- | ---: | ---: | ---: | --- | --- |
+  | Ibara | interpreter | 572 / 571 | 1175 / 1174 | 2.05 / 2.06 | 5.5 (3441), 6.3 / 4.7 (1508), 4.8 | 17.9 (18), 17.4 / 13.0 (5), 13.1 |
+  | Ibara | cache | 309 / 309 | 706 / 712 | 2.29 / 2.31 | 10.6 (3746), 13.9 / 7.2 (1507), 7.5 | 13.3 (452), 13.9 / 12.6 (96), 12.3 |
+  | Black Label | interpreter | 574 / 572 | 1142 / 1146 | 1.99 / 2.00 | 6.7 (16124), 5.0 / 4.9 (1494), 4.6 | 17.8 (22), 17.7 / 13.9 (16), 13.0 |
+  | Black Label | cache | 304 / 304 | 674 / 677 | 2.22 / 2.23 | 12.3 (611), 11.9 / 7.1 (1507), 7.3 | 12.3 (611), 12.5 / 15.1 (111), 15.2 |
+  | Pink Sweets | interpreter | 642 / 639 | 1162 / 1156 | 1.81 / 1.81 | 8.0 (8253), 7.7 / 8.0 (1508), 7.7 | 18.4 (19), 17.5 / 18.1 (44), 18.1 |
+  | Pink Sweets | cache | 359 / 360 | 749 / 753 | 2.09 / 2.09 | 52.3 (755), 14.2 / 5.7 (7938), 5.7 | 52.3 (755), 14.2 / 20.4 (98), 20.6 |
+
+  No frame after boot took longer than the board's 16.7 ms on the recompiler, in any of the 12 runs; the interpreter's
+  52 ms at Pink Sweets' frame 755 came in one turn of two (the PC's, not the machine's: the other turn's longest there
+  is 14 ms). The longest frames of all are boot's (frames 5-111, the game unpacking itself from the NAND), on both
+  engines; the recompiler's there carry its first 3 ms bursts of translating. Side by side, 8 runs at once (prove.py),
+  the recompiler's longest after boot was 7.4-15.4 ms.
+- **The target: twice the interpreter as `fast-board` left it.** Met in the cache timing, which players use (2.09-2.31x
+  on all three games), and in the interpreter timing for Ibara and Black Label (2.00-2.06x). Pink Sweets in the
+  interpreter timing is 1.81x: there **the CPU is no longer most of the time; the blitter is**. Where the time goes
+  now (`ibara-recomp-check --speed --profile` on the same plays, the machine's own functions named from debug symbols
+  built for this measurement only; the profiled play is the check's copy of the frame loop with the same engine, % of
+  the play thread's CPU time):
+
+  | Game | Timing | Engine | s | CPU | Blitter | Bus and devices | Sound | Frame loop | Other |
+  | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Ibara | cache | recompiler | 25.7 | 56.2 | 32.4 | 7.0 | 1.3 | 1.1 | 1.9 |
+  | Ibara | cache | interpreter | 57.8 | 81.0 | 14.6 | 3.1 | 0.5 | 0.6 | 0.1 |
+  | Ibara | interpreter | recompiler | 15.4 | 28.4 | 52.9 | 11.6 | 1.9 | 2.2 | 3.0 |
+  | Ibara | interpreter | interpreter | 28.7 | 63.7 | 27.6 | 6.0 | 1.0 | 1.5 | 0.3 |
+  | Black Label | cache | recompiler | 26.9 | 56.3 | 33.5 | 5.8 | 1.2 | 1.3 | 2.0 |
+  | Black Label | interpreter | recompiler | 16.2 | 29.4 | 52.4 | 10.4 | 1.8 | 2.8 | 3.2 |
+  | Pink Sweets | cache | recompiler | 24.8 | 50.2 | 38.4 | 5.5 | 1.0 | 1.6 | 3.2 |
+  | Pink Sweets | interpreter | recompiler | 15.8 | 27.8 | 54.5 | 9.3 | 1.7 | 2.3 | 4.5 |
+  | Pink Sweets | interpreter | interpreter | 26.7 | 59.1 | 33.0 | 5.4 | 0.9 | 1.3 | 0.3 |
+
+  "CPU" is the blocks' machine code, the engine, the helpers, the cache model, the code model, the interpreter and
+  translating, whether called from blocks or not; "Blitter" the blitter's work wherever it is called from (mostly from
+  a block's write to its registers, which runs a display list). In the interpreter timing the CPU is under a third of
+  the recompiler's frame and the blitter over half, the same work on both engines (8.7 s of Pink Sweets' 15.8 s, 8.8 s
+  of the interpreter's 26.7 s); in the cache timing the CPU is still about half, and of it the blocks' machine code is
+  37% of the frame and the cache model's misses 11%. The next gain is the blitter's draw loops (`Cv1kBlitter::draw`
+  and what it inlines), then the cache model's misses; neither is the recompiler's.
+- **The self-test**: `engine-same` (the group of the same name, about 30 s): each game's credit, scenarios/long-play's
+  presses, from power-on to 3,000 frames after the coin at 1500, cache timing, both engines side by side (the three
+  games at once), every frame's work RAM, picture and sound alike, the score the same at the end (Ibara 16,110, Black
+  Label 29,810, Pink Sweets 9,340) and above 0; then each engine plays the second half again from the state the other
+  saved at frame 3000, alike. `engine-fallback` (its own group, about 15 s): the program started with executable memory
+  refused by the recompiler's test switch (`refuse_exec_memory`) runs its board on the interpreter, a credit played
+  600 frames from its coin moves on and scores, and About (reached from the pause menu) says so; the same start without
+  the switch runs on the recompiler and About says so; with `cpu_engine = "interpreter"` the interpreter, and About
+  says it was asked for. With the program on the recompiler by default, every other group runs on it too
+  (first-starts' states and replays, the gadgets' speed meter and drop-pink's pokes among those run here: all pass).
+- **Linux**: `packaging/linux/build.py --selftest --only engine-same engine-fallback` builds with GCC 12 in Ubuntu 22.04
+  and both pass there (the recompiler's `mmap`/`mprotect` memory; 27 s and 97 s, the latter drawing with SDL's software
+  renderer).
+- **SLJIT ships now**: its BSD-2-Clause text is in THIRD_PARTY.md (shown on About, and copied into the release's
+  `licences/`). A file of its own in `licences/`, as the other libraries have, is for `packaging/make_release.cmake`,
+  outside this task's paths.

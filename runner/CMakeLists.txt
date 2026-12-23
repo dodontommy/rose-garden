@@ -1,5 +1,6 @@
 # The machine: the CV1000 board as the runner models it. The headless runner and the program the player runs
-# (app/, RoseGarden.exe) both link this one library, so they compute the same thing.
+# (app/, RoseGarden.exe) both link this one library, so they compute the same thing; both link the recompiler too
+# (recomp/, ibara-recomp), which runs the machine's CPU when asked (recomp/machine_engine.h).
 add_library(ibara-machine STATIC
   machine.cpp
   machine_state.cpp
@@ -41,4 +42,6 @@ else()
   target_compile_options(ibara-headless PRIVATE -Wall -Wextra -ffp-contract=off)
 endif()
 
-add_subdirectory(recomp)  # the recompiler and its proof (recomp/README.md); the machine does not use it yet
+add_subdirectory(recomp)  # the recompiler and its proof (recomp/README.md)
+# ibara-headless --engine recomp runs the machine's CPU on the recompiler (recomp/machine_engine.h).
+target_link_libraries(ibara-headless PRIVATE ibara-recomp)
