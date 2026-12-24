@@ -510,7 +510,10 @@ void App::offer_update_if_calm() {
 // ---------------------------------------------------------------------------------------------------------------
 // The idle loop
 
-void App::poke() { redraw_until_ns_ = SDL_GetTicksNS() + 1'300'000'000ull; }
+void App::poke(const char *why) {
+  redraw_until_ns_ = SDL_GetTicksNS() + 1'300'000'000ull;
+  poke_why_ = why;
+}
 
 bool App::idle_waits() const { return !selftest_mode() || (st_ && st_->idle_test); }
 
@@ -533,13 +536,25 @@ bool App::wants_draw(int ran) {
       (note_.empty() || SDL_GetTicksNS() - note_ns_ >= 2'900'000'000ull))
     return false;
   if (!idle_waits() || legacy_loop_) return draw_for(0);
-  if (mode_ == Mode::kGame || restart_.on || shot_wanted_) return draw_for(1);
+  // What the picture is drawn for: in words for the idle self-test (wake_counts_), by number for light-frame's.
+  const char *why = nullptr;
+  int code = 0;
   const uint64_t now = SDL_GetTicksNS();
-  if (now < redraw_until_ns_) return draw_for(2);                                 // something changed lately (poke)
-  if (!note_.empty() && now - note_ns_ < 2'900'000'000ull) return draw_for(3);  // a note fading over the menu
-  if (mode_ == Mode::kMessage) return false;                                     // nothing on it moves
-  if (ran && ui_->shows_game()) return draw_for(4);                              // a page with the live game on it
-  return ui_->animating(ui_now()) && draw_for(5);
+  if (mode_ == Mode::kGame || restart_.on || shot_wanted_)
+    why = "play", code = 1;
+  else if (now < redraw_until_ns_)
+    why = poke_why_, code = 2;  // something changed lately (poke)
+  else if (!note_.empty() && now - note_ns_ < 2'900'000'000ull)
+    why = "a note", code = 3;  // fading over the menu
+  else if (mode_ == Mode::kMessage)
+    why = nullptr;  // nothing on it moves
+  else if (ran && ui_->shows_game())
+    why = "the live game", code = 4;  // a page with it on
+  else if (ui_->animating(ui_now()))
+    why = "motion", code = 5;
+  if (!why) return false;
+  if (st_ && st_->idle_test) ++wake_counts_[why];
+  return draw_for(code);
 }
 
 void App::wait_idle() {

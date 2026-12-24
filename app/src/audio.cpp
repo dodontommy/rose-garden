@@ -162,6 +162,7 @@ void SDLCALL Audio::last_stage(void *self, const SDL_AudioSpec *spec, float *buf
   a.limiter_.process(buffer, frames, spec->channels, spec->freq);
   if (a.heard_)
     for (size_t i = 0; i < frames; ++i) a.heard_->push_back(buffer[i * channels]);
+  a.mixes_.fetch_add(1, std::memory_order_release);
 }
 
 void Audio::listen(std::vector<float> *out) {

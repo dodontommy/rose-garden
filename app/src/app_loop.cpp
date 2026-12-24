@@ -399,23 +399,23 @@ int App::run_loop() {
       const auto c = cost_.part(LoopCost::kEvents);
       events = pump_events();
     }
-    if (events) poke();
+    if (events) poke("input");
     const uint64_t read_at = clock_->now();
     if (quit_) break;
-    if (collect_art()) poke();
+    if (collect_art()) poke("the art");
     {
       // A ready card's art, cut while the game select is shown (card_art.h).
       const bool cards = mode_ == Mode::kMenu && ui_->page() == Page::kGameSelect;
-      if (cards_.poll(opt_.data, machine_ ? game_ : nullptr, settings_.rom_set, cards) && cards) poke();
+      if (cards_.poll(opt_.data, machine_ ? game_ : nullptr, settings_.rom_set, cards) && cards) poke("a card's art");
     }
     // A replay's seek lasts while it plays and while its list stays open after it; the bar's held keys and the jump
     // asked for (app_replay_bar.cpp), before the loop's frames.
     if (replay_seek_ && !player_ && !(mode_ == Mode::kMenu && ui_->page() == Page::kReplays)) close_seek();
     replay_bar_tick();
     collect_save_job(false);  // a state written in the background: done, or its trouble said
-    if (collect_rank_job()) poke();  // a replay's rank story told
-    if (collect_pick() | collect_check() | collect_update()) poke();
-    if (practice_tick()) poke();
+    if (collect_rank_job()) poke("a rank story");  // a replay's rank story told
+    if (collect_pick() | collect_check() | collect_update()) poke("a picker, a check or the update");
+    if (practice_tick()) poke("practice");
     offer_update_if_calm();
     int ran = 0;
     if (machine_) {
@@ -492,9 +492,10 @@ int App::run_loop() {
       if (settings_.run_ahead == 0 && machine_ && machine_->has_quick_state()) machine_->drop_quick_state();
     }
     const uint64_t frames_done = clock_->now();
-    if (tell_session()) poke();
+    if (tell_session()) poke("the session note");
     museum_tick();  // the museum's catalogue collected, its sound fed (app_museum.cpp)
     const bool draw = wants_draw(ran);
+    if (quiet_wake_ && !draw) ++quiet_loops_;
     if (draw) {
       render();
       ++draws_;
@@ -543,7 +544,7 @@ int App::run_loop() {
                                     : machine_              ? std::string("the menus, the game behind them")
                                                             : std::string("the menus")));
     }
-    if (handle_actions()) poke();
+    if (handle_actions()) poke("an action");
     if (quit_) break;
     {
       const auto c = cost_.part(LoopCost::kWait);

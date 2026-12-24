@@ -629,7 +629,7 @@ void App::add_before_rom_steps() {
   });
   press(SDL_SCANCODE_RETURN);
   S_.push_back([this] {
-    const bool done = art_.ok() || (machine_ && art_job_.done() && !art_job_.running()) || st_->stage_frames > 3000;
+    const bool done = art_.ok() || (machine_ && art_job_.done() && !art_job_.running()) || st_->stage_waited(150);
     if (done) st_->waiting_for_art = false;
     return done;
   });

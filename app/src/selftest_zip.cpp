@@ -416,7 +416,7 @@ void App::add_zip_steps() {
     S_.push_back(wait(6));
   };
   S_.push_back([this] {
-    const bool done = art_.ok() || (art_job_.done() && !art_job_.running()) || st_->stage_frames > 3000;
+    const bool done = art_.ok() || (art_job_.done() && !art_job_.running()) || st_->stage_waited(150);  // its thread
     if (done) st_->waiting_for_art = false;
     return done;
   });

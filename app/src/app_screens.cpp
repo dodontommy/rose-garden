@@ -199,16 +199,15 @@ void App::place_window(const WindowAsk &a) {
   poke();
 }
 
-void App::screens_changed() {
+bool App::screens_changed() {
   const SDL_DisplayID resized = screen_resized_;
   screen_resized_ = 0;
-  refresh_screens();
-  poke();
+  const bool changed = refresh_screens();
   gadget_dirty_ = true;  // the gadgets' screen may have changed, or gone (update_gadget_screen)
   const SDL_DisplayID on = window_display();
   if (keep_.on && screen_index(on) < 0) {
     keep_screen(false);  // the screen just chosen went: back to the one before, if it is still there
-    return;
+    return true;
   }
   // The screen it was on, gone: the one kept to (screen_on_), or with Automatic the one it was on before the events
   // (the system now names the nearest one left for it, so `on` alone would not tell).
@@ -233,7 +232,7 @@ void App::screens_changed() {
       show_note(format(tr(S::kScreenGone), {shown}));
     }
     audio_.ui(UiSound::kBack);
-    return;
+    return true;
   }
   // Its size or scale changed: put again, so a full screen fills it and a window fits it (the picture is drawn at the
   // window's own size in pixels every frame).
@@ -241,7 +240,9 @@ void App::screens_changed() {
     runlog::line("screen: " + screen_log(screen_index(on) + 1, screens_[static_cast<size_t>(screen_index(on))]) +
                  " changed its size or scale");
     put_window(on, "resized");
+    return true;
   }
+  return changed;  // the list the Display page shows
 }
 
 void App::gadgets_follow_game(int game_screen_index) {

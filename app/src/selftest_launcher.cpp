@@ -77,9 +77,31 @@ void App::add_launcher_steps() {
     }
     return b;
   };
-  // The idle loop is on (as for a player) and nothing is left to settle: no input's redraws, nothing easing.
+  // The idle loop is on (as for a player) and nothing is left to settle: no input's redraws, no note fading, nothing
+  // easing, and no work under way on a thread (the art, a check, a picker, the update, a card, a screenshot, a state),
+  // whose result would wake the menu, rightly, on whatever turn a busy computer finishes it.
   auto settled = [this] {
-    return SDL_GetTicksNS() > redraw_until_ns_ + 300'000'000ull && !ui_->animating(ui_now());
+    const uint64_t now = SDL_GetTicksNS();
+    const bool threads_idle = !art_job_.running() && !check_job_.valid() && !pick_ && !update_.running() &&
+                              !cards_.busy() && shot_jobs_.empty() && !save_job_.valid() && !offer_;
+    return now > redraw_until_ns_ + 300'000'000ull && (note_.empty() || now - note_ns_ > 3'200'000'000ull) &&
+           !ui_->animating(ui_now()) && threads_idle;
+  };
+  // What the idle seconds' pictures were drawn for, and the events that came, as said in a note; and whether every
+  // picture was drawn for something from outside the self-test, which sends nothing in them: an event (a key, the
+  // window, a pad), or a thread's result.
+  auto wake_note = [this](bool &outside) {
+    std::string s;
+    bool any = false, all_outside = true;
+    for (const auto &[why, n] : wake_counts_) {
+      s += (s.empty() ? "" : ", ") + why + " " + std::to_string(n);
+      if (why.rfind("event ", 0) == 0) continue;
+      any = true;
+      all_outside = all_outside && (why == "input" || why == "the art" || why == "a card's art" ||
+                                    why == "a picker, a check or the update" || why == "the session note");
+    }
+    outside = any && all_outside;
+    return s;
   };
 
   // idle-redraw: the title menu, the board at rest where it takes a coin. Over three seconds with nothing pressed the
@@ -131,40 +153,69 @@ void App::add_launcher_steps() {
     st_->idle_test = true;
     return true;
   });
-  S_.push_back(settled);
-  S_.push_back([this] {
-    st_->idle_draws0 = draws_;
-    st_->idle_frame0 = machine_->frame();
-    st_->idle_loops0 = ui_frames_;
-    st_->idle_t0 = SDL_GetTicksNS();
-    return true;
-  });
-  S_.push_back([this] { return SDL_GetTicksNS() - st_->idle_t0 >= 3'000'000'000ull; });
-  S_.push_back([this] {
+  // Three idle seconds, once settled. A window whose pictures were all drawn for something from outside (the PC sent
+  // the hidden window an event, say: a busy one sends them at its own moments) is measured again, three windows at
+  // most; a picture drawn for anything else (motion, a note, the game), or too many loops, fails at once.
+  S_.push_back([=, this] {
+    constexpr int kTries = 3;
+    if (!st_->idle_watching) {
+      if (!settled()) return false;
+      st_->idle_watching = true;
+      ++st_->idle_try;
+      st_->idle_draws0 = draws_;
+      st_->idle_frame0 = machine_->frame();
+      st_->idle_loops0 = ui_frames_;
+      st_->idle_quiet0 = quiet_loops_;
+      st_->idle_t0 = SDL_GetTicksNS();
+      wake_counts_.clear();
+      return false;
+    }
+    if (SDL_GetTicksNS() - st_->idle_t0 < 3'000'000'000ull) return false;
+    st_->idle_watching = false;
     st_->idle_draws = draws_ - st_->idle_draws0;
     st_->idle_frames = machine_->frame() - st_->idle_frame0;
-    st_->idle_loops = ui_frames_ - st_->idle_loops0;
+    st_->idle_quiet = quiet_loops_ - st_->idle_quiet0;
+    st_->idle_loops = ui_frames_ - st_->idle_loops0 - st_->idle_quiet;
+    bool outside = false;
+    st_->idle_why = wake_note(outside);
+    const bool calm = st_->idle_draws <= 5 && st_->idle_frames == 0 && st_->idle_loops <= 30;
+    if (!calm && outside && st_->idle_try < kTries) {
+      st_->idle_tries += "try " + std::to_string(st_->idle_try) + ": " + std::to_string(st_->idle_draws) +
+                         " frames drawn, " + std::to_string(st_->idle_loops) + " loops, drawn for, and events: " +
+                         st_->idle_why + ", all from outside the self-test, so measured again; ";
+      return false;
+    }
+    return true;
+  });
+  S_.push_back([this] {
     st_->idle_sel0 = ui_->selection(Page::kTitle);
     st_->idle_draws0 = draws_;
-    st_->idle_t0 = SDL_GetTicksNS();
+    st_->idle_loops0 = ui_frames_;
     push_key(window_, SDL_SCANCODE_DOWN, true);
     push_key(window_, SDL_SCANCODE_DOWN, false);
     return true;
   });
-  S_.push_back([this] { return SDL_GetTicksNS() - st_->idle_t0 >= 300'000'000ull; });
+  // The loops after the press, this one with it: each draws (in loops, not time, which a busy computer stretches; a
+  // loop that does not draw sleeps a quarter of a second, so ten of them come either way).
+  S_.push_back([this] { return ui_frames_ - st_->idle_loops0 >= 10; });
   S_.push_back([=, this] {
     const uint64_t after = draws_ - st_->idle_draws0;
     const int n = ui_->entries(Page::kTitle);
     const bool moved = n > 0 && ui_->selection(Page::kTitle) == (st_->idle_sel0 + 1) % n;
     const bool ok = ui_->page() == Page::kTitle && st_->idle_draws <= 5 && st_->idle_frames == 0 &&
-                    st_->idle_loops <= 30 && moved && after >= 5;
-    std::string note = std::string(ui_->page() == Page::kTitle ? "the title menu" : "NOT the title menu") +
-                       ", three idle seconds: " + std::to_string(st_->idle_draws) + " frames drawn (at most 5), " +
-                       std::to_string(st_->idle_loops) + " loops (at most 30: the loop sleeps), the board ran " +
+                    st_->idle_loops <= 30 && moved && after >= 8;
+    std::string note = std::string(ui_->page() == Page::kTitle ? "the title menu" : "NOT the title menu") + ", " +
+                       st_->idle_tries + "try " + std::to_string(st_->idle_try) +
+                       " of at most 3, three idle seconds: " + std::to_string(st_->idle_draws) +
+                       " frames drawn (at most 5" +
+                       (st_->idle_why.empty() ? "" : "; drawn for, and events: " + st_->idle_why) + "), " +
+                       std::to_string(st_->idle_loops) + " loops (at most 30: the loop sleeps; " +
+                       std::to_string(st_->idle_quiet) +
+                       " more were woken by events that show nothing, and not counted), the board ran " +
                        std::to_string(st_->idle_frames) + " frames (held at frame " +
                        std::to_string(machine_->frame()) + "); then Down " +
                        (moved ? "moved the selection" : "did NOT move the selection") + " and " +
-                       std::to_string(after) + " frames were drawn in the next 0.3 s" +
+                       std::to_string(after) + " frames were drawn in its 10 loops (at least 8)" +
                        (st_->cpu_note.empty() ? "" : "; " + st_->cpu_note);
     step("idle-redraw", ok, "", note);
     st_->idle_test = false;
@@ -172,6 +223,86 @@ void App::add_launcher_steps() {
     push_key(window_, SDL_SCANCODE_UP, false);
     return true;
   });
+  S_.push_back(wait(kSettle));
+
+  // idle-stick-still: a pad's stick that never rests quite still, as a worn one does, sends motion all the time; short
+  // of half its travel it moves nothing, and the idle title menu goes on sleeping through three seconds of it. Pushed
+  // past half its travel, the stick moves the selection and the menu draws at once.
+  S_.push_back([this] {
+    st_->idle_test = true;
+    return true;
+  });
+  // Three seconds of it, once settled. As in idle-redraw, a window whose pictures were all drawn for something from
+  // outside the self-test (an event from the PC that shows something, a thread's result) is measured again, three
+  // windows at most; a picture drawn for anything else, or too many loops, fails at once.
+  S_.push_back([=, this] {
+    constexpr int kTries = 3;
+    const uint64_t now = SDL_GetTicksNS();
+    if (!st_->idle_watching) {
+      if (!settled()) return false;
+      st_->idle_watching = true;
+      ++st_->stick_try;
+      st_->idle_draws0 = draws_;
+      st_->idle_loops0 = ui_frames_;
+      st_->idle_t0 = now;
+      st_->stick_nudges = 0;
+      st_->stick_quiet0 = quiet_loops_;
+      wake_counts_.clear();
+      return false;
+    }
+    // The left stick a little the other way (a tenth of its travel) whenever the loop comes round, at most every 50 ms
+    // (a pad sends its motion at its own rate; each move wakes the loop).
+    if (st_->pad && now - st_->stick_last_ns >= 50'000'000ull) {
+      SDL_SetJoystickVirtualAxis(st_->pad, SDL_GAMEPAD_AXIS_LEFTX, st_->stick_nudges++ % 2 ? 3000 : -3000);
+      st_->stick_last_ns = now;
+    }
+    if (now - st_->idle_t0 < 3'000'000'000ull) return false;
+    st_->idle_watching = false;
+    if (st_->pad) SDL_SetJoystickVirtualAxis(st_->pad, SDL_GAMEPAD_AXIS_LEFTX, 0);
+    st_->stick_draws = draws_ - st_->idle_draws0;
+    st_->stick_quiet = quiet_loops_ - st_->stick_quiet0;
+    st_->stick_loops = ui_frames_ - st_->idle_loops0 - st_->stick_quiet;
+    bool outside = false;
+    st_->idle_why = wake_note(outside);
+    const bool calm = st_->stick_draws <= 5 && st_->stick_loops <= 30;
+    if (!calm && outside && st_->stick_try < kTries) {
+      st_->stick_tries += "try " + std::to_string(st_->stick_try) + ": " + std::to_string(st_->stick_draws) +
+                          " frames drawn, " + std::to_string(st_->stick_loops) + " loops, drawn for, and events: " +
+                          st_->idle_why + ", all from outside the self-test, so measured again; ";
+      return false;
+    }
+    return true;
+  });
+  S_.push_back([=, this] {
+    st_->idle_sel0 = ui_->selection(Page::kTitle);
+    st_->idle_draws0 = draws_;
+    st_->idle_loops0 = ui_frames_;
+    if (st_->pad) SDL_SetJoystickVirtualAxis(st_->pad, SDL_GAMEPAD_AXIS_LEFTY, 30000);  // down, past half
+    return true;
+  });
+  S_.push_back([this] { return ui_frames_ - st_->idle_loops0 >= 10; });
+  S_.push_back([=, this] {
+    if (st_->pad) SDL_SetJoystickVirtualAxis(st_->pad, SDL_GAMEPAD_AXIS_LEFTY, 0);
+    const uint64_t after = draws_ - st_->idle_draws0;
+    const int n = ui_->entries(Page::kTitle);
+    const bool moved = n > 0 && ui_->selection(Page::kTitle) == (st_->idle_sel0 + 1) % n;
+    const bool ok = st_->pad && ui_->page() == Page::kTitle && st_->stick_nudges >= 4 && st_->stick_draws <= 5 &&
+                    st_->stick_loops <= 30 && st_->stick_quiet >= 4 && moved && after >= 8;
+    step("idle-stick-still", ok, "",
+         std::string(st_->pad ? "" : "NO virtual pad; ") + "the title menu, " + st_->stick_tries + "try " +
+             std::to_string(st_->stick_try) + " of at most 3, three seconds of the left stick moved " +
+             std::to_string(st_->stick_nudges) + " times by a tenth of its travel (at least 4): " +
+             std::to_string(st_->stick_draws) + " frames drawn (at most 5), " + std::to_string(st_->stick_loops) +
+             " loops (at most 30) and " + std::to_string(st_->stick_quiet) +
+             " more woken by the stick's motion alone, which shows nothing (at least 4: not counted)" + (st_->idle_why.empty() ? "" : " (drawn for, and events: " + st_->idle_why + ")") +
+             "; then the stick pushed down past half its travel " +
+             (moved ? "moved the selection" : "did NOT move the selection") + " and " + std::to_string(after) +
+             " frames were drawn in its 10 loops (at least 8)");
+    st_->idle_test = false;
+    return true;
+  });
+  S_.push_back(wait(kSettle));
+  press(SDL_SCANCODE_UP);
   S_.push_back(wait(kSettle));
 
   // language-files: the title menu in English and in Japanese, each from its file in lang/; a language file a person
@@ -224,8 +355,8 @@ void App::add_launcher_steps() {
     update_answer(newer, false);
     return true;
   });
-  S_.push_back(mark());
-  S_.push_back(until([this] { return ui_->page() == Page::kUpdate; }, 5));
+  // Offered by the loop itself, a loop or two on: a limit in loops, which a busy computer does not shorten.
+  S_.push_back([this] { return ui_->page() == Page::kUpdate || st_->stage_frames > 120; });
   S_.push_back(wait(kSettle));
   S_.push_back([=, this] {
     const UiState s = ui_state();
@@ -419,7 +550,9 @@ void App::add_launcher_steps() {
     return true;
   });
   // For idle-redraw: the pad's d-pad held down on the panel, the idle loop on. Its repeats come with no event, yet
-  // each is drawn: past the 1.3 s a press keeps drawing for, the picture still follows the selection.
+  // each is drawn: past the 1.3 s a press keeps drawing for, the picture still follows the selection. Watched from
+  // 1.7 s after the press for 40 loops (the repeats come every 4.5 loops: the menus' clock is the loop under the
+  // self-test), so a busy computer, which makes fewer loops in a second, does not make fewer repeats.
   S_.push_back([this] {
     st_->idle_test = true;
     st_->hold_t0 = SDL_GetTicksNS();
@@ -438,11 +571,12 @@ void App::add_launcher_steps() {
     if (SDL_GetTicksNS() - st_->hold_t0 < 1'700'000'000ull) return false;
     st_->hold_draws_a = draws_;
     st_->hold_moves_a = st_->hold_moves;
+    st_->hold_loops_a = ui_frames_;
     return true;
   });
   S_.push_back([=, this] {
     count_moves();
-    if (SDL_GetTicksNS() - st_->hold_t0 < 2'500'000'000ull) return false;
+    if (ui_frames_ - st_->hold_loops_a < 40) return false;
     st_->hold_draws_b = draws_;
     st_->hold_moves_b = st_->hold_moves;
     if (st_->pad) SDL_SetJoystickVirtualButton(st_->pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN, false);
@@ -457,7 +591,7 @@ void App::add_launcher_steps() {
     for (SelftestLog::Step &s : st_->log->steps)
       if (s.name == "idle-redraw") {
         s.ok = s.ok && ok;
-        s.note += "; the d-pad held down on the game data panel, from 1.7 s to 2.5 s after the press: the selection moved " +
+        s.note += "; the d-pad held down on the game data panel, over 40 loops from 1.7 s after the press: the selection moved " +
                   std::to_string(moved) + " times (at least 3) and " + std::to_string(drawn) +
                   " frames were drawn (at least 5)" + (st_->pad ? "" : "; NO virtual pad");
       }

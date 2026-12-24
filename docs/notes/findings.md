@@ -2585,3 +2585,299 @@ marked TEMPORARY, left in `wait_until`, still called `SDL_DelayPrecise`: removed
   row's first loop (making the quick state, as HEAD does) takes about 100 ms; the 60 Hz vsync row's p95 went from
   26.8 to 46.4 ms over four runs of one tree. The row through the changed pacer path passed every run alone (26.8 to
   28.2 ms against 37.5). NOT VERIFIED whether HEAD passes here.
+
+## A self-test that says the same on a busy computer (the `steady-selftest` task, 2026-12-23)
+
+Done on the Mac (Apple Silicon, Apple Clang) alone: the failures were seen on the Windows gate, and Windows and Linux
+are untried here.
+
+- **What woke the idle menu: not found, and not reproduced on the Mac.** Over every run here, `idle-redraw` drew 0
+  frames in its three idle seconds (12 to 15 loops): alone, beside 10 or 20 processes spinning on every core at the
+  same priority (`local/burn.py`, `local/loaded.py`), and as five copies of `first-starts` at once. Windows, where it
+  failed, is untried. What is known:
+  - **One wake explains either count.** Under `--selftest` a loop that draws does not rest: there is no vsync, and the
+    loop's own rest is for a player's run alone (`app_loop.cpp`, `!selftest_mode()`). So a single poke, which draws
+    for 1.3 s, makes as many frames as the computer can draw in 1.3 s. Here, a poke put in the window on purpose drew
+    157 frames (about 120 a second); a PC drawing fast makes thousands, a busy one fewer. 239 and 5,048 frames are
+    each one wake (or two) on a slower or faster turn, not a stream of events. (An earlier draft of this note read
+    the counts at 60 frames a second; that was wrong.)
+  - **What can wake it once in the window**, the self-test sending nothing in it:
+    - A thread's result: the art, a ROM set's check, a picker, the update, a card's art. On a busy PC a thread
+      finishes later, and its result can land in the window where alone it lands before. Now waited for: `settled`
+      wants no work under way on a thread (the art, a check, a picker, the update and its offer, a card, a screenshot,
+      a state) before the window begins.
+    - A note shown just before the window: `settled` waited for the pokes and the menus' motion, not a note, which
+      draws for its 2.9 s. Now waited for.
+    - An event from the PC that can change what is shown: the hidden window's own events (shown, exposed, focus), a
+      key. These cannot be waited for. A window whose every picture was drawn for such a thing (or a thread's result)
+      is measured again, three windows at most (below).
+    - Events about things the program does not use or show, which woke it before this task: a keyboard, mouse or sound
+      device coming or going, a pad's raw joystick events, sensors, the battery, the clipboard, the theme, pads the
+      self-test does not take up, and the PC's own screens (the self-test's one screen is made up; each of the PC's
+      screen events ran `App::screens_changed`, which always poked). Now ignored (`event_shows`). Seen here once the
+      steps named their events: the Mac's own screen sent event 0x158 (`SDL_EVENT_DISPLAY_USABLE_BOUNDS_CHANGED`)
+      during the idle windows, which before this change woke the menu for 1.3 s.
+  - **So that the next failure names its cause**, `idle-redraw` and `idle-stick-still` say what each picture was drawn
+    for ("input", "the art", "a note", "motion", "a pad's direction", ...) and every event type that came, marked
+    "(shows nothing)" when the menu ignores it (`App::wake_counts_`). A failure on the Windows gate will say which.
+  - **`idle-redraw` measured again when the PC woke it.** A window whose pictures were all drawn for something from
+    outside the self-test ("input", which it sends none of in the window; a thread's result) is measured again, three
+    windows at most; the note gives each try. A picture drawn for anything else ("motion", "a note", "the live game",
+    ...) fails at once, as do too many loops with nothing drawn.
+  - **Loops woken for nothing shown are not counted.** The step's limit of 30 loops in three seconds is that the loop
+    sleeps. An event the menu ignores still ends the idle wait (`SDL_WaitEventTimeout`) and makes a loop, so a PC
+    sending its device or screen events could pass 30 with nothing drawn. Such loops (events came, none shows, nothing
+    drawn: `App::quiet_loops_`) are left out of the count and named in the note. A loop that does not sleep at all
+    has no event and is still counted. `idle-stick-still` now has the same limit, and wants at least 4 such loops, which
+    shows its stick's motion reached the program: here 13 loops counted and 11 woken by the stick alone.
+- **Could a player's menu be kept awake the same way? Yes, and that is fixed.**
+  - A single wake for a thing that does change what is shown (a thread's result, the window shown again, a key) is
+    right for a player as well, and costs little there: a player's loop draws at the display's rate (vsync), so 1.3 s
+    of drawing is about 78 frames, then it sleeps again. That is not a fault. What was a fault is the stream below.
+  - A pad whose stick never rests quite still sends axis motion all the time. Each event poked, so an idle menu drew 60
+    frames a second for as long as the pad was in. This is common on worn pads, and on some pads with motion sensors.
+  - Fixed: an event now wakes the menu only when it can change what is shown (`event_shows` in `app_events.cpp`).
+    - A pad axis counts only when it crosses half its travel either way (`Input::axis_crosses`), which is the point
+      where it presses or lets go of a direction. A held direction pokes on its own from `poll_pad_directions`.
+    - A pad counts only when the program takes it up (`Input::takes`).
+    - The events listed above (devices, raw joystick, sensors, battery, clipboard, theme) do not count.
+    - A screen's event counts only when `screens_changed` says something shown changed: the screens' list, the window
+      moved or resized, or a note.
+    - Under `--selftest`, the PC's own screens' events are skipped unless the start made up screens of its own
+      (`--screens`, the screen picker's starts).
+  - New step `idle-stick-still` (group `first-starts`). The title menu sits idle, with the virtual pad's left stick
+    moved by a tenth of its travel at most every 50 ms for three seconds (at least 4 moves wanted). At most 5 frames
+    may be drawn. Then the stick is pushed down past half: the selection must move by one, and at least 8 of the next
+    10 loops must draw. Here: 12 moves, 0 frames drawn, 24 loops, then 10 of 10 drawn.
+- **`pace-by-clock` (551 frames in 10 s).** Real time is the point of this step, so it now notices when the program
+  lacked the processor.
+  - `App::frames_due` runs at most 4 board frames a loop. A loop later than about 50 ms therefore loses frames for
+    good, and a PC busy with other work can make the program's loops that late.
+  - Each loop compares its gap on the wall clock with the main thread's CPU time over the same gap. A loop over
+    50 ms late, where the thread spent more than half the gap off the processor, counts as one the computer held back.
+  - A wrong count with such loops in it is measured again, up to five times in all.
+  - A wrong count with no such loop fails at once. So does one wrong in all five tries, with "the computer did not give
+    the program the processor in any try".
+  - The note gives each try, the number of loops held off, and the longest.
+  - A try is right when its frame count is 600 +- 3 and the middle of the speed gadget's readings is 59.5 to 60.5 (the
+    rule integration added meanwhile); either one wrong, with a loop held off, is measured again.
+  - On Windows the thread's CPU time (`GetThreadTimes`) moves in the scheduler's ticks, about 15.6 ms, so one loop's
+    figure is rough there. A loop held off for more than 50 ms still shows: its gap is more than twice the size of the
+    tick, and the CPU time over it is mostly 0. Untried on Windows.
+- **Every step that measures real time, waits a fixed number of loops for work on a thread, or has a limit in
+  seconds:**
+  - *Changed to wait for the thing itself, with a limit only against never (`SelfTest::stage_waited`, the wall clock
+    since the stage began).* Before, these waited a number of loops. A busy computer slows the worker thread, not the
+    loop, so the loops ran out while the work was still going on.
+    - The screenshot written on a thread: `screenshot-native` (`first-starts`), `blk-play`, `pink-play`. Before: 600
+      loops. Now: 120 s.
+    - A ROM set's check on a thread: `blk-wrong-set`, `pink-wrong-set`, `start-args-bad-set-said`. Before: 1,200
+      loops. Now: 120 s.
+    - The welcome screen after a check: `start-args-open-select`. Before: 1,200 loops. Now: 120 s.
+    - A switch to another game, which checks its set again on a thread: in `blk`, `pink`, `select` (`title-games-entry`) and
+      `loudness` (`game-volume-trim`). Before: 1,200 or 3,000 loops. Now: 120 s.
+    - The art cut on a thread: `loudness`, `zip-in-zip`, `first-run-romset`. Before: 3,000 loops. Now: 150 s since the
+      stage began, as the other groups' art waits are 150 s since the start.
+    - The game select page in the session starts: `ach-session-*`. Before: 600 loops. Now: 120 s.
+    - What the credit sent reaching the pipe, whose reader is a thread: `ach-session-*`. Before: a fixed 30 loops. Now:
+      at least 30 loops, then until the pipe holds as many `event` and `lboard` lines from the credit as it reported,
+      with a 60 s limit.
+    - The sound device's last mix: `loudness-equal`, `menu-sound-level`, `game-volume-trim`. Before: 5 ms after the
+      streams emptied, then read. Now: the device's thread counts its mixes (`Audio::mixes`), and the read waits for
+      two mixes after the streams empty (the last piece, then the limiter's 2 ms). The limit is 60 s, up from 20 s.
+  - *Changed to measure in loops, not time.*
+    - `idle-redraw`, after the press: before, the frames drawn in the next 0.3 s, at least 5. Now, at least 8 of the
+      next 10 loops must draw: a loop that does not draw sleeps a quarter of a second, so ten loops come either way.
+    - `idle-redraw`, the held d-pad: before, measured from 1.7 s to 2.5 s after the press. Now, 40 loops from 1.7 s.
+      Under the self-test the menus' clock is the loop count, so the repeats come every 4.5 loops whatever the PC
+      does. At least 3 moves and 5 frames are still wanted.
+    - `update-dialog`: before, the page within 5 s of the wall clock. Now, within 120 loops, since the offer is made by
+      the loop itself a loop or two on.
+    - `title-games-entry` (Quit in the menu ends the program): before, the start had to end within 20 s of Quit on the
+      wall clock. Now, the start must have ended by itself and not been stopped by its time limit
+      (`SelftestLog::last_start_stopped`), which is the thing the 20 s stood for.
+  - *Real time is the point, measured again:* `pace-by-clock` (above).
+  - *Wall-clock limits on idleness, kept, with what the PC does left out:* `idle-redraw` and `idle-stick-still`'s
+    three seconds. A busy computer can only make fewer loops in them by itself. What it can add, it adds from outside:
+    an event, or a thread's result coming late. `settled` now waits out a note and every thread's work before the window,
+    loops woken only by events the menu ignores are not counted, and an `idle-redraw` window woken from outside is
+    measured again, three windows at most (above).
+  - *Left as they were, already waiting for the thing itself with a limit only against never:*
+    - Ibara's art, 150 s since the start, in every group.
+    - The cards cut in `blk` and `pink` (`cards_.busy()`, 120 and 240 s).
+    - The game data panel's check (`until(check_done, 60)`).
+    - The child programs: `run_program`, 60 to 300 s against a hang, in `packaging` and `log`.
+  - *Left as they were, measuring something a busy PC does not change:*
+    - The start's own limit, which is the process's CPU time (`start_share_ns`).
+    - The menus' navigation waits, in loops, whose work happens in the loop itself.
+    - The hold of Start before a ROM set, which uses the menus' clock (loops).
+  - *Only reported, never checked:* the engines' timings in `engine-same` and the boot's.
+  - `state-slots` was left alone (another task is changing it).
+- **Each change, broken on purpose, run, and put back** (all on the Mac; the groups named ran with
+  `ibara smoke --only`):
+  - Pad axis motion counted as input again (`event_shows` returning true): `idle-stick-still` failed, 332 frames drawn,
+    "input 332".
+  - `wants_draw` ignoring pokes: `idle-redraw` failed (0 frames drawn after the press, 0 while the d-pad was held), and
+    so did `idle-stick-still` (0 drawn after the push past half).
+  - The held d-pad's repeat not poking: `idle-redraw` failed, 0 frames drawn over the 40 loops.
+  - The menu always drawing (`wants_draw` true on any menu page): `idle-redraw` failed, 362 frames, "drawn for: motion
+    362". `idle-stick-still` also failed, 361 frames.
+  - The idle wait not sleeping (its time out multiplied by 0): `idle-redraw` failed, 217,175 loops in three seconds.
+    Again after quiet loops were left out of the count: `idle-redraw` failed on its first try, 235,192 loops with
+    0 left out; `idle-stick-still` failed, 223,512 loops.
+  - A wake from outside in every window (`poke("the art")` 1 s into each, as a thread's late result would):
+    `idle-redraw` failed after three tries, 157 frames drawn in each, each try named "the art 157".
+  - The menu always drawing, after the tries were added (`wants_draw` "motion" on any menu page): `idle-redraw` failed
+    on its first try, 361 frames "motion 361", not measured again; `idle-stick-still` failed, 362 frames.
+  - Pad axis motion counted as input again, after the loop limit was added to `idle-stick-still`: it failed, 332
+    frames drawn, 334 loops counted.
+  - The update never offered: `update-dialog` failed ("NO update dialog").
+  - The screenshot never written: `screenshot-native` failed once its 120 s wait ran out.
+  - The board paced 8% slow (`frames_due`'s rate × 0.92): `pace-by-clock` failed, 554 frames, "the program had the
+    processor throughout". It took one try: with no loop held off, it is not measured again.
+  - The sound's pushes cut by a tenth: `loudness-equal` failed with "the sound was CUT SHORT" for Black Label and Pink
+    Sweets, and `game-volume-trim` failed too.
+    - Ibara's sound was not flagged. The dummy sound device at timescale 0 appears to pad what is read with silence at
+      the end, so the length check does not see a short push there. That weakness was there before this task and is
+      left as it was.
+  - The achievement events never sent (`rl_ach_event` doing nothing): `ach-session-ibara` failed ("the pipe has 1 of
+    them ... NOT the same").
+  - Quit in the menu ignored: `title-games-entry` failed ("Quit chosen in the menu did NOT end the program"), and that
+    start was stopped by its limit after standing still for 240 s.
+- **Under load (the Mac, 10 cores), with the final code: 10 of 10 rounds passed.** Each round was every
+  touched group (`first-starts`, `gadgets`, `blk`, `pink`, `zip`, `loudness`, `select`, `session-*`, `screen-picker`,
+  and `base`) through `ibara smoke --only`, beside 10 processes spinning at the same priority, one a core
+  (`local/loaded.py`). The Mac was also running other workers' checks, so groups queued for the machine's slots: a
+  round took 6 to 52 minutes, its groups 13 to 219 s each.
+  - `idle-redraw` drew 0 frames in its first window in every round: 12 loops counted, 0 left out, then 10 of 10 drawn
+    after the press. It never needed a second window.
+  - `idle-stick-still`: 0 frames drawn, 12 or 13 loops counted, 11 to 14 woken by the stick's motion alone, in every round.
+  - `pace-by-clock`: 597 or 598 frames on its first try in most rounds. In round 4 the program was held off the
+    processor: try 1 got 593 frames with 2 loops held off (the longest 104 ms), try 2 got 593 with 1 (131 ms), and try 3
+    got 598. That is the case the step is built for: without the tries, that round would have failed.
+  - The ten rounds ran in two batches of five (the first stopped by a time limit after its fifth). In the second
+    batch, `pace-by-clock` got 597 or 598 frames on its first try in all five rounds.
+  - Earlier the same day, before the final changes: three rounds of the same groups beside 10 spinners passed, and
+    one of them needed `pace-by-clock`'s second try (578 frames with 4 loops held off, the longest 213 ms, then 597).
+  - **Windows and Linux are untried here.** The failures were seen on the Windows gate, and the self-test there is run
+    with other checks beside it; whether `idle-redraw`'s wake was something these changes handle can only be told by
+    the gate: the step now names what woke it if it fails again.
+- **Three steps that failed on the Mac** (`pink-ach-six`, `pink-gadgets`, `blk-gadgets`) failed the same way without
+  this task's changes; they were the steps' own old rules, corrected on integration since (task `mac-selftest`), and
+  this task's work was moved onto that code.
+- **Moved onto the split files** (task `split-files`): `event_shows` and the event pump are in `app_events.cpp`, the
+  loop's named pokes in `app_loop.cpp`, the idle steps and `update-dialog` in `selftest_launcher.cpp`, the screenshot
+  wait in `selftest_display.cpp`, `SelftestLog::last_start_stopped` in `selftest_groups.h`.
+- **Merged with the gadgets' own screen** (task `gadget-screen`): the event pump decides first whether an event shows
+  anything (and counts it for `idle-redraw`), then lets the gadgets' window keep its own events. `screens_changed`
+  still marks the gadgets for drawing again on every screen event, but wakes the menu only when something shown
+  changed. The loop keeps the other task's timestamps (`read_at`, `frames_done`) beside the named pokes. On the Mac,
+  `ibara smoke --only first-starts screen-picker gadgets gadget-screen` passed (89 steps).
+- **Merged with the museum's screen** (task `museum-screen`): the loop calls `museum_tick()` right after the session
+  note's named poke. The museum's own pokes (its catalogue or sounds ready, a piece played out) come once each, only
+  while the museum is being made or played, so they cannot keep an idle menu awake; they use the plain "a change" name.
+- **Merged with the rank's story** (task `rank-screen`): the loop's poke for a replay's rank story, told on a thread,
+  is named "a rank story", so an idle window it woke would say so. It comes once a story, only after a credit.
+- **Two more timed steps, come in with other tasks after the list above was made** (the gate, 2026-12-24):
+  - **`gadget-screen`, its frame times** (`selftest_gadget_screen.cpp`). It failed on a PC at 100%: "mean frame 25.57
+    ms without it, 41.97 ms with it". The plain game alone had already missed its 16.66 ms there, so the clock could
+    not tell what the dashboard cost. Before, it measured 300 frames without the dashboard, then 300 with it, and
+    wanted the two means within 1 ms. Now:
+    - It measures in short turns, one without the dashboard, then one with it: 60 board frames each, the first 10
+      after each switch left out (a window opened or closed). Seven pairs make a set. A busy spell of the computer then
+      weighs on both sides of a pair alike. It is judged by the middle pair's difference, which must be under 1 ms, as
+      in `clip-pace`.
+    - That holds only where the plain game kept the board's pace: its middle turn at most 1 ms over the board's frame.
+      Where it did not, the computer was too busy to tell anything by the clock, and the set is measured again, three
+      sets at most. A dashboard of the program's own cannot slow the turns without it.
+    - If the plain game kept its pace in no set, the step judges by what the dashboard asks of the processor: its
+      drawing's time on the loop's thread (`thread_cpu_ns`, now read around each drawing while the self-test measures:
+      `App::gadget_draw_cpu_ns_`), summed over the turns with it, a board frame. That must be at most a quarter of the
+      board's frame (4.17 ms), which leaves the board its own. A busy computer changes that time little. It was 1.00 ms
+      a frame here.
+      - Only tried on the Mac (`CLOCK_THREAD_CPUTIME_ID`). On x64 Windows `thread_cpu_ns` counts the thread's cycles
+        (`QueryThreadCycleTime`). On Windows without a time-stamp counter (ARM) it falls back to the wall clock, where
+        this reading is the drawing's whole time. Linux and Windows are untried.
+    - The note gives every set, every pair's two means, the middle pair's cost, whether the plain game kept its pace,
+      and the drawing's processor time. The vsync cases are measured once, as before, and only reported.
+  - **`blk-state-exact`, `pink-state-exact` and `state-exact`** (`selftest_blk.cpp`, `selftest_pink.cpp`,
+    `selftest_states.cpp`). The gate saw "loaded back to frame 0". After Enter on the slot to load, the step read the
+    board's frame at the next loop, loaded or not. It now waits for play to come back, or for a failed load
+    (`state_error`). That wait has a limit of 3000 loops, only against never. The board's frame is read in the same
+    loop that sees play come back. The load is made at the end of a loop, so that loop has run no frame yet and the
+    frame read is the state's. The saves' wait for play to come back went from 30 loops to 3000, for the same reason.
+    `state-exact`'s file is also being changed by another task (`state-slots`); only those two waits changed in it.
+- **Each, broken on purpose, run, and put back** (on the Mac, `ibara smoke --only`):
+  - The dashboard's drawing made to spin 15 ms of the processor each time: `gadget-screen` failed by the clock, "it
+    cost the board's frames 4.60 ms in the middle pair (less than 1 wanted); the plain game kept the board's pace".
+  - The same, with the test that the plain game kept its pace forced false: three sets measured, then it failed by the
+    processor, "its drawing took 15.45 ms of the processor a board frame ... at most 4.17". (In the third set the clock
+    said 0.99 ms: a 15 ms drawing can still fit in a board frame, so the clock alone does not always see it.)
+  - The other way round: that test forced false with nothing broken. The step passed by the processor, 0.93 ms a board
+    frame, so the fallback does not fail a sound dashboard.
+  - `load_state` doing nothing under the self-test: `blk-state-exact` and `pink-state-exact` both failed, "loaded
+    back to frame 0 ... DIFFERENT", once their wait ran out.
+- **Under load, with these changes: 2 of 2 rounds passed.** Each round ran `first-starts`, `gadget-screen`, `blk` and
+  `pink` (with `base`) through `ibara smoke --only`, beside 2 processes spinning at the same priority
+  (`local/loaded.py 2 2 ...`). Five other sessions were running their own checks on this Mac at the same time, so its
+  cores were busy without the spinners.
+  - `gadget-screen` needed one set each round: the middle pair cost -0.00 and 0.12 ms, and the plain game's middle
+    turn was 16.80 and 16.93 ms.
+  - `state-exact`, `blk-state-exact` and `pink-state-exact` each loaded back to the same frame.
+  - `idle-redraw` and `idle-stick-still` drew 0 frames.
+  - **A correction to the ten rounds above:** from 20:16 on 2026-12-23, 8 of the 10 spinners of `local/loaded.py`
+    were stopped from outside, because this Mac was shared (a load of 25 on 10 cores). From then on the rounds ran
+    beside 2 spinners and the other tasks' real work, not beside 10.
+- **Merged with Practice** (task `practice-screen`): the loop's poke when practice changes something shown
+  (`practice_tick`) is named "practice".
+- **After review (2026-12-24, on Windows, this PC: 16 logical cores, MSVC):**
+  - **`idle-stick-still` is measured again when woken from outside**, as `idle-redraw` is. One event from the PC that
+    shows something (the window exposed or focused, which cannot be waited for) in its three seconds pokes "input",
+    and under `--selftest` the loop then draws unpaced for 1.3 s. So a window whose pictures were all drawn for
+    something from outside the self-test (`wake_note`'s "outside": input, a thread's result, the session note) is
+    measured again, three windows at most, and the note gives each try. A picture drawn for anything else, too many
+    loops, too few nudges, or too few quiet loops still fails at once. Broken on purpose (pad axis motion counted as
+    input again, `event_shows`): it failed after its third try, 8,530, 8,242 and 5,749 frames drawn, each named
+    "input". The tries do not keep it from failing.
+  - **Under load on Windows: 20 of 20 rounds passed.** Each round was one `ibara smoke --only` run, beside one
+    spinning process per logical core (16) (`local/rounds.py`, `local/rounds2.py`). Other workers' checks were running
+    on the PC at the same time.
+    - 10 rounds of `first-starts` beside 16 spinners at normal priority. In every round `idle-redraw` drew 0 frames on
+      its first try (12 loops, 0 left out), and so did `idle-stick-still` (12 loops, 11 quiet). `state-exact` loaded
+      back to the same frame and `screenshot-native` wrote its picture.
+    - 10 rounds of `first-starts` and `gadgets` beside 16 spinners at above-normal priority, the same priority
+      `ibara smoke` gives the groups that keep time (`BY_CLOCK` in smoke.py). Every step above passed the same way.
+      `pace-by-clock` got 601 or 602 frames on its first try in every round, and "the program had the processor
+      throughout" each time. Spinners at the program's own priority did not starve it here, so this PC never
+      exercised the extra tries (on the Mac they were needed once, round 4 above).
+    - **What woke the idle menu on the gate is still not reproduced, on Windows either.** In none of these 20 rounds,
+      nor in the break runs, was the idle window woken. In `idle-redraw`'s window no event came at all. In
+      `idle-stick-still`'s only the virtual pad's own came: joystick and gamepad axis motion (0x600, 0x650) and their
+      update-complete events (0x608, 0x65a), each ignored (`event_shows`). The causes this task handles (a
+      thread's result late, a note, the PC's device and screen events, a restless stick) are what can wake it. If the
+      gate wakes it again, the step names what did and, if that came from outside, measures again.
+  - **Each wait changed to `stage_waited`, broken on purpose on Windows** (`ibara smoke --only`; each break was
+    removed before the rounds above):
+    - The ROM set check's result never collected (`collect_check` doing nothing under the self-test):
+      - `blk-wrong-set` and `pink-wrong-set` failed: "NOT checked, headline "" (does NOT name both games)".
+      - The switch back to Ibara in `blk` and `pink` never came. Their starts were stopped by their limit (240 s of
+        the main thread's CPU: the loop does not sleep under `--selftest`), and `blk-data-separate` and
+        `pink-data-separate` failed with "the starts ended before this step".
+      - The same, only in `select`'s and `loudness`'s starts (phases 26 to 29): `start-args-bad-set-said` failed ("a
+        good set chosen there, the card is NOT ready"). `title-games-entry` failed: its switches to Black Label and Pink
+        Sweets were not reached, and Quit was not reached. `game-volume-trim` failed ("over to Ibara (NOT REACHED)").
+        The list above said `cards-even` for the switch in `select`; it is `title-games-entry`'s, corrected there.
+    - `start-args-open-select` waits for the guide (`Page::kWelcome`), with 120 s against never. The guide opens from
+      `Ui::enter_game`, not after a check on a thread (the comment's "the set checked on a thread" is loose). Broken
+      on purpose (the guide not opened in that start): it failed, "its guide did NOT open, its title menu did NOT
+      follow". With only the check broken it passed, as it should.
+    - The art never cut in the no-set start, `zip`'s and `loudness`'s starts (`art_job_` not started):
+      `first-run-romset` failed ("one of steps that do NOT name it"). `zip-in-zip` passed: its wait for the art is
+      only so that its pages are pictured with it, and the step checks the zips, not the art. Broken where it looks
+      (a set holding one zip not opened as the zip inside it, `romset.cpp`): `zip-in-zip` failed, every wrapped set
+      "NOT accepted, NOT remembered as the outer path, the inner zip NOT named".
+    - The menus' sounds 40 dB down (`apply_gains`, the ui stream's gain × 0.01): `menu-sound-level` failed, "move
+      53.9 dB under (NOT 3 to 18)" and the like for all six. (The same run's `setting-persists` failed too: it reads
+      that gain.)
+    - Loading a state doing nothing under the self-test (`load_state`): `state-exact`, `blk-state-exact` and `pink-state-exact`
+      all failed, "loaded back to frame 0 ... DIFFERENT".

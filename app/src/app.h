@@ -202,8 +202,8 @@ class App {
   // The screens (displays.h): where they are read from, read again (true when the list changed).
   bool refresh_screens();
   // A screen came, went, or changed its size or scale: the window kept on one that is left (paused in play), or put
-  // again on its own at its new size.
-  void screens_changed();
+  // again on its own at its new size. True when anything shown changed (the list, the window, a note).
+  bool screens_changed();
   // The screen the window is on now: the one it was last put on, else the one the system has it on.
   SDL_DisplayID window_display() const;
   int screen_index(SDL_DisplayID id) const;  // in screens_, or -1
@@ -816,7 +816,15 @@ class App {
   uint64_t redraw_until_ns_ = 0;
   uint64_t draws_ = 0;          // pictures drawn (render() calls), for the self-test's count
   bool legacy_loop_ = false;    // the loop as it was before (for measuring the difference): draws every loop
-  void poke();                  // something changed: draw for the next moment
+  void poke(const char *why = "a change");  // something changed: draw for the next moment
+  const char *poke_why_ = "";   // what the last poke was for
+  // While the self-test watches the loop idle: what each picture was drawn for, and the events that came (idle-redraw
+  // says them, so a failure names what kept the menu awake).
+  std::map<std::string, uint64_t> wake_counts_;
+  // Loops in which events came and none could change what is shown (event_shows): the PC's devices and screens wake
+  // the idle wait for them, a loop each, with nothing drawn. The self-test's idle steps leave them out of their count.
+  uint64_t quiet_loops_ = 0;
+  bool quiet_wake_ = false;  // this loop's events: some came, none it shows (pump_events); counted if nothing is drawn
   bool wants_draw(int ran);
   void wait_idle();
   // The window out of sight (minimised, hidden, covered whole): nothing is drawn, the board and its sound go on, its

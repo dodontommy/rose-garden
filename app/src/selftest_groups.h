@@ -39,6 +39,8 @@ struct SelftestLog {
   // Why a start could not begin: no window, no renderer, no SDL (App::init_sdl). The first one is kept; the self-test
   // then ends non-zero and prints it, so a run that tested nothing never looks well.
   std::string start_error;
+  // The last start was stopped by its time limit (App::selftest_tick), rather than ending by itself.
+  bool last_start_stopped = false;
   std::optional<Eeprom> saved_at_exit;  // the EEPROM the first start saved as it ended
   int volume_written = -1;              // the master volume the first start set and wrote
   bool first_start_per_game = false;    // its EEPROM in <data>/ibara/saves and not in <data>/saves

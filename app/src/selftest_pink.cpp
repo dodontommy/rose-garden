@@ -634,7 +634,8 @@ void App::add_pink_steps() {
     S_.push_back(wait(kSettle));
     select_lr(Page::kStates, 0);
     S_.push_back(key(SDL_SCANCODE_RETURN));
-    S_.push_back([this] { return mode_ == Mode::kGame || st_->stage_frames > 30; });
+    // Back in play once the menu acts on the key, however long a busy computer makes that (3000 loops only against never).
+    S_.push_back([this] { return mode_ == Mode::kGame || st_->stage_frames > 3000; });
     S_.push_back([this, run] {
       run->saved = mode_ == Mode::kGame && slot_heads_[0].used ? slot_heads_[0].frame : 0;
       return true;
@@ -648,6 +649,9 @@ void App::add_pink_steps() {
     select_lr(Page::kStates, 0);
     S_.push_back(key(SDL_SCANCODE_RETURN));
     S_.push_back([this, run] {
+      // The load waited for (it is made at the end of the loop the menu acts on the key in, before the next one's
+      // frames), or a failure to load; 3000 loops only against never. Fire held again before a frame.
+      if (mode_ != Mode::kGame && st_->state_error.empty() && st_->stage_frames < 3000) return false;
       input_.press(ibara::Button::p1_b1, true);
       run->loaded = mode_ == Mode::kGame ? machine_->frame() : 0;
       return true;
@@ -764,7 +768,7 @@ void App::add_pink_steps() {
       push_key(window_, SDL_SCANCODE_RETURN, false);
       return true;
     });
-    S_.push_back([this] { return st_->check_done || st_->stage_frames > 1200; });
+    S_.push_back([this] { return st_->check_done || st_->stage_waited(120); });  // the check's thread
     S_.push_back(wait(kSettle));
     S_.push_back([=, this, &pink, &ibara] {
       const GameDataView v = game_data_view();
@@ -806,7 +810,7 @@ void App::add_pink_steps() {
     press(SDL_SCANCODE_RETURN);
     S_.push_back([this, &ibara] {
       return (ui_->page() == Page::kTitle && game_ == &ibara && machine_ && !check_job_.valid()) ||
-             st_->stage_frames > 1200;
+             st_->stage_waited(120);  // the set checked again on a thread
     });
     S_.push_back(wait(70));
     S_.push_back([this, &pink, &ibara, picture] {
@@ -834,7 +838,7 @@ void App::add_pink_steps() {
     S_.push_back(wait(20));
     S_.push_back([this] {
       collect_screenshots();
-      return !st_->shot_native.empty() || st_->stage_frames > 600;
+      return !st_->shot_native.empty() || st_->stage_waited(120);  // written on a thread
     });
     press(SDL_SCANCODE_ESCAPE);
     S_.push_back(wait(16));

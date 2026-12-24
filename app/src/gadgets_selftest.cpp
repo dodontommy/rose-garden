@@ -46,6 +46,13 @@ struct GadgetProbe {
   uint64_t pace_t0 = 0, pace_f0 = 0;
   int pace_q0 = -1;  // sound samples queued as the measure began
   std::vector<double> paces;  // the speed gadget's pace, read each turn of the loop once it has two seconds behind it
+  // Each loop's gap on the wall clock against the main thread's CPU in it: a loop that comes late enough to cost the
+  // board a frame, while the thread was mostly off the processor, is a loop the computer did not give it.
+  uint64_t pace_last_ns = 0;
+  double pace_last_cpu = 0;
+  int pace_try = 0, pace_starved = 0;
+  double pace_worst_ms = 0;
+  std::string pace_tries;  // the tries before the last, as they went
   // cpu-timing-replay
   std::filesystem::path replay[2];
   ibara::Machine::CpuTiming credit_timing[2]{};
@@ -321,10 +328,17 @@ void App::add_gadget_steps() {
   play();
   // speed-gadget-tracks reports from gadget_after_frame as the stretch ends.
   S_.push_back([this] { return st_->gadget_probe->tracked; });
-  // pace-by-clock: the board at its own rate by the clock for ten seconds.
+  // pace-by-clock: the board at its own rate by the clock for ten seconds. Real time is the point, so a computer busy
+  // with other work can take it from the program: a loop that comes late enough to cost the board a frame (App::
+  // frames_due runs at most 4 a loop) while the main thread was mostly off the processor is one the computer did not
+  // give it. A count that is wrong with such loops in it is measured again, up to five times in all; a count that is
+  // wrong without them, or wrong every time, fails.
   S_.push_back([=, this] {
     GadgetProbe &g = *st_->gadget_probe;
+    constexpr int kTries = 5;
+    constexpr uint64_t kLateNs = 50'000'000;  // later than this, a loop may lose the board a frame
     const uint64_t now = SDL_GetTicksNS();
+    const double cpu = thread_cpu_seconds();
     if (!real_timing_) {
       real_timing_ = true;
       last_tick_ns_ = now;
@@ -337,11 +351,23 @@ void App::add_gadget_steps() {
       }
       queued_avg_ = queue_target_;
       g.pace_q0 = audio_.ok() ? audio_.queued() : -1;
-      g.pace_t0 = now;
+      g.pace_t0 = g.pace_last_ns = now;
+      g.pace_last_cpu = cpu;
       g.pace_f0 = machine_->frame();
       g.paces.clear();
+      g.pace_starved = 0;
+      g.pace_worst_ms = 0;
+      ++g.pace_try;
       return false;
     }
+    const uint64_t gap = now - g.pace_last_ns;
+    const double off = static_cast<double>(gap) / 1e9 - (cpu - g.pace_last_cpu);  // seconds off the processor
+    if (gap > kLateNs && off > static_cast<double>(gap) / 2e9) {
+      ++g.pace_starved;
+      g.pace_worst_ms = std::max(g.pace_worst_ms, static_cast<double>(gap) / 1e6);
+    }
+    g.pace_last_ns = now;
+    g.pace_last_cpu = cpu;
     if (now - g.pace_t0 < 10'000'000'000ull) {
       const double p = gadgets_.speed().pace(now);
       if (now - g.pace_t0 >= 2'000'000'000ull && p > 0) g.paces.push_back(p);
@@ -358,15 +384,26 @@ void App::add_gadget_steps() {
     std::sort(sorted.begin(), sorted.end());
     const double middle = sorted.empty() ? -1 : sorted[sorted.size() / 2];
     const bool ok = std::abs(static_cast<double>(ran) - 600.0) <= 3.0 && middle > 59.5 && middle < 60.5 && pace > 0;
+    const std::string starved =
+        g.pace_starved ? std::to_string(g.pace_starved) + " loop(s) held off the processor, the longest " +
+                             fixed(g.pace_worst_ms, 0) + " ms"
+                       : "the program had the processor throughout";
+    if (!ok && g.pace_starved && g.pace_try < kTries) {
+      g.pace_tries += "try " + std::to_string(g.pace_try) + ": " + std::to_string(ran) + " frames, pace " +
+                      fixed(middle, 2) + ", " + starved + ", so measured again; ";
+      return false;  // real_timing_ off: the next loop begins the next try
+    }
     step("pace-by-clock", ok, "",
-         "in play with the board paced by the clock as for a player: " + std::to_string(ran) + " frames in " +
-             fixed(secs, 3) + " s (the board's 60.024 Hz makes " + fixed(want, 1) +
+         "in play with the board paced by the clock as for a player: " + g.pace_tries + "try " +
+             std::to_string(g.pace_try) + " of at most " + std::to_string(kTries) + ": " + std::to_string(ran) +
+             " frames in " + fixed(secs, 3) + " s (the board's 60.024 Hz makes " + fixed(want, 1) +
              "; 600 +- 3 wanted); the speed gadget's pace read " + fixed(middle, 2) + " frames a second in the middle of " +
              std::to_string(sorted.size()) + " readings over the last eight seconds (" +
              (sorted.empty() ? std::string("none") : fixed(sorted.front(), 2) + " to " + fixed(sorted.back(), 2)) + "), " +
-             fixed(pace, 2) + " at the end; sound queued " +
+             fixed(pace, 2) + " at the end; " + starved + "; sound queued " +
              std::to_string(g.pace_q0) + " samples at the start, " + std::to_string(audio_.ok() ? audio_.queued() : -1) +
-             " at the end (target " + std::to_string(static_cast<int>(queue_target_)) + ")");
+             " at the end (target " + std::to_string(static_cast<int>(queue_target_)) + ")" +
+             (!ok && g.pace_starved ? "; the computer did not give the program the processor in any try" : ""));
     return true;
   });
   // gadgets-full and gadgets-compact: the screen with them against the screen without.

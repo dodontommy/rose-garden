@@ -89,7 +89,7 @@ void App::add_display_steps() {
   S_.push_back(wait(3));
   // The files are written on a worker thread while play goes on; the step reads them once it is done (a few
   // seconds at most, else the step reports that nothing was written).
-  S_.push_back([this] { return (shot_jobs_.empty() && !st_->shot_native.empty()) || st_->stage_frames > 600; });
+  S_.push_back([this] { return (shot_jobs_.empty() && !st_->shot_native.empty()) || st_->stage_waited(120); });
   S_.push_back([=, this] {
     int w = 0, h = 0, sw = 0, sh = 0;
     std::vector<uint8_t> px, shown_px;

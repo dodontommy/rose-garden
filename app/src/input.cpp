@@ -214,6 +214,15 @@ std::string Input::pressed_name(const SDL_Event &e, bool &is_pad) const {
   return {};
 }
 
+bool Input::axis_crosses(const SDL_Event &e) const {
+  if (e.type != SDL_EVENT_GAMEPAD_AXIS_MOTION) return false;
+  const auto it = axis_.find({e.gaxis.which, e.gaxis.axis});
+  const int before = it == axis_.end() ? 0 : it->second;
+  for (const int dir : {-1, 1})
+    if (axis_on(e.gaxis.axis, dir, before) != axis_on(e.gaxis.axis, dir, e.gaxis.value)) return true;
+  return false;
+}
+
 bool Input::presses(const SDL_Event &e, Sys s) const {
   bool is_pad = false;
   const std::string name = pressed_name(e, is_pad);

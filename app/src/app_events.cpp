@@ -38,6 +38,61 @@ int pad_direction(SDL_Gamepad *pad) {
   return -1;
 }
 
+// Whether an event can change what is shown, so the menus draw for a moment after it (App::poke). Not: what the program
+// does not use or show (a pad's raw joystick events, beside its gamepad ones; its sensors, touchpad and battery; a
+// keyboard, mouse, pen, camera or sound device coming or going; the clipboard; the system's light or dark theme, which
+// the menus do not follow), a pad it does not take up, nor a pad axis's motion short of passing half its travel (a
+// menu's direction is read from the pads every loop, and pokes on its own). A stick that never rests quite still sends
+// motion all the time: counted, it kept an idle menu drawing 60 times a second for as long as the pad was in.
+bool event_shows(const SDL_Event &e, const Input &input) {
+  // A screen's: App::screens_changed says whether it changed anything shown.
+  if (e.type >= SDL_EVENT_DISPLAY_FIRST && e.type <= SDL_EVENT_DISPLAY_LAST) return false;
+  switch (e.type) {
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION: return input.axis_crosses(e);
+    case SDL_EVENT_GAMEPAD_ADDED:
+    case SDL_EVENT_GAMEPAD_REMOVED: return input.takes(e.gdevice.which);
+    case SDL_EVENT_JOYSTICK_AXIS_MOTION:
+    case SDL_EVENT_JOYSTICK_BALL_MOTION:
+    case SDL_EVENT_JOYSTICK_HAT_MOTION:
+    case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+    case SDL_EVENT_JOYSTICK_BUTTON_UP:
+    case SDL_EVENT_JOYSTICK_ADDED:
+    case SDL_EVENT_JOYSTICK_REMOVED:
+    case SDL_EVENT_JOYSTICK_BATTERY_UPDATED:
+    case SDL_EVENT_JOYSTICK_UPDATE_COMPLETE:
+    case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
+    case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
+    case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
+    case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
+    case SDL_EVENT_GAMEPAD_UPDATE_COMPLETE:
+    case SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED:
+    case SDL_EVENT_SENSOR_UPDATE:
+    case SDL_EVENT_KEYBOARD_ADDED:
+    case SDL_EVENT_KEYBOARD_REMOVED:
+    case SDL_EVENT_MOUSE_ADDED:
+    case SDL_EVENT_MOUSE_REMOVED:
+    case SDL_EVENT_AUDIO_DEVICE_ADDED:
+    case SDL_EVENT_AUDIO_DEVICE_REMOVED:
+    case SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED:
+    case SDL_EVENT_CLIPBOARD_UPDATE:
+    case SDL_EVENT_SYSTEM_THEME_CHANGED:
+    case SDL_EVENT_PEN_PROXIMITY_IN:
+    case SDL_EVENT_PEN_PROXIMITY_OUT:
+    case SDL_EVENT_PEN_DOWN:
+    case SDL_EVENT_PEN_UP:
+    case SDL_EVENT_PEN_BUTTON_DOWN:
+    case SDL_EVENT_PEN_BUTTON_UP:
+    case SDL_EVENT_PEN_MOTION:
+    case SDL_EVENT_PEN_AXIS:
+    case SDL_EVENT_CAMERA_DEVICE_ADDED:
+    case SDL_EVENT_CAMERA_DEVICE_REMOVED:
+    case SDL_EVENT_CAMERA_DEVICE_APPROVED:
+    case SDL_EVENT_CAMERA_DEVICE_DENIED:
+    case SDL_EVENT_POLL_SENTINEL: return false;
+    default: return true;
+  }
+}
+
 }  // namespace
 
 using namespace app_parts;
@@ -47,7 +102,7 @@ bool App::screenshot_key(const SDL_Event &e) const { return input_.presses(e, Sy
 void App::show_note(const std::string &text) {
   note_ = text;
   note_ns_ = SDL_GetTicksNS();
-  poke();
+  poke("a note");
 }
 
 void App::pad_event(const SDL_Event &e) {
@@ -195,13 +250,13 @@ void App::poll_pad_directions() {
     held_next_ = now + 0.38f;
     if (dir >= 0) {
       ui_->nav(n[dir], Device::kPad);
-      poke();
+      poke("a pad's direction");
     }
   } else if (dir >= 0 && now >= held_next_) {
     // A held direction's repeat comes with no event: it is drawn as a press is.
     held_next_ = now + 0.075f;
     ui_->nav(n[dir], Device::kPad);
-    poke();
+    poke("a pad's direction");
   }
 }
 
@@ -213,9 +268,18 @@ bool App::pump_events() {
   shown_on_ = window_display();
   // The pads read now, as late as the keys: their presses come as events below (SDL's own updating is off: app.cpp).
   SDL_UpdateJoysticks();
+  bool came = false, showed = false;
   while (SDL_PollEvent(&e)) {
-    any = true;
     if (st_ && st_->note_wakes) ++st_->events_seen[e.type];  // what woke a menu at rest (selftest_light_frame.cpp)
+    const bool shows = event_shows(e, input_);  // before the input takes it (an axis's crossing)
+    any = any || shows;
+    came = true;
+    showed = showed || shows;
+    if (st_ && st_->idle_test) {
+      char b[48];
+      std::snprintf(b, sizeof b, "event 0x%x%s", static_cast<unsigned>(e.type), shows ? "" : " (shows nothing)");
+      ++wake_counts_[b];
+    }
     // The gadgets' window takes nothing: a click, a move over it or a close asked of it is not the game's.
     if (gadget_window_.is_open()) {
       if (SDL_Window *w = SDL_GetWindowFromEvent(&e); w && SDL_GetWindowID(w) == gadget_window_.id()) {
@@ -245,6 +309,9 @@ bool App::pump_events() {
           break;
         }
         if (e.type >= SDL_EVENT_DISPLAY_FIRST && e.type <= SDL_EVENT_DISPLAY_LAST) {
+          // The self-test's one made-up screen never changes: the computer's own screens' events are not about it
+          // (the screen picker's starts, which make up screens that do change, send their own).
+          if (selftest_mode() && !opt_.screens) break;
           // A screen came, went or changed: looked at once every event of this loop is read.
           screens_dirty_ = true;
           if (e.type == SDL_EVENT_DISPLAY_DESKTOP_MODE_CHANGED || e.type == SDL_EVENT_DISPLAY_CONTENT_SCALE_CHANGED ||
@@ -311,15 +378,16 @@ bool App::pump_events() {
   }
   if (screens_dirty_) {
     screens_dirty_ = false;
-    screens_changed();
-    any = true;
+    if (screens_changed()) any = true;
   }
+  const uint64_t pokes = redraw_until_ns_;
   if (mode_ == Mode::kMenu) poll_pad_directions();
   // Player 1's pad Start held for a second opens the pause menu, for a stick with no Guide button.
   if (input_.start_held(ui_now(), mode_ == Mode::kGame)) {
     pause();
     any = true;
   }
+  quiet_wake_ = came && !showed && !any && redraw_until_ns_ == pokes;  // woken for nothing it shows
   return any;
 }
 

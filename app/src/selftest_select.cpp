@@ -165,6 +165,7 @@ void select_selftests(SelftestLog &log, const Options &options, const std::files
     o.log = &log;
     o.data = data;
     o.selftest_phase = kGamesEntrySelftestPhase;
+    log.last_start_stopped = true;  // until the start says how it ended
     {
       App app(std::move(o));
       app.run();
@@ -172,8 +173,9 @@ void select_selftests(SelftestLog &log, const Options &options, const std::files
     std::string w;
     const Settings kept = load_settings(data, w);
     const bool index_ok = kept.title_index == 0;
-    // Nothing else ends that start: were Quit not to, it would be stopped by its time limit, minutes later.
-    const bool ended = g_sel.quit_at && std::chrono::steady_clock::now() - *g_sel.quit_at < std::chrono::seconds(20);
+    // Nothing else ends that start: were Quit not to, it would be stopped by its time limit, minutes later. Not timed by
+    // the wall clock, which a busy computer stretches: the start ended, and not by its limit.
+    const bool ended = g_sel.quit_at && !log.last_start_stopped;
     log.steps.push_back(
         {"title-games-entry",
          g_sel.menus_ok && g_sel.one_set && ended && index_ok, "title-games-entry.png",
@@ -359,7 +361,7 @@ void App::add_select_steps() {
     const GameDesc &blk = *game_by_id("ibarablk");
     select(Page::kGameSelect, static_cast<int>(&blk - games().data()), SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT);
     press(SDL_SCANCODE_RETURN);
-    S_.push_back([this] { return ui_->page() == Page::kWelcome || st_->stage_frames > 1200; });
+    S_.push_back([this] { return ui_->page() == Page::kWelcome || st_->stage_waited(120); });  // the set checked on a thread
     S_.push_back([this, &blk] {
       const bool welcome = mode_ == Mode::kMenu && ui_->page() == Page::kWelcome && game_ == &blk && machine_;
       for (SelftestLog::Step &s : st_->log->steps)
@@ -457,7 +459,7 @@ void App::add_select_steps() {
       return true;
     });
     press(SDL_SCANCODE_RETURN);  // Choose ROM set, the panel's first entry
-    S_.push_back([this] { return st_->check_done || st_->stage_frames > 1200; });
+    S_.push_back([this] { return st_->check_done || st_->stage_waited(120); });  // the check's thread
     S_.push_back(wait(kSettle));
     press(SDL_SCANCODE_ESCAPE);  // back to the cards
     S_.push_back(art_ready);
@@ -497,7 +499,8 @@ void App::add_select_steps() {
       select(Page::kGameSelect, index, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT);
       press(SDL_SCANCODE_RETURN);
       S_.push_back([this, &g] {
-        return (ui_->page() == Page::kTitle && game_ == &g && machine_ && !check_job_.valid()) || st_->stage_frames > 1200;
+        return (ui_->page() == Page::kTitle && game_ == &g && machine_ && !check_job_.valid()) ||
+               st_->stage_waited(120);  // the set checked again on a thread
       });
       S_.push_back(art_ready);
       S_.push_back(wait(70));

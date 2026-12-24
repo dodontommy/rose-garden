@@ -53,6 +53,7 @@ update-skipped
 update-file-for-system
 language-files
 idle-redraw
+idle-stick-still
 mame-import-roundtrip
 copy-fits
 play-arg-title

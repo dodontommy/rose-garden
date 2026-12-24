@@ -155,9 +155,13 @@ std::vector<float> App::sound_out(const std::function<void()> &put, double *leas
     put();
     audio_.finish();
     audio_.hold(false);
+    // Waited for as it happens, not for a time a busy computer may not give the device's thread: the streams empty,
+    // then the mix that took the last of them handed on, and one more for the limiter's 2 ms (the limits are against a
+    // device that never goes on).
     const uint64_t t0 = SDL_GetTicksNS();
-    while (audio_.finish() > 0 && SDL_GetTicksNS() - t0 < 20'000'000'000ull) SDL_Delay(1);
-    SDL_Delay(5);  // the last piece, and the limiter's 2 ms
+    while (audio_.finish() > 0 && SDL_GetTicksNS() - t0 < 60'000'000'000ull) SDL_Delay(1);
+    const uint64_t drained = audio_.mixes();
+    while (audio_.mixes() < drained + 2 && SDL_GetTicksNS() - t0 < 60'000'000'000ull) SDL_Delay(1);
     audio_.hold(true);
     audio_.listen(nullptr);
     if (least_gain) *least_gain = audio_.limiter().least_gain();
@@ -341,7 +345,7 @@ void App::add_loudness_steps() {
   S_.push_back(wait(4));
   press(SDL_SCANCODE_DOWN);
   for (int v = 100; v > kTrimmed; v -= 5) press(SDL_SCANCODE_LEFT);
-  S_.push_back([this] { return art_.ok() || st_->stage_frames > 3000; });
+  S_.push_back([this] { return art_.ok() || st_->stage_waited(150); });  // the art's thread
   S_.push_back(wait(kSettle));
   struct Trim {
     bool ok = false;
@@ -387,7 +391,8 @@ void App::add_loudness_steps() {
     select(Page::kGameSelect, static_cast<int>(to - games().data()), SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT);
     press(SDL_SCANCODE_RETURN);
     S_.push_back([this, to] {
-      return (ui_->page() == Page::kTitle && game_ == to && machine_ && !check_job_.valid()) || st_->stage_frames > 3000;
+      return (ui_->page() == Page::kTitle && game_ == to && machine_ && !check_job_.valid()) ||
+             st_->stage_waited(120);  // the set checked again on a thread
     });
     S_.push_back(wait(16));
     S_.push_back([=, this] {

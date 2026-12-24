@@ -11,6 +11,7 @@
 #pragma once
 #include <SDL3/SDL.h>
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -70,6 +71,8 @@ class Audio {
   void hold(bool on);
   // Lets the streams play out what they still hold for their resampler. Returns the bytes left for the device.
   int finish();
+  // The device's mixes so far (its thread counts each it hands on): a mix begun after a moment has its sound in.
+  uint64_t mixes() const { return mixes_.load(std::memory_order_acquire); }
   int device_rate() const;
   const Limiter &limiter() const { return limiter_; }  // read while listen() is off and the device held
 
@@ -83,6 +86,7 @@ class Audio {
   float master_ = 0.8f, game_level_ = 1.0f, amplifier_ = 1.0f, game_volume_ = 1.0f;
   Limiter limiter_;                  // SDL's thread's, once the device is open
   std::vector<float> *heard_ = nullptr;
+  std::atomic<uint64_t> mixes_{0};
   bool ui_on_ = true;
   uint64_t ui_played_ = 0;
   std::vector<float> scratch_;

@@ -33,7 +33,7 @@ void App::selftest_begin() {
   SelfTest &t = *st_;
   t.log = opt_.log;
   t.out = *opt_.selftest;
-  t.started_ns = t.moved_ns = SDL_GetTicksNS();
+  t.started_ns = t.moved_ns = t.stage_ns = SDL_GetTicksNS();
   t.started_cpu = thread_cpu_seconds();
   input_.virtual_pads_only();
   // The first two starts' pictures and measures of the screen beside the game are of the side panels alone; the

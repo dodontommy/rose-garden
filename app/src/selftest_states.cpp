@@ -115,7 +115,8 @@ void App::add_states_steps() {
   });
   select_slot(0);
   S_.push_back(key(SDL_SCANCODE_RETURN));
-  S_.push_back([this] { return mode_ == Mode::kGame || st_->stage_frames > 30; });
+  // Back in play once the menu acts on the key, however long a busy computer makes that (3000 loops only against never).
+  S_.push_back([this] { return mode_ == Mode::kGame || st_->stage_frames > 3000; });
   S_.push_back([this] {
     // The frame the slot says it was saved at (play has gone on a loop since).
     st_->state_saved_at = mode_ == Mode::kGame && slot_heads_[0].used ? slot_heads_[0].frame : 0;
@@ -184,7 +185,9 @@ void App::add_states_steps() {
   select_slot(0);
   S_.push_back(key(SDL_SCANCODE_RETURN));
   S_.push_back([this] {
-    // Loaded at the end of the last loop (which let go of the program's buttons): fire held again before a frame.
+    // Loaded at the end of a loop (which let go of the program's buttons): fire held again before a frame. The load
+    // waited for, however long the menu takes to act on the key, or a failure to load; 3000 loops only against never.
+    if (mode_ != Mode::kGame && st_->state_error.empty() && st_->stage_frames < 3000) return false;
     input_.press(ibara::Button::p1_b1, true);
     st_->state_loaded_at = mode_ == Mode::kGame ? machine_->frame() : 0;
     st_->log->casual_after_load = rec_.casual;

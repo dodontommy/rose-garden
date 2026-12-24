@@ -62,6 +62,9 @@ class Input {
   // What the event newly presses, by name, for binding: a key (SDL's name; `pad` false) or a pad input. Empty when
   // it presses nothing. Call before handle() takes the event.
   std::string pressed_name(const SDL_Event &e, bool &pad) const;
+  // The event is a pad axis passing half its travel, either way (what can press or let go of a binding); a stick's
+  // small motion is not. Call before handle() takes the event.
+  bool axis_crosses(const SDL_Event &e) const;
 
   // Pads in use, in player order (null for a free slot).
   SDL_Gamepad *pad(int player) const {
@@ -80,6 +83,8 @@ class Input {
 
   // Only virtual pads (the self-test's) are taken from now on, so the PC's own pads cannot change the run.
   void virtual_pads_only() { virtual_only_ = true; }
+  // A pad of this id is one the program takes up (under --selftest only its own virtual pads are).
+  bool takes(SDL_JoystickID id) const { return !virtual_only_ || SDL_IsJoystickVirtual(id); }
 
  private:
   struct Slot {

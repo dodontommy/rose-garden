@@ -151,6 +151,7 @@ void App::selftest_tick() {
     if (t.script[t.stage]()) {
       ++t.stage;
       t.stage_frames = 0;
+      t.stage_ns = SDL_GetTicksNS();
     } else {
       ++t.stage_frames;
     }
@@ -289,6 +290,7 @@ void App::selftest_after_frame(uint64_t frame) {
 
 void App::selftest_finish() {
   SelfTest &t = *st_;
+  t.log->last_start_stopped = t.timed_out;
   if ((t.stage < t.script.size() || t.timed_out) && opt_.selftest_phase != 0) {
     const std::string limit = std::to_string(selftest::start_limit_seconds(renderer_));
     std::string why = "the start ended early";

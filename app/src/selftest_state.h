@@ -47,6 +47,13 @@ struct App::SelfTest {
   bool timed_out = false;
   enum class Stop { kSpent, kStill, kWall } stop = Stop::kSpent;  // why a timed-out start was stopped
   uint64_t stage_frames = 0;  // loops spent in this stage
+  uint64_t stage_ns = 0;      // when this stage began, on the wall clock
+  // For a stage that waits on work done on another thread (a file read or written, art cut, a check): given up on only
+  // after `seconds` on the wall clock in this stage, a limit against never. Not loops: a busy computer slows the
+  // thread, not the loop, and a count of loops it would pass in a moment.
+  bool stage_waited(double seconds) const {
+    return static_cast<double>(SDL_GetTicksNS() - stage_ns) > seconds * 1e9;
+  }
   bool waiting_for_art = true;
   bool hold_machine() const { return waiting_for_art; }
   // Board frames a loop runs fast-forwarded where a start draws nothing it looks at (0: kFastForward, as the player's).
@@ -182,12 +189,24 @@ struct App::SelfTest {
   uint64_t idle_draws0 = 0, idle_frame0 = 0, idle_loops0 = 0, idle_t0 = 0;
   uint64_t idle_draws = 0, idle_frames = 0, idle_loops = 0;
   int idle_sel0 = 0;
+  std::string idle_why;  // what the idle seconds' pictures were drawn for, and the events that came (App::wake_counts_)
+  // idle-redraw's tries: a window whose pictures were all drawn for something from outside the self-test (an event it
+  // did not send, a thread's result) is measured again, three windows at most.
+  int idle_try = 0;
+  bool idle_watching = false;
+  uint64_t idle_quiet0 = 0, idle_quiet = 0;  // App::quiet_loops_ as the window began; in it
+  std::string idle_tries;
+  uint64_t stick_quiet0 = 0, stick_quiet = 0;
+  int stick_nudges = 0;  // idle-stick-still: the stick's small moves, the pictures drawn and loops meanwhile
+  uint64_t stick_draws = 0, stick_loops = 0, stick_last_ns = 0;
+  int stick_try = 0;        // idle-stick-still's tries, as idle-redraw's: measured again when woken from outside
+  std::string stick_tries;
   double cpu0 = 0, cpu_before = 0, cpu_after = 0;
   uint64_t cpu_draws_before = 0, cpu_draws_after = 0;
   std::string cpu_note;
   uint64_t wait_t0 = 0;
   int last_pick_for = -1, first_pick_for = -1;  // the PickFor of the last pick, and of the first
-  uint64_t hold_t0 = 0, hold_draws_a = 0, hold_draws_b = 0;
+  uint64_t hold_t0 = 0, hold_draws_a = 0, hold_draws_b = 0, hold_loops_a = 0;
   int hold_moves = 0, hold_moves_a = 0, hold_moves_b = 0, hold_last_sel = 0;
   bool upd_not_offered = false;
   std::string upd_skipped_disk;

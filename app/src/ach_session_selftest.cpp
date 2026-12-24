@@ -569,7 +569,7 @@ void App::add_session_steps() {
         push_key(window_, SDL_SCANCODE_ESCAPE, false);
         return false;
       }
-      if (ui_->page() != Page::kGameSelect) return st_->stage_frames > 600;
+      if (ui_->page() != Page::kGameSelect) return st_->stage_waited(120);  // a game started on a thread's check
       ui_->set_selection(Page::kGameSelect, card);
       push_key(window_, SDL_SCANCODE_RETURN, true);
       push_key(window_, SDL_SCANCODE_RETURN, false);
@@ -746,7 +746,22 @@ void App::add_session_steps() {
       if (!b.keys.empty()) push_key(window_, SDL_GetScancodeFromName(b.keys[0].c_str()), false);
       return true;
     });
-    S_.push_back(wait(30));  // what was sent has reached the pipe
+    // What was sent has reached the pipe: as many events and scores on it since the credit began as the credit reported
+    // (the pipe's reader is a thread a busy computer may hold back), and at least 30 loops, for anything sent that should
+    // not have been; given up on after a minute, which the step then reports as missing lines.
+    S_.push_back([this] {
+      if (st_->stage_frames < 30) return false;
+      const Credit &c = g.start->credits.back();
+      const std::vector<std::string> lines = g.launcher->lines();
+      size_t sent = 0;
+      for (size_t i = c.from; i < lines.size(); ++i) {
+        std::string error;
+        const std::optional<json::Value> m = json::parse(lines[i], error);
+        const json::Value *t = m ? m->get("t") : nullptr;
+        sent += t && (t->string == "event" || t->string == "lboard");
+      }
+      return sent >= c.reported.size() || st_->stage_waited(60);
+    });
     S_.push_back([this] {
       g.start->credits.back().to = g.launcher->count();
       return true;
