@@ -5,6 +5,7 @@
 //
 //   {data}/<game id>/replays/<game id>-YYYYMMDD-HHMMSS.toml   the replay
 //   {data}/<game id>/replays/<game id>-YYYYMMDD-HHMMSS.png    the picture it ended on, 240 x 320
+//   {data}/<game id>/replays/<game id>-YYYYMMDD-HHMMSS.ghost  its ghost's track, once one is made (ghost.h)
 #pragma once
 #include <array>
 #include <cstdint>

@@ -252,6 +252,16 @@ namespace rg {
   X(GdSize) \
   X(GdTitle) \
   X(GdZipKey) \
+  X(GhostCannotKeep) \
+  X(GhostDamaged) \
+  X(GhostNoCredit) \
+  X(GhostNotGhost) \
+  X(GhostOtherGame) \
+  X(GhostReplayDiffers) \
+  X(GhostStopped) \
+  X(GhostTooLong) \
+  X(GhostTooNew) \
+  X(GhostUnknownGame) \
   X(GuideAgain) \
   X(GuideAgainNote) \
   X(HoldStart) \

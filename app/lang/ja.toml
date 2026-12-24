@@ -595,3 +595,15 @@ clip_no_media_foundation = "Windows の動画エンコーダーがありませ�
 clip_bad_range = "その場面は記録にありません。"
 clip_bad_state = "クリップの開始に使う保存状態を使えません：{1}"
 clip_too_big = "クリップが {1} MB に収まりません。短くしてから、もう一度お試しください。"
+
+# ゴースト（自分のプレイの横に重ねる別のプレイ）が使えない理由。
+ghost_not_ghost = "ゴーストファイルではありません"
+ghost_too_new = "新しいバージョンの Rose Garden で作られています"
+ghost_damaged = "ゴーストファイルが壊れています"
+ghost_other_game = "{2} ではなく {1} のゴーストです"
+ghost_unknown_game = "別のゲームのゴーストです"
+ghost_no_credit = "このリプレイには追えるクレジットがありません"
+ghost_replay_differs = "このリプレイはここでは同じように再生されないため、ゴーストを作れません"
+ghost_stopped = "ゴーストを作る前に中止しました"
+ghost_too_long = "プレイが長すぎてゴーストとして保存できません"
+ghost_cannot_keep = "このプレイはゴーストとして保存できません"

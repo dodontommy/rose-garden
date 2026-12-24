@@ -600,3 +600,15 @@ clip_no_media_foundation = "Windows' own video encoders are missing. On an N edi
 clip_bad_range = "Those moments are not in the recording."
 clip_bad_state = "The saved moment the clip would start from cannot be used: {1}"
 clip_too_big = "The clip does not fit in {1} MB. Make it shorter, then try again."
+
+# Why a ghost (another run shown beside yours) cannot be used.
+ghost_not_ghost = "not a ghost file"
+ghost_too_new = "made by a newer version of Rose Garden"
+ghost_damaged = "the ghost file is damaged"
+ghost_other_game = "a ghost of {1}, not of {2}"
+ghost_unknown_game = "a ghost of another game"
+ghost_no_credit = "the replay holds no credit to follow"
+ghost_replay_differs = "the replay plays differently here, so no ghost can be made from it"
+ghost_stopped = "stopped before the ghost was made"
+ghost_too_long = "the run is too long to keep as a ghost"
+ghost_cannot_keep = "this run can't be kept as a ghost"

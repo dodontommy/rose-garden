@@ -161,6 +161,12 @@ void engine_fallback_selftests(SelftestLog &log, const Options &options, const s
 // The rank story (rank_story_selftest.cpp), the group `rank-story`: each game's scripted credit, its sums and its
 // replay; the machine alone, no start.
 void rank_story_selftests(SelftestLog &log, const Options &options);
+// The ghost (ghost_selftest.cpp), the group `ghost`: boards alone, no start. Each game's two credits as replays, their
+// tracks made on worker threads, each credit followed against the first's; and a thousand made-up files refused.
+void ghost_selftests(SelftestLog &log, const Options &options);
+// The group `ghost-again`: one board, Ibara, two credits one after the other (the first not continued); the track of
+// the replay of both, and the ghost followed through both.
+void ghost_again_selftests(SelftestLog &log, const Options &options);
 // The museum's engine (museum_selftest.cpp), one game a group (`museum` Ibara, `museum-blk`, `museum-pink`): the
 // game's catalogue made by the museum's job, the machine alone, no start; checked, and ten of it against what the game
 // draws and plays.

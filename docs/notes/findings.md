@@ -3322,3 +3322,71 @@ the same, frame for frame, and stays plain (not Casual) with it on.
   of the frame that took the press is 9 ms longer, but that picture is already 2 frames on, so the game's answer is
   seen 24 ms sooner than without. The self-test measures it with as many frames as the computer offers (2 here, 1 on
   the Mac); `run-ahead-exact` checks 1 and 2 whatever is offered.
+## The ghost (the `ghost-engine` task, 2026-12-23)
+
+Found on the Mac with `ibara-headless --ram-window` dumps and `--poke`, on the recompiler with the cache timing, and
+checked against pictures of the ship held at each side of the screen.
+
+- **The ship's place.** In player 1's block (the gadgets' `player`), two 16.16 numbers: up the playfield (the board's
+  x; the upright picture's row is 319 − up) and across it. Ibara and Black Label: up at +0x10, across at +0x14; Pink
+  Sweets: up at +0x18, across at +0x1C. Across runs 368 to 656 between the clamps (the ship starts at 480).
+- **The pan.** The playfield is wider than the screen and pans with the ship: a 16.16 for the playfield's across at
+  the screen's left edge, 352 to 432 (392 with the ship at 480). Ibara `0x0C3929E0`, Black Label `0x0C3C4048`, Pink
+  Sweets `0x0C5BFF8C`, found as the one word that moves with the ship's across between the clamps and checked by
+  pictures: the upright column is across − pan (16 at the left clamp, 224 at the right), in all three games. A ghost
+  is drawn with the present credit's pan, so it sits where its ship would be on the present screen.
+- **Bombs.** The player block has no flag for a bomb in progress: the bomb is an object in a pooled region (about
+  `0x0C2179xx` in Ibara), which slot depends on what else is out. The track uses the achievements' rule (whole bombs
+  down, or pieces down without making a bomb; Pink Sweets: a full shield to nothing with the ship on), in play in both
+  frames and the score not lower, and the follower shows a ghost as bombing for 120 game frames after it.
+- **Marks.** The stage as the gadgets read it (Ibara's counter 2 is stage 1; Pink Sweets' stage byte only in a stage's
+  scene); a boss's coming and end from the gadgets' boss watch, fed from power-on, its core's slot and generation
+  telling one boss from the next (Pink Sweets' stage 1 has two). Order inside a frame: a boss's end (it belongs to the
+  stretch before), a stage's start, a boss's coming. Every mark keeps the track's frame, the game's frames from the
+  credit's start (the frame counter, still in slowdown) and the score.
+- **Credits.** A credit is followed from a stage's start: its beginning (stage 1 after 120 frames or more out of the
+  stages: the title, the ship select), or, on a board taken up inside one, its next stage's (its times from the start
+  then unknown). It is over once the board has been out of the stages 120 frames (a game over not continued: the
+  counter goes back once the continue's count has run out; the ending), and the next credit is followed from nothing:
+  marks, boss numbers, game frames. A track is its replay's first credit alone, up to its last frame in the stages.
+  Pink Sweets' stage byte reads 0xFF for one frame as a stage is set up (earlier in this file): a credit does not end
+  there. GUESS: nothing inside a credit leaves the stages for two seconds; through a continue the counter stays (the
+  achievements' tracker counts continues inside the credit), and the self-test's credits go from stage 1 to 2 in all
+  three games without a break. Before this the ghost's first version ended a credit only after 30 s out of play and
+  the stages and told a new one by its stage differing from the last; a reviewer found that a second credit in the
+  stage the first ended in was never seen, and that the recorder lost its game when it started again (it reset
+  itself from its own name).
+- **Following.** Each credit of the present is followed afresh (the recorder counts the credits it followed; the
+  follower starts again when the count moves). The present's marks are matched to the ghost's by kind, stage and
+  boss number; from the last match both go on by game frames, so time lost in slowdown on one side is not held
+  against the other. If the ghost reached the present's next mark sooner it goes on along its run past it (ahead);
+  past its end, or with no matching mark, it is over. At each mark: the difference in score and in game frames from
+  the start.
+- **The file.** `RGGHOST\0`, format 1, the body's sizes, a deflated body (miniz), a CRC-32 of all before it. Frames
+  store a flag byte (ship state, bomb, shot, the counter's step) and the place as same, a 4+4-bit step or two 16-bit
+  numbers. Measured in the self-test's credits: Ibara 8.5–9.0 KB for 11,720 frames (0.73 bytes a frame), Black Label
+  13.7–15.2 KB for 9,190 (1.50), Pink Sweets 6.8–7.0 KB for 13,501 (0.52): an hour at the worst of them is under
+  350 KB; files over 1 MiB, bodies over 8 MB or tracks over 216,000 frames are refused. The parser checks every count,
+  range and order, that the first mark is stage 1 at frame 0, that each mark's game frames and score are the track's
+  own, and that nothing trails. A track is written only when those same checks read it back the same.
+- **The self-test (`ghost`).** For each game two credits from a press generator (seeds 1 and 2; coins at 1500 and
+  1523, continues), each to its stage 2: Ibara's first beats the boss (frame 12645) and reaches stage 2 at 13233; the
+  tracks are made by two `GhostJob`s from replay files, read back and compared. Each credit is then played against
+  the first's track: against itself the ghost is in the same place in every frame with a score difference of 0;
+  against the other the ghost is checked against the first credit's own memory at the aligned game frame. Ibara's
+  second credit against the first: the boss came +119 game frames and +7,630 points, was beaten −349 and −9,140,
+  stage 2 −349 and −8,540; Pink Sweets' ghost is ahead for 2,431 frames (it beat both bosses sooner). The group took
+  110 s on the Mac while other jobs ran (tracks made in 40–46 s on two threads, followed in 46–55 s); 215 s on a
+  busier Mac after the merge with the rank story (100–119 s and 73–83 s), every number in its notes the same. The
+  `ghost-files` step refuses 1,007 damaged, cut, random, too-new and foreign files (and real tracks of other games)
+  with the right words, and fuzzes 200 more re-summed ones, each either refused or read back the same (35 read whole).
+  C++ built and run with Apple Clang only here; MSVC and GCC are left to the gates.
+- **The self-test (`ghost-again`).** One Ibara board played live and recorded as a replay: a credit (seed 1, coin at
+  1500, no continue) from frame 1881 to its game over, its last frame in the stages 5550; 600 frames later a coin and
+  Start, and the second credit from frame 6533, in stage 1 again, played 1,500 frames (8,033 in all). The counter went
+  back to none 5551 and stayed so until the second credit: no break of 120 frames inside the first. The replay's track
+  (made live, and again from the file on a worker thread, and read back) is the first credit alone, 3,670 frames.
+  Followed from power-on: the ghost of itself through the first credit, over exactly 120 frames after its last in the
+  stages, no ghost for the 863 frames until the next, then the second followed afresh (credit 2, game frames from 0,
+  its stage 1 matched to the ghost's). A follower taken up 600 frames into the first credit shows nothing until the
+  second begins, then the same as the other in every frame. 53 s here.

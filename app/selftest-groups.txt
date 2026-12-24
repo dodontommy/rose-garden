@@ -10,6 +10,8 @@ museum-blk:
 museum-pink:
 clip:
 rank-story:
+ghost:
+ghost-again:
 first-starts:
 release:
 blk: base

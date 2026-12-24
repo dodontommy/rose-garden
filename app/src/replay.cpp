@@ -456,6 +456,10 @@ void delete_replay(const std::filesystem::path &replay_file) {
   std::filesystem::path rank = replay_file;  // its rank story (rank_story.h)
   rank.replace_extension(".rank");
   std::filesystem::remove(rank, ec);
+  // Its ghost's track, kept beside it (ghost.h).
+  std::filesystem::path ghost = replay_file;
+  ghost.replace_extension(".ghost");
+  std::filesystem::remove(ghost, ec);
 }
 
 std::string local_time_now() {

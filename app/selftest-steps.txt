@@ -147,6 +147,15 @@ rank-story-sums-pink
 rank-story-causes-pink
 rank-story-replay-pink
 engine-fallback
+ghost-own-ibara
+ghost-other-ibara
+ghost-own-blk
+ghost-other-blk
+ghost-own-pink
+ghost-other-pink
+ghost-files
+ghost-first-credit
+ghost-next-credit
 screen-picker
 first-run-screen-three
 first-run-screen-keys
