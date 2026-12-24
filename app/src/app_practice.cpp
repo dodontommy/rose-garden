@@ -614,6 +614,7 @@ void App::begin_practice(std::unique_ptr<PracticeCredit> c, const std::string &w
   if (player_) {
     player_.reset();  // a replay's board: its scores were never the player's
     replay_done_ = false;
+    bar_ = Bar{};  // its bar goes with it (its seek once the replays page is not open: the loop closes it)
   } else {
     finish_credit();
     save_eeprom_now();

@@ -147,6 +147,16 @@ struct App::SelfTest {
   int replay_index = -1;
   uint64_t replay_ff_from = 0, replay_ff_ran = 0;
   bool replay_fast_seen = false, replay_play_shot = false, replay_paused = false;
+  // replay-screen: each jump the replay's bar made (App::bar_jump): the place asked for, the frame it was asked from
+  // (where the replay stood when the first step of it was pressed), where the board went, and its work RAM's and
+  // picture's CRCs there, the picture shown made from it, and the jump's time.
+  struct Jump {
+    uint64_t target = 0, from = 0, frame = 0;
+    uint32_t ram = 0, picture = 0;
+    bool shown = false;  // the picture on screen is the board's at that frame
+    double seconds = 0;
+  };
+  std::vector<Jump> jumps;
 
   // The launcher's steps: the picker's answer planted for the next pick (none: let be) and the picks made; a check
   // of a set finished and its outcome; the idle loop on (as for a player) and what it drew; the language steps.

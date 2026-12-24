@@ -2420,3 +2420,51 @@ is used as it is.
   program now puts the thread back to running (`jit_run_here`, practice_state.h) after making or seeking such a board;
   the better fix is in `exec_memory.cpp` (end each switch to writing with the thread switched back to running), outside
   this task's paths. Only the build of it was tried here (Linux, where it does nothing).
+
+## The replay's bar (the `replay-screen` task, 2026-12-23)
+
+`app/src/app_replay_bar.cpp` (keys, pad, mouse, the jump), `ui_replay_bar.cpp` (its look), `replay_marks.*` (marks
+from the seeker's moments), the replays page's "Start at" (`ui_replays.cpp`). `replay_seek.*` is used as it was.
+
+- **A seeker for every replay watched**: `watch_replay` opens a `ReplaySeek` on the replay (kept while the Replays
+  page shows, so watching the same one again starts at once; closed when play or the page ends). Its worker is low
+  priority and in the background. In the self-test only the `replay-screen` groups open one (at normal priority, a
+  budget of 384 MB): with one for every replay any group watched, the whole run would carry a worker a replay (a core
+  and hundreds of MB each) and the other groups' timing would change. While every replay had one, Black Label's own
+  group took 218 and 814 s beside the others on a loaded Windows PC, and once on the Mac did not finish in 40 minutes
+  (71 s in the runs before and after, alike with the workers); the cause of that one was not found.
+- **The step**: left and right go by 301 frames, not 300: at 60.024 frames a second 300 frames are 4.998 s, and the time
+  shown (whole seconds) would sometimes move by 4. Held, it repeats after 0.40 s every 0.08 s, three steps at once
+  after 1.6 s and six after 3.2 s; the jump is made once the keys have been still for 0.12 s and the bar has been drawn
+  showing where it goes, so a held key does not seek at every step.
+- **Marks**: a stage (the credit's start is stage 1, each stage moment after it), a boss (a `kBoss` moment whose core is
+  worth 100,000 or more, "Achievements for Black Label and Pink Sweets"; less is a mid-boss), a life lost, an extend.
+  Bombs, continues and game over are not marked (they would crowd the line; a credit of the self-test's presses has
+  7 lives lost in two minutes). A press on passes a mark within 0.5 s ahead; a press back within 1.5 s after a mark
+  goes to the one before it, so pressing back twice quickly walks back through them.
+- **A place not reached yet**: the bar says so ("Not ready yet...") with a pulsing ring where it will go, and the
+  replay plays on meanwhile; the jump is made as soon as the worker's `reached()` passes it. If the worker has
+  stopped on a problem (`ReplaySeek::problem()` set while `done()` stays false), the bar says the place cannot be gone
+  to, with the problem, and lets it go, rather than waiting for ever.
+- **The pointer's tip** (the time and the mark under the mouse) is in the bar's first row, not above the bar: above
+  it, it lay over the gadgets beside the picture (wide) or in the band below it (upright). The row names the fresher
+  of the two: the tip when the pointer moved after the last mark gone to by a key, else that mark.
+- **The replays page's "Start at"** needs about 104 of its 1080 units under the details. A casual replay with a stage
+  and a score left 2 too few at 1920x1080 and upright (its badge sits above the note), so the details' gaps close up
+  as needed (never below 78%). A start is chosen, and the keys offer one, only while its marks are drawn.
+- **The self-test's board in real time**: in the self-test the app runs a board frame every loop, flat out (some 300
+  frames a second), which outran the worker and played the replay to its end before a place ahead could be reached.
+  So the `replay-screen` groups set the loop to the clock (`real_timing_`), and their slow-motion and plays-on checks
+  measure frames against the clock.
+- **Hiding nothing**: the bar is drawn only while it shows (a key, the pad or the mouse touched; gone 3 s after, faded
+  over 0.35 s), so away it covers none of the board's picture, wide or upright (measured: 0 pixels of the footprint
+  differ from the picture alone). Upright, it lies over the band below the picture (the gadgets' lower row); its plate
+  is opaque once shown, since at 95% the gadgets' bright words still showed through so dark a plate.
+- **Measured** (the `replay-screen` groups; a credit of the self-test's presses to the first boss, 1:49–2:10): every
+  jump landed on the straight playback's frame (work RAM and picture), 1700–2750 frames checked a group; jumps took
+  0.08–1.28 s on the Windows PC (loaded) and 0.08–0.48 s on the Mac; the worker played 160–300 frames a second beside
+  the shown board. Alone the Ibara group took 63–68 s on the Windows PC, the Black Label and Pink Sweets ones 40–43 s on
+  the Mac; beside their games' own groups on a loaded Windows PC 83–519 s. Slow motion measured 26–30 frames a second.
+- **The marks by game** in those credits: Ibara 1 stage, 1 boss, 7 lives lost; Black Label 1, 1, 5; Pink Sweets 1 stage,
+  1 mid-boss, 6 lives lost (its recording stops 600 frames after the first boss moment, which there is the mid-boss,
+  a core worth 50,000 as above).

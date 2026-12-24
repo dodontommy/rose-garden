@@ -348,6 +348,10 @@ int App::run_loop() {
       const bool cards = mode_ == Mode::kMenu && ui_->page() == Page::kGameSelect;
       if (cards_.poll(opt_.data, machine_ ? game_ : nullptr, settings_.rom_set, cards) && cards) poke();
     }
+    // A replay's seek lasts while it plays and while its list stays open after it; the bar's held keys and the jump
+    // asked for (app_replay_bar.cpp), before the loop's frames.
+    if (replay_seek_ && !player_ && !(mode_ == Mode::kMenu && ui_->page() == Page::kReplays)) close_seek();
+    replay_bar_tick();
     collect_save_job(false);  // a state written in the background: done, or its trouble said
     if (collect_rank_job()) poke();  // a replay's rank story told
     if (collect_pick() | collect_check() | collect_update()) poke();

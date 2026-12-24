@@ -255,6 +255,8 @@ bool App::pump_events() {
         // Keys and pads always reach the input (a key let go in a menu is let go in the game), after what reads
         // what the event newly presses.
         const bool key_down = e.type == SDL_EVENT_KEY_DOWN;
+        // A replay playing: its bar takes left and right, the shoulder buttons and the mouse (app_replay_bar.cpp).
+        if (mode_ == Mode::kGame && player_ && replay_bar_event(e)) break;
         if (mode_ == Mode::kGame) {
           // The screenshot, and the pause menu: its binding, and always Esc and a pad's Guide button.
           const bool shot = screenshot_key(e);
@@ -406,7 +408,7 @@ bool App::handle_actions() {
       case Action::kListReplays: refresh_replays(); break;
       case Action::kWatchReplay:
         if (ui_->action_index >= 0 && ui_->action_index < static_cast<int>(replays_.size()))
-          watch_replay(replays_[static_cast<size_t>(ui_->action_index)].file);
+          watch_replay(replays_[static_cast<size_t>(ui_->action_index)].file, 0, ui_->action_frame);
         break;
       case Action::kDeleteReplay:
         if (ui_->action_index >= 0 && ui_->action_index < static_cast<int>(replays_.size())) {

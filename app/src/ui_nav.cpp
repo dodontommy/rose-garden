@@ -693,6 +693,10 @@ void Ui::mouse_down(float x, float y, int button) {
       }
       case 4: nav(static_cast<Nav>(h.index), Device::kMouse); break;
       case 10: choose_screen(h.index); break;  // a screen on the page of screens
+      case 11: start_step(h.index); break;     // the replays page's start: a chevron
+      case 12:                                 // and a mark on its line
+        start_step(h.index - (start_for_ == selection(Page::kReplays) ? start_choice_ : 0));
+        break;
       case 8:  // a card's Game data button
         sel_[Page::kGameSelect] = h.index;
         nav(Nav::kAlt, Device::kMouse);

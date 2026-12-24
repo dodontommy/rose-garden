@@ -106,6 +106,8 @@ void App::stop_game() {
   practice_end();
   practice_retire();  // the game's practice: its workers stopped (a busy one let finish on its own)
   player_.reset();
+  close_seek();
+  bar_ = Bar{};
   replay_done_ = false;
   art_job_.cancel();
   museum_reset();

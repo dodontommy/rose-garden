@@ -42,6 +42,8 @@ inline const uint32_t &kPanelTop = palette_detail::now.panel_top;
 }  // namespace palette
 
 void fill_rect(SDL_Renderer *r, const SDL_FRect &rect, SDL_FColor c);
+// A convex polygon, its corners in order.
+void fill_polygon(SDL_Renderer *r, const std::vector<SDL_FPoint> &points, SDL_FColor c);
 void fill_gradient_v(SDL_Renderer *r, const SDL_FRect &rect, SDL_FColor top, SDL_FColor bottom);
 void fill_gradient_h(SDL_Renderer *r, const SDL_FRect &rect, SDL_FColor left, SDL_FColor right);
 void fill_rounded(SDL_Renderer *r, const SDL_FRect &rect, float radius, SDL_FColor c);

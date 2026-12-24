@@ -100,7 +100,8 @@ void App::update_gadget_screen() {
   if (scene == DashScene::kGadgets) key += " " + gadgets_.shown_key(SDL_GetTicksNS());
   if (!gadget_dirty_ && key == gadget_key_) return;
   if (!gadget_dirty_ && scene == DashScene::kGadgets && frame == gadget_frame_ && !gadget_key_.empty()) return;
-  const uint64_t t0 = SDL_GetTicksNS();
+  // Its time on the processor read only for the self-test's measure (on Windows the first reading calibrates for 30 ms).
+  const uint64_t t0 = SDL_GetTicksNS(), cpu0 = gadget_measure_ ? thread_cpu_ns() : 0;
   if (gadget_window_.is_open()) {
     gadget_window_.use_art(art_set_, game_ ? &game_->art : nullptr);
     SDL_Renderer *r = gadget_window_.renderer();
@@ -127,6 +128,7 @@ void App::update_gadget_screen() {
     return;
   }
   gadget_draw_ns_ = SDL_GetTicksNS() - t0;
+  gadget_draw_cpu_ns_ = gadget_measure_ ? thread_cpu_ns() - cpu0 : 0;
   ++gadget_draws_;
   gadget_key_ = key;
   gadget_frame_ = frame;

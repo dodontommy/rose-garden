@@ -17,6 +17,15 @@ void fill_rect(SDL_Renderer *r, const SDL_FRect &rect, SDL_FColor c) {
   SDL_RenderFillRect(r, &rect);
 }
 
+void fill_polygon(SDL_Renderer *r, const std::vector<SDL_FPoint> &points, SDL_FColor c) {
+  if (points.size() < 3) return;
+  std::vector<SDL_Vertex> v;
+  std::vector<int> idx;
+  for (const SDL_FPoint &p : points) vertex(v, p.x, p.y, c);
+  for (int i = 1; i + 1 < static_cast<int>(points.size()); ++i) idx.insert(idx.end(), {0, i, i + 1});
+  SDL_RenderGeometry(r, nullptr, v.data(), static_cast<int>(v.size()), idx.data(), static_cast<int>(idx.size()));
+}
+
 void fill_gradient_v(SDL_Renderer *r, const SDL_FRect &rect, SDL_FColor top, SDL_FColor bottom) {
   const SDL_Vertex v[4] = {{{rect.x, rect.y}, top, {0, 0}},
                            {{rect.x + rect.w, rect.y}, top, {0, 0}},

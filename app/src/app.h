@@ -36,6 +36,7 @@
 #include "rank_story.h"
 #include "rank_view.h"
 #include "replay.h"
+#include "replay_marks.h"
 #include "romset.h"
 #include "run_ahead.h"
 #include "screen.h"
@@ -50,6 +51,7 @@ namespace rg {
 
 struct SelftestLog;  // what the self-test's starts share (selftest_groups.h)
 struct PracticeState;  // practice_state.h
+class ReplaySeek;      // replay_seek.h: included where it is used (app.cpp, app_replay_bar.cpp)
 
 struct Options {
   std::optional<std::filesystem::path> game;
@@ -240,6 +242,7 @@ class App {
   bool gadget_dirty_ = true;                // something it shows changed outside the gadgets (a setting, the art)
   uint64_t gadget_draws_ = 0;               // dashboards drawn (the self-test counts them)
   uint64_t gadget_draw_ns_ = 0;             // the time the last one took, drawn and handed to its window
+  uint64_t gadget_draw_cpu_ns_ = 0;         // and the loop's thread's time on the processor in it (thread_cpu_ns)
   // Under --selftest (made-up screens): the dashboard drawn on the main renderer at the screen's size; and the Gadgets
   // page's picture of it, halved.
   SDL_Texture *gadget_tex_ = nullptr;
@@ -479,8 +482,9 @@ class App {
   void refresh_replays();
   void update_replay_picture();
   // Plays the replay from power-on on a board of its own. Returns false (with a note) when it cannot be read.
-  // `seek_to`: it runs on unseen to that frame first (seek_).
-  bool watch_replay(const std::filesystem::path &file, uint64_t seek_to = 0);
+  // `seek_to`: it runs on unseen to that frame first (seek_, a moment of the rank's story). `start`: it goes there (a
+  // mark chosen on the replays page) through its seek (replay_seek_) once that can, the bar saying so meanwhile.
+  bool watch_replay(const std::filesystem::path &file, uint64_t seek_to = 0, uint64_t start = 0);
   void end_replay();   // played to its last frame
   void stop_replay();  // back to a board of the player's own, and the list
 
@@ -515,6 +519,61 @@ class App {
   std::string practice_moments_now(int index, double seconds);
   // The practice-screen groups (practice_screen_selftest.cpp).
   void add_practice_screen_steps();
+
+  // Going about a replay (app_replay_bar.cpp): its seek (replay_seek.h), kept while the replays page stays open after
+  // it so that watching it again finds every place at once; and the bar along the foot of the screen, there for a few
+  // seconds after a key is touched: left and right go by five seconds (held, faster), the shoulder buttons (Page Up,
+  // Page Down) from mark to mark, the mouse drags it. A place asked for is shown on the bar first, then gone to in the
+  // next loop, or once the seek's worker has reached it.
+  std::unique_ptr<ReplaySeek> replay_seek_;
+  std::filesystem::path seek_file_;
+  struct Bar {
+    float shown_at = -10, until = -10;  // menu time it came, and the time it stays until (then it fades)
+    bool has_target = false;  // a place asked for, not yet shown
+    uint64_t target = 0;
+    bool committed = false;   // let go of (a place held or dragged to is not gone to until then)
+    bool shown_once = false;  // a picture with it on the bar has been drawn: the jump comes after
+    bool key_left = false, key_right = false;
+    int pad_held = 0;         // the pad's direction held, -1 left, +1 right
+    float held_since = 0, next_repeat = 0, settle_at = 0;
+    bool dragging = false, hover = false;
+    float hover_x = 0;
+    float hover_at = -1;  // when the pointer last moved over the bar (its tip or the label: the fresher is named)
+    bool cursor = false;      // the bar showed the mouse's pointer, hidden in full screen in play
+    std::string label;        // the mark gone to, or why a jump failed
+    bool label_bad = false;
+    float label_at = -10;
+    Device device = Device::kKeyboard;
+    uint64_t asked_from = 0;  // where the replay stood when the place asked for was first stepped to
+    // What the jumps did, for the self-test: how many, the last one's frame and time.
+    uint64_t jumps = 0, last_frame = 0;
+    double last_seconds = 0;
+  } bar_;
+  void open_seek(const Replay &r, const std::filesystem::path &file);
+  void close_seek();
+  bool replay_bar_event(const SDL_Event &e);  // in play during a replay: true when the event was the bar's alone
+  void replay_bar_tick();                     // once a loop, before the frames: held keys, the jump due
+  void bar_show();
+  void bar_go(uint64_t frame, bool commit);   // a place asked for (from where it stands or the place asked last)
+  void bar_mark(int dir);                     // the next mark, or the one before
+  std::string bar_no_mark(int dir) const;     // what the bar says when there is none that way (yet)
+  bool seek_in_selftest() const;              // this self-test group watches replays with their seek (the bar's)
+  bool bar_jump();                            // the jump asked for, when it can be made: true when the board moved
+  float bar_alpha() const;
+  uint64_t bar_base() const;                  // where a step goes from: the place asked for, else the frame shown
+  std::vector<ReplayMark> seek_marks() const;
+  ReplayBarView replay_bar_view() const;
+  // A point on the window (as SDL's render coordinates give it) on the canvas, and back.
+  SDL_FPoint canvas_point(float x, float y) const;
+  SDL_FPoint window_point(float x, float y) const;
+  // The replays page: the marks of the selected replay, from its moments file or its seek.
+  std::vector<ReplayMark> sel_marks_;
+  bool sel_marks_known_ = false;
+  int sel_marks_for_ = -1;
+  void update_replay_marks();
+  // The replay-screen groups' (replay_screen_selftest.cpp): after each board frame, the frames shown held against the
+  // straight playback.
+  void replay_screen_after_frame(uint64_t frame);
 
   // Save states: the slots' heads and pictures, and the state being written.
   std::array<StateHead, kStateSlots> slot_heads_{};

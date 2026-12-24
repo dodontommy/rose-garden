@@ -157,6 +157,10 @@ inline void stroke_rect(SDL_Renderer *r, const SDL_FRect &rect, float w, SDL_FCo
   fill_rect(r, {rect.x + rect.w - w, rect.y + w, w, rect.h - 2 * w}, c);
 }
 
+// A replay's mark as its bar draws it (ui_replay_bar.cpp): a stage a flag, a boss a diamond, a mid-boss a hollow one,
+// a life lost a triangle pointing down, an extend a disc with a cross; its middle at (x, y), `k` times its size there.
+void draw_mark_shape(SDL_Renderer *r, MarkKind kind, float x, float y, float u, float k, float a);
+
 // `s` in capitals (ASCII letters only).
 inline std::string upper(std::string s) {
   for (char &c : s)

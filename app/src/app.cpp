@@ -13,6 +13,7 @@
 #include "machine_engine.h"
 #include "power_on_clock.h"
 #include "practice_state.h"
+#include "replay_seek.h"
 #include "run_log.h"
 #include "selftest_groups.h"
 #include "selftest_state.h"
@@ -54,6 +55,7 @@ App::~App() {
   gadget_window_.close();  // the gadgets' window closes with the game's
   if (gadget_tex_) SDL_DestroyTexture(gadget_tex_);
   if (gadget_preview_) SDL_DestroyTexture(gadget_preview_);
+  replay_seek_.reset();  // its worker stops within a frame
   machine_.reset();
   for (SDL_Texture *&t : slot_tex_)
     if (t) SDL_DestroyTexture(t), t = nullptr;

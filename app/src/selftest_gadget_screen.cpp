@@ -14,8 +14,9 @@
 //     no gadget then. English and Japanese.
 //   - the gadgets' screen pulled out: they are back beside the game with the same words, a note says so, the choice
 //     kept. (Ibara) Plugged in again they go back to it; the game moved onto it means With the game.
-//   - (Ibara) the loop's frame times measured with and without the dashboard, drawn into a real window kept hidden;
-//     the pair without vsync measured again (three pairs at most) while its means part by a millisecond or more.
+//   - (Ibara) the loop's frame times measured with and without the dashboard, drawn into a real window kept hidden, in
+//     turns by turns and judged by the middle pair; where the plain game cannot keep the board's pace (a computer too
+//     busy), measured again, then judged by the dashboard's drawing's time on the processor.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -47,9 +48,36 @@ struct Check {
 };
 
 // Frame times measured in one case: the time between two board frames, and the dashboard's own drawing.
+// (The drawing's time on the processor too: the loop's thread's, which a busy computer changes little.)
 struct Times {
-  std::vector<double> frame_ms, draw_ms;
+  std::vector<double> frame_ms, draw_ms, draw_cpu_ms;
 };
+
+// One case being measured, a turn at a time: what it is, and where its sampling stands.
+struct TimedCase {
+  std::string name;
+  bool dash = false, vsync = false;
+  bool begun = false;
+  uint64_t last_ns = 0, last_frame = 0, drawn = 0, first_loop = 0;
+  int skip = 0;                 // frames left out after the switch (a window opened or closed)
+  std::vector<double> turn_ms;  // this turn's frame times
+};
+
+// The two cases compared (the dashboard off and on, without vsync), in short turns by turns, so a computer busy for a
+// while weighs on both alike; judged by the middle of the pairs. A set of them measured again while the plain game
+// alone did not keep the board's pace (the computer too busy to tell anything by the clock).
+struct TimedTurns {
+  TimedCase cases[2];
+  int index = 0, set = 0;
+  std::vector<double> off, on;  // this set's turns: the mean frame (ms) without the dashboard, then with it
+  std::string sets;             // the sets before, as text
+};
+
+double middle_of(std::vector<double> v) {
+  if (v.empty()) return 0;
+  std::sort(v.begin(), v.end());
+  return v[(v.size() - 1) / 2];
+}
 
 struct DashProbe {
   MadeUpScreens screens;
@@ -195,7 +223,9 @@ static void gadget_screen_selftests(SelftestLog &log, const Options &options, co
     note += "; FRAME TIMES (board frame to board frame, at the board's rate; the dashboard's own drawing): ";
     for (const std::string &k : g_dash.time_order) {
       const Times &t = g_dash.times[k];
-      note += k + ": frames " + summary(t.frame_ms) + (t.draw_ms.empty() ? "" : ", drawing it " + summary(t.draw_ms)) + "; ";
+      note += k + ": frames " + summary(t.frame_ms) +
+              (t.draw_ms.empty() ? "" : ", drawing it " + summary(t.draw_ms) + ", of the processor " + summary(t.draw_cpu_ms)) +
+              "; ";
     }
   }
   if (!skipped.empty()) note += "; " + skipped;
@@ -684,81 +714,150 @@ void App::add_gadget_screen_steps() {
     S_.push_back(wait(4));
     run([this] { ui_->actions.push_back(Action::kResume); });
     S_.push_back([this] { return mode_ == Mode::kGame || st_->stage_frames > 60; });
-    // `skip`, when given and set by the time the case comes, leaves the case out.
-    auto measure = [&](const std::string &name, bool dash, bool vsync, std::shared_ptr<bool> skip = nullptr) {
-      auto last = std::make_shared<std::pair<uint64_t, uint64_t>>(0, 0);  // the clock, the frame
-      auto drawn = std::make_shared<uint64_t>(0);
-      run([this, &P, name, dash, vsync, side_choice, last, drawn, skip] {
-        if (skip && *skip) return;
-        real_timing_ = true;
-        last_tick_ns_ = SDL_GetTicksNS();
-        gadget_measure_ = true;
-        SDL_SetRenderVSync(renderer_, vsync ? 1 : 0);
-        settings_.gadget_screen = dash ? side_choice() : ScreenChoice{};
-        update_gadget_screen();
-        P.time_order.push_back(name);
-        P.times[name] = Times{};
-        *last = {0, 0};
-        *drawn = gadget_draws_;
-      });
-      S_.push_back([this, &P, name, last, drawn, skip] {
-        if (skip && *skip) return true;
-        const uint64_t now = SDL_GetTicksNS(), frame = machine_ ? machine_->frame() : 0;
-        Times &t = P.times[name];
-        if (last->first && frame != last->second) t.frame_ms.push_back(static_cast<double>(now - last->first) / 1e6);
-        if (frame != last->second || !last->first) *last = {now, frame};
-        if (gadget_draws_ != *drawn) {
-          t.draw_ms.push_back(static_cast<double>(gadget_draw_ns_) / 1e6);
-          *drawn = gadget_draws_;
-        }
-        return t.frame_ms.size() >= 300 || st_->stage_frames > 20000;
-      });
+    // A turn of a case begun: the dashboard on or off, vsync on or off; its first frames left out (the window just opened
+    // or closed, the renderer's vsync just changed).
+    auto begin_case = [this, &P, side_choice](TimedCase &c) {
+      real_timing_ = true;
+      last_tick_ns_ = SDL_GetTicksNS();
+      gadget_measure_ = true;
+      SDL_SetRenderVSync(renderer_, c.vsync ? 1 : 0);
+      settings_.gadget_screen = c.dash ? side_choice() : ScreenChoice{};
+      update_gadget_screen();
+      if (std::find(P.time_order.begin(), P.time_order.end(), c.name) == P.time_order.end()) P.time_order.push_back(c.name);
+      c.begun = true;
+      c.last_ns = 0;
+      c.last_frame = 0;
+      c.skip = 10;
+      c.turn_ms.clear();
+      c.drawn = gadget_draws_;
+      c.first_loop = st_->stage_frames;
     };
-    // The pair without vsync, without and with the dashboard, measured again (three pairs at most) while its means
-    // part by a millisecond or more: on a PC shared with the rest of the self-test a pair can be slowed by another
-    // program, where a dashboard that costs the loop its rate slows every pair. Each pair tried is reported.
+    // A loop of it sampled: the time from one board frame to the next, and the dashboard's drawing (its time, and its
+    // thread's time on the processor). True once `want` frames are measured (or, against never, 20000 loops went by).
+    auto sample = [this, &P](TimedCase &c, size_t want) {
+      const uint64_t now = SDL_GetTicksNS(), frame = machine_ ? machine_->frame() : 0;
+      Times &t = P.times[c.name];
+      const bool next = frame != c.last_frame;
+      if (c.last_ns && next) {
+        if (c.skip > 0) {
+          --c.skip;
+        } else {
+          const double ms = static_cast<double>(now - c.last_ns) / 1e6;
+          c.turn_ms.push_back(ms);
+          t.frame_ms.push_back(ms);
+        }
+      }
+      if (next || !c.last_ns) {
+        c.last_ns = now;
+        c.last_frame = frame;
+      }
+      if (gadget_draws_ != c.drawn) {
+        if (c.skip == 0) {
+          t.draw_ms.push_back(static_cast<double>(gadget_draw_ns_) / 1e6);
+          t.draw_cpu_ms.push_back(static_cast<double>(gadget_draw_cpu_ns_) / 1e6);
+        }
+        c.drawn = gadget_draws_;
+      }
+      return c.turn_ms.size() >= want || st_->stage_frames - c.first_loop > 20000;
+    };
     auto mean = [](const std::vector<double> &v) {
       return v.empty() ? 0.0 : std::accumulate(v.begin(), v.end(), 0.0) / static_cast<double>(v.size());
     };
-    auto pairs = std::make_shared<std::vector<std::string>>();  // each pair tried, as reported
-    auto held = std::make_shared<bool>(false);                  // a pair held the rate: no more pairs
-    for (int n = 0; n < 3; ++n) {
-      const std::string again = n == 0 ? "" : n == 1 ? " (again)" : " (a third time)";
-      const std::string off_name = "game screen without vsync, no dashboard" + again;
-      const std::string on_name = "game screen without vsync, dashboard on its own (144 Hz, made up) screen" + again;
-      measure(off_name, false, false, n ? held : nullptr);
-      measure(on_name, true, false, n ? held : nullptr);
-      run([this, &P, off_name, on_name, pairs, held, mean] {
-        if (*held) return;
-        const Times &off = P.times[off_name];
-        const Times &on = P.times[on_name];
-        // The board's rate held with it as without it: the frames' mean within a millisecond, and drawn at all.
-        *held = !on.frame_ms.empty() && !off.frame_ms.empty() && std::abs(mean(on.frame_ms) - mean(off.frame_ms)) < 1.0 &&
-                !on.draw_ms.empty();
-        pairs->push_back(num(mean(off.frame_ms), 2) + " ms without it, " + num(mean(on.frame_ms), 2) + " ms with it" +
-                         (*held ? "" : on.draw_ms.empty() ? " (NOT drawn)" : " (NOT within 1 ms)"));
-        // No window to draw it in: another pair would show nothing more.
-        if (!gadget_window_.is_open()) *held = true;
+    static constexpr size_t kTurnFrames = 60;  // board frames a turn measures, a second
+    static constexpr size_t kPairs = 7;        // turns without and with the dashboard, a set
+    static constexpr int kSets = 3;            // sets at most, while the plain game does not keep the board's pace
+    static constexpr double kPeriodMs = 1000.0 / kFrameRate;
+    static constexpr double kKeptMs = kPeriodMs + 1.0;  // the plain game keeps the board's pace: its middle turn this or less
+    static constexpr double kMostMs = 1.0;     // the dashboard may cost the board's frames this much, in the middle pair
+    // Its drawing, the loop's time on the processor a board frame, at most: a quarter of the frame, which leaves the
+    // board its own (about 1 ms here, on the Mac).
+    static constexpr double kMostCpuMs = kPeriodMs / 4;
+    auto turns = std::make_shared<TimedTurns>();
+    turns->cases[0].name = "game screen without vsync, no dashboard";
+    turns->cases[1].name = "game screen without vsync, dashboard on its own (144 Hz, made up) screen";
+    turns->cases[1].dash = true;
+    // The two compared, a turn without, a turn with, kPairs times; a set again while the plain game alone did not keep
+    // the board's pace (a cost of the dashboard's cannot slow the turns without it).
+    S_.push_back([this, &P, turns, begin_case, sample, mean] {
+      TimedTurns &f = *turns;
+      TimedCase &c = f.cases[f.index];
+      if (!c.begun) {
+        if (f.index == 0 && f.off.empty()) {
+          ++f.set;
+          for (const TimedCase &k : f.cases) P.times[k.name] = Times{};
+        }
+        begin_case(c);
+        return false;
+      }
+      if (!sample(c, kTurnFrames)) return false;
+      c.begun = false;
+      (f.index == 0 ? f.off : f.on).push_back(mean(c.turn_ms));
+      f.index = 1 - f.index;
+      if (f.index == 1 || f.on.size() < kPairs) return false;
+      const double plain = middle_of(f.off);
+      if (plain > kKeptMs && f.set < kSets && gadget_window_.is_open()) {
+        f.sets += "set " + std::to_string(f.set) + ": the plain game's middle turn " + num(plain, 2) + " ms a frame (" +
+                  num(kPeriodMs, 2) + " the board's), the computer too busy to tell, so measured again; ";
+        f.off.clear();
+        f.on.clear();
+        return false;
+      }
+      return true;
+    });
+    // With vsync: reported, not compared.
+    for (const bool dash : {false, true}) {
+      auto c = std::make_shared<TimedCase>();
+      c->name = dash ? "game screen with vsync, dashboard on" : "game screen with vsync, no dashboard";
+      c->dash = dash;
+      c->vsync = true;
+      S_.push_back([c, begin_case, sample] {
+        if (!c->begun) {
+          begin_case(*c);
+          return false;
+        }
+        return sample(*c, 300);
       });
     }
-    measure("game screen with vsync, no dashboard", false, true);
-    measure("game screen with vsync, dashboard on", true, true);
-    run([this, &P, pairs, held] {
+    run([this, &P, turns, mean] {
       SDL_SetRenderVSync(renderer_, 0);
       real_timing_ = false;
       const bool opened = gadget_window_.is_open();
       settings_.gadget_screen = ScreenChoice{};
       update_gadget_screen();
       gadget_measure_ = false;
-      const Times &on = P.times["game screen without vsync, dashboard on its own (144 Hz, made up) screen"];
+      const TimedTurns &f = *turns;
+      const Times &on = P.times[f.cases[1].name];
+      std::vector<double> diff;
+      std::string pairs;
+      for (size_t i = 0; i < f.on.size() && i < f.off.size(); ++i) {
+        diff.push_back(f.on[i] - f.off[i]);
+        pairs += (pairs.empty() ? "" : " ") + num(f.off[i], 2) + "/" + num(f.on[i], 2);
+      }
+      const double plain = middle_of(f.off), cost = middle_of(diff);
+      const bool kept = !f.off.empty() && plain <= kKeptMs;
+      // Its drawing's time on the processor, a board frame of the turns with it (drawn once a frame at most in play).
+      double cpu_sum = 0;
+      for (const double v : on.draw_cpu_ms) cpu_sum += v;
+      const double cpu = on.frame_ms.empty() ? 0.0 : cpu_sum / static_cast<double>(on.frame_ms.size());
+      const bool drawn = !on.draw_ms.empty() && f.on.size() >= kPairs;
+      // The board's rate held with it as without it: by the clock where the plain game kept the board's pace; where the
+      // computer did not let it in any set, by what the dashboard asks of the processor.
+      const bool held = drawn && (kept ? cost < kMostMs : cpu < kMostCpuMs);
       // Where this system makes no second window for a hidden test (a headless driver), nothing could be measured: said
       // so, and the gadgets stayed beside the game (the cases' frame times are still those of the loop).
       const bool none = !opened && on.draw_ms.empty() && !gadgets_.away();
-      std::string tried;
-      for (const std::string &p : *pairs) tried += (tried.empty() ? "" : "; then ") + p;
-      P.check("frame times", opened ? *held : none,
+      P.check("frame times", opened ? held : none,
               std::string(opened ? "a real hidden window drew it" : "no second window could be made here, so the dashboard was not measured") +
-                  "; mean frame " + tried);
+                  "; " + f.sets + "set " + std::to_string(f.set) + " of at most " + std::to_string(kSets) + ": " +
+                  std::to_string(f.on.size()) + " pairs of turns of " + std::to_string(kTurnFrames) +
+                  " board frames, mean frame without/with it (ms): " + pairs + "; it cost the board's frames " +
+                  num(cost, 2) + " ms in the middle pair (less than " + num(kMostMs, 0) + " wanted); the plain game " +
+                  (kept ? "kept the board's pace (its middle turn " + num(plain, 2) + " ms, the board's " + num(kPeriodMs, 2) + ")"
+                        : "did NOT keep the board's pace in any set (its middle turn " + num(plain, 2) + " ms, the board's " +
+                              num(kPeriodMs, 2) + "): judged by its drawing's time on the processor instead") +
+                  "; its drawing took " + num(cpu, 2) + " ms of the processor a board frame (" + std::to_string(on.draw_cpu_ms.size()) +
+                  " drawings in " + std::to_string(on.frame_ms.size()) + " frames; at most " + num(kMostCpuMs, 2) +
+                  " where judged by it)");
     });
   }
   run([this] { quit_ = true; });

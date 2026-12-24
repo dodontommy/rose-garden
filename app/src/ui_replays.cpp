@@ -40,8 +40,10 @@ void Ui::replays_nav(Nav n) {
   switch (n) {
     case Nav::kUp: to(sel - 1); return;
     case Nav::kDown: to(sel + 1); return;
-    case Nav::kPrevTab: case Nav::kLeft: to(sel - 6); return;
-    case Nav::kNextTab: case Nav::kRight: to(sel + 6); return;
+    case Nav::kPrevTab: to(sel - 6); return;
+    case Nav::kNextTab: to(sel + 6); return;
+    case Nav::kLeft: start_step(-1); return;
+    case Nav::kRight: start_step(1); return;
     case Nav::kConfirm:
       if (!r) {
         play(UiSound::kLocked);
@@ -54,6 +56,11 @@ void Ui::replays_nav(Nav n) {
         return;
       }
       action_index = sel;
+      // From the mark chosen to start at, if one is (start_step).
+      action_frame = 0;
+      if (start_for_ == sel && start_shown_for_ == sel && start_choice_ > 0 && st_ && st_->replay_marks_for == sel &&
+          st_->replay_marks_known && start_choice_ <= static_cast<int>(st_->replay_marks.size()))
+        action_frame = st_->replay_marks[static_cast<size_t>(start_choice_ - 1)].frame;
       actions.push_back(Action::kWatchReplay);
       play(UiSound::kConfirm);
       return;
@@ -88,7 +95,29 @@ void Ui::replays_nav(Nav n) {
   }
 }
 
+void Ui::start_step(int dir) {
+  const int sel = selection(Page::kReplays);
+  if (!st_ || st_->replay_marks_for != sel || !st_->replay_marks_known || st_->replay_marks.empty() ||
+      start_shown_for_ != sel) {
+    play(UiSound::kLocked);  // no marks known for it yet, or none on screen: it starts at its beginning
+    return;
+  }
+  if (start_for_ != sel) {
+    start_for_ = sel;
+    start_choice_ = 0;
+  }
+  const int c = std::clamp(start_choice_ + dir, 0, static_cast<int>(st_->replay_marks.size()));
+  if (c == start_choice_) {
+    play(UiSound::kLocked);
+    return;
+  }
+  start_choice_ = c;
+  armed_ = Armed::kNone;
+  play(UiSound::kAdjust, 1.0f + 0.03f * static_cast<float>(std::min(c, 10)));
+}
+
 void Ui::draw_replays(const UiState &st) {
+  start_shown_for_ = -1;  // set again below if this drawing shows the marks to start at
   const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
   draw_backdrop(0.22f);
   const float left = edge();
@@ -231,22 +260,35 @@ void Ui::draw_replays(const UiState &st) {
   auto label = [&](const std::string &s) {
     type_mid(s, ix, y, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kGold, 0.95f * ex));
   };
+  int shown_for = -1;  // the replay whose marks to start at are drawn this time
   if (iw > 160 * u) {
+    // At the foot of the column: plain or casual, or the question asked before a delete.
+    const bool asking = armed_ == Armed::kDelete && armed_index_ == sel;
+    const std::string what = asking ? fmt(tr(S::kSlotDeleteConfirm), cap(Nav::kAlt))
+                                    : tr(r.casual ? S::kReplayCasualNote : S::kReplayPlainNote);
+    const std::vector<std::string> lines = text_.wrap(what, Weight::kRegular, 21 * u, iw);
+    float fy = top + pic_w * 320.0f / 240.0f - static_cast<float>(lines.size() - 1) * 31 * u - 6 * u;
+    // Above it, under the details: where it starts, its beginning or one of its marks with the marks along a line
+    // beneath (104 high). Where the details would leave it too little room (a casual replay with a stage and a score,
+    // its badge above the note), their gaps close up a little, never below 78% of their own.
+    const float foot = fy - (r.casual && !asking ? 70 : 34) * u;
+    const float gaps = (130 + 130 + (r.stage.empty() ? 0 : 104) + (r.score >= 0 ? 104 : 0)) * u;
+    const float k = std::clamp((foot - y - 104 * u) / gaps, 0.78f, 1.0f);
     label(tr(S::kReplayRecorded));
     text_mid(text_, r.recorded_date, ix, y + 38 * u, Weight::kBold, 26 * u, rgb(kCream, ex));
     text_mid(text_, r.recorded_clock, ix, y + 72 * u, Weight::kBold, 26 * u, rgb(kCream, 0.8f * ex));
-    y += 130 * u;
+    y += std::round(130 * u * k);
     label(tr(S::kReplayLength));
     type_mid(r.length, ix, y + 40 * u, Face::kSmall, 3, Weight::kBold, 28 * u, rgb(kCream, ex));
     text_mid(text_, fmt(tr(S::kReplayFrames), std::to_string(r.frames)), ix, y + 76 * u, Weight::kRegular, 18 * u,
              rgb(kCream, 0.55f * ex));
-    y += 130 * u;
+    y += std::round(130 * u * k);
     if (!r.stage.empty()) {
       label(tr(S::kReplayStage));
       int ks = 3;
       while (ks > 1 && type_width(r.stage, Face::kSmall, ks, Weight::kBold, 28 * u) > iw) --ks;
       type_mid(r.stage, ix, y + 40 * u, Face::kSmall, ks, Weight::kBold, 28 * u, rgb(kCream, ex));
-      y += 104 * u;
+      y += std::round(104 * u * k);
     }
     if (r.score >= 0) {
       label(tr(S::kReplayScore));
@@ -254,14 +296,61 @@ void Ui::draw_replays(const UiState &st) {
       const std::string s = std::to_string(r.score);
       while (ks > 1 && type_width(s, Face::kNumerals, ks, Weight::kBold, 30 * u) > iw) --ks;
       type_mid(s, ix, y + 40 * u, Face::kNumerals, ks, Weight::kBold, 30 * u, SDL_FColor{1, 1, 1, ex});
-      y += 104 * u;
+      y += std::round(104 * u * k);
     }
-    // At the foot of the column: plain or casual, or the question asked before a delete.
-    const bool asking = armed_ == Armed::kDelete && armed_index_ == sel;
-    const std::string what = asking ? fmt(tr(S::kSlotDeleteConfirm), cap(Nav::kAlt))
-                                    : tr(r.casual ? S::kReplayCasualNote : S::kReplayPlainNote);
-    const std::vector<std::string> lines = text_.wrap(what, Weight::kRegular, 21 * u, iw);
-    float fy = top + pic_w * 320.0f / 240.0f - static_cast<float>(lines.size() - 1) * 31 * u - 6 * u;
+    if (y + 80 * u <= foot) {
+      label(tr(S::kReplayStartAt));
+      const bool mine = st.replay_marks_for == sel && st.replay_marks_known;
+      const std::vector<ReplayMark> &marks = st.replay_marks;
+      if (mine && !marks.empty()) {
+        shown_for = sel;
+        const int choice = start_for_ == sel ? std::clamp(start_choice_, 0, static_cast<int>(marks.size())) : 0;
+        const std::string name = choice == 0 ? tr(S::kReplayFromStart) : replay_mark_name(marks[static_cast<size_t>(choice - 1)]);
+        const std::string when = choice == 0 ? shown_length(0)
+                                             : shown_length(static_cast<double>(marks[static_cast<size_t>(choice - 1)].frame) / kReplayRate);
+        const float vy = y + 42 * u;
+        // Its time on the label's line, at the column's right, so the name has the whole row between the chevrons.
+        const float ww = text_.width(when, Weight::kRegular, 20 * u);
+        text_mid(text_, when, ix + iw - ww, y, Weight::kRegular, 20 * u, rgb(kCream, 0.6f * ex));
+        const SDL_FColor on = rgb(kGold, (choice > 0 ? 0.95f : 0.4f) * ex), off = rgb(kGold, 0.4f * ex);
+        chevron(r_, ix + 2 * u, vy, 9 * u, 2.6f * u, -1, choice > 0 ? on : off);
+        hits_.push_back({{ix - 10 * u, vy - 22 * u, 34 * u, 44 * u}, 11, -1});
+        // A long name ("Stage 3 mid-boss") is set a little smaller before anything of it is cut.
+        const float room = std::max(40 * u, iw - 26 * u - 46 * u);
+        float ns = 24 * u;
+        while (ns > 19 * u && text_.width(name, Weight::kBold, ns) > room) ns -= 1 * u;
+        const std::string shown = elide_end(text_, name, Weight::kBold, ns, room);
+        const float xe = text_mid(text_, shown, ix + 26 * u, vy, Weight::kBold, ns, rgb(kCream, ex));
+        const bool more = choice < static_cast<int>(marks.size());
+        chevron(r_, xe + 22 * u, vy, 9 * u, 2.6f * u, 1, more ? rgb(kGold, 0.95f * ex) : off);
+        hits_.push_back({{xe + 4 * u, vy - 22 * u, 34 * u, 44 * u}, 11, 1});
+        // The line of its marks, the one chosen ringed.
+        const float ly2 = std::round(y + 84 * u);
+        if (ly2 + 16 * u <= foot && r.frames > 0) {
+          const float lx0 = ix + 8 * u, lw2 = iw - 16 * u;
+          auto at = [&](uint64_t f) { return lx0 + lw2 * static_cast<float>(std::min(f, r.frames)) / static_cast<float>(r.frames); };
+          fill_rect(r_, {lx0, ly2 - 1 * u, lw2, std::max(1.0f, std::round(2 * u))}, rgb(kCream, 0.22f * ex));
+          for (size_t i = 0; i < marks.size(); ++i) {
+            draw_mark_shape(r_, marks[i].kind, std::round(at(marks[i].frame)), ly2, u, 0.6f, 0.9f * ex);
+            hits_.push_back({{at(marks[i].frame) - 8 * u, ly2 - 14 * u, 16 * u, 28 * u}, 12, static_cast<int>(i) + 1});
+          }
+          const float cx = std::round(choice == 0 ? lx0 : at(marks[static_cast<size_t>(choice - 1)].frame));
+          stroke_arc(r_, cx, ly2, 12 * u, 2.5f * u, 0, 6.2831853f, rgb(kGold, ex));
+        }
+      } else {
+        // None known yet: it starts at its beginning, and says when it can start elsewhere.
+        text_mid(text_, tr(S::kReplayFromStart), ix, y + 42 * u, Weight::kBold, 24 * u, rgb(kCream, ex));
+        float ny = y + 76 * u;
+        const std::vector<std::string> said = text_.wrap(tr(S::kReplayMarksLater), Weight::kRegular, 18 * u, iw);
+        for (size_t i = 0; i < said.size() && ny + 10 * u <= foot; ++i) {
+          const bool last = i + 1 < said.size() && ny + 36 * u > foot;
+          text_mid(text_, last ? elide_end(text_, said[i] + " " + said[i + 1], Weight::kRegular, 18 * u, iw) : said[i], ix,
+                   ny, Weight::kRegular, 18 * u, rgb(kCream, 0.55f * ex));
+          ny += 26 * u;
+          if (last) break;
+        }
+      }
+    }
     if (r.casual && !asking) {
       fill_circle(r_, ix + 6 * u, fy - 44 * u, 6 * u, rgb(kCrimson, ex));
       type_mid(tr(S::kBadgeCasual), ix + 22 * u, fy - 44 * u, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kCream, ex));
@@ -274,10 +363,19 @@ void Ui::draw_replays(const UiState &st) {
     }
   }
   in_detail.reset();
-  draw_keys({{cap(Nav::kConfirm), tr(S::kWatch)},
-             {cap(Nav::kAdd), tr(S::kActRankStory)},
-             {cap(Nav::kAlt), tr(S::kDelete)},
-             {cap(Nav::kBack), tr(S::kBack)}});
+  // A start chosen counts (and the keys offer one) only while the marks to choose from are on screen.
+  start_shown_for_ = shown_for;
+  if (shown_for == sel && !st.replay_marks.empty())
+    draw_keys({{cap(Nav::kConfirm), tr(S::kWatch)},
+               {cap(Nav::kLeft), tr(S::kReplayStartAt)},
+               {cap(Nav::kAdd), tr(S::kActRankStory)},
+               {cap(Nav::kAlt), tr(S::kDelete)},
+               {cap(Nav::kBack), tr(S::kBack)}});
+  else
+    draw_keys({{cap(Nav::kConfirm), tr(S::kWatch)},
+               {cap(Nav::kAdd), tr(S::kActRankStory)},
+               {cap(Nav::kAlt), tr(S::kDelete)},
+               {cap(Nav::kBack), tr(S::kBack)}});
 }
 
 void Ui::draw_replay_end(const UiState &st) {

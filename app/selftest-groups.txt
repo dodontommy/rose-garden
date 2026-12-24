@@ -72,3 +72,6 @@ museum-screen: base clip
 museum-screen-blk: blk museum-blk
 museum-screen-pink: pink museum-pink
 museum-screen-play: base clip
+replay-screen: base
+replay-screen-blk: blk
+replay-screen-pink: pink

@@ -67,6 +67,22 @@ namespace rg {
   X(BadgeSlow) \
   X(BadgeStep) \
   X(BadgeStepHint) \
+  X(BarBoss) \
+  X(BarExtend) \
+  X(BarJumpFailed) \
+  X(BarLifeLost) \
+  X(BarMarkBoss) \
+  X(BarMarkExtend) \
+  X(BarMarkLifeLost) \
+  X(BarMarkMidBoss) \
+  X(BarMarkStage) \
+  X(BarMarks) \
+  X(BarMidBoss) \
+  X(BarNoMark) \
+  X(BarNoMarkYet) \
+  X(BarNotReached) \
+  X(BarSkip) \
+  X(BarStage) \
   X(Bind) \
   X(BindingsTitle) \
   X(BoardAlreadyShared) \
@@ -611,6 +627,7 @@ namespace rg {
   X(ReplayEndTitle) \
   X(ReplayExact) \
   X(ReplayFrames) \
+  X(ReplayFromStart) \
   X(ReplayHeadIncomplete) \
   X(ReplayInputAtZero) \
   X(ReplayInputIncomplete) \
@@ -618,11 +635,13 @@ namespace rg {
   X(ReplayLength) \
   X(ReplayLineBadValue) \
   X(ReplayLineNotPair) \
+  X(ReplayMarksLater) \
   X(ReplayPlainNote) \
   X(ReplayReadFailed) \
   X(ReplayRecorded) \
   X(ReplayScore) \
   X(ReplayStage) \
+  X(ReplayStartAt) \
   X(ReplayUnreadable) \
   X(Replays) \
   X(ReplaysEmptyBody) \

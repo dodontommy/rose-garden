@@ -22,6 +22,7 @@
 #include "museum_view.h"
 #include "practice_view.h"
 #include "records_view.h"
+#include "replay_marks.h"
 #include "settings.h"
 #include "strings.h"
 #include "text.h"
@@ -125,6 +126,29 @@ struct ReplayView {
 
 enum class Device { kKeyboard, kPad, kMouse };
 
+// The bar along the foot of the screen while a replay plays (ui_replay_bar.cpp): how long the credit is, where it
+// stands, how far a jump can already go, and its marks. There for a few seconds after a key is touched.
+struct ReplayBarView {
+  float alpha = 0;             // 0: away (nothing drawn), 1: shown
+  uint64_t frames = 0;         // the replay's length
+  uint64_t at = 0;             // the frame shown
+  uint64_t reached = 0;        // a jump can go up to here now
+  std::vector<ReplayMark> marks;
+  bool has_target = false;     // a place asked for and not yet shown: held, waiting to be reached, or being gone to
+  uint64_t target = 0;
+  bool waiting = false;        // not reached yet: it goes there once it is
+  std::string label;           // the mark gone to ("Stage 3 boss"), or why a jump failed
+  bool label_bad = false;
+  float label_alpha = 0;
+  bool hover = false;          // the mouse over the track, at hover_x (the canvas's pixels)
+  float hover_x = 0;
+  bool tip = false;            // the first row names the time and mark under the pointer (else the label)
+  bool dragging = false;
+  Device device = Device::kKeyboard;  // whose keys the hints show
+};
+// A mark's name as the bar and the replays page say it: "Stage 3", "Stage 3 boss", "Stage 3: life lost".
+std::string replay_mark_name(const ReplayMark &m);
+
 // What runs the board's CPU (About says): the recompiler, or the interpreter because settings.toml asks for it
 // (cpu_engine = "interpreter") or because the system gives no executable memory. None: no board yet.
 enum class CpuEngineUse { kNone, kRecompiler, kInterpreterChosen, kInterpreterNoMemory };
@@ -213,6 +237,11 @@ struct UiState {
   std::string rank_key;
   bool seeking = false;  // a replay runs on to a moment of it (the restart page says so)
   PracticeView practice;  // on the Practice page, the pause menu in practice, and the marks over practice
+  // The replays page: the marks of the replay `replay_marks_for` (an index into `replays`), from its moments file or
+  // the replay's seek; `replay_marks_known` false while it has not played to its end once (none are known then).
+  std::vector<ReplayMark> replay_marks;
+  bool replay_marks_known = false;
+  int replay_marks_for = -1;
 };
 
 // The title menu's rows, in 1080ths of the screen's height (type-descenders, in the self-test, draws at them): nine
@@ -258,10 +287,19 @@ class Ui {
   // In play, over the screen beside the game: a replay playing and its progress, slow motion, frame advance,
   // fast-forward, and the casual mark, small.
   void draw_play_marks(const UiState &st, int width, int height, float now);
+  // While a replay plays: its bar along the foot of the screen (ReplayBarView; nothing while `alpha` is 0).
+  void draw_replay_bar(const ReplayBarView &v, int width, int height, float now);
+  // Where the bar lies on a `width` x `height` screen, and where its track lay when last drawn (it takes the mouse
+  // there and a little above and below).
+  static SDL_FRect replay_bar_rect(int width, int height);
+  SDL_FRect replay_bar_track() const { return bar_track_; }
 
   // The program reads these after each frame.
   std::deque<Action> actions;
   int action_index = -1;  // the slot or the replay the last save-state or replay action is for
+  uint64_t action_frame = 0;  // kWatchReplay: the frame of the mark chosen to start at (0: its start)
+  // The replays page: the mark the selected replay starts at (0: its start, else 1 + an index into its marks).
+  int start_choice() const { return start_choice_; }
   bool settings_changed = false;
   // The save-state page's tab: saving (true) or loading.
   bool states_saving() const { return states_save_; }
@@ -671,6 +709,11 @@ class Ui {
   int armed_index_ = -1;
   float armed_t0_ = 0;
   float replay_scroll_ = 0;  // the first replay row shown, eased
+  // The replays page's start: the mark chosen (start_choice) and the replay it was chosen for.
+  int start_choice_ = 0, start_for_ = -1;
+  int start_shown_for_ = -1;  // the replay whose marks to start at were last drawn (none chosen unless they are seen)
+  void start_step(int dir);  // the start chosen moves a mark on or back
+  SDL_FRect bar_track_{};    // the replay bar's track, as last drawn
   // The game data panel: the question it is asking (0 none, 1 forget the set, 2 replace the scores) and the words
   // of the second; drawing a page under a dialog (no keys along the foot).
   int ask_ = 0, ask_sel_ = 0;  // and the panel's entry selected before it asked

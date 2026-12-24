@@ -233,6 +233,7 @@ void App::finish_credit() {
 void App::refresh_replays() {
   replays_ = game_ ? list_replays(replays_dir(opt_.data, game_id())) : std::vector<ReplayEntry>{};
   replay_tex_for_ = -1;
+  sel_marks_for_ = -1;
 }
 
 void App::update_replay_picture() {
@@ -249,7 +250,7 @@ void App::update_replay_picture() {
   }
 }
 
-bool App::watch_replay(const std::filesystem::path &file, uint64_t seek_to) {
+bool App::watch_replay(const std::filesystem::path &file, uint64_t seek_to, uint64_t start) {
   if (!machine_ || !game_) return false;
   Replay r;
   if (std::string e = load_replay(file, r); !e.empty() || r.game != game_id()) {
@@ -275,6 +276,8 @@ bool App::watch_replay(const std::filesystem::path &file, uint64_t seek_to) {
   gadgets_.reset(game_id(), opt_.data);
   ach_.board(game_id());  // a replay's board: watched, never reported
   machine_->set_eeprom(r.eeprom);
+  // Its seek: a worker plays it on a board of its own, so any place it has passed can be gone to at once.
+  open_seek(r, file);
   player_.emplace(r);
   playing_ = std::move(r);
   playing_.inputs.clear();
@@ -297,12 +300,16 @@ bool App::watch_replay(const std::filesystem::path &file, uint64_t seek_to) {
   last_tick_ns_ = SDL_GetTicksNS();
   frame_credit_ = 0;
   queued_avg_ = queue_target_;
+  bar_ = Bar{};
   // A moment of it asked for: it runs on unseen to there first, behind the restart page, then plays.
   seek_ = Seek{seek_to > 0 && seek_to < player_->frames(), seek_to};
   if (seek_.on) {
     mode_ = Mode::kMenu;
     ui_->open(Page::kRestarting);
     SDL_ShowCursor();
+  } else if (start > 0) {
+    // A mark chosen on the replays page: gone to as soon as the seek has reached it (the bar says so meanwhile).
+    bar_go(start, true);
   }
   return true;
 }
@@ -327,6 +334,7 @@ void App::stop_replay() {
   if (!player_ || !machine_) return;
   seek_ = Seek{};
   player_.reset();
+  bar_ = Bar{};  // its seek stays while the replays page does (the loop closes it once that is left)
   replay_done_ = false;
   ibara::Roms roms = machine_->roms();
   machine_.reset();

@@ -160,6 +160,9 @@ UiState App::ui_state() const {
       s.replays.push_back(std::move(v));
     }
     s.replay_picture = replay_tex_for_ >= 0 ? replay_tex_ : nullptr;
+    s.replay_marks = sel_marks_;
+    s.replay_marks_known = sel_marks_known_;
+    s.replay_marks_for = sel_marks_for_;
   }
   s.saving = save_job_.valid();
   s.casual = rec_.casual && !player_;
@@ -266,8 +269,15 @@ void App::render() {
     // And after a game over, the quiet note that the rank's story is a key away.
     if (player_ || fast_ || slow_ || stepping_ || rec_.casual || practising() || rank_note_on())
       ui_->draw_play_marks(ui_state(), canvas_w_, canvas_h_, ui_now());
+    // A replay's bar along the foot, while a key was touched lately (nothing of it while it is away).
+    if (player_) {
+      const ReplayBarView bar = replay_bar_view();
+      if (bar.alpha > 0) ui_->draw_replay_bar(bar, canvas_w_, canvas_h_, ui_now());
+      if (bar_.has_target) bar_.shown_once = true;  // the place asked for is on screen: the jump may come
+    }
   } else if (mode_ == Mode::kMenu) {
     update_replay_picture();
+    update_replay_marks();
     if (ui_->wants_screen_preview()) make_screen_preview();
     if (ui_->page() == Page::kSettings && ui_->tab() == 0) update_still_texture();
     SDL_SetRenderTarget(renderer_, canvas_);

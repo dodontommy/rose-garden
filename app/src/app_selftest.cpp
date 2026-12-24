@@ -182,6 +182,7 @@ void App::selftest_after_frame(uint64_t frame) {
   }
   if (opt_.selftest_phase == kGadgetSelftestPhase) gadget_after_frame(frame);
   if (opt_.selftest_phase == kPlayGadgetSelftestPhase) play_gadget_after_frame(frame);
+  replay_screen_after_frame(frame);  // its own phases only
   if (opt_.selftest_phase != 1) return;
   constexpr size_t kPixels = static_cast<size_t>(ibara::Machine::kScreenWidth) * ibara::Machine::kScreenHeight;
   auto step = [&](const std::string &name, bool ok, const std::string &shot, const std::string &note) {
