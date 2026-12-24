@@ -68,6 +68,24 @@ class Cv1kBlitter {
   std::vector<uint32_t> &vram_for_quick_state() { return vram_; }
   std::vector<uint8_t> &vram_written() { return vram_written_; }
 
+  // The draws the lists ran, for a reader outside the machine (the program's bullet marks, app/src/bullets.h, and
+  // ibara-headless --draws). Not in MAME. Recording reads what draw() already read and changes nothing the machine
+  // computes; it is off (null) unless asked for. Each draw operation of a list, as its ten words stand, and the
+  // origin of the screen clip the list ran with (gfx_clip_x_shadow_, gfx_clip_y_shadow_: the corner of the picture
+  // the list draws, which the scroll registers later show).
+  struct DrawRecord {
+    uint16_t attr, alpha, src_x, src_y;
+    int16_t dst_x, dst_y;
+    uint16_t w, h, tint_r, tint_gb;
+    uint16_t clip_x, clip_y;  // the list's screen clip origin
+    uint32_t list;            // the list's number since recording began (each gfx_exec_w is one)
+  };
+  // Appends each draw run from now on to `log`, which the caller empties when it likes; null stops it. Not state.
+  void set_draw_log(std::vector<DrawRecord> *log) { draw_log_ = log; }
+  // The scroll registers: the corner of the video RAM the screen shows (render).
+  uint32_t scroll_x() const { return gfx_scroll_x_; }
+  uint32_t scroll_y() const { return gfx_scroll_y_; }
+
   // A colour channel as the blending code holds it (clr_t): five bits, more while tinting.
   struct Clr {
     uint8_t r = 0, g = 0, b = 0;
@@ -145,6 +163,8 @@ class Cv1kBlitter {
   uint8_t firmware_port_ = 0;
   int firmware_version_ = -1;
   Watcher *watcher_ = nullptr;
+  std::vector<DrawRecord> *draw_log_ = nullptr;  // set_draw_log; not state
+  uint32_t draw_log_list_ = 0;
 };
 
 }  // namespace ibara

@@ -366,9 +366,10 @@ void App::add_blk_steps() {
       shot_wanted_ = true;  // a screenshot of Black Label's, for blk-data-separate
       return true;
     });
-    // Its PNGs are written on a worker thread: wait for them (or two seconds) before going on.
+    // Its PNGs are written on a worker thread: wait for them (or ten seconds, for a machine busy with the other
+    // groups) before going on.
     S_.push_back([this] {
-      if (st_->shot_native.empty() && st_->stage_frames < 120) return false;
+      if (st_->shot_native.empty() && st_->stage_frames < 600) return false;
       g_blk.blk_shot_native = st_->shot_native;
       g_blk.blk_shot_shown = st_->shot_shown;
       return true;

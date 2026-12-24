@@ -163,6 +163,12 @@ class Machine {
   // A developer's watcher of the blitter's work (Cv1kBlitter::Watcher, ibara-blit kinds); null for none. Changes
   // nothing the machine computes.
   void set_blit_watcher(Cv1kBlitter::Watcher *w) { bus_->blitter().set_watcher(w); }
+  // Every draw the blitter's lists run from now on is appended to `log` (Cv1kBlitter::set_draw_log); null stops it.
+  // Not state, and it changes nothing the machine computes.
+  void set_draw_log(std::vector<Cv1kBlitter::DrawRecord> *log) { bus_->blitter().set_draw_log(log); }
+  // The corner of the video RAM that screen() shows: the blitter's scroll registers at the end of the last frame.
+  uint32_t scroll_x() const { return bus_->blitter().scroll_x(); }
+  uint32_t scroll_y() const { return bus_->blitter().scroll_y(); }
 
   // Whether the sound the speaker gets is kept, from power-on (off by default; the chip runs either way). Set before
   // the first frame.

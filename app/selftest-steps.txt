@@ -146,6 +146,9 @@ rank-story-replay-blk
 rank-story-sums-pink
 rank-story-causes-pink
 rank-story-replay-pink
+bullets-ibara
+bullets-pink
+bullets-marks
 engine-fallback
 ghost-own-ibara
 ghost-other-ibara

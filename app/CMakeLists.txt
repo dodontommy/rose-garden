@@ -113,6 +113,17 @@ if(UNIX AND NOT APPLE)
   target_link_options(RoseGarden PRIVATE -static-libstdc++ -static-libgcc)
   target_link_libraries(RoseGarden PRIVATE ${CMAKE_DL_LIBS})
 endif()
+# bullet-survey: a research tool, not shipped (tools/bullet_survey.cpp): the enemy bullets the game's memory holds against
+# the draws taken for them over a long stretch of play, with the program's own module (src/bullets.*).
+add_executable(bullet-survey tools/bullet_survey.cpp src/bullets.cpp src/bullets_tally.cpp)
+target_link_libraries(bullet-survey PRIVATE ibara-machine ibara-recomp)
+if(MSVC)
+  target_include_directories(bullet-survey PRIVATE src)
+  target_compile_options(bullet-survey PRIVATE /W4 /utf-8)
+else()
+  # As for RoseGarden: src/strings.h must not stand in for the system's <strings.h>.
+  target_compile_options(bullet-survey PRIVATE -iquote ${CMAKE_CURRENT_SOURCE_DIR}/src -Wall -Wextra)
+endif()
 # Where the program's own files go: beside it; in a Mac app, in its Contents/Resources (where SDL_GetBasePath points).
 set(RG_FILES_DIR $<TARGET_FILE_DIR:RoseGarden>)
 if(APPLE)

@@ -4,6 +4,7 @@
 //                [--poke FRAME ADDR:HEX]... [--state-out FRAME FILE]... [--state-in FILE]
 //                [--cpu-timing interpreter|cache] [--engine interpreter|recomp] [--sound-trace FILE]
 //                [--speed-out FILE] [--blit fast|plain] [--watch-pc FILE PC[,PC...]] [--run-ahead N]
+//                [--draws FIRST LAST FILE]
 // Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
 // --game names the game by MAME's set name (game.h: ibara, the default, ibarablk or pinkswts); DIR holds that set's
 // files as MAME names them.
@@ -66,6 +67,10 @@
 // the inputs and pokes from there on. A research aid for what comes late in a credit (docs/notes/findings.md,
 // "Achievements for Black Label and Pink Sweets"): the trace holds only the frames run, so no check uses it. A file is
 // for the build of the runner and the game that wrote it.
+// --draws FIRST LAST FILE writes, for each frame FIRST to LAST, the blitter's draws run in that frame
+// (Machine::set_draw_log): a head of four little-endian fields, the frame (u32), the scroll registers at its end (u16
+// x, u16 y) and the count (u32), then that many Cv1kBlitter::DrawRecord as they lie in memory (28 bytes each,
+// little-endian). A research aid (docs/notes/findings.md, "Enemy bullets"); it changes nothing.
 // Exit 0 when frame N is written, 2 for a bad command line or ROM set, 1 if a trace, picture or sound file cannot be
 // written.
 #include <charconv>
@@ -106,7 +111,7 @@ constexpr const char *kUsage =
     "[--wav OUT.wav] [--ram-window BASE LENGTH] [--ram-every N] [--watch FILE ADDR:LENGTH[,...]] "
     "[--poke FRAME ADDR:HEX]... [--state-out FRAME FILE]... [--state-in FILE] "
     "[--cpu-timing interpreter|cache] [--engine interpreter|recomp] [--sound-trace FILE] [--speed-out FILE] "
-    "[--blit fast|plain] [--watch-pc FILE PC[,PC...]] [--run-ahead N]";
+    "[--blit fast|plain] [--watch-pc FILE PC[,PC...]] [--run-ahead N] [--draws FIRST LAST FILE]";
 
 struct Options {
   std::filesystem::path rom_dir, inputs, trace;
@@ -129,6 +134,8 @@ struct Options {
   std::filesystem::path wav;                             // empty: no sound file
   std::filesystem::path sound_trace;                     // --sound-trace: empty for none
   std::filesystem::path speed_out;                       // --speed-out: empty for none
+  uint64_t draws_first = 0, draws_last = 0;              // --draws: 0 for none
+  std::filesystem::path draws_file;
   bool recomp = false;                                   // --engine recomp
   bool plain_blit = false;                               // --blit plain
   int run_ahead = 0;                                     // --run-ahead: 0 for none
@@ -210,6 +217,18 @@ std::string parse_options(int argc, char **argv, Options &out) {
       out.ram_first = *first;
       out.ram_last = *last;
       out.ram_file = std::filesystem::path(argv[i + 3]);
+      i += 3;
+      continue;
+    }
+    if (name == "--draws") {
+      if (out.draws_first != 0) return "option --draws given twice";
+      if (i + 3 >= argc) return "option --draws needs FIRST LAST FILE";
+      const auto first = parse_count(argv[i + 1]);
+      const auto last = parse_count(argv[i + 2]);
+      if (!first || !last || *last < *first) return "--draws takes two frame numbers, FIRST <= LAST, then a file";
+      out.draws_first = *first;
+      out.draws_last = *last;
+      out.draws_file = std::filesystem::path(argv[i + 3]);
       i += 3;
       continue;
     }
@@ -334,6 +353,8 @@ std::string parse_options(int argc, char **argv, Options &out) {
   if (!out.snaps.empty() && out.snaps.rbegin()->first > out.frames)
     return "--snap asks for frame " + std::to_string(out.snaps.rbegin()->first) + ", past --frames";
   if (out.ram_last > out.frames) return "--ram asks for frame " + std::to_string(out.ram_last) + ", past --frames";
+  if (out.draws_last > out.frames)
+    return "--draws asks for frame " + std::to_string(out.draws_last) + ", past --frames";
   if (!out.vrams.empty() && out.vrams.rbegin()->first > out.frames)
     return "--vram asks for frame " + std::to_string(out.vrams.rbegin()->first) + ", past --frames";
   if (!out.states.empty() && out.states.rbegin()->first > out.frames)
@@ -490,6 +511,12 @@ int run(int argc, char **argv) {
       watch_pc_out << line;
     });
   }
+  std::ofstream draws_out;
+  std::vector<ibara::Cv1kBlitter::DrawRecord> draws;
+  if (opt.draws_first != 0) {
+    draws_out.open(opt.draws_file, std::ios::binary | std::ios::trunc);
+    if (!draws_out) return fail(1, "cannot write the draws " + opt.draws_file.string());
+  }
   long long machine_ns = 0, longest_ns = 0;
   uint64_t frames_run = 0, longest_at = 0;
   std::vector<long long> frame_us, made_us, ahead_us;
@@ -504,6 +531,8 @@ int run(int argc, char **argv) {
       for (size_t k = 0; k < it->second.second.size(); ++k)
         machine.poke_work_ram(it->second.first + static_cast<uint32_t>(k), it->second.second[k]);
     if (frame == opt.cpu_first) machine.set_cpu_trace(cpu_trace.file);
+    draws.clear();
+    machine.set_draw_log(frame >= opt.draws_first && frame <= opt.draws_last ? &draws : nullptr);
     const auto frame_start = std::chrono::steady_clock::now();
     const uint64_t made_before = machine.cpu_engine() ? machine.cpu_engine()->stats().make_ns : 0;
     machine.run_frame();
@@ -519,6 +548,16 @@ int run(int argc, char **argv) {
       longest_at = frame;
     }
     if (frame == opt.cpu_last) machine.set_cpu_trace(nullptr);
+    if (opt.draws_first != 0 && frame >= opt.draws_first && frame <= opt.draws_last) {
+      static_assert(sizeof(ibara::Cv1kBlitter::DrawRecord) == 28);
+      const uint32_t head[3] = {static_cast<uint32_t>(frame),
+                                (machine.scroll_x() & 0xffffu) | ((machine.scroll_y() & 0xffffu) << 16),
+                                static_cast<uint32_t>(draws.size())};
+      draws_out.write(reinterpret_cast<const char *>(head), sizeof head);
+      draws_out.write(reinterpret_cast<const char *>(draws.data()),
+                      static_cast<std::streamsize>(draws.size() * sizeof draws[0]));
+      if (!draws_out) return fail(1, "cannot write the draws " + opt.draws_file.string());
+    }
     trace.frame(machine.frame(), machine.ram_crc(), machine.picture_crc());
     if (sound_out.is_open()) {
       const std::vector<int16_t> &samples = machine.sound();

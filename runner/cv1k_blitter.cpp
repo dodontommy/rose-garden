@@ -658,6 +658,11 @@ void Cv1kBlitter::draw(uint32_t &addr) {
   const uint16_t h = read_word(addr);
   const uint16_t tint_r = read_word(addr);
   const uint16_t tint_gb = read_word(addr);
+  if (draw_log_)
+    draw_log_->push_back({attr, alpha, src_x, src_y, static_cast<int16_t>(dst_x_start),
+                          static_cast<int16_t>(dst_y_start), w, h, tint_r, tint_gb,
+                          static_cast<uint16_t>(gfx_clip_x_shadow_), static_cast<uint16_t>(gfx_clip_y_shadow_),
+                          draw_log_list_});
 
   DrawKind k;
   k.d_mode = static_cast<uint8_t>(attr & 0x0007);
@@ -747,6 +752,7 @@ void Cv1kBlitter::gfx_exec_w(uint32_t data, uint32_t mask) {
   busy_until_ = When::after_nanoseconds(now, blit_delay_ns_);
   cpu_->abort_timeslice();
   exec_list();
+  if (draw_log_) ++draw_log_list_;
   if (watcher_) watcher_->end(Part::exec);
 }
 
