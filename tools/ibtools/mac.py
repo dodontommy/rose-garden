@@ -160,13 +160,18 @@ def run(tree: Path, command: str, args: list[str]) -> int:
     return code
 
 
-def shared_smoke(tree: Path, args: list[str]) -> int:
-    """The self-test on the Mac while this PC builds the Windows program: it passes when both do. InfraError when the
-    Mac is not for this tree or has no room: the caller runs it here."""
+def must_take(tree: Path) -> None:
+    """InfraError when the Mac is not for this tree or has no room."""
     if not fits(tree):
         raise home.InfraError("this tree is older than the self-test's Mac rules")
     if not has_room():
         raise home.InfraError("the Mac has no room")
+
+
+def shared_smoke(tree: Path, args: list[str]) -> int:
+    """The self-test on the Mac while this PC builds the Windows program: it passes when both do. InfraError when the
+    Mac is not for this tree or has no room: the caller runs it here."""
+    must_take(tree)
     with ThreadPoolExecutor(1) as pool:
         built = pool.submit(build.build, tree)
         code = run(tree, "smoke", args)
