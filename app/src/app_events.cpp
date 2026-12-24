@@ -94,6 +94,10 @@ void App::menu_event(const SDL_Event &e) {
     dir_latched_ = true;  // poll_pad_directions: what ended the wait moves nothing while held
     return;
   }
+  if (ui_->page() == Page::kPause && practising() && input_.presses(e, Sys::kPracticeAgain)) {
+    practice_again();  // Start again at one press, from the pause menu too
+    return;
+  }
   if (ui_->page() == Page::kPause && machine_ && !replay_done_) {
     // While paused, frame advance runs the board one frame and keeps it stopped; slow motion lets it go on at half
     // its rate.
@@ -260,13 +264,17 @@ bool App::pump_events() {
           const bool slow = input_.presses(e, Sys::kSlowMotion), step = input_.presses(e, Sys::kFrameAdvance);
           // The rank's story: its key, while the note at a game over shows (it never opens by itself).
           const bool rank = rank_note_on() && input_.presses(e, Sys::kRankStory);
-          if (!key_down || !(shot || menu || slow || step || rank)) input_.handle(e);  // a key that does these is not the game's
+          const bool again = practising() && input_.presses(e, Sys::kPracticeAgain);
+          // A key that does these is not the game's.
+          if (!key_down || !(shot || menu || slow || step || rank || again)) input_.handle(e);
           if (shot)
             shot_wanted_ = true;
           else if (menu)
             pause();
           else if (rank)
             open_rank_live();
+          else if (again)
+            practice_again();
           else if (slow || step)
             play_speed_key(slow ? Sys::kSlowMotion : Sys::kFrameAdvance);
           break;
@@ -378,10 +386,12 @@ bool App::handle_actions() {
         last_tick_ns_ = SDL_GetTicksNS();
         break;
       case Action::kQuitToMenu:
+        practice_end();  // its credit is kept as a replay like any other
         restart_machine();
         ui_->open(Page::kTitle);
         break;
       case Action::kRestartCredit:
+        practice_end();
         restart_machine();
         restart_ = {true, game_->coin_ready_frame, game_->coin_ready_frame + 60, game_->coin_ready_frame + 80};
         ui_->open(Page::kRestarting);
@@ -461,6 +471,15 @@ bool App::handle_actions() {
       case Action::kMuseumPlay: museum_play(ui_->action_index); break;
       case Action::kMuseumStop: museum_stop(); break;
       case Action::kMuseumLoop: museum_view_.loop = !museum_view_.loop; break;
+      case Action::kPracticeOpen: practice_open(); break;
+      case Action::kPracticeLeave: practice_leave(); break;
+      case Action::kPracticeStart: practice_start_now(ui_->practice_setup()); break;
+      case Action::kPracticeMoments: practice_open_replay(ui_->action_index); break;
+      case Action::kPracticeTakeOver: practice_take_over(); break;
+      case Action::kPracticeCancel: practice_cancel(); break;
+      case Action::kPracticeAgain: practice_again(); break;
+      case Action::kPracticeChange: practice_change(); break;
+      case Action::kPracticeTakeOverHere: practice_take_over_here(); break;
     }
   }
   // A screen moved to and not answered for: back to the one before.

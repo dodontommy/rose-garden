@@ -41,6 +41,7 @@ struct Settings {
   std::string language = "auto";  // "auto" (the system's) or a language file's code: "en", "ja"
   bool first_run_done = false;  // the first-start guide is shown once
   std::string last_game = "ibara";
+  bool practice_told = false;  // the Practice page has said, once, that a practice credit is Casual
   // [display]
   int rotation = 0;  // 0, 90, 180, 270: how far the picture is turned clockwise for a turned monitor
   Scaling scaling = Scaling::kFit;

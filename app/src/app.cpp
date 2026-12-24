@@ -12,6 +12,7 @@
 #include "log_info.h"
 #include "machine_engine.h"
 #include "power_on_clock.h"
+#include "practice_state.h"
 #include "run_log.h"
 #include "selftest_groups.h"
 #include "selftest_state.h"
@@ -41,6 +42,13 @@ App::~App() {
   art_job_.cancel();
   museum_reset();  // its job stopped, its textures gone before the renderer
   if (save_job_.valid()) save_job_.wait();  // a state being written is finished
+  // Practice's workers stopped and its textures let go. A start let go cannot be stopped (practice.h): while one is
+  // still being made the window goes first, so the program is gone for the player while it is waited for.
+  practice_retire();
+  bool busy = false;
+  for (const auto &p : practice_retired_) busy = busy || p->busy();
+  if (busy && window_) SDL_HideWindow(window_);
+  practice_retired_.clear();
   st_.reset();
   ui_.reset();
   gadget_window_.close();  // the gadgets' window closes with the game's

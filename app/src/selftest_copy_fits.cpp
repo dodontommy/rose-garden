@@ -15,6 +15,7 @@
 #include "hud.h"
 #include "ink_log.h"
 #include "miniz.h"
+#include "practice_state.h"
 #include "selftest_groups.h"
 #include "selftest_parts.h"
 #include "selftest_state.h"
@@ -197,6 +198,44 @@ bool App::copy_fits(const std::string &file, std::string &note, const std::strin
                      ui_->push(Page::kRecords);
                    },
                    Page::kRecords, true});
+  if (game_ && practice_game(game_->id)) {
+    // The Practice page: from a stage (each row), from your own run (the replays, or the panel with none), and the
+    // dialog said before the first start.
+    auto practice_page = [this](int tab) {
+      return [this, tab] {
+        ui_->open(Page::kTitle);
+        ui_->push(Page::kPractice);
+        if (!practice_ || !practice_->page) practice_open();
+        PracticeChoice c = ui_->practice_choice();
+        c.tab = tab;
+        ui_->set_practice_choice(c);
+        if (tab == 1) practice_replay_picture(ui_->practice_replay());  // as practice_tick shows it
+      };
+    };
+    shots.push_back({"practice-stage", practice_page(0), Page::kPractice, true});
+    shots.push_back({"practice-run", practice_page(1), Page::kPractice, true});
+    // A replay's moments, found, the first one's picture made (each moment selected in turn). Only where asked for by
+    // name (the practice-screen groups): it plays the replay through to find them.
+    if (std::find(only.begin(), only.end(), "practice-moments") != only.end())
+      shots.push_back({"practice-moments",
+                     [this, practice_page] {
+                       practice_page(1)();
+                       if (const std::string e = practice_moments_now(0, 60); e.empty())
+                         ++st_->practice_moments_shown;
+                       else
+                         st_->practice_moments_missing.push_back(e);
+                     },
+                     Page::kPractice, true, [this] { practice_leave(); }});
+    shots.push_back({"practice-told",
+                     [this, practice_page] {
+                       practice_page(0)();
+                       ui_->show_practice_told(true);
+                     },
+                     Page::kTitle, false, [this] {
+                       ui_->show_practice_told(false);
+                       practice_leave();
+                     }});
+  }
   shots.push_back({"replay-end", ui(Page::kReplayEnd), Page::kReplayEnd, true});
   shots.push_back({"restarting", ui(Page::kRestarting)});
   shots.push_back({"game-data", [this, gd_words] {

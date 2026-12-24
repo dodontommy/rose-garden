@@ -183,6 +183,7 @@ void App::run_frame(bool live) {
   if (const std::string e = gadgets_.take_problem(); !e.empty()) warn(e);
   if (st_) versus_after_frame(), games_gadget_after_frame(), games_ach_after_frame(), drop_after_frame(), rank_screen_after_frame();
   ach_.after_frame(*machine_, plain);  // reads too; reports a plain credit's
+  if (practising()) practice_after_frame();  // reads: a life lost, the score
   sound_.clear();
   machine_->take_sound(sound_);
   // Heard already when a run-ahead played it (run_ahead_now: at most its frames back); a board that went back (a
@@ -350,6 +351,7 @@ int App::run_loop() {
     collect_save_job(false);  // a state written in the background: done, or its trouble said
     if (collect_rank_job()) poke();  // a replay's rank story told
     if (collect_pick() | collect_check() | collect_update()) poke();
+    if (practice_tick()) poke();
     offer_update_if_calm();
     int ran = 0;
     if (machine_) {

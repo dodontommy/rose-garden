@@ -184,6 +184,8 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
       s.first_run_done = v.b;
     } else if (key == "general.last_game" && v.type == T::kString) {
       s.last_game = v.s;
+    } else if (key == "general.practice_told" && v.type == T::kBool) {
+      s.practice_told = v.b;
     } else if (key == "display.rotation" && v.type == T::kInt) {
       s.rotation = static_cast<int>(((v.i % 360 + 360) % 360) / 90 * 90);
     } else if (key == "display.fullscreen" && v.type == T::kBool) {
@@ -332,7 +334,9 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   o << "[general]\n";
   o << "language = " << quoted(s.language) << "  # auto (the system's), or a file in lang/: en, ja\n";
   o << "first_run_done = " << (s.first_run_done ? "true" : "false") << "\n";
-  o << "last_game = " << quoted(s.last_game) << "\n\n";
+  o << "last_game = " << quoted(s.last_game) << "\n";
+  o << "practice_told = " << (s.practice_told ? "true" : "false")
+    << "  # the Practice page has said that a practice credit is Casual\n\n";
   o << "[display]\n";
   const char *windows[] = {"window", "borderless", "exclusive"};
   const char *scalings[] = {"fit", "integer", "stretch"};

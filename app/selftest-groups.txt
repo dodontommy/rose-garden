@@ -61,6 +61,9 @@ tall: base
 tall-pink: pink
 tall-blk: blk
 bullets-screen: base
+practice-screen: base
+practice-screen-blk: blk
+practice-screen-pink: pink
 select: blk pink first-starts
 gadget-screen: blk pink
 # museum-screen and museum-screen-play make Ibara's museum from nothing, a thread a run flat out: after `clip`, so

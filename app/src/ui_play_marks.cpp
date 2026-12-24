@@ -91,6 +91,15 @@ void Ui::draw_play_marks(const UiState &st, int width, int height, float now) {
           rgb(kGold), st.replay_progress);
   else if (st.fast)
     plate(tr(S::kBadgeFast), "×3", rgb(kGold), -1);
+  const PracticeView &pv = st.practice;
+  const bool practising = pv.active && !st.replay;
+  if (practising) {
+    // In practice: the place, this sitting's tries and best, and the Start again key (a binding of its own).
+    std::string hint = fmt(tr(S::kPracticeTry), std::to_string(std::max(1, pv.tries)));
+    if (pv.best >= 0) hint += "  ·  " + fmt(tr(S::kPracticeBest), shown_score(pv.best));
+    if (!pv.again_key.empty()) hint += "  ·  " + fmt(tr(S::kPracticeAgainHint), pv.again_key);
+    plate(tr(S::kPractice) + std::string("  ") + pv.what, hint, rgb(kCrimson), -1);
+  }
   if (st.stepping)
     plate(tr(S::kBadgeStep), fmt(tr(S::kBadgeStepHint), st.step_key), rgb(kViolet), -1);
   else if (st.slow)
@@ -98,7 +107,26 @@ void Ui::draw_play_marks(const UiState &st, int width, int height, float now) {
   // After a game over: the rank's story is a key away. Quiet, and never in the way of the next credit.
   if (st.rank_note && !st.rank_key.empty())
     plate(tr(S::kRankStory), fmt(tr(S::kRankNoteHint), st.rank_key), rgb(kTealLight), -1);
-  if (st.casual && !st.replay) {
+  if (practising && pv.prompt > 0) {
+    // After a life lost: a moment's choice to start again, in the middle of the screen, going as its bar runs out.
+    in_strip.reset();
+    const float W = static_cast<float>(W_), H = static_cast<float>(H_), a = std::clamp(pv.prompt * 6, 0.0f, 1.0f);
+    const std::string title = tr(S::kPracticePromptTitle);
+    const std::string key = pv.again_key.empty() ? std::string() : fmt(tr(S::kPracticeAgainHint), pv.again_key);
+    const float kw = text_.width(key, Weight::kBold, 22 * u);
+    const float tw = type_width(title, Face::kLarge, 2, Weight::kBold, 30 * u);
+    const float w = std::round(std::max(tw, kw) + 96 * u), h = std::round(130 * u);
+    const float px = std::round((W - w) / 2), py = std::round(H * 0.62f - h / 2);
+    const InkLog::Region in_prompt(ink_log(), "the practice prompt", SDL_FRect{px, py, w, h});
+    fill_rect(r_, {px, py, w, h}, rgb(kDeepNavy, 0.9f * a));
+    fill_rect(r_, {px, py, std::round(5 * u), h}, rgb(kCrimson, a));
+    type_mid(title, px + 48 * u, py + 40 * u, Face::kLarge, 2, Weight::kBold, 30 * u, rgb(kCream, a));
+    text_mid(text_, key, px + 48 * u, py + 84 * u, Weight::kBold, 22 * u, rgb(kGold, a));
+    fill_rect(r_, {px + 48 * u, py + h - 20 * u, std::round((w - 96 * u) * std::clamp(pv.prompt, 0.0f, 1.0f)),
+                   std::round(4 * u)},
+              rgb(kGold, 0.9f * a));
+  }
+  if (st.casual && !st.replay && !practising) {
     // The casual mark: small and quiet, at the foot of the same side.
     const std::string c = tr(S::kBadgeCasual);
     const float tw = type_width(c, Face::kSmall, 2, Weight::kBold, 17 * u);

@@ -121,6 +121,9 @@ struct App::SelfTest {
   int free_coin_frames = 0, free_start_frames = 0;
   uint64_t free_first_coin = 0, free_first_start = 0;
   bool free_reached = false;
+  // copy-fits' practice-moments page (practice-screen groups): times its moments and picture came, and did not.
+  int practice_moments_shown = 0;
+  std::vector<std::string> practice_moments_missing;
   HudText free_hud;
   // Save states: the trouble met, the size of the last machine state, and state-exact's two runs (the frame saved
   // at, and the RAM and picture CRCs 300 frames on, the first time and after the load).

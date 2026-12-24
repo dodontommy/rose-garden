@@ -20,6 +20,7 @@
 #include "draw.h"
 #include "games.h"
 #include "museum_view.h"
+#include "practice_view.h"
 #include "records_view.h"
 #include "settings.h"
 #include "strings.h"
@@ -39,7 +40,7 @@ struct RankView;    // rank_view.h
 // or over the replays, the end of a replay or the Records page.
 enum class Page { kWelcome, kRomCheck, kScreenChoice, kOrientation, kControlsIntro, kGameSelect, kTitle, kPause, kSettings, kAbout,
                   kRestarting, kControls, kStates, kReplays, kReplayEnd, kGameData, kUpdate, kRecords, kMuseum,
-                  kRankStory };
+                  kRankStory, kPractice };
 
 // kAdd: on the Controls page, bind a further input to a cell, keeping the one it has.
 enum class Nav { kUp, kDown, kLeft, kRight, kConfirm, kBack, kPrevTab, kNextTab, kAlt, kAdd };
@@ -67,7 +68,13 @@ enum class Action { kPlay, kResume, kRestartCredit, kQuitToMenu, kQuit, kOperato
                     // The rank's story: of a replay of the list (action_index), of the player's best credit kept
                     // (the Records page), of the replay ended; one of its moments watched in the replay (action_index,
                     // in the credit Ui::rank_credit); the page closed.
-                    kRankOfReplay, kRankOfBest, kRankOfReplayEnded, kRankMoment, kRankClose };
+                    kRankOfReplay, kRankOfBest, kRankOfReplayEnded, kRankMoment, kRankClose,
+                    // Practice (practice_view.h): the page opened or left; a start from a stage or boss as
+                    // practice_choice() says; a replay's moments asked for (action_index: its place in the page's
+                    // list) and a moment taken over (practice_choice().moment); a start being made let go; Start
+                    // again; back to the page from play; the replay watched taken over where it is.
+                    kPracticeOpen, kPracticeLeave, kPracticeStart, kPracticeMoments, kPracticeTakeOver,
+                    kPracticeCancel, kPracticeAgain, kPracticeChange, kPracticeTakeOverHere };
 
 // The game data panel's facts about one game, from the program.
 struct GameDataView {
@@ -205,6 +212,7 @@ struct UiState {
   bool rank_note = false;
   std::string rank_key;
   bool seeking = false;  // a replay runs on to a moment of it (the restart page says so)
+  PracticeView practice;  // on the Practice page, the pause menu in practice, and the marks over practice
 };
 
 // The title menu's rows, in 1080ths of the screen's height (type-descenders, in the self-test, draws at them): nine
@@ -351,6 +359,35 @@ class Ui {
   // Where the last draw put a target of the mouse's (its kind and index, as the page's draw gave them), for the
   // self-test's clicks: false when it was not drawn.
   bool hit_rect(int kind, int index, SDL_FRect &out) const;
+
+  // The Practice page (ui_practice.cpp): what the player chose there, which the program reads for a start and keeps
+  // for each game (`practice_changed` set when it changes); the page's tab (0 from a stage, 1 from your own run), its
+  // row on the first tab and, on the second, whether the moments are open and which replay and moment are selected.
+  const PracticeChoice &practice_choice() const { return practice_; }
+  void set_practice_choice(const PracticeChoice &c);
+  bool practice_changed = false;
+  int practice_tab() const { return practice_.tab; }
+  int practice_row() const { return practice_row_; }
+  int practice_row_count() const;
+  bool practice_moments_open() const { return practice_level_ == 1; }
+  int practice_replay() const { return practice_replay_; }
+  int practice_moment() const { return practice_moment_; }
+  // Where the page stands on From your own run: the list of replays (level 0) or one's moments (1), the replay and
+  // the moment selected (the program's: the replay and moment taken over last, as the page opens and as found).
+  void set_practice_place(int level, int replay, int moment) {
+    practice_level_ = level == 1 ? 1 : 0;
+    practice_replay_ = std::max(0, replay);
+    practice_moment_ = std::max(0, moment);
+  }
+  // The page's dialog, said once before the first practice start ever (Settings::practice_told), is up.
+  bool practice_telling() const { return practice_ask_; }
+  void show_practice_told(bool on) {  // the self-test's copy-fits: the dialog drawn without a start asked for
+    practice_ask_ = on;
+    practice_ask_sel_ = 0;
+    practice_ask_t0_ = now_ - 1;
+  }
+  // The values a start from a stage would be made with now, as the page shows them (the usual ones until changed).
+  PracticeSetup practice_setup() const;
 
  private:
   struct Item;
@@ -641,6 +678,29 @@ class Ui {
   std::string ask_body_;
   bool under_ = false;
   float states_ax_ = -1, states_ay_ = 0;  // the selected slot's frame, gliding: column and row
+  // The Practice page (ui_practice.cpp).
+  struct PracticeRow;
+  std::vector<PracticeRow> practice_rows() const;
+  void practice_nav(Nav n);
+  void practice_adjust(int row_id, int dir);
+  // The usual values of the entry chosen, while the player has not changed them (PracticeChoice::set).
+  void practice_follow_usual();
+  void practice_start();  // Start chosen: said once (practice_ask_), then asked of the program
+  void ask_practice_told();  // the dialog said once, over the Practice page or a replay's pause (Take over here)
+  void practice_ask_nav(Nav n);
+  void draw_practice(const UiState &st);
+  void draw_practice_stage(const UiState &st, float top);
+  void draw_practice_run(const UiState &st, float top);
+  void draw_practice_told(const UiState &st);
+  void draw_practice_preparing(const UiState &st);
+  // The rank's gauge in `g`: `raw` as the game holds it, the marks of the offer, and the line that says what it means.
+  void draw_rank_gauge(const PracticeView &v, const SDL_FRect &g, uint32_t raw, const RankOffer &offer, float a);
+  PracticeChoice practice_;
+  int practice_row_ = 0, practice_level_ = 0, practice_replay_ = 0, practice_moment_ = 0;
+  float practice_moment_scroll_ = 0, practice_replay_scroll_ = 0;
+  bool practice_ask_ = false;
+  int practice_ask_sel_ = 0;
+  float practice_ask_t0_ = 0;
 };
 
 }  // namespace rg

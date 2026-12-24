@@ -2273,3 +2273,82 @@ Found on 2026-12-23 by the practice screen's Black Label group on the Mac: SIGBU
   old constructor and `reset()`), the group's process ends with SIGBUS (exit -10) in this step; with the constructor
   corrected and the old `reset()`, the same. Windows and Linux were not tried here; their code is unchanged but for
   the order of the constructor's two protections.
+
+## The Practice screen (the `practice-screen` task, 2026-12-24)
+
+The page is `ui_practice.cpp`, the program's side `app_practice.cpp` (`practice_state.h`); the engine (`practice.*`)
+is used as it is.
+
+- **What each game offers**: a row for each value `PracticeGame::has` holds and nothing else. Ibara: lives, bombs,
+  shot power, options and their type (7), medal chain, rank. Black Label: the weapon (2) and its custom type (A–D),
+  lives, bombs, shot power, options, medal chain, rank. Pink Sweets: the character (4), lives, shot power (given as the
+  game's own power items, so it is raised, never lowered, from what the start has), options, shield charge (by
+  eighths), rank. Bomb pieces are not offered (the task's list is power, bombs, lives, medal, shield).
+- **What is usual** (each place's values until the player changes one): measured with the headless runner (factory
+  EEPROM, cache timing) at each game's first frame of stage 1 (Ibara frame 1881, Black Label 2111, Pink Sweets 2059):
+  lives 2, bombs 0, shot power 0, options 0, medal 0, shield 0 in all three; so stage 1's start offers those. Further
+  on, lives and bombs stay as a credit begins and the medal chain at none (a chain is the player's own doing).
+  GUESS: shot power, options and the shield at their most for every later stage and every boss, as a player who got
+  there mostly has them; not measured from players' replays (the replays read for the rank do not keep them). An EEPROM
+  whose operator settings give more lives at the start still shows 2: the page sets every value it shows, so the board
+  holds what it showed either way.
+- **The rank's gauge** is drawn as play draws it: Ibara's and Pink Sweets' as the rank gadget (`rank_fill`), empty at
+  the top the difficulty gives (read from the board behind the menus, `rank_tops` + step × difficulty; 0xE00000, the
+  factory difficulty's, while the table is not there yet); Black Label's as the game's own gauge (empty at 0xFFFFFF).
+  Left and right move it by a fortieth of the gauge and stop on each mark they pass. The marks: the player's lowest,
+  usual (the median) and highest from `rank_offer`, or with no replay reaching the place one mark, the reference
+  credit's (`rank_table`). The line beside it says what the choice is against those marks. A rank easier than the
+  ceiling the game holds becomes the ceiling (`practice_set_values`), as play would.
+- **The pictures**: made on a worker the first time the page opens (each stage's start 150 frames on, then each boss
+  90 frames after it comes) and kept in `{data}/<game>/cache/practice-<entry>.bin` (the upright 240 × 320 picture,
+  deflated). A boss's picture runs its stage on from its start with nothing pressed and the ship kept from harm as
+  `practice_start` keeps it (the game's own time without harm held up, a life lost given back), to `boss_here`: done in
+  the worker's own loop rather than by a boss start, because `practice_start` cannot be stopped and a boss start takes
+  20–40 s, which leaving the page or quitting would have to wait for; this loop stops within a frame. The worker waits
+  while a start is being made, and stops when the page is left (a stage start it is in, a few seconds, runs out).
+  Measured here (this Linux PC, the group `practice-screen` alone): stage 1's picture within the group's first
+  seconds, the stage 2 start from the page 6.1 s.
+- **From your own run**: the player's replays, not practice credits (their start was chosen, not played, and
+  `ReplayPlayer::seek` does not move its index of writes, so a seek in one would miss the writes before it). A replay's
+  moments come from `ReplaySeek` (its worker, or the moments file beside it); the moments listed are the credit's
+  start, stages, bosses (100,000 and up the stage's boss, below a mid-boss), lives lost, bombs, extends and continues.
+  The moment's picture is a board of the replay's seeked on a worker to the frame before it and that frame played, so
+  it is the frame's own picture and the board taken over is the replay's own there. Take over here moves that board
+  into play and cuts the recording at the frame as `practice_take_over` would have made it by playing from power-on
+  (presses let go by then, those held, the writes; Casual; "take over at FRAME of FILE"): the same credit in under a
+  second instead of the whole replay played again. The group checks the board against the replay's own playback to
+  that frame (work RAM's CRC) and the picture shown against the board's.
+- **The replay bar**: there is none yet (the `replay-screen` task has not been done). Its one button is the replay's
+  pause menu's Take over here, a press from the pause; it takes over the board watched where it is, in the same way.
+- **In practice**: a plate (PRACTICE, the place, this sitting's tries and best score, the Start again binding); Start
+  again is a binding of its own (`practice_again`, F5 and the pad's LT; LB is the rank story's, whose note never shows
+  in practice, but the Controls page would mark the two red as sharing it), in play and on the pause menu, through `PracticeCredit::again`. After a life lost (the ship's
+  state going to 0xE0, `MomentWatch`) or a game over a panel shows the binding for 4 s. Each try's replay is kept like
+  any other credit's. The pause menu in practice offers Start again and Change the start (back to the page, the board
+  behind the menus powered on again). Boss starts are kept in memory for the next try (`PracticeKeep`); after three
+  bosses the keep is let go (each kept state is some 40 MB).
+- **Casual, said once**: before the first practice start ever, a dialog says a practice credit earns nothing; once
+  answered `practice_told = true` is kept in settings.toml and it is not shown again. A first practice start from a
+  replay's pause (Take over here) gets the same dialog, over the pause.
+- **Remembered**: the last choice for each game (tab, place, ship, values, rank, the replay and moment taken over) in
+  `{data}/<game>/practice.txt`, written as it changes. The page opens on the list of replays (Change the start after a
+  take-over too), the replay taken over from selected; opening it selects the moment taken over once its moments are
+  found. The group reads the file back as a new start would (the page given nothing, the moment moved to the replay's
+  last) and checks the page lands there.
+- **A start being made** cannot be stopped (`practice_start` has no way to be asked), nor a stage start the pictures'
+  worker is in: Back lets a start go and its credit is dropped when it is done. Nothing in the menus waits for them: a
+  pictures' worker asked to stop runs out beside the next one as the page opens again, and a game's practice let go
+  (another game chosen, the game stopped) is kept until its workers are done. Only quitting waits, with the window
+  already hidden, so the program is gone for the player meanwhile (up to a boss start's 20–40 s just after one was let
+  go).
+- **Two recompiled boards on one thread, on a Mac (Apple Silicon).** The group `practice-screen-blk` ended on SIGBUS
+  (signal 10) on the owner's Mac, half-way, and nowhere else. `runner/recomp/exec_memory.cpp` keeps the recompiler's
+  code in one `MAP_JIT` mapping there, whose writing and running `pthread_jit_write_protect_np` switches for the whole
+  thread, not for one board; and `ExecMemory`'s constructor and its `reset()` (each state loaded: `forget_all`) end
+  switched to writing, until that board next makes code. A second recompiled board made on the thread the board behind
+  the menus plays on (the run tab's preview board) so left that thread unable to run the menus board's blocks, and the
+  menus board faulted at the first block it ran without making one first: a matter of what its game was doing, hence
+  one game of three. On Windows and Linux each board's pages are protected on their own and nothing is shared. The
+  program now puts the thread back to running (`jit_run_here`, practice_state.h) after making or seeking such a board;
+  the better fix is in `exec_memory.cpp` (end each switch to writing with the thread switched back to running), outside
+  this task's paths. Only the build of it was tried here (Linux, where it does nothing).

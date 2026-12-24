@@ -43,7 +43,8 @@ std::vector<Ui::Item> Ui::items(Page p) const {
   switch (p) {
     case Page::kTitle:
       return {{kIdPlay, S::kPlay, S::kPlayNote, K::kAction},
-              {kIdPractice, S::kPractice, S::kPracticeNote, K::kLocked},
+              // Locked for a game practice does not know (none of this release's).
+              {kIdPractice, S::kPractice, S::kPracticeNote, st_ && !st_->practice.known ? K::kLocked : K::kLink},
               {kIdReplays, S::kReplays, S::kReplaysNote, K::kLink},
               {kIdSettings, S::kSettings, S::kSettingsNote, K::kLink},
               {kIdControls, S::kControls, S::kControlsNote, K::kLink},
@@ -53,12 +54,21 @@ std::vector<Ui::Item> Ui::items(Page p) const {
               {kIdGames, S::kGamesKey, S::kGamesNote, K::kLink},
               {kIdQuit, S::kQuit, S::kQuitNote, K::kAction}};
     case Page::kPause:
-      if (st_ && st_->replay)  // a replay playing: watched, not played
+      if (st_ && st_->replay)  // a replay playing: watched, not played; practice takes it over where it is
         return {{kIdResume, S::kResume, S::kResumeNote, K::kAction},
+                {kIdTakeOverHere, S::kPracticeTakeOver, S::kPracticeTakeOverNote,
+                 st_->practice.known ? K::kAction : K::kLocked},
                 {kIdRestartReplay, S::kRestartReplay, S::kRestartReplayNote, K::kAction},
                 {kIdSettings, S::kSettings, S::kSettingsNote, K::kLink},
                 {kIdControls, S::kControls, S::kControlsNote, K::kLink},
                 {kIdStopReplay, S::kStopReplay, S::kStopReplayNote, K::kAction}};
+      if (st_ && st_->practice.active)  // a practice credit: its start again, or another start
+        return {{kIdResume, S::kResume, S::kResumeNote, K::kAction},
+                {kIdPracticeAgain, S::kPracticeAgain, S::kPracticeAgainNote, K::kAction},
+                {kIdPracticeChange, S::kPracticeChange, S::kPracticeChangeNote, K::kAction},
+                {kIdSettings, S::kSettings, S::kSettingsNote, K::kLink},
+                {kIdControls, S::kControls, S::kControlsNote, K::kLink},
+                {kIdQuitToMenu, S::kQuitToMenu, S::kQuitToMenuNote, K::kAction}};
       return {{kIdResume, S::kResume, S::kResumeNote, K::kAction},
               {kIdSave, S::kSaveState, S::kSaveStateNote, K::kLink},
               {kIdLoad, S::kLoadState, S::kLoadStateNote, K::kLink},
@@ -183,17 +193,25 @@ int Ui::count(Page p) const {
     case Page::kRecords: return st_ ? static_cast<int>(st_->records.achievements.size()) : 0;
     case Page::kMuseum: return st_ && st_->museum ? static_cast<int>(st_->museum->pictures.size()) : 0;
     case Page::kRankStory: return rank_moments();
+    case Page::kPractice: return practice_row_count();
     default: return static_cast<int>(items(p).size());
   }
 }
 
 int Ui::selection(Page p) const {
+  if (p == Page::kPractice)  // the row, the replay or the moment, as the page shows them
+    return practice_.tab == 0 ? practice_row_ : practice_level_ == 0 ? practice_replay_ : practice_moment_;
   const auto it = sel_.find(p);
   return it == sel_.end() ? 0 : it->second;
 }
 
 void Ui::set_selection(Page p, int i) {
   const int n = std::max(1, count(p));
+  if (p == Page::kPractice) {
+    (practice_.tab == 0 ? practice_row_ : practice_level_ == 0 ? practice_replay_ : practice_moment_) =
+        std::clamp(i, 0, n - 1);
+    return;
+  }
   sel_[p] = std::clamp(i, 0, n - 1);
 }
 
@@ -221,6 +239,8 @@ void Ui::set_states_saving(bool save) {
 
 void Ui::open(Page p) {
   stack_.clear();
+  practice_ask_ = false;  // the dialog said once belongs to the page it was asked over
+  if (p == Page::kPractice) practice_level_ = 0;
   if (p == Page::kTitle) stack_.push_back(Page::kGameSelect);  // the level above every game's own menu
   stack_.push_back(p);
   page_t0_ = now_;
@@ -259,6 +279,10 @@ void Ui::enter_game() {
 void Ui::push(Page p) {
   stack_.push_back(p);
   page_t0_ = now_;
+  if (p == Page::kPractice) {  // opened again (Change the start too): on the list of replays, no dialog up
+    practice_level_ = 0;
+    practice_ask_ = false;
+  }
   if (p == Page::kAbout) scroll_ = scroll_anim_ = 0;
   if (p == Page::kSettings) sel_[Page::kSettings] = 0;
   if (p == Page::kMuseum) {
@@ -338,6 +362,25 @@ void Ui::back() {
         return;
       }
       break;
+    case Page::kPractice:
+      // The question is let be, a start being made let go, the moments closed; else back to the title menu.
+      play(UiSound::kBack);
+      if (practice_ask_) {
+        practice_ask_ = false;
+        return;
+      }
+      if (st_ && st_->practice.preparing) {
+        actions.push_back(Action::kPracticeCancel);
+        return;
+      }
+      if (practice_.tab == 1 && practice_level_ == 1) {
+        practice_level_ = 0;
+        return;
+      }
+      actions.push_back(Action::kPracticeLeave);
+      if (stack_.size() > 1) stack_.pop_back();
+      page_t0_ = now_;
+      return;
     default: break;
   }
   if (stack_.size() <= 1) return;
@@ -370,6 +413,7 @@ bool Ui::animating(float now) const {
   if (now - toast_t0_ < 3.3f || now - shake_t0_ < 0.35f) return true;
   if (note_session_ && note_seen_ < kSessionNoteFor && page() == Page::kTitle) return true;  // the session note's time
   if (now - page_t0_ < 1.4f || (ask_ && now - ask_t0_ < 0.8f)) return true;
+  if (practice_ask_ && now - practice_ask_t0_ < 0.8f) return true;  // the practice dialog easing in
   if (art_.ok() && now - art_.appeared_at < 2.6f) return true;  // the art fading in, the sky settling
   if (page() == Page::kRestarting) return true;
   if (page() == Page::kMuseum && st_ && st_->museum) {
@@ -386,6 +430,13 @@ bool Ui::animating(float now) const {
     }
   }
   if (page() == Page::kRankStory && st_ && st_->rank_reading) return true;  // its progress
+  if (page() == Page::kPractice && st_) {
+    // A start being made, pictures and ranks coming, a replay's moments being found: each shows as it comes.
+    const PracticeView &v = st_->practice;
+    if (v.preparing || v.ranks_reading || v.pictures_made < static_cast<int>(v.entries.size()) ||
+        (v.replay_open >= 0 && !v.moments_complete) || practice_ask_)
+      return true;
+  }
   if (st_ && (st_->saving || (st_->art_progress >= 0 && page() == Page::kWelcome) || !st_->data.busy.empty() ||
               st_->update_checking))
     return true;
@@ -566,6 +617,15 @@ void Ui::draw(const UiState &st, int width, int height, float now) {
     }
     hits_.clear();  // the page under the question takes no clicks
     draw_screen_ask(st);
+  } else if (text_.ok() && practice_ask_ && page() == Page::kPause) {
+    // A replay's Take over here before the first practice start: the dialog said once, over its pause.
+    {
+      const InkLog::Mute under(ink_log());
+      under_ = true;
+      draw_page(st);
+      under_ = false;
+    }
+    draw_practice_told(st);
   } else if (text_.ok()) {
     draw_page(st);
   }
@@ -589,6 +649,7 @@ void Ui::draw_page(const UiState &st) {
     case Page::kRecords: draw_records(st); break;
     case Page::kMuseum: draw_museum(st); break;
     case Page::kRankStory: draw_rank(st); break;
+    case Page::kPractice: draw_practice(st); break;
     case Page::kScreenChoice:
       if (screen_choice_in_settings())
         draw_screen_choice(st);

@@ -36,6 +36,7 @@ namespace rg {
   X(ActMenu) \
   X(ActMove) \
   X(ActPause) \
+  X(ActPracticeAgain) \
   X(ActRankStory) \
   X(ActRapidBomb) \
   X(ActRapidC) \
@@ -386,6 +387,7 @@ namespace rg {
   X(NoteFrameAdvance) \
   X(NoteMove) \
   X(NotePause) \
+  X(NotePracticeAgain) \
   X(NoteRankStory) \
   X(NoteService) \
   X(NoteShot) \
@@ -437,7 +439,81 @@ namespace rg {
   X(Player2Line) \
   X(PlayerN) \
   X(Practice) \
+  X(PracticeAgain) \
+  X(PracticeAgainHint) \
+  X(PracticeAgainNote) \
+  X(PracticeBest) \
+  X(PracticeBombs) \
+  X(PracticeBossN) \
+  X(PracticeBossWait) \
+  X(PracticeChange) \
+  X(PracticeChangeNote) \
+  X(PracticeCharacter) \
+  X(PracticeCharacterN) \
+  X(PracticeCustom) \
+  X(PracticeFailed) \
+  X(PracticeLives) \
+  X(PracticeMarkHigh) \
+  X(PracticeMarkLow) \
+  X(PracticeMarkRef) \
+  X(PracticeMarkUsual) \
+  X(PracticeMedal) \
+  X(PracticeMomentBomb) \
+  X(PracticeMomentContinue) \
+  X(PracticeMomentCredit) \
+  X(PracticeMomentExtend) \
+  X(PracticeMomentLifeLost) \
+  X(PracticeMomentMidBoss) \
+  X(PracticeMoments) \
+  X(PracticeMomentsReading) \
   X(PracticeNote) \
+  X(PracticeNotReached) \
+  X(PracticeOptionType) \
+  X(PracticeOptions) \
+  X(PracticePictureFailed) \
+  X(PracticePictureMaking) \
+  X(PracticePower) \
+  X(PracticePreparing) \
+  X(PracticePreparingBoss) \
+  X(PracticePreparingStage) \
+  X(PracticePromptTitle) \
+  X(PracticeRank) \
+  X(PracticeRankBelow) \
+  X(PracticeRankBeyond) \
+  X(PracticeRankEasier) \
+  X(PracticeRankFrom) \
+  X(PracticeRankHarder) \
+  X(PracticeRankHighest) \
+  X(PracticeRankLeast) \
+  X(PracticeRankLowest) \
+  X(PracticeRankMost) \
+  X(PracticeRankNoReplays) \
+  X(PracticeRankReading) \
+  X(PracticeRankRefEasier) \
+  X(PracticeRankRefHarder) \
+  X(PracticeRankReference) \
+  X(PracticeRankUsual) \
+  X(PracticeRunEmptyBody) \
+  X(PracticeRunEmptyTitle) \
+  X(PracticeShield) \
+  X(PracticeStageN) \
+  X(PracticeStart) \
+  X(PracticeStartNote) \
+  X(PracticeTabRun) \
+  X(PracticeTabStage) \
+  X(PracticeTakeOver) \
+  X(PracticeTakeOverNote) \
+  X(PracticeToldBody) \
+  X(PracticeToldStart) \
+  X(PracticeToldTitle) \
+  X(PracticeTry) \
+  X(PracticeTypeN) \
+  X(PracticeUsualKey) \
+  X(PracticeValueNote) \
+  X(PracticeWeapon) \
+  X(PracticeWeaponN) \
+  X(PracticeWhere) \
+  X(PracticeWhereNote) \
   X(PressKey) \
   X(Preview) \
   X(PreviewDetail) \

@@ -11,6 +11,7 @@
 #include "log_info.h"
 #include "machine_engine.h"
 #include "power_on_clock.h"
+#include "practice_state.h"
 #include "run_log.h"
 #include "selftest_groups.h"
 #include "selftest_state.h"
@@ -102,6 +103,8 @@ void App::stop_game() {
   still_tex_look_ = -1;
   paused_ahead_marks_.clear();
   paused_ahead_frame_ = ~uint64_t{0};
+  practice_end();
+  practice_retire();  // the game's practice: its workers stopped (a busy one let finish on its own)
   player_.reset();
   replay_done_ = false;
   art_job_.cancel();

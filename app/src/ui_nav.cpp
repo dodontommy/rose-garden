@@ -192,6 +192,23 @@ void Ui::activate(const Item &it) {
       actions.push_back(Action::kMuseumOpen);
       push(Page::kMuseum);
       return;
+    case kIdPractice:
+      play(UiSound::kConfirm);
+      practice_level_ = 0;
+      practice_ask_ = false;
+      actions.push_back(Action::kPracticeOpen);
+      push(Page::kPractice);
+      return;
+    case kIdPracticeAgain: play(UiSound::kConfirm); actions.push_back(Action::kPracticeAgain); return;
+    case kIdPracticeChange: play(UiSound::kConfirm); actions.push_back(Action::kPracticeChange); return;
+    case kIdTakeOverHere:
+      if (!set_.practice_told) {  // a first practice start: the credit is Casual, said before it begins
+        ask_practice_told();
+        return;
+      }
+      play(UiSound::kConfirm);
+      actions.push_back(Action::kPracticeTakeOverHere);
+      return;
     case kIdRestartReplay:
     case kIdWatchAgain: play(UiSound::kConfirm); actions.push_back(Action::kRestartReplay); return;
     case kIdStopReplay:
@@ -320,6 +337,10 @@ void Ui::nav(Nav n, Device d) {
     return;
   }
   const Page p = page();
+  if (practice_ask_ && p == Page::kPause) {  // the dialog over a replay's pause takes every press
+    practice_ask_nav(n);
+    return;
+  }
   if (n == Nav::kBack) {
     back();
     return;
@@ -346,6 +367,10 @@ void Ui::nav(Nav n, Device d) {
   }
   if (p == Page::kRankStory) {
     rank_nav(n);
+    return;
+  }
+  if (p == Page::kPractice) {
+    practice_nav(n);
     return;
   }
   if (p == Page::kScreenChoice) {
@@ -489,6 +514,15 @@ void Ui::mouse_move(float x, float y) {
     if (!inside(h.r, x, y)) continue;
     device_ = Device::kMouse;
     if (page() == Page::kMuseum) return;  // its targets answer a click, not the pointer passing over
+    if (h.kind == 15) return;  // the strip's pictures change nothing until clicked
+    if (h.kind >= 11 && h.kind <= 14) {  // the Practice page's rows, replays, moments and dialog buttons
+      int &at = h.kind == 11 ? practice_row_ : h.kind == 12 ? practice_replay_ : h.kind == 13 ? practice_moment_
+                                                                                              : practice_ask_sel_;
+      if (h.kind == 12 && practice_level_ != 0) return;
+      if (at != h.index) play(UiSound::kMove);
+      at = h.index;
+      return;
+    }
     if (h.kind == 7) {  // a cell of the Controls page
       if (h.index / 3 != selection(Page::kControls) || h.index % 3 != ctl_col_) play(UiSound::kMove);
       sel_[Page::kControls] = h.index / 3;
@@ -552,6 +586,19 @@ void Ui::mouse_down(float x, float y, int button) {
       }
     return;
   }
+  if (practice_ask_ && page() == Page::kPause) {  // the dialog over a replay's pause: its buttons, or a right click
+    if (button == SDL_BUTTON_RIGHT) {
+      practice_ask_nav(Nav::kBack);
+      return;
+    }
+    for (const Hit &h : hits_)
+      if (button == SDL_BUTTON_LEFT && h.kind == 14 && inside(h.r, x, y)) {
+        practice_ask_sel_ = h.index;
+        practice_ask_nav(Nav::kConfirm);
+        return;
+      }
+    return;
+  }
   if (button == SDL_BUTTON_RIGHT) {
     back();
     return;
@@ -568,6 +615,39 @@ void Ui::mouse_down(float x, float y, int button) {
     const Page p = page();
     if (p == Page::kMuseum && h.kind != 4) {  // its own targets (the keys along the foot as everywhere)
       museum_mouse(h.kind, h.index, x, h.r);
+      return;
+    }
+    if (p == Page::kPractice) {
+      // A row chosen (Start starts), a value's chevron, a replay (its moments), a moment (taken over), a tab, a key, a
+      // button of the dialog.
+      switch (h.kind) {
+        case 11:  // a row is chosen; the Start row (the last) starts
+          practice_row_ = h.index;
+          if (practice_.tab == 0 && h.index + 1 == practice_row_count()) practice_nav(Nav::kConfirm);
+          break;
+        case 15:  // a picture of the strip: that place, at its usual values
+          if (h.index != practice_.entry) {
+            practice_.entry = h.index;
+            practice_.set = false;
+            practice_changed = true;
+            play(UiSound::kAdjust);
+          }
+          practice_row_ = 0;
+          break;
+        case 12: practice_replay_ = h.index; practice_level_ = 0; practice_nav(Nav::kConfirm); break;
+        case 13: practice_moment_ = h.index; practice_nav(Nav::kConfirm); break;
+        case 14: practice_ask_sel_ = h.index; practice_nav(Nav::kConfirm); break;
+        case 1:
+          if (h.index != practice_.tab) practice_nav(h.index > practice_.tab ? Nav::kNextTab : Nav::kPrevTab);
+          break;
+        case 2:
+        case 3:
+          practice_row_ = h.index;
+          if (practice_.tab == 0 && h.index < practice_row_count()) practice_nav(h.kind == 2 ? Nav::kLeft : Nav::kRight);
+          break;
+        case 4: nav(static_cast<Nav>(h.index), Device::kMouse); break;
+        default: break;
+      }
       return;
     }
     switch (h.kind) {

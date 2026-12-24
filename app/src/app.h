@@ -49,6 +49,7 @@
 namespace rg {
 
 struct SelftestLog;  // what the self-test's starts share (selftest_groups.h)
+struct PracticeState;  // practice_state.h
 
 struct Options {
   std::optional<std::filesystem::path> game;
@@ -482,6 +483,38 @@ class App {
   bool watch_replay(const std::filesystem::path &file, uint64_t seek_to = 0);
   void end_replay();   // played to its last frame
   void stop_replay();  // back to a board of the player's own, and the list
+
+  // Practice (app_practice.cpp; practice.h, practice_state.h): the page's jobs and the practice credit in play.
+  std::unique_ptr<PracticeState> practice_;
+  // A game's practice let go (another game, the game stopped) while a worker of it was still busy: kept until each is
+  // done (practice_tick), so the menus never wait for a start that cannot be stopped; at the end, waited for unseen.
+  std::vector<std::unique_ptr<PracticeState>> practice_retired_;
+  void practice_retire();
+  PracticeState &practice();  // made for the game running on first use
+  void practice_open();       // the page opened: its pictures, ranks and the player's replays
+  void practice_leave();      // left: its jobs stop
+  void practice_start_now(const PracticeSetup &setup);  // a start from a stage or boss, made on a worker
+  void practice_open_replay(int index);                 // a replay's moments, on the page
+  void practice_take_over();                            // the moment chosen of the replay open
+  void practice_take_over_here();                       // the replay playing, where it is
+  void practice_cancel();                               // a start being made let go
+  void practice_again();                                // Start again
+  void practice_change();                               // Change the start: back to the page
+  void practice_end();                                  // practice is over; its credit goes as any other
+  bool practising() const;
+  // The credit made goes into play: the board the player had goes (its credit kept).
+  void begin_practice(std::unique_ptr<PracticeCredit> c, const std::string &what);
+  bool practice_tick();          // once a loop: the jobs' results; true when something changed
+  void practice_after_frame();   // after each board frame of a practice credit
+  void practice_stop_jobs();     // the page's jobs stop (a start being made is waited for)
+  PracticeView practice_view() const;
+  void practice_save_choice();
+  bool practice_replay_picture(int index);  // the page's picture of the replay listed at `index`
+  // The self-test's copy-fits: the replay listed at `index` opened, its moments waited for (at most `seconds`) and the
+  // first one's picture made, as the page shows them once found. Empty, or what did not come.
+  std::string practice_moments_now(int index, double seconds);
+  // The practice-screen groups (practice_screen_selftest.cpp).
+  void add_practice_screen_steps();
 
   // Save states: the slots' heads and pictures, and the state being written.
   std::array<StateHead, kStateSlots> slot_heads_{};

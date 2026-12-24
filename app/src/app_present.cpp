@@ -172,6 +172,7 @@ UiState App::ui_state() const {
                                               0.0f, 1.0f)
                                  : 0.0f;
   }
+  s.practice = practice_view();
   s.slow = slow_;
   s.stepping = stepping_;
   s.fast = fast_;
@@ -195,7 +196,8 @@ UiState App::ui_state() const {
 
 bool App::marks_shown() const {
   const bool note = !note_.empty() && SDL_GetTicksNS() - note_ns_ < 2'800'000'000ull;
-  return player_ || fast_ || slow_ || stepping_ || rec_.casual || note || marks_held_ || rank_note_on();
+  return player_ || fast_ || slow_ || stepping_ || rec_.casual || practising() || note || marks_held_ ||
+         rank_note_on();
 }
 
 // Upright, the sisters' silhouettes stand in the band below only while no gadget does.
@@ -262,7 +264,7 @@ void App::render() {
     gadgets_.draw(renderer_, text_, art_, settings_, canvas_w_, canvas_h_, SDL_GetTicksNS());
     // Small marks over play: a replay and how far it is, the play speed, a casual credit.
     // And after a game over, the quiet note that the rank's story is a key away.
-    if (player_ || fast_ || slow_ || stepping_ || rec_.casual || rank_note_on())
+    if (player_ || fast_ || slow_ || stepping_ || rec_.casual || practising() || rank_note_on())
       ui_->draw_play_marks(ui_state(), canvas_w_, canvas_h_, ui_now());
   } else if (mode_ == Mode::kMenu) {
     update_replay_picture();
