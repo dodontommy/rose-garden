@@ -645,6 +645,26 @@ held for good. Small: one line changed at each place."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
 
 [[task]]
+id = "delay-kept"
+kind = "app"
+goal = """A press reaches the picture as soon as it did before the program was made lighter.
+
+`light-frame` (7bd6174) changed how the loop waits (`SystemClock::wait_until`, pacing.cpp: short sleeps for
+SDL_DelayPrecise) and what `Pacer::plan` does with no frame due. The group `input-delay` was then run five times on the
+code before (0569fac) and five on the code after, in turns, alone on a small Linux computer (x86-64). Mean from a press to
+the picture, in ms, before / after:
+- 60 Hz, vertical sync, refreshes learnt: 26.5 24.6 26.0 26.3 24.8 / 29.2 27.7 28.4 29.3 29.4: later every time, by 3;
+- 60 Hz, vertical sync: 24.4 20.4 20.5 20.5 23.4 / 22.7 22.6 22.8 22.8 23.2: about 1 later;
+- 144 Hz, and 60 Hz without vertical sync: no difference to tell.
+Two of five runs passed before, none after. Find what does it (these steps run on SimClock: see which of the changes they
+pass through, and whether a player's own clock meets the same or worse), and give the delay back without giving up what
+light-frame won: nothing spinning, a menu at rest asleep, under a millisecond outside the board. Where the two cannot
+both be had in play, the delay comes first.
+Show it the same way: the code before, the code now and yours in turns, five runs each, alone on the machine, the
+numbers in findings.md. The step's limits stay as they are."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
 id = "museum-steady"
 kind = "app"
 goal = """The museum's music check says the same on a full PC as on an idle one.
