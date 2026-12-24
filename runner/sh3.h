@@ -21,8 +21,10 @@
 // for where the generated code looks for them (when the CPU starts a timeslice, after LDC SR, LDC.L SR and RTE, and
 // when new code is compiled).
 #pragma once
+#include <array>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -130,8 +132,22 @@ class Sh3 {
 
   // When set, one line per instruction before it executes: PC R0-R15 PR SR GBR VBR MACH MACL, 8 hex digits and a
   // space each, as `ibara cputrace` writes them up to its `|`.
-  void set_trace(std::FILE *file) { trace_ = file; }
+  void set_trace(std::FILE *file) {
+    trace_ = file;
+    observe_ = trace_ || !watched_.empty();
+  }
   bool trace_failed() const { return trace_failed_; }
+
+  // Instructions watched: before the CPU runs the instruction at one of `pcs` (addresses masked to 29 bits), in or out
+  // of a delay slot, `watch` is called with the CPU as it stands then (its registers: r(), pr()). It reads; it must
+  // change nothing. The recompiler runs no block that holds a watched instruction (its engine leaves those to the
+  // interpreter's loop), so a watch costs only the instructions near it. An empty list stops it. Not state.
+  // What it is for: app/src/rank_story.h, which tells what moved the game's rank by the instruction that wrote it.
+  using Watch = std::function<void(const Sh3 &cpu, uint32_t pc)>;
+  void set_watch(std::vector<uint32_t> pcs, Watch watch);
+  const std::vector<uint32_t> &watched() const { return watched_; }
+  uint32_t r(int n) const { return s_.r[n & 15]; }
+  uint32_t pr() const { return s_.pr; }
 
   // Save states (state.h, machine_state.cpp): every field that decides what the CPU does next.
   void save(StateWriter &w) const;
@@ -151,6 +167,15 @@ class Sh3 {
   };
 
   void trace_line();
+  // What the loops do before an instruction while observe_ is set: the trace's line, then any watch. Inline, and the
+  // watch first asked of a filter of the instruction's address bits, so an instruction no watch can be about costs a
+  // test of one bit (on the interpreter every instruction comes here while a watch is set).
+  void observe() {
+    if (trace_) trace_line();
+    const uint32_t i = (s_.pc >> 1) & (kWatchFilterBits - 1);
+    if ((watch_filter_[i >> 6] >> (i & 63)) & 1) watch_scan();
+  }
+  void watch_scan();
   void report_unimplemented(uint16_t opcode);
   // The interpreter's charge for an instruction beyond its one cycle (MAME's `icount -= n` in the instruction's
   // body). With cache timing the recompiler's front end gives the instruction's cost instead, except where the
@@ -341,6 +366,12 @@ class Sh3 {
   bool irq_line_held_[5] = {};  // MAME's device_input m_curstate == HOLD_LINE
   std::FILE *trace_ = nullptr;
   bool trace_failed_ = false;
+  bool observe_ = false;  // a trace or a watch: the loops' one test before each instruction
+  std::vector<uint32_t> watched_;
+  Watch watch_;
+  // One bit for each value of address bits 1-12: set where a watched instruction's are (none without a watch).
+  static constexpr uint32_t kWatchFilterBits = 4096;
+  std::array<uint64_t, kWatchFilterBits / 64> watch_filter_{};
   bool reported_unimplemented_ = false;
 
   // Cache timing: the recompiler's state that decides what it charges (run_until_cache).

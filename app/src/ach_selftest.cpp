@@ -5,6 +5,8 @@
 //   22. Without the launcher's variables (no RL_SESSION, no RL_ACH_TEST): the credit to its first game over.
 //       ach-outside-noop: the tracker saw what it would send, yet nothing was sent, the library was not connected,
 //       and no records file or test log was written.
+//       rank-story-saved: the credit's replay has its rank story beside it (rank_story.h), whole, one credit
+//       holding the game over, its causes adding up to each stage's change, no unknown cause.
 //   23. The library's Test Mode (RL_ACH_TEST names the list beside the program, RL_ACH_TEST_LOG the log):
 //       ach-list-valid      the list beside the program has the hosted format's fields, unique ids and events, the
 //                           allowed points, built-in icons, and fits what the tracker fires; the library read it;
@@ -21,6 +23,7 @@
 //   25. Test Mode, a fresh folder: ach-player2-silent (a credit started with Start 2 and played by player 2 alone,
 //       continuing, to the end of stage 1: the tracker follows player 1, so nothing is fired or sent).
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -195,7 +198,7 @@ void ach_selftests(SelftestLog &log, const Options &options, const std::filesyst
 
   if (phase == kAchOffSelftestPhase) {
     // 22: outside the launcher.
-    mine = {"ach-outside-noop"};
+    mine = {"ach-outside-noop", "rank-story-saved"};
     g.off_data = fresh("selftest-ach-off");
     const std::filesystem::path default_log = std::filesystem::current_path(ec) / "rl_achievements_test.log";
     g.off_log_before = std::filesystem::exists(default_log, ec);
@@ -217,6 +220,44 @@ void ach_selftests(SelftestLog &log, const Options &options, const std::filesyst
              (no_records ? "no records.json" : "records.json WRITTEN") + ", " +
              (no_log ? "no test log" : "a test log WRITTEN") + "; " + std::to_string(reps.size()) +
              " replay kept (watched in start 24)"});
+    // The rank's story the program wrote beside that credit's replay as it ended (rank_story.h).
+    {
+      RankStory told;
+      const std::filesystem::path file = reps.size() == 1 ? rank_story_file(reps[0].file) : std::filesystem::path{};
+      const std::string err = file.empty() ? "not one replay kept" : load_rank_story(file, told);
+      const RankCredit *c = told.credits().size() == 1 ? &told.credits()[0] : nullptr;
+      bool sums = c && !c->stages.empty() && c->sums.net() == static_cast<int64_t>(c->rank_to) - c->rank_from &&
+                  c->stages.front().rank_from == c->rank_from && c->stages.back().rank_to == c->rank_to;
+      for (size_t i = 0; sums && i < c->stages.size(); ++i) {
+        const RankStage &s = c->stages[i];
+        sums = s.sums.net() == static_cast<int64_t>(s.rank_to) - s.rank_from &&
+               (i == 0 || (s.rank_from == c->stages[i - 1].rank_to && s.from == c->stages[i - 1].to + 1));
+      }
+      const bool covers = c && g.off_over_frame > 0 && c->from < static_cast<uint32_t>(g.off_over_frame) &&
+                          c->to >= static_cast<uint32_t>(g.off_over_frame);
+      const bool ok = err.empty() && told.game() == "ibara" && told.whole() && sums && covers &&
+                      told.writes() > 0 && told.unknown_callers() == 0 && told.unseen_frames() == 0;
+      std::string note;
+      if (!err.empty()) {
+        note = "no story beside the replay: " + err;
+      } else {
+        char rank[64] = "";
+        if (c) std::snprintf(rank, sizeof rank, "%06X to %06X", c->rank_from, c->rank_to);
+        std::error_code e2;
+        note = path_to_utf8(file.filename()) + " (" + std::to_string(std::filesystem::file_size(file, e2)) +
+               " bytes) beside the kept replay: game " + told.game() + ", " + std::to_string(told.credits().size()) +
+               " credit(s)" +
+               (c ? ", frames " + std::to_string(c->from) + "-" + std::to_string(c->to) + " (the game over at " +
+                        std::to_string(g.off_over_frame) + (covers ? "" : ", NOT IN IT") + "), rank " + rank + ", " +
+                        std::to_string(c->stages.size()) + " stage(s)"
+                  : std::string()) +
+               "; the causes " + (sums ? "add up to each stage's change" : "DO NOT add up to the rank's change") +
+               "; " + std::to_string(told.writes()) + " writes, " + std::to_string(told.unknown_callers()) +
+               " unknown caller(s), " + std::to_string(told.unseen_frames()) + " change(s) no store made" +
+               (told.whole() ? "" : "; NOT the whole credit");
+      }
+      log.steps.push_back({"rank-story-saved", ok, "", note});
+    }
   } else if (phase == kAchPlaySelftestPhase) {
     // 23: the library's Test Mode.
     mine = {"ach-list-valid", "ach-score-sent", "ach-stage-clear-fires", "ach-casual-silent"};

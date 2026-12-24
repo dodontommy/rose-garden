@@ -9,6 +9,7 @@ museum:
 museum-blk:
 museum-pink:
 clip:
+rank-story:
 first-starts:
 release:
 blk: base

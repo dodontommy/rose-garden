@@ -49,6 +49,18 @@ std::unique_ptr<Block> Engine::translate(uint32_t pc, uint32_t at, int limit) {
       std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
   stats_.translate_ns += ns;
   spent_ns_ += ns;
+  // A watched instruction (Sh3::set_watch) is the interpreter's loop's, which calls the watch before it: a block that
+  // holds one is not run, and the loop runs its instructions one at a time (the same instructions at the same cycles).
+  if (made && made->code) {
+    for (uint32_t w : A::watched(cpu_)) {
+      if (w >= made->phys && w < made->phys + made->bytes) {
+        auto none = std::make_unique<Block>();
+        none->pc = made->pc;
+        none->at = made->at;
+        return none;
+      }
+    }
+  }
   return made;
 }
 

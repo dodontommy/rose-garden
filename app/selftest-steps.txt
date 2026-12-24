@@ -93,6 +93,7 @@ ach-casual-silent
 ach-replay-silent
 ach-score-sent
 ach-outside-noop
+rank-story-saved
 records-page
 ach-player2-silent
 gadget-boss-bar
@@ -136,6 +137,15 @@ log-crash
 log-kept
 log-no-folder
 engine-same
+rank-story-sums-ibara
+rank-story-causes-ibara
+rank-story-replay-ibara
+rank-story-sums-blk
+rank-story-causes-blk
+rank-story-replay-blk
+rank-story-sums-pink
+rank-story-causes-pink
+rank-story-replay-pink
 engine-fallback
 screen-picker
 first-run-screen-three

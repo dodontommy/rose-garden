@@ -27,6 +27,7 @@
 #include "hud.h"
 #include "input.h"
 #include "machine.h"
+#include "rank_story.h"
 #include "replay.h"
 #include "romset.h"
 #include "screen.h"
@@ -417,6 +418,9 @@ class App {
   HudText hud_;  // what the play screen's texts said when the game was paused
   // The gadgets beside the playfield (gadgets.h): fed after every board frame, drawn over the screen in play.
   Gadgets gadgets_;
+  // The rank story (rank_story.h): what moved the rank, told by the game's own stores, attached to every board; kept
+  // beside the credit's replay when it is the whole of the recording.
+  RankStory story_;
   // Achievements and leaderboards (achievements.h): fed after every board frame; a plain credit's count.
   Achievements ach_;
   // Started by the launcher for one game and another game's title menu reached: the player is told, once a run, that

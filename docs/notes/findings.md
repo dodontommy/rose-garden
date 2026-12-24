@@ -3073,3 +3073,135 @@ which it only reads back, at a normal one (about 23 s each at a load of 75; the 
 - **Linux** with GCC and nasm: libvpx's x86-64 build and the WebM path compiled only with Apple Clang on arm64 here.
 - **Discord and phones**: the files were not posted or opened on a phone; the MP4 is the shape iPhones and Discord
   play (H.264 High, AAC-LC, moov first, BT.709), as AVFoundation reading it shows for Apple's side.
+
+## The rank story (the `rank-story` task, 2026-12-23)
+
+What moved the rank in a credit, written down as the board runs (`app/src/rank_story.*`; nothing drawn yet). Found
+and tried on the Mac only (Apple Clang); the C++ is plain standard C++ and the gates build it on Windows and Linux.
+
+- **How the cause is told: by the instruction that writes the rank, and its caller.** In each program the stores to
+  the rank's long word were found by its address in the literal pools (a small SH-3 disassembler over a dump of work
+  RAM, scripts under local/, thrown away), then each store's routine read. Most go through two leaf routines,
+  "harder by R4" and "easier by R4", called from everywhere; at those the cause is the caller's, the return address
+  in PR as the routine is entered (watched too; the routines call nothing before their stores). A routine that ends
+  by jumping to the shared routine (a tail call) leaves its own caller's address in PR, so each such `JMP` is watched
+  as well and names the cause of the entry that follows it. **Every static call** of the shared routines is in the
+  tables: the routine's address found in the literal pools (then the `JSR`/`JMP` through that register) and every
+  `BSR` to it (local/sites.py), each call read for what it is. A PR in no table, or a store no rule names, counts as
+  **unknown** (an indirect call no scan found), and so does any change of the rank in a frame that no watched store
+  explains (a store missed); the story keeps how many of each and how much they moved it.
+- **The first tables were only what the Mac's runs saw, and Windows played another credit.** The self-test's presses
+  (the achievements', `ach_selftest.cpp`) call their generator twice in one argument list, `hold(dir, t + 3 +
+  next(13), 5 + next(31))`, whose order C++ leaves open: Clang evaluates it left to right and MSVC right to left, so
+  each system presses differently (Windows' `ach-off` credit ends at 4584 with 65950, the Mac's at 3734 with 43650).
+  In Windows' Pink Sweets credit a caller seen nowhere here made the rank harder by 0x1000 at one frame (PR
+  0x0C080D52). With the Windows order reproduced in local/presses.py (the second draw first), the self-test's clock
+  and coin, the runner showed it at frame 4619 of that credit; Ibara's and Black Label's credits in that order had no
+  call the tables did not name. Hence the static scan above, the tail-call jumps, and the cause `ship`. **The presses
+  now draw in MSVC's order on every system** (the length, then the start, in two statements): the Mac gate failed
+  `pink-ach-six` (boss_no_miss missing), `pink-gadgets` and `blk-gadgets` (a shot power change at frame 6891) on the
+  Mac's own credit, the same with the rank story taken off the board (so not the watch), and all three pass with the
+  order fixed, with Windows' numbers to the frame; so do rank-story, ach-off, ach-play, ach-records, ach-p2, boss,
+  pink-ach(-plain), blk-ach(-plain), drop-ibara, drop-pink, drop-blk, drop-replays and the four session groups.
+- **The machine's watch** (`Sh3::set_watch`, `Machine::set_watch`): a list of instruction addresses and a function
+  called just before one of them runs, with the registers. The recompiler makes no code for a block that covers a
+  watched address, so those instructions run on the interpreter's loop, which calls the watch where it would write a
+  trace line (one flag tested per instruction, as the trace was). Setting a watch throws the recompiled blocks away.
+  It reads, never writes: a credit's trace (Pink Sweets, the achievements' presses, 16000 frames, cache timing,
+  recompiler) is the same byte for byte with and without the watch. The headless runner's research option
+  `--watch-pc FILE PC[,PC...]` writes one line a watched instruction: frame, PC, PR, R0-R15, and the long word at the
+  address in the store's Rn.
+- **Verified for each game**: the runner with `--watch-pc` on its stores and `--watch` on the rank, cache timing,
+  recompiler, over scenarios/long-play.toml's presses (18000 to 20000 frames) and the achievements' presses with
+  continues (16000 frames): in every frame the rank's change equals the sum of the watched stores' changes. Ibara:
+  every frame but 30 (the power-on clear of work RAM, before any credit); Black Label and Pink Sweets: every frame.
+  The callers in the tables are every PR seen at the shared routines in those runs; none was left unknown.
+- **Ibara** (rank 0x0C27DFF8, lower is harder; "Rank, medals, items and bombs" above): 0x0C05B770 sets it as a
+  credit is set up (0x0C05B740, the difficulty's entry), then the first stage's step (PR 0x0C05B7AE, 0x100000 here).
+  Harder through 0x0C060350 (store 0x0C06035E): time, the main loop each frame of play (PR 0x0C05A984, the long word
+  at 0x0C393068, 16); shots (PR 0x0C0624CE the shot pressed, 16; 0x0C0628E4 a volley, 10 x its size; 0x0C066DC0,
+  0x0C06700C, 0x0C0671D8, 0x0C067388, 0x0C06756C, 0x0C067774, 0x0C06797C the ships' weapons); bombs (0x0C0625F8,
+  0x0C06264A, 0x0C062752, 0x0C062768, from the bomb routine 0x0C0625F0: 0x1000 to 0x10000); items (0x0C06B868 power
+  0x1000, 0x0C06BB7E option 0x10000, 0x0C06D1B8 shot level 0x10000, 0x0C06D2A8 extend 0x80000, 0x0C06D394 bonus
+  0x100-0x400, 0x0C06D3D8 bomb 0x20000, 0x0C06D4D8 piece 0x2000); medals (0x0C06BA8E, 0x100); enemies (0x0C0A9C98 an
+  enemy's end with the ship near, 0x0C0A9D38 a point near the ship, near 0x1000; the tail call `JMP` at 0x0C0A666E,
+  0x800 after 0x0C0A0E20 in the enemies' handlers, not seen run). Easier only through 0x0C060D60
+  (stores 0x0C060D72, 0x0C060D74, up to the ceiling) as a life is lost (the table at 0x0C16D400). The store at
+  0x0C0615F8 (0x0C0615D0, the rank by 3/5) never ran in any run: who calls it was not found, and it counts as unknown.
+- **Black Label** (rank 0x0C297A3C, lower is harder, 0xFFFFFF easiest): 0x0C06D6FA (0x0C06D6E0) sets it and its
+  ceiling to 0xFFFFFF as a credit is set up; no stage moves it, and there is no creep for time or shots. A ship that
+  comes back puts it to its ceiling (0x0C06D300: lives). Harder through 0x0C071C90 (stores 0x0C071C9E, or 0 at
+  0x0C071CB8), easier through 0x0C071CC0 (0x0C071CD2, 0x0C071CD4, up to the ceiling). Items: PR 0x0C07E1A4 (the
+  pickup dispatcher's handlers, 0x80000), 0x0C07E4D8 bomb 0x400000, 0x0C07E5D8 piece 0x40000, and easier at
+  0x0C07E468 (the roses bombs leave, 0x0C07E440: 0x80000 to 0x300000 — the only way bombs move it); medals 0x0C07D038
+  (the medal's step x 0x20000); enemies 0x0C0A8FCC (the damage routine's death handlers), 0x0C0AE9A2, 0x0C0991BE,
+  0x0C0993DE, 0x0C09F026, 0x0C09F248, 0x0C09F2B0, 0x0C0B02F8, 0x0C0B0718, 0x0C0B4C38, 0x0C0B4DE8, 0x0C0B5008,
+  0x0C0933C8 (0x100000), and 0x0C0BBFF8, 0x0C0BC098 near the ship (0x1000 and amounts of their own). Tail-call jumps:
+  items at 0x0C07CF18 (0x8000), 0x0C07D26C, 0x0C07E306 (0x80000), 0x0C07E3F4 (0x400000), each after 0x0C07D2E0 (the
+  item taken); enemies at 0x0C090BFC, 0x0C093418, 0x0C096BA6, 0x0C098FC8, 0x0C09B886, 0x0C09EE68, 0x0C0A259A,
+  0x0C0ACAEA, 0x0C0B0076, 0x0C0B4A6A (0x40000 and an amount of their own) and 0x0C0AE83E (0x800, as Ibara's). Those
+  seen run (0x0C07D26C, 0x0C098FC8) came with the PRs the first tables had named items and enemies (0x0C07E1A4,
+  0x0C0A8FCC, 0x0C0AE9A2).
+- **Pink Sweets** (rank 0x0C453AB0, lower is harder): 0x0C0725FC sets it as a credit is set up, then the first
+  stage's step (PR 0x0C07264E; 0x280000 in the self-test's credit). Harder through 0x0C0781A0 (store 0x0C0781AE):
+  time (0x0C071BAE each frame of play, 16); shots (0x0C08C7C0, 0x0C08CD9A, 0x0C08D376, 0x0C08D90E, 0x0C08DC6A,
+  0x0C08E2C2, 0x0C08ECD2, 0x0C08FBEE, 0x0C090546, the ships' weapons: 10 to 60; the tail call at 0x0C08F232, 6);
+  items (0x0C082C76 power and 0x0C0830A6 option 0x4000, 0x0C084716 1UP, 0x0C0847D4 bonus 0x100-0x400; the options
+  kept, 0x0C081190, 10 a frame for each option of each player (its slots at 0x0C453630), by the tail call at
+  0x0C08120A from the main loop: in play PR 0x0C071FBA, before play PR 0x0C070B2E with 0, which the first table had
+  taken for time); medals (0x0C082F3E, 0x100); bombs (0x0C0980FC the rose readied, 64 a frame; 0x0C0985C2 let go,
+  0x8000); enemies (0x0C0885C8, 0x0C088778, 0x0C088898 near the ship, 0x400; 0x0C0F2A0C, 0x0C0F2980 from the
+  enemies' code, 16). **Ship** (a cause Pink Sweets alone has): the speed changed (0x0C07A850, button 1 and button 2
+  both pressed within five frames: bits 0x10 and 0x20 of +0x271 of the player's block and the four bytes after
+  +0x274), 0x4000 by the tail call at 0x0C07A926; and, in player 1's ship routine (0x0C080C70 on, which calls the
+  movement 0x0C07A600 and the speed 0x0C07A850), with options held (+0x290, which the option pickup adds to at
+  0x0C083260), bit 0x20 of +0x273 and +0x28C at most 7, a state from the table at 0x0C10855C into +0x28B (which the
+  weapons' code reads) and 0x1000, PR 0x0C080D52; its twin at 0x0C080394 by the tail call at 0x0C08041C. GUESS: that
+  is the options' formation changed by button 2; what the press is exactly was not looked for. Easier through
+  0x0C078EA0 (0x0C078EB2, 0x0C078EB4, up to the ceiling) as a ship is lost (0x80000 to 0x200000; its one caller, PR
+  0x0C07EB38, a table at 0x0C1084D8 by the ships in stock). The store at 0x0C079A32 (the rank by 3/4) never ran:
+  unknown, as Ibara's 3/5.
+- **The story's rules.** A credit begins when, within 180 frames of a Start press, the set-up store runs (the story
+  starts from the value it stores) or a player comes into play; it is split into stages by the game's stage counter
+  (the gadgets' fields: stage = counter - 1 from 2), and ends when nobody is in play and the counter is below 2 after
+  play. Each frame each cause's net change is kept. What the callers that act every frame do creeps, kept summed by
+  cause in a sample every 15 frames with the rank: time and shots in every game, and in Pink Sweets the options kept
+  (10 a frame for each, as long as one is held: 3483 frames running in one credit) and the rose readied (64 a frame,
+  up to 60 frames running). Creeping is the caller's, not the cause's: an option taken is still a moment of items.
+  The rest of a frame's change is a moment (frame, cause, change). For each stage and the credit: what each cause
+  added and took, and the three moments that moved it most. A loaded save state leaves the story incomplete; only a
+  whole credit's story is saved.
+- **Saved small beside the record**: `<replay>.rank`, the text "rank-story 1" (counts, credits, stages with sums,
+  moments, samples with their creeps that are not 0) compressed with miniz behind a 4-byte length; 2.3 to 7.6 KB for
+  the self-test's 11000-15000 frames (Pink Sweets' 10.6 KB and 2013 moments before its options kept and rose readied
+  went to the samples, 7.6 KB and 576 moments after). Deleting a replay deletes it. It is computed again from the replay alone (`rank_story_of_replay`).
+- **Cost**: the watched instructions' blocks run on the interpreter, a handful of instructions a frame. Ibara, 14000
+  frames on the recompiler: 1.49 and 2.06 ms a frame without the watch (two runs), 1.68 with the stores watched:
+  within the noise; later, the Mac busy with something else, 89 s without a watch and 103 s with the stores, the
+  entry and the jump watched and every hit written out as a line of registers. **On the interpreter** (the engine a
+  player may choose, and the fallback without executable memory) every instruction comes to the watch: first it
+  scanned the list of watched addresses at each, and Pink Sweets' 4000 frames (the achievements' presses, cache
+  timing, `--engine interpreter`) took 34.4 s with the watch against 26.6 s without (+29%). Now `Sh3::observe` is
+  inline and asks a 4096-bit filter of address bits 1-12 first, so only instructions that share those bits with a
+  watched one scan the list: 34.2 s against 33.9 s (+1%; and 36.3 against 33.8 in a run before, the Mac busy), the
+  watch's log the same byte for byte. With no watch the filter is empty and nothing else changes; the machine checks
+  (with the Mac's clock shifted, above) and the pace cases pass.
+- **The self-test**, group `rank-story` (90 s on an idle Mac, 70 s on Windows; 232 s on the busy Mac, the games side
+  by side): each game's credit with the achievements' presses from 1500, a continue every 180 frames, to 300 frames
+  into stage 2; for Pink Sweets also button 1 and button 2 pressed together five times in the shot's gaps (frames
+  52-55 of each 60, from 1000 after the coin, every 1200), for the ship. At every stage's end the sum of the causes is
+  the rank's change to the last unit (RAM read each frame), no unknown caller and no unexplained frame; each cause of
+  the game moved it at least once; no cause makes a moment in more than 30 frames running (enemies, the longest, 7
+  here and 10 in Windows' order); the story told again from the saved replay, and read back from its file, is the
+  same. Measured with the presses as every system now makes them: Ibara 12279 writes, 124 moments; Black Label 107
+  writes; Pink Sweets 26450 writes, 459 moments, ship -0xC000 (the options' formation at 0x0C080D52 among it); unknown
+  0 in all three. And in the group `ach-off`, `rank-story-saved`: the program's own credit (start 22, to its game
+  over) left `<replay>.rank` beside its replay as it ended (1708 bytes, frames 1630-4660, 3404 writes), whole, its
+  causes adding up, nothing unknown.
+- **`ibara check` on a Mac fails at the clock read, whatever the runner.** Every RAM case fails at the frame the game
+  copies the clock (Ibara 33, Black Label 43, Pink Sweets 41). Here `oracle.clock_text()` gives the reference clock
+  (2005-03-22 12:00 UTC) as 06:00; given 07:00 instead (a script under local/ calling the check's own
+  `runner_trace`, `read_trace` and `first_difference`, nothing cached), every case of m1, m2, regress, blk and pink
+  matches its reference; m0 and the pace cases pass as they are. `checks/harness.toml` needs MAME and was not run
+  here. GUESS: the references were made on Windows, whose `time.localtime` applies today's daylight-saving rules to
+  2005 (it began on 13 March under them, on 3 April in 2005), where macOS's time zone data has 2005's own.

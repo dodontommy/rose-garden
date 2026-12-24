@@ -28,6 +28,8 @@ class MachineEngine final : public CpuEngine {
     engine_.forget_all();
     engine_.ram_changed();
   }
+  // Blocks made before were made without regard to the instructions watched now (Engine::translate).
+  void watch_changed() override { engine_.forget_all(); }
   const char *name() const override { return "recompiler"; }
   // No hitch: at most kTranslatePerFrame of a frame goes to translating; what is left runs on the interpreter's loop
   // this frame and is translated in the next ones.

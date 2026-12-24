@@ -158,6 +158,9 @@ void drop_selftests(SelftestLog &log, const Options &options, const std::filesys
 // not refused, and cpu_engine = "interpreter"; phases 51 to 53). `first`: the folder Ibara's art is copied from.
 void engine_same_selftests(SelftestLog &log, const Options &options);
 void engine_fallback_selftests(SelftestLog &log, const Options &options, const std::filesystem::path &first);
+// The rank story (rank_story_selftest.cpp), the group `rank-story`: each game's scripted credit, its sums and its
+// replay; the machine alone, no start.
+void rank_story_selftests(SelftestLog &log, const Options &options);
 // The museum's engine (museum_selftest.cpp), one game a group (`museum` Ibara, `museum-blk`, `museum-pink`): the
 // game's catalogue made by the museum's job, the machine alone, no start; checked, and ten of it against what the game
 // draws and plays.

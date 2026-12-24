@@ -164,6 +164,7 @@ void App::start_machine(ibara::Roms roms) {
   // The CPU's timing as Settings say at power-on: a credit keeps the timing its board started with.
   machine_->set_cpu_timing(wanted_timing());
   apply_cpu_engine();
+  story_.attach(*machine_, game_id());
   gadgets_.reset(game_id(), opt_.data);
   ach_.board(game_id());
   saved_eeprom_ = startup_eeprom();

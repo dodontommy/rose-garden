@@ -35,7 +35,7 @@ uint16_t Stepper::fetch(uint32_t pc) {
 // Sh3::run_until's loop body.
 void Stepper::step() {
   auto &s = A::s(cpu_);
-  if (A::trace(cpu_)) A::trace_line(cpu_);
+  if (A::observe(cpu_)) A::observe_line(cpu_);
   const uint16_t opcode = fetch(s.pc);
   if (s.delay) {
     s.pc = s.delay;
@@ -89,7 +89,7 @@ bool Stepper::valid_at(uint32_t at) {
 void Stepper::begin_cache() {
   auto &s = A::s(cpu_);
   if (s.delay) {
-    if (A::trace(cpu_)) A::trace_line(cpu_);
+    if (A::observe(cpu_)) A::observe_line(cpu_);
     const uint16_t opcode = fetch(s.pc);
     s.pc = s.delay;
     s.delay = 0;
@@ -113,7 +113,7 @@ bool Stepper::step_cache() {
   uint8_t &slot_update = A::slot_update(cpu_);
   Sh7709sCache &cache = A::cache(cpu_);
 
-  if (A::trace(cpu_)) A::trace_line(cpu_);
+  if (A::observe(cpu_)) A::observe_line(cpu_);
   const uint32_t insn_pc = s.pc;
   const uint16_t opcode = fetch(insn_pc);
   const bool in_slot = s.delay != 0;

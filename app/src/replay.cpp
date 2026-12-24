@@ -453,6 +453,9 @@ void delete_replay(const std::filesystem::path &replay_file) {
   png.replace_extension(".png");
   std::filesystem::remove(replay_file, ec);
   std::filesystem::remove(png, ec);
+  std::filesystem::path rank = replay_file;  // its rank story (rank_story.h)
+  rank.replace_extension(".rank");
+  std::filesystem::remove(rank, ec);
 }
 
 std::string local_time_now() {

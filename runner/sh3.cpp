@@ -699,7 +699,7 @@ void Sh3::run_until(uint64_t target) {
     return;
   }
   do {
-    if (trace_) trace_line();
+    if (observe_) observe();
     const uint16_t opcode = fetch(s_.pc);
     if (s_.delay) {
       s_.pc = s_.delay;
@@ -743,7 +743,7 @@ void Sh3::run_until_cache() {
     // Only a save state made under interpreter timing (which can stop between a delayed branch and its slot; the
     // generated code never does) gets here: finish the slot as the interpreter would before the entry point's
     // interrupt check, so no interrupt lands between the two.
-    if (trace_) trace_line();
+    if (observe_) observe();
     const uint16_t opcode = fetch(s_.pc);
     s_.pc = s_.delay;
     s_.delay = 0;
@@ -756,7 +756,7 @@ void Sh3::run_until_cache() {
   drc_check_irq();
   uint32_t at = drc_jump();  // where the generated code is: the instruction about to run, outside a delay slot
   for (;;) {
-    if (trace_) trace_line();
+    if (observe_) observe();
     const uint32_t insn_pc = s_.pc;
     const uint16_t opcode = fetch(insn_pc);
     const bool in_slot = s_.delay != 0;
@@ -957,6 +957,27 @@ void Sh3::trace_line() {
   *p++ = '\n';
   if (std::fwrite(line, 1, static_cast<size_t>(p - line), trace_) != static_cast<size_t>(p - line))
     trace_failed_ = true;
+}
+
+void Sh3::set_watch(std::vector<uint32_t> pcs, Watch watch) {
+  for (uint32_t &pc : pcs) pc &= 0x1fffffff;
+  watched_ = watch ? std::move(pcs) : std::vector<uint32_t>{};
+  watch_ = watched_.empty() ? Watch{} : std::move(watch);
+  watch_filter_.fill(0);
+  for (uint32_t pc : watched_) {
+    const uint32_t i = (pc >> 1) & (kWatchFilterBits - 1);
+    watch_filter_[i >> 6] |= uint64_t{1} << (i & 63);
+  }
+  observe_ = trace_ || !watched_.empty();
+}
+
+void Sh3::watch_scan() {
+  const uint32_t pc = s_.pc & 0x1fffffff;
+  for (uint32_t w : watched_)
+    if (w == pc) {
+      watch_(*this, pc);
+      return;
+    }
 }
 
 void Sh3::report_unimplemented(uint16_t opcode) {

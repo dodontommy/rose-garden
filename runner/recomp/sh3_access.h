@@ -38,6 +38,8 @@ struct Sh3Access {
   static bool *irq_line_state(Sh3 &c) { return c.irq_line_state_; }
   static bool *irq_line_held(Sh3 &c) { return c.irq_line_held_; }
   static std::FILE *trace(Sh3 &c) { return c.trace_; }
+  static bool observe(const Sh3 &c) { return c.observe_; }  // a trace or a watch (Sh3::set_watch)
+  static const std::vector<uint32_t> &watched(const Sh3 &c) { return c.watched_; }
   static bool &reported_unimplemented(Sh3 &c) { return c.reported_unimplemented_; }
   static bool cache_timing(const Sh3 &c) { return c.cache_timing_; }
   static Sh7709sCache &cache(Sh3 &c) { return c.cache_; }
@@ -58,6 +60,7 @@ struct Sh3Access {
 
   // The interpreter's bodies.
   static void trace_line(Sh3 &c) { c.trace_line(); }
+  static void observe_line(Sh3 &c) { c.observe(); }
   static void execute_one(Sh3 &c, uint16_t opcode) { c.execute_one(opcode); }
   static void check_pending_irq(Sh3 &c) { c.check_pending_irq(); }
   static uint8_t read_byte(Sh3 &c, uint32_t a) { return c.read_byte(a); }

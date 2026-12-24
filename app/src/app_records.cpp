@@ -169,6 +169,7 @@ bool App::load_state(int slot) {
   // was made under the interpreter's), whatever Settings say now, so the credit's replay plays back under one timing.
   // The machine state holds the cache timing model's own state, so the switch continues the run as it was made.
   machine_->set_cpu_timing(rec_.cpu_timing);
+  story_.state_loaded();  // its story is no longer the recording's whole: not kept
   gadgets_.reset(game_id(), opt_.data, h.gadgets);
   ach_.forget();  // the credit from here is casual: it reports nothing, and is not one followed from its start
   stepping_ = false;
@@ -202,6 +203,16 @@ void App::finish_credit() {
     if (st_) st_->replay_error = e;
   } else {
     last_replay_ = written;
+    // The rank story beside it, when it has followed the whole recording (a state loaded: it can be told again from
+    // the replay, rank_story_of_replay).
+    if (story_.known() && story_.whole()) {
+      RankStory told = story_;
+      told.finish();
+      if (std::string e = save_rank_story(rank_story_file(written), told); !e.empty()) {
+        warn("the rank story could not be written: " + e);
+        if (st_) st_->replay_error = "rank story: " + e;
+      }
+    }
   }
   if (st_) selftest_keep_replay(r);  // beside the pictures: a replay of one system's is played on another's
   rec_.credit = false;
@@ -247,6 +258,7 @@ bool App::watch_replay(const std::filesystem::path &file) {
   machine_->set_sound_recording(true);
   machine_->set_cpu_timing(r.cpu_timing);  // as it was recorded, whatever Settings say now
   apply_cpu_engine();  // either engine plays it alike
+  story_.attach(*machine_, r.game);  // a replay's board tells its story too (never written)
   gadgets_.reset(game_id(), opt_.data);
   ach_.board(game_id());  // a replay's board: watched, never reported
   machine_->set_eeprom(r.eeprom);

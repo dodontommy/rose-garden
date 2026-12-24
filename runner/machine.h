@@ -38,6 +38,8 @@ class CpuEngine {
   virtual void ram_changed() = 0;
   // The machine was loaded from a state: anything the engine made from what the CPU ran before is forgotten.
   virtual void state_loaded() = 0;
+  // The instructions watched changed (Machine::set_watch): no block may hold one from now on.
+  virtual void watch_changed() = 0;
   // Its name, as the program shows it: "recompiler".
   virtual const char *name() const = 0;
   // A video frame begins (Machine::run_frame): the engine may spread its own work over frames.
@@ -105,6 +107,16 @@ class Machine {
   // While set, every instruction the CPU executes is written to `file` (Sh3::set_trace). Null stops it.
   void set_cpu_trace(std::FILE *file) { cpu_->set_trace(file); }
   bool cpu_trace_failed() const { return cpu_->trace_failed(); }
+
+  // Instructions watched (Sh3::set_watch): before the CPU runs one of `pcs`, `watch` sees the CPU (its registers) and
+  // the work RAM as they stand. It reads and changes nothing, so the machine computes the same with or without it, on
+  // either engine; only the blocks of the recompiler that hold a watched instruction are left to the interpreter.
+  // `pcs` empty stops it. Not state: a state loaded keeps the watch set now.
+  using Watch = Sh3::Watch;
+  void set_watch(std::vector<uint32_t> pcs, Watch watch) {
+    cpu_->set_watch(std::move(pcs), std::move(watch));
+    if (engine_) engine_->watch_changed();
+  }
 
   // Work RAM in address order (big-endian memory as the SH-3 sees it).
   const std::vector<uint8_t> &work_ram() const { return work_ram_; }

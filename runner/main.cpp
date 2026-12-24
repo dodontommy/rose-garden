@@ -3,7 +3,7 @@
 //                [--ram-window BASE LENGTH] [--ram-every N] [--watch FILE ADDR:LENGTH[,...]]
 //                [--poke FRAME ADDR:HEX]... [--state-out FRAME FILE]... [--state-in FILE]
 //                [--cpu-timing interpreter|cache] [--engine interpreter|recomp] [--sound-trace FILE]
-//                [--speed-out FILE] [--blit fast|plain]
+//                [--speed-out FILE] [--blit fast|plain] [--watch-pc FILE PC[,PC...]]
 // Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
 // --game names the game by MAME's set name (game.h: ibara, the default, ibarablk or pinkswts); DIR holds that set's
 // files as MAME names them.
@@ -48,6 +48,10 @@
 // --watch FILE ADDR:LENGTH[,ADDR:LENGTH...] (hexadecimal work RAM pieces) writes to FILE a line `FRAME HEX HEX...`, a
 // group of hex digits for each piece, at the end of every frame where any of those bytes differs from the line
 // before: a cheap log of a few values over a whole credit (docs/notes/findings.md, "Achievements"). It changes nothing.
+// --watch-pc FILE PC[,PC...] (hexadecimal instruction addresses) writes to FILE a line `FRAME PC PR R0 ... R15 LONG` each
+// time the CPU is about to run one of those instructions, LONG the long word of work RAM the instruction's last
+// register names as an address (Rn for most forms; 0 when that is not in work RAM): a research aid to find what writes
+// a value, and with what (Machine::set_watch; docs/notes/findings.md, "The rank story"). It changes nothing.
 // --poke FRAME ADDR:HEX, which may be given more than once, writes the bytes HEX to work RAM at ADDR (both hexadecimal)
 // before FRAME is run, as nothing on the board does. A research aid for what takes the game an hour to reach
 // (Machine::poke_work_ram; docs/notes/findings.md, "Gadgets for Black Label and Pink Sweets"): such a run follows no
@@ -95,7 +99,8 @@ constexpr const char *kUsage =
     "[--cputrace FIRST LAST FILE] [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--ram FIRST LAST FILE] "
     "[--wav OUT.wav] [--ram-window BASE LENGTH] [--ram-every N] [--watch FILE ADDR:LENGTH[,...]] "
     "[--poke FRAME ADDR:HEX]... [--state-out FRAME FILE]... [--state-in FILE] "
-    "[--cpu-timing interpreter|cache] [--engine interpreter|recomp] [--sound-trace FILE] [--speed-out FILE]";
+    "[--cpu-timing interpreter|cache] [--engine interpreter|recomp] [--sound-trace FILE] [--speed-out FILE] "
+    "[--blit fast|plain] [--watch-pc FILE PC[,PC...]]";
 
 struct Options {
   std::filesystem::path rom_dir, inputs, trace;
@@ -110,6 +115,8 @@ struct Options {
   uint64_t ram_every = 1;                                // --ram-every
   std::filesystem::path watch_file;                      // --watch: empty for none
   std::vector<std::pair<uint32_t, uint32_t>> watch;      // its pieces of work RAM: address, length
+  std::filesystem::path watch_pc_file;                   // --watch-pc: empty for none
+  std::vector<uint32_t> watch_pcs;                       // its instructions
   std::multimap<uint64_t, std::pair<uint32_t, std::vector<uint8_t>>> pokes;  // --poke: frame -> address, bytes
   std::multimap<uint64_t, std::filesystem::path> states;  // --state-out: frame -> file
   std::filesystem::path state_in;                        // --state-in: empty for power-on
@@ -241,6 +248,24 @@ std::string parse_options(int argc, char **argv, Options &out) {
             length == 0 || base < ibara::Machine::kWorkRamBase || base >= ram_end || length > ram_end - base)
           return "--watch takes work RAM pieces as ADDR:LENGTH, both hexadecimal, comma-separated";
         out.watch.emplace_back(base, length);
+      }
+      i += 2;
+      continue;
+    }
+    if (name == "--watch-pc") {
+      if (!out.watch_pc_file.empty()) return "option --watch-pc given twice";
+      if (i + 2 >= argc) return "option --watch-pc needs FILE PC[,PC...]";
+      out.watch_pc_file = std::filesystem::path(argv[i + 1]);
+      std::string_view spec = argv[i + 2];
+      while (!spec.empty()) {
+        const size_t comma = spec.find(',');
+        const std::string_view one = spec.substr(0, comma);
+        spec = comma == std::string_view::npos ? std::string_view() : spec.substr(comma + 1);
+        uint32_t pc = 0;
+        auto [end, ec] = std::from_chars(one.data(), one.data() + one.size(), pc, 16);
+        if (ec != std::errc() || end != one.data() + one.size() || (pc & 1))
+          return "--watch-pc takes instruction addresses, hexadecimal and even, comma-separated";
+        out.watch_pcs.push_back(pc);
       }
       i += 2;
       continue;
@@ -431,6 +456,26 @@ int run(int argc, char **argv) {
   if (!opt.watch_file.empty()) {
     watch_out.open(opt.watch_file, std::ios::binary | std::ios::trunc);
     if (!watch_out) return fail(1, "cannot write the watched RAM " + opt.watch_file.string());
+  }
+  std::ofstream watch_pc_out;
+  if (!opt.watch_pc_file.empty()) {
+    watch_pc_out.open(opt.watch_pc_file, std::ios::binary | std::ios::trunc);
+    if (!watch_pc_out) return fail(1, "cannot write the watched instructions " + opt.watch_pc_file.string());
+    machine.set_watch(opt.watch_pcs, [&machine, &watch_pc_out](const ibara::Sh3 &cpu, uint32_t pc) {
+      const std::vector<uint8_t> &ram = machine.work_ram();
+      const uint32_t off = (pc & 0x1fffffff) - ibara::Machine::kWorkRamBase;
+      const uint16_t op = off + 1 < ram.size() ? static_cast<uint16_t>(ram[off] << 8 | ram[off + 1]) : 0;
+      const uint32_t at = (cpu.r((op >> 8) & 15) & 0x1fffffff) - ibara::Machine::kWorkRamBase;
+      const uint32_t value = at + 3 < ram.size() ? static_cast<uint32_t>(ram[at] << 24 | ram[at + 1] << 16 |
+                                                                          ram[at + 2] << 8 | ram[at + 3])
+                                                 : 0;
+      char line[256];
+      int n = std::snprintf(line, sizeof line, "%llu %08x %08x", static_cast<unsigned long long>(machine.frame()),
+                            pc, cpu.pr());
+      for (int k = 0; k < 16; ++k) n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " %08x", cpu.r(k));
+      std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " %08x\n", value);
+      watch_pc_out << line;
+    });
   }
   long long machine_ns = 0, longest_ns = 0;
   uint64_t frames_run = 0, longest_at = 0;
