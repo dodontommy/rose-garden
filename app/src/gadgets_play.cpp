@@ -2,8 +2,10 @@
 // at the addresses in gadgets.cpp's table (docs/notes/findings.md, "Rank, medals, items and bombs" and "Gadgets for
 // Black Label and Pink Sweets"), and drawn in the gadgets' style.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 #include "art.h"
 #include "draw.h"
@@ -108,7 +110,22 @@ const char *gadget_item_name(int kind) {
 
 PlayReading read_play(const ibara::Machine &m, const GadgetMemory *mem) {
   PlayReading p;
-  if (!mem || !mem->plays()) return p;
+  read_play(m, mem, p);
+  return p;
+}
+
+void read_play(const ibara::Machine &m, const GadgetMemory *mem, PlayReading &p) {
+  // All of it read again; its lists keep the room they had (the gadgets read every board frame: no memory taken).
+  std::vector<uint8_t> codes = std::move(p.next_codes);
+  std::vector<int> out = std::move(p.items_out), sub = std::move(p.items_sub);
+  codes.clear();
+  out.clear();
+  sub.clear();
+  p = PlayReading{};
+  p.next_codes = std::move(codes);
+  p.items_out = std::move(out);
+  p.items_sub = std::move(sub);
+  if (!mem || !mem->plays()) return;
   const Ram ram(m);
   p.known = true;
   // Where a scene byte says which screen runs, the title's demonstration and the ship select are not play.
@@ -180,10 +197,12 @@ PlayReading read_play(const ibara::Machine &m, const GadgetMemory *mem) {
     p.kills = std::min(static_cast<int>(ram.u8(mem->kills + index)), mem->kills_every - 1);
     p.every_kill = mem->every_kill && static_cast<int32_t>(ram.u32(mem->every_kill)) > 6;
   }
-  std::vector<uint8_t> order;
+  std::array<uint8_t, 64> order{};
+  size_t orders = 0;
   if (mem->drop_pairs) {
+    static_assert(kPinkDrops <= 64);
     for (uint32_t i = 0; i < kPinkDrops; ++i)
-      order.push_back(static_cast<uint8_t>(kPinkKinds[std::min<uint32_t>(ram.u8(mem->drop_order + 2 * i), 4)]));
+      order[orders++] = static_cast<uint8_t>(kPinkKinds[std::min<uint32_t>(ram.u8(mem->drop_order + 2 * i), 4)]);
     // Enough hits: the 1UP comes first (from a carrier high enough), and the order goes on from where it was.
     if (p.extend_next) p.next_codes.push_back(kItemExtend);
   } else {
@@ -191,16 +210,15 @@ PlayReading read_play(const ibara::Machine &m, const GadgetMemory *mem) {
     for (uint32_t i = 0; i < 64; ++i) {
       const uint32_t c = ram.u8(mem->drop_order + i);
       if (c == 0xFF) break;
-      order.push_back(static_cast<uint8_t>(c));
+      order[orders++] = static_cast<uint8_t>(c);
     }
   }
-  p.drop_length = static_cast<int>(order.size());
-  if (!order.empty())
+  p.drop_length = static_cast<int>(orders);
+  if (orders)
     for (size_t i = static_cast<size_t>(p.drop_place); p.next_codes.size() < 6; ++i) {
-      if (i >= order.size()) i = 0;
+      if (i >= orders) i = 0;
       p.next_codes.push_back(order[i]);
     }
-  return p;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

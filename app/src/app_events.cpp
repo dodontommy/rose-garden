@@ -211,8 +211,11 @@ bool App::pump_events() {
   // Before the events are read (reading them is when the system's list of screens changes): the screen the window is
   // on, so a screen pulled out from under it is known even with Automatic.
   shown_on_ = window_display();
+  // The pads read now, as late as the keys: their presses come as events below (SDL's own updating is off: app.cpp).
+  SDL_UpdateJoysticks();
   while (SDL_PollEvent(&e)) {
     any = true;
+    if (st_ && st_->note_wakes) ++st_->events_seen[e.type];  // what woke a menu at rest (selftest_light_frame.cpp)
     // The gadgets' window takes nothing: a click, a move over it or a close asked of it is not the game's.
     if (gadget_window_.is_open()) {
       if (SDL_Window *w = SDL_GetWindowFromEvent(&e); w && SDL_GetWindowID(w) == gadget_window_.id()) {
@@ -229,6 +232,7 @@ bool App::pump_events() {
         if (mode_ == Mode::kMessage && e.drop.data) open_rom_set(path_from_utf8(e.drop.data));
         break;
       default: {
+        if (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST) window_seen(e);
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
             (e.key.scancode == SDL_SCANCODE_F11 ||
              (e.key.scancode == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT)))) {
@@ -317,6 +321,30 @@ bool App::pump_events() {
     any = true;
   }
   return any;
+}
+
+void App::window_seen(const SDL_Event &e) {
+  // The self-test's window is hidden from the start and stays so: only the events its light-frame start sends count.
+  if (selftest_mode() && !(st_ && st_->window_events)) return;
+  if (SDL_GetWindowFromEvent(&e) != window_) return;
+  switch (e.type) {
+    case SDL_EVENT_WINDOW_MINIMIZED:
+    case SDL_EVENT_WINDOW_HIDDEN:
+    case SDL_EVENT_WINDOW_OCCLUDED:
+      if (!hidden_) runlog::line("the window is out of sight: nothing is drawn until it is back (the game plays on)");
+      hidden_ = true;
+      break;
+    case SDL_EVENT_WINDOW_RESTORED:
+    case SDL_EVENT_WINDOW_SHOWN:
+    case SDL_EVENT_WINDOW_EXPOSED:
+    case SDL_EVENT_WINDOW_MAXIMIZED:
+      if (hidden_) {
+        hidden_ = false;
+        poke();  // drawn at once
+      }
+      break;
+    default: break;
+  }
 }
 
 bool App::handle_actions() {

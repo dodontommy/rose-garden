@@ -53,9 +53,21 @@ class SystemClock : public PaceClock {
   void set_refresh_rate(float hz);
   bool compositor() const { return compositor_; }  // the last refresh_after came from the compositor's clock
 
+  // Where wait_until's waits ended against the moment asked for, since the last reset (the light-frame step's
+  // measure): early when its last short sleep woke sooner than the mean it allows for, late when it woke later.
+  struct Wakes {
+    uint64_t waits = 0, late = 0;                       // waits that slept; of them, those that woke past the moment
+    uint64_t early_ns = 0, late_ns = 0, late_most = 0;  // summed, and the latest
+  };
+  const Wakes &wakes() const { return wakes_; }
+  void reset_wakes() { wakes_ = {}; }
+
  private:
   uint64_t period_ = 0;
   bool compositor_ = false;
+  // wait_until's: how late its long sleeps have woken lately at the most, and its short ones on average.
+  uint64_t guard_ = 1'000'000, short_late_ = 60'000;
+  Wakes wakes_;
 };
 
 // The time the calling thread has run on a processor (nanoseconds): a thread the system sets aside for others (the

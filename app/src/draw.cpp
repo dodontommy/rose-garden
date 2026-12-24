@@ -9,6 +9,19 @@ namespace {
 
 void vertex(std::vector<SDL_Vertex> &v, float x, float y, SDL_FColor c) { v.push_back({{x, y}, c, {0, 0}}); }
 
+// The meshes' vertices and indices, kept from one shape to the next (each drawing thread its own): drawing takes no
+// memory once they have grown to the largest shape.
+std::vector<SDL_Vertex> &mesh_vertices() {
+  thread_local std::vector<SDL_Vertex> v;
+  v.clear();
+  return v;
+}
+std::vector<int> &mesh_indices() {
+  thread_local std::vector<int> i;
+  i.clear();
+  return i;
+}
+
 }  // namespace
 
 void fill_rect(SDL_Renderer *r, const SDL_FRect &rect, SDL_FColor c) {
@@ -46,7 +59,7 @@ void fill_gradient_h(SDL_Renderer *r, const SDL_FRect &rect, SDL_FColor left, SD
 
 void fill_rounded(SDL_Renderer *r, const SDL_FRect &rect, float radius, SDL_FColor c) {
   radius = std::min({radius, rect.w / 2, rect.h / 2});
-  std::vector<SDL_Vertex> v;
+  std::vector<SDL_Vertex> &v = mesh_vertices();
   vertex(v, rect.x + rect.w / 2, rect.y + rect.h / 2, c);
   constexpr int kSteps = 10;
   const float cx[4] = {rect.x + rect.w - radius, rect.x + radius, rect.x + radius, rect.x + rect.w - radius};
@@ -56,7 +69,7 @@ void fill_rounded(SDL_Renderer *r, const SDL_FRect &rect, float radius, SDL_FCol
       const float a = (static_cast<float>(corner) + static_cast<float>(s) / kSteps) * 1.5707963f;
       vertex(v, cx[corner] + radius * std::cos(a), cy[corner] - radius * std::sin(a), c);
     }
-  std::vector<int> idx;
+  std::vector<int> &idx = mesh_indices();
   const int n = static_cast<int>(v.size()) - 1;
   for (int i = 0; i < n; ++i) {
     idx.push_back(0);
@@ -72,7 +85,7 @@ void stroke_rounded(SDL_Renderer *r, const SDL_FRect &rect, float radius, float 
   constexpr int kSteps = 10;
   const float cx[4] = {rect.x + rect.w - radius, rect.x + radius, rect.x + radius, rect.x + rect.w - radius};
   const float cy[4] = {rect.y + radius, rect.y + radius, rect.y + rect.h - radius, rect.y + rect.h - radius};
-  std::vector<SDL_Vertex> v;
+  std::vector<SDL_Vertex> &v = mesh_vertices();
   for (int corner = 0; corner < 4; ++corner)
     for (int s = 0; s <= kSteps; ++s) {
       const float a = (static_cast<float>(corner) + static_cast<float>(s) / kSteps) * 1.5707963f;
@@ -80,7 +93,7 @@ void stroke_rounded(SDL_Renderer *r, const SDL_FRect &rect, float radius, float 
       vertex(v, cx[corner] + radius * ca, cy[corner] - radius * sa, c);
       vertex(v, cx[corner] + inner * ca, cy[corner] - inner * sa, c);
     }
-  std::vector<int> idx;
+  std::vector<int> &idx = mesh_indices();
   const int n = static_cast<int>(v.size()) / 2;
   for (int i = 0; i < n; ++i) {
     const int a = 2 * i, b = 2 * ((i + 1) % n);
@@ -96,8 +109,8 @@ void fill_circle(SDL_Renderer *r, float cx, float cy, float radius, SDL_FColor c
 void fill_glow(SDL_Renderer *r, float cx, float cy, float radius, SDL_FColor c) {
   // Rings at falling alpha (a smooth fall, close to a Gaussian), as one mesh.
   constexpr int kRings = 12, kSegs = 64;
-  std::vector<SDL_Vertex> v;
-  std::vector<int> idx;
+  std::vector<SDL_Vertex> &v = mesh_vertices();
+  std::vector<int> &idx = mesh_indices();
   vertex(v, cx, cy, c);
   for (int ring = 1; ring <= kRings; ++ring) {
     const float f = static_cast<float>(ring) / kRings;
@@ -131,8 +144,8 @@ void thick_line(SDL_Renderer *r, float x0, float y0, float x1, float y1, float w
 
 void stroke_arc(SDL_Renderer *r, float cx, float cy, float radius, float width, float a0, float a1, SDL_FColor c) {
   constexpr int kSegs = 32;
-  std::vector<SDL_Vertex> v;
-  std::vector<int> idx;
+  std::vector<SDL_Vertex> &v = mesh_vertices();
+  std::vector<int> &idx = mesh_indices();
   for (int s = 0; s <= kSegs; ++s) {
     const float a = a0 + (a1 - a0) * static_cast<float>(s) / kSegs;
     vertex(v, cx + (radius + width / 2) * std::cos(a), cy + (radius + width / 2) * std::sin(a), c);

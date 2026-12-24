@@ -43,6 +43,15 @@ class GameScreen {
   // Draws the screen as the player sees it on the current render target (`w` x `h`): black, the side panels, and
   // `game` (the upright picture, 240 x 320, nearest-neighbour scaling) placed by layout_screen. Returns the layout.
   ScreenLayout draw(SDL_Renderer *r, SDL_Texture *game, const Settings &s, int w, int h);
+  // draw() in its three steps, for a caller that keeps the ground (play_canvas.h): the picture scaled and filtered into
+  // the view (false when there is no view; the render target is left elsewhere); the ground on the current target
+  // (black, the side panels); and the view onto the current target, turned, over the ground's place for it.
+  bool make_view(SDL_Renderer *r, SDL_Texture *game, const Settings &s, const ScreenLayout &l);
+  void draw_ground(SDL_Renderer *r, const Settings &s, const ScreenLayout &l, int w, int h);
+  void draw_view(SDL_Renderer *r, const Settings &s, const ScreenLayout &l);
+  // What the ground drawn now would be made of: the same number while draw_ground would draw the same. Takes the side
+  // panels' art that is ready, as draw_ground would.
+  uint64_t ground_key(SDL_Renderer *r, const Settings &s, const ScreenLayout &l, int w, int h);
 
   static constexpr int kGameW = 240, kGameH = 320;
 

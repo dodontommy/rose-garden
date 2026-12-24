@@ -173,6 +173,8 @@ struct PlayReading {
   std::vector<int> items_sub;       // and its step or type
 };
 PlayReading read_play(const ibara::Machine &m, const GadgetMemory *mem);
+// The same into `p`, whose lists keep their room (no memory taken once they have it).
+void read_play(const ibara::Machine &m, const GadgetMemory *mem, PlayReading &p);
 constexpr int kRankShift = 8;
 constexpr int rank_shown(uint32_t raw) {
   return raw >= 0x1000000u ? 0 : static_cast<int>((0x1000000u - raw) >> kRankShift);
@@ -297,6 +299,18 @@ class Gadgets {
   // Draws them over the screen as shown on the current target, `w` x `h`, beside the game as `s` places it. Returns
   // the plan drawn.
   GadgetPlan draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Settings &s, int w, int h, uint64_t now_ns);
+  // draw() in parts, for a caller that keeps what does not change (play_canvas.h). The ground: the columns dimmed and
+  // every panel's shadow, ground and frame, on the current target; returns the plan. Then each panel's contents
+  // (0 to kPanels - 1, in GadgetPlan::boxes' order), on the current target, inside its box. A panel's key is the same
+  // while it would draw the same; the ground's, while the ground would.
+  static constexpr int kPanels = 11;
+  GadgetPlan draw_ground(SDL_Renderer *r, Text &text, ArtTextures &art, const Settings &s, int w, int h);
+  void draw_panel(int which, const GadgetPlan &p, uint64_t now_ns);
+  uint64_t ground_key(const GadgetPlan &p) const;
+  uint64_t panel_key(int which, const GadgetPlan &p, uint64_t now_ns) const;
+  // The plan the parts draw, its renderer, type and art: as draw_ground sets them, for a frame that keeps the ground.
+  void begin(SDL_Renderer *r, Text &text, ArtTextures &art, const GadgetPlan &p, int h);
+  void keep_plan(const GadgetPlan &p) { last_ = p; }
   // Where the next draw will put them (before the screen under them is drawn).
   GadgetPlan plan(const Settings &s, int w, int h) const;
   // Whether a mark over play or a note shows with the next draw (plan_gadgets' `marks`).
@@ -339,6 +353,8 @@ class Gadgets {
  private:
   // Every panel of `p` on `r` (its scale, its frames and its contents).
   void draw_panels(SDL_Renderer *r, Text &text, ArtTextures &art, const GadgetPlan &p, int h, uint64_t now_ns);
+  void draw_columns(SDL_Renderer *r, const GadgetPlan &p);  // the side art dimmed behind the columns in use
+  void draw_frames(const GadgetPlan &p);                    // every panel's shadow, ground and frame
   void draw_speed(const SDL_FRect &box, bool full, uint64_t now_ns);
   void draw_inputs(const SDL_FRect &box, bool full);
   // gadgets_play.cpp
@@ -403,6 +419,7 @@ class Gadgets {
   std::array<uint8_t, 3> ports_{0xff, 0xff, 0xff};
   bool two_ = false;
   PlayReading play_;
+  PlayReading before_;  // the frame before's, kept with play_ so their lists keep their room (after_frame)
   RankHistory history_;
   BossWatch boss_;
   SDL_FRect boss_bar_{}, rank_gauge_{};

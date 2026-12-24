@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 #include "art.h"
@@ -291,6 +292,65 @@ void GameScreen::draw_bands(SDL_Renderer *r, const Settings &s, const ScreenLayo
 ScreenLayout GameScreen::draw(SDL_Renderer *r, SDL_Texture *game, const Settings &s, int w, int h) {
   const ScreenLayout l = layout_screen(s, w, h);
   SDL_Texture *out = SDL_GetRenderTarget(r);
+  const bool have_view = make_view(r, game, s, l);
+  SDL_SetRenderTarget(r, out);
+  draw_ground(r, s, l, w, h);
+  if (have_view) draw_view(r, s, l);
+  return l;
+}
+
+void GameScreen::draw_ground(SDL_Renderer *r, const Settings &s, const ScreenLayout &l, int w, int h) {
+  SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+  SDL_RenderClear(r);
+  draw_panels(r, s, l, w, h);
+}
+
+void GameScreen::draw_view(SDL_Renderer *r, const Settings &s, const ScreenLayout &l) {
+  SDL_SetTextureBlendMode(view_, SDL_BLENDMODE_NONE);
+  SDL_RenderTextureRotated(r, view_, nullptr, &l.view, static_cast<double>(s.rotation), nullptr, SDL_FLIP_NONE);
+}
+
+uint64_t GameScreen::ground_key(SDL_Renderer *r, const Settings &s, const ScreenLayout &l, int w, int h) {
+  // What draw_panels reads: the layout, the setting, and the art it would take for this size (asked for here as
+  // draw_panels asks, so art that is ready now is taken now).
+  uint64_t k = 1469598103934665603ull;
+  auto add = [&k](uint64_t v) { k = (k ^ v) * 1099511628211ull; };
+  auto addf = [&add](float v) {
+    uint32_t u = 0;
+    std::memcpy(&u, &v, sizeof u);
+    add(u);
+  };
+  add(static_cast<uint64_t>(w));
+  add(static_cast<uint64_t>(h));
+  for (const SDL_FRect &f : {l.view, l.footprint, l.band[0], l.band[1]}) addf(f.x), addf(f.y), addf(f.w), addf(f.h);
+  add(l.bands);
+  add(static_cast<uint64_t>(s.side_panels));
+  add(band_figures_);
+  add(reinterpret_cast<uintptr_t>(set_.get()));
+  const float left = l.footprint.x, right = static_cast<float>(w) - (l.footprint.x + l.footprint.w);
+  const bool room = l.bands ? std::max(l.band[0].h, l.band[1].h) >= 8 : std::max(left, right) >= 8;
+  if (s.side_panels == SidePanels::kArt && set_ && room) {
+    if (l.bands) {
+      want_l_ = std::max(0, static_cast<int>(std::lround(l.band[0].h)));
+      want_r_ = std::max(0, static_cast<int>(std::lround(l.band[1].h)));
+      want_h_ = w;
+      want_bands_ = true;
+    } else {
+      want_l_ = std::max(0, static_cast<int>(std::lround(left)));
+      want_r_ = std::max(0, static_cast<int>(std::lround(right)));
+      want_h_ = h;
+      want_bands_ = false;
+    }
+    collect_art(r, false);
+    if (const Art *a = art_for(want_l_, want_r_, want_h_, want_bands_)) {
+      add(reinterpret_cast<uintptr_t>(a->tex));
+      add(reinterpret_cast<uintptr_t>(a->fig));
+    }
+  }
+  return k;
+}
+
+bool GameScreen::make_view(SDL_Renderer *r, SDL_Texture *game, const Settings &s, const ScreenLayout &l) {
   const bool have_view = target(r, view_, l.vw, l.vh, SDL_SCALEMODE_NEAREST) != nullptr;
   if (have_view && game) {
     SDL_SetRenderTarget(r, view_);
@@ -349,15 +409,7 @@ ScreenLayout GameScreen::draw(SDL_Renderer *r, SDL_Texture *game, const Settings
     }
     SDL_SetTextureScaleMode(game, SDL_SCALEMODE_NEAREST);
   }
-  SDL_SetRenderTarget(r, out);
-  SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
-  SDL_RenderClear(r);
-  draw_panels(r, s, l, w, h);
-  if (have_view) {
-    SDL_SetTextureBlendMode(view_, SDL_BLENDMODE_NONE);
-    SDL_RenderTextureRotated(r, view_, nullptr, &l.view, static_cast<double>(s.rotation), nullptr, SDL_FLIP_NONE);
-  }
-  return l;
+  return have_view;
 }
 
 }  // namespace rg

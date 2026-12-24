@@ -29,10 +29,12 @@
 #include "games.h"
 #include "hud.h"
 #include "input.h"
+#include "loop_cost.h"
 #include "machine.h"
 #include "museum.h"
 #include "museum_view.h"
 #include "pacing.h"
+#include "play_canvas.h"
 #include "rank_story.h"
 #include "rank_view.h"
 #include "replay.h"
@@ -411,10 +413,15 @@ class App {
   SDL_Point test_canvas_{1920, 1080};  // the display the self-test pictures (its upright start changes it)
   SDL_Texture *game_tex_ = nullptr;  // 240 x 320, the upright picture
   GameScreen screen_;                // the picture as the display settings show it
+  PlayCanvas play_canvas_;           // the screen in play, drawn again only where it changed (play_canvas.h)
+  // The self-test's (light-frame): play drawn the plain way, all of it each frame; the clock the gadgets read.
+  bool plain_play_ = false;
+  uint64_t test_now_ = 0;
   ScreenLayout layout_;              // where render() put it last
   SDL_FRect game_rect_{};  // where the picture goes on the canvas (before it is turned for the rotation setting)
   SDL_Texture *preview_ = nullptr, *preview_half_ = nullptr;  // the Display page's preview, full size and halved
   std::vector<uint32_t> upright_;
+  bool game_tex_current_ = false;  // game_tex_ holds upright_ (update_picture sends a changed picture only)
   bool game_drawn_ = false;
   // Settings > Display, Enemy bullets (bullet_view.h): the marks over the picture shown. upright_ stays the board's own
   // picture (the native screenshot, the states' and replays' pictures); with marks, game_tex_ gets upright_marked_,
@@ -608,7 +615,7 @@ class App {
   const GameDesc *game_ = nullptr;
   std::string set_shown_;  // the set's path as shown
   std::unique_ptr<ibara::Machine> machine_;
-  std::vector<int16_t> sound_;
+  std::vector<int16_t> sound_, sound_twice_;  // a frame's sound; in slow motion, each sample twice
   std::optional<Eeprom> saved_eeprom_;  // what <game>/saves/eeprom.nv holds, as far as this run knows
   uint64_t frames_since_save_check_ = 0;
 
@@ -812,8 +819,15 @@ class App {
   void poke();                  // something changed: draw for the next moment
   bool wants_draw(int ran);
   void wait_idle();
+  // The window out of sight (minimised, hidden, covered whole): nothing is drawn, the board and its sound go on, its
+  // frames paced by the board's clock alone; back in sight, drawn at once.
+  bool hidden_ = false;
+  void window_seen(const SDL_Event &e);
   bool idle_waits() const;      // the loop may wait (not under --selftest, but for its idle steps)
   uint64_t boot_hold_frame() const;  // behind the menus the board runs to here, then waits for Play
+
+  // What the loop's parts cost (loop_cost.h): measured while the self-test asks (the light-frame group).
+  LoopCost cost_;
 };
 
 }  // namespace rg

@@ -2468,3 +2468,95 @@ from the seeker's moments), the replays page's "Start at" (`ui_replays.cpp`). `r
 - **The marks by game** in those credits: Ibara 1 stage, 1 boss, 7 lives lost; Black Label 1, 1, 5; Pink Sweets 1 stage,
   1 mid-boss, 6 lives lost (its recording stops 600 frames after the first boss moment, which there is the mid-boss,
   a core worth 50,000 as above).
+
+## The program around the board (the `light-frame` task, 2026-12-23)
+
+Measured first on **the owner's Mac (Apple Silicon M-series, Apple Clang, SDL3's Metal renderer)**, the window hidden,
+by the group `light-frame` with `ROSEGARDEN_MEASURE_FRAME=1`; each game a start with full gadgets and side art, pressing
+scenarios/long-play.toml's presses. `render_count.h` (force-included: `-include`, `/FI`) counts each SDL draw call,
+texture made, upload and target set; `loop_cost.h` counts `operator new` on the loop's thread; `LoopCost` takes each
+part's thread CPU time. "Outside the board": the loop's thread time less the board's frames, run-ahead, the self-test's
+probes and the waits.
+
+- **Before**, a frame at 1920 x 1080: outside the board 1.66 ms (Ibara; 1.64 to 1.85 at other sizes and filters);
+  renderer calls 611 / 439 / 565 (Ibara / Black Label / Pink Sweets); allocations 880 / 912 / 705. Paced with vsync
+  the loop's thread took 43.8% of a core, 41.2% minimised (pictures still drawn). At rest the menus woke every
+  millisecond (SDL's event wait polls open joysticks each 1 ms).
+- **After**, on the Mac: outside the board 0.87 to 0.96 ms flat out (0.65 to 0.91 over six sizes and filters); calls
+  322 / 116 / 323; no texture made in play, one upload a frame. Paced: play 26 to 39% of a core, minimised 17 to 42%
+  with nothing drawn, menus at rest about 1%. Paced, Black Label and Pink Sweets measured 1.2 ms a picture there; a
+  later measure on Linux (below) finds pacing itself adds no work.
+- **What changed.**
+  - *The screen kept* (`play_canvas.*`): a ground texture (black, side art, each panel's frame and column) redrawn
+    only when its key changes (`GameScreen::ground_key`, `Gadgets::ground_key`), and a side texture where a panel is
+    drawn again only when its key changes (`Gadgets::panel_key`, FNV-1a over all it shows), its box first put back
+    from the ground. Each frame: four strips of the side around the game, then the picture. About 5 of 11 panels
+    change a frame. The ink log's probe still draws whole.
+  - *The picture* turned upright in 16 x 16 blocks, not uploaded when unchanged.
+  - *No memory per frame outside the board*: kerning and advances cached; shapes' vertices, the gadgets' reading
+    (`read_play`), the lettering's layout and the plan's list of panels (`plan_gadgets`, side by side) kept or held
+    in place; `InkLog::Region` copies its name only while the log is on (each panel's 16-to-21-letter name was a heap
+    string each draw). Left: the plan of an upright screen (bands) still builds lists.
+  - *Waits*: `SystemClock::wait_until` sleeps once to short of the moment by a guard (the latest late wakes of long
+    sleeps, let down slowly; 0.3 to 4 ms), then in short sleeps of at most 0.25 ms, each aimed short by the mean
+    lateness of short sleeps, so the last wake falls about the moment. `SDL_DelayPrecise` slept 1 ms at a time and
+    spun the last part. With no refresh known (Linux and macOS until a present waits) the pacer sleeps once to each
+    frame's moment; it looked every millisecond before.
+  - *Pads*: SDL's auto update off; the loop updates them once a loop, the rest (`wait_idle`) every 8 ms, SDL's poll
+    sentinel left out of the look (counted, it ended every rest).
+  - *Hidden* (minimised, hidden or occluded): nothing drawn, the board and sound paced by the clock.
+- **The step** `light-frame` (phases 76 to 78). 300 frames at 1920 x 1080 a game: calls at most 450 a frame (Black
+  Label 200), 800 in one; no texture made; one upload a frame; heap allocations outside the board at most 2 a frame,
+  all of the thread's at most 500. Then: 9 pictures kept against whole, pixel for pixel; paced 1.5 s, at least 30
+  waits slept and at most five loops a board frame, with the cost outside the board told paced and flat out, and a
+  fixed piece of work timed in each (`fixed_work_ns`: how fast the processor runs the thread then); in Ibara's start,
+  90 waits of `wait_until` and 90 of `SDL_DelayPrecise` turn about: no more wakes over 1 ms late than it (give or
+  take 4), not earlier on average by over 0.15 ms than the moment, or than it where it wakes early (against a late
+  `SDL_DelayPrecise`, waking on time is not reading early: 1.23 ms late against its 2.51 in one run); when
+  `SDL_DelayPrecise` itself wakes over 1 ms late in more than a quarter of its waits, the computer is too busy to
+  tell, and the lateness is told, not held; minimised, nothing drawn; restored, drawn at once; the pause menu at rest,
+  at most 2 pictures and 20 loops in 2 s, what woke it named; Down answered next loop. Waits for rest give up by the
+  clock (10 s), not a count of loops.
+
+### On the owner's Windows PC, after the merge (2026-12-24)
+
+Merged onto the bullet marks and Practice: the picture's upload keeps both (the marked picture is sent each frame it
+is shown, the plain one only when it changed). Three runs of the group `light-frame` on the owner's Windows PC, the PC
+busy with other work at the time (`blk` alone took 307 s in one run, 39 s in another):
+
+- With 90 waits of each turn about, `SDL_DelayPrecise` woke over 1 ms late in 71 of 90 and `wait_until` in 82 (both
+  about 15 ms late on average): the comparison failed on a starved computer, so it is now held only when
+  `SDL_DelayPrecise` keeps 1 ms in three waits of four.
+- On a quieter run, `wait_until` woke 123 us early on average against `SDL_DelayPrecise` 45 us late. Its short
+  sleeps stopped once what was left was no more than their mean lateness, which ended every wait early by up to
+  that much (short sleeps wake later on Windows than on the Linux computer: there 3 us early). They now sleep again
+  while more than half of it is left, the shortest sleep where less is left than its lateness. The next run: 1232 us
+  late on average against `SDL_DelayPrecise` 2512 us (12 and 16 waits over 1 ms late), the PC busy again.
+- Counts in the first run: calls 325 / 120 / 324 a frame, textures made 0, uploads 1.00, allocations outside the board
+  0.30 / 0.53 / 0.11 a frame. Paced, outside the board 0.46 / 0.44 / 0.48 ms a picture, 0.32 / 0.26 / 0.35 flat out,
+  under the 1 ms target; the pause menu at rest drew 0 pictures in 2 s, in 8 loops.
+
+### Finished on a Linux computer (2026-12-24)
+
+The Mac lost power while the review's findings were fixed; the rest was done and measured on **a small shared Linux
+computer (Ubuntu 24.04, x86-64, 6 cores, GCC 13, SDL's offscreen driver, software renderer)**. A comparison block
+marked TEMPORARY, left in `wait_until`, still called `SDL_DelayPrecise`: removed. clip-pace is left to the task
+`clip-pace-steady`.
+
+- **light-frame** (one run, first-starts beside it): calls 325 / 122 / 324 a frame; allocations outside the board
+  0.08 / 0.22 / 0.09 a frame (2.7 to 2.9 before the plan and the ink regions were cut, 4 a frame of them the plan's),
+  the board's own 278 / 316 / 240 (its recompiled code under runner/, not changed here; up to 5,900 in one frame).
+- **Paced against flat out**, the same run: outside the board 0.77 / 0.68 / 0.69 ms a picture paced, 1.18 / 0.82 /
+  1.25 flat out (the flat stretch shared the computer with first-starts); the fixed piece of work 26.0 to 26.9 us in
+  both. A run alone earlier: 1.62 / 1.44 / 1.71 paced against 1.58 / 1.38 / 1.59 flat out, fixed work 26.5 against
+  26.6, while the board also took 25% longer than in other runs: this computer's load moves both alike. Paced, the
+  program does no more work outside the board than flat out; on this computer it stays under 1 ms when the computer is
+  not crowded. The Mac's 1.2 ms paced remains its own: GUESS a slower clock when lightly loaded, which the fixed work
+  now shows in every gate run. NOT MEASURED here on the owner's Windows PC; the gate's report of this step there gives
+  its paced cost.
+- **Waits**: paced, about half woke early by 20 us and half late by 12 us on average (47 us at most). Turn about,
+  `wait_until` 3 us from the moment on average (one wake 1.35 ms late), `SDL_DelayPrecise` 5 us (0.12 ms at most).
+- **input-delay** fails on this computer on rows of its made-up clock, which never calls `wait_until`: the run-ahead
+  row's first loop (making the quick state, as HEAD does) takes about 100 ms; the 60 Hz vsync row's p95 went from
+  26.8 to 46.4 ms over four runs of one tree. The row through the changed pacer path passed every run alone (26.8 to
+  28.2 ms against 37.5). NOT VERIFIED whether HEAD passes here.

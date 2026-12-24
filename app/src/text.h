@@ -69,6 +69,11 @@ class Text {
   const Face &face(Weight w) const { return faces_[static_cast<int>(w)]; }
   float scale(Weight w, int size) const;
   void reset_atlas();
+  // The face's kerning for a pair and a character's advance, unscaled, each looked up once (they are read for every
+  // character drawn or measured).
+  int kern(Weight w, char32_t prev, char32_t cp) const;
+  int advance(Weight w, char32_t cp) const;
+  mutable std::unordered_map<uint64_t, int> kerns_, advances_;
 
   SDL_Renderer *renderer_ = nullptr;
   SDL_Texture *atlas_ = nullptr;

@@ -32,6 +32,26 @@ void Text::release() {
   if (atlas_) SDL_DestroyTexture(atlas_);
   atlas_ = nullptr;
   glyphs_.clear();
+  kerns_.clear();
+  advances_.clear();
+}
+
+int Text::kern(Weight w, char32_t prev, char32_t cp) const {
+  // The face's kerning tables are searched for each pair (a long search in these OpenType faces): each pair once.
+  const uint64_t key = (static_cast<uint64_t>(w) << 62) | (static_cast<uint64_t>(prev & 0x1fffff) << 21) | (cp & 0x1fffff);
+  if (const auto it = kerns_.find(key); it != kerns_.end()) return it->second;
+  const int k = stbtt_GetCodepointKernAdvance(&face(w).info, static_cast<int>(prev), static_cast<int>(cp));
+  kerns_.emplace(key, k);
+  return k;
+}
+
+int Text::advance(Weight w, char32_t cp) const {
+  const uint64_t key = (static_cast<uint64_t>(w) << 62) | cp;
+  if (const auto it = advances_.find(key); it != advances_.end()) return it->second;
+  int a = 0, lsb = 0;
+  stbtt_GetCodepointHMetrics(&face(w).info, static_cast<int>(cp), &a, &lsb);
+  advances_.emplace(key, a);
+  return a;
 }
 
 std::string Text::init(SDL_Renderer *renderer, const std::filesystem::path &dir) {
@@ -106,17 +126,13 @@ const Text::Glyph &Text::glyph(Weight w, int size, char32_t cp) {
 
 float Text::width(std::string_view utf8, Weight w, float px, float tracking) const {
   const int size = pixel_size(px);
-  const stbtt_fontinfo &info = face(w).info;
   const float s = scale(w, size);
   float x = 0;
   char32_t prev = 0;
   for (size_t i = 0; i < utf8.size();) {
     const char32_t cp = next_code_point(utf8, i);
-    int advance = 0, lsb = 0;
-    stbtt_GetCodepointHMetrics(&info, static_cast<int>(cp), &advance, &lsb);
-    if (prev) x += s * static_cast<float>(stbtt_GetCodepointKernAdvance(&info, static_cast<int>(prev),
-                                                                        static_cast<int>(cp)));
-    x += s * static_cast<float>(advance) + tracking * static_cast<float>(size);
+    if (prev) x += s * static_cast<float>(kern(w, prev, cp));
+    x += s * static_cast<float>(advance(w, cp)) + tracking * static_cast<float>(size);
     prev = cp;
   }
   return utf8.empty() ? 0 : x - tracking * static_cast<float>(size);
@@ -130,7 +146,6 @@ InkLog &ink_log() {
 float Text::draw(std::string_view utf8, float x, float y, Weight w, float px, SDL_FColor color, float tracking) {
   if (!atlas_) return x;
   const int size = pixel_size(px);
-  const stbtt_fontinfo &info = face(w).info;
   const float s = scale(w, size);
   SDL_SetTextureColorModFloat(atlas_, color.r, color.g, color.b);
   SDL_SetTextureAlphaModFloat(atlas_, color.a);
@@ -139,8 +154,7 @@ float Text::draw(std::string_view utf8, float x, float y, Weight w, float px, SD
   float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;  // the ink drawn
   for (size_t i = 0; i < utf8.size();) {
     const char32_t cp = next_code_point(utf8, i);
-    if (prev) x += s * static_cast<float>(stbtt_GetCodepointKernAdvance(&info, static_cast<int>(prev),
-                                                                        static_cast<int>(cp)));
+    if (prev) x += s * static_cast<float>(kern(w, prev, cp));
     const Glyph &g = glyph(w, size, cp);
     if (!g.empty) {
       const SDL_FRect dst{std::round(x) + g.x0, baseline + g.y0, g.src.w, g.src.h};

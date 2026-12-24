@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -57,6 +58,15 @@ struct App::SelfTest {
   bool canvas_follows_screen = false;
   // The input-delay start's measures: run-ahead as set, whatever this computer's speed (App::run_ahead_most).
   bool run_ahead_any = false;
+  // The light-frame start's measures (selftest_light_frame.cpp): the loop as a player's (paced by the system's clock,
+  // resting when it has nothing to do), and the window's own events (hidden, shown again) taken as a player's window's.
+  bool as_player = false;
+  bool window_events = false;
+  // While on: each event the loop reads, by type, and why each picture was drawn (App::wants_draw's reasons, by
+  // number), so a menu that does not rest says what kept it awake.
+  bool note_wakes = false;
+  std::map<uint32_t, uint64_t> events_seen;
+  std::map<int, uint64_t> draws_why;
 
   SDL_JoystickID pad_id = 0;  // the virtual pad that presses fire and walks the menus
   SDL_Joystick *pad = nullptr;

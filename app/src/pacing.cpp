@@ -57,8 +57,52 @@ uint64_t thread_cpu_ns() {
 // --- The system's clock ---
 
 void SystemClock::wait_until(uint64_t t) {
-  const uint64_t n = now();
-  if (t > n) SDL_DelayPrecise(t - n);
+  // Asleep all the way, never spinning (findings.md, "The program around the board"). SDL_DelayPrecise, used before,
+  // slept a millisecond at a time and spun through the last part of one, each frame. Here, two steps:
+  //   1. one long sleep, to short of the moment by a guard: as late as long sleeps have woken lately at the most (raised
+  //      at once by a later one, let down a little each time), so it ends before the moment even when the system is slow
+  //      to give the thread back;
+  //   2. the rest in short sleeps (at most kStep each), each aimed short by how late short sleeps wake on average, so the
+  //      last wake falls about the moment, as many a little early as a little late: the controls are read, on average,
+  //      when they were before, and a late wake is late by what one short sleep can be.
+  // Both are counted (wakes()); the light-frame step holds them against SDL_DelayPrecise's, side by side.
+  constexpr uint64_t kStep = 250'000;
+  uint64_t n = now();
+  if (t <= n) return;  // no time to wait: the work before ran long, not a sleep
+  bool slept = false;
+  if (t - n > guard_ + kStep) {
+    const uint64_t asked = t - n - guard_;
+    SDL_DelayNS(asked);
+    const uint64_t woke = now();
+    const uint64_t late = woke > n + asked ? woke - (n + asked) : 0;
+    guard_ = std::clamp<uint64_t>(std::max(late + late / 4, guard_ - guard_ / 32), 300'000, 4'000'000);
+    n = woke;
+    slept = true;
+  }
+  // Slept again while more is left than half a short sleep's lateness: from there a sleep (the shortest, when less is
+  // left than its lateness) ends nearer the moment, on average, than stopping does. (Stopping at the lateness itself
+  // left the last wake early by up to all of it: 123 us on average on the owner's Windows PC.)
+  while (t > n && t - n > short_late_ / 2) {
+    const uint64_t left = t - n;
+    const uint64_t asked = left > short_late_ ? std::min(left - short_late_, kStep) : 1'000;
+    SDL_DelayNS(asked);
+    const uint64_t woke = now();
+    const uint64_t late = woke > n + asked ? woke - (n + asked) : 0;
+    // The mean of the late wakes, an eighth of the way to each new one.
+    const int64_t o = static_cast<int64_t>(short_late_);
+    short_late_ = std::clamp<uint64_t>(static_cast<uint64_t>(o + (static_cast<int64_t>(late) - o) / 8), 5'000, 1'000'000);
+    n = woke;
+    slept = true;
+  }
+  if (!slept) return;
+  ++wakes_.waits;
+  if (n > t) {
+    ++wakes_.late;
+    wakes_.late_ns += n - t;
+    wakes_.late_most = std::max(wakes_.late_most, n - t);
+  } else {
+    wakes_.early_ns += t - n;
+  }
 }
 
 void SystemClock::set_refresh_rate(float hz) {
@@ -182,7 +226,15 @@ Pacer::Plan Pacer::plan(PaceClock &clock, double rate, bool vsync) {
     // before).
     p.start = now;
     p.frames = due(now);
-    if (p.frames == 0) p.start = now + static_cast<uint64_t>(std::clamp((1.0 - credit_) * frame_ns, 0.0, 1e6));
+    if (p.frames == 0) {
+      // None due yet: the next one, when the board's clock says (one sleep: SystemClock::wait_until takes the last of a
+      // wait shorter than what its sleeps oversleep as come, so a look each millisecond would turn the loop round and
+      // round through that last part instead of sleeping).
+      p.start = now + static_cast<uint64_t>(std::ceil(std::max(0.0, 1.0 - credit_) * frame_ns));
+      credit_ = 0;
+      last_target_ = p.start;
+      p.frames = 1;
+    }
     return p;
   }
   // The first refresh the loop can still make at all, and never the one the last picture is shown at (a picture late

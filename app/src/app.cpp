@@ -65,6 +65,7 @@ App::~App() {
   text_.release();
   art_.release();
   cards_.release();
+  play_canvas_.release();
   screen_.release();
   if (preview_) SDL_DestroyTexture(preview_);
   if (preview_half_) SDL_DestroyTexture(preview_half_);
@@ -91,6 +92,9 @@ std::string App::init_sdl() {
     return why;
   };
   SDL_SetHint(SDL_HINT_APP_NAME, "Rose Garden");
+  // The pads are updated by the loop itself (App::pump_events, once a loop; App::wait_idle, every few ms at rest): SDL
+  // would update them in its own wait every millisecond while one is open, a few percent of a core in a menu at rest.
+  SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0");
   if (selftest_mode()) {
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");  // no sound device is opened
     // The self-test's window is hidden, so it never has the focus: SDL would drop the virtual pad's presses.

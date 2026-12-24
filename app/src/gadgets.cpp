@@ -1,9 +1,13 @@
 #include "gadgets.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <iterator>
 #include <sstream>
+#include <utility>
 
 #include "art.h"
 #include "draw.h"
@@ -399,7 +403,16 @@ GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows, uint32
     float full_h, compact_h;  // for the input display: its height per player row is added
     bool inputs;
   };
-  std::vector<Want> want;
+  // Held in place, not on the heap: the plan is made each frame in play.
+  struct Wants {
+    std::array<Want, 2 + std::size(kPlayPanels)> a{};
+    size_t n = 0;
+    void push_back(const Want &g) { a[n++] = g; }
+    bool empty() const { return n == 0; }
+    const Want *begin() const { return a.data(); }
+    const Want *end() const { return a.data() + n; }
+  };
+  Wants want;
   if (s.gadget_speed) want.push_back({&GadgetPlan::speed, s.gadget_speed_side ? 1 : 0, kFullSpeedH, kCompactSpeedH, false});
   if (s.gadget_inputs) want.push_back({&GadgetPlan::inputs, s.gadget_inputs_side ? 1 : 0, 0, 0, true});
   for (const PlayPanel &g : kPlayPanels)
@@ -755,8 +768,9 @@ void Gadgets::after_frame(const ibara::Machine &m, uint64_t now_ns, bool plain) 
   counter_ = read_frame_counter(m, mem_);
   speed_.frame(counter_, now_ns);
   if (!mem_->plays()) return;
-  const PlayReading before = std::move(play_);
-  play_ = read_play(m, mem_);
+  std::swap(before_, play_);
+  read_play(m, mem_, play_);
+  const PlayReading &before = before_;
   // A credit begins where player 1 comes into play with no score yet (the block holds what it held before the
   // game set it up); the graph starts again there. A life lost is a frame where the lives go down in play.
   if (play_.in_play && !was_in_play_ && play_.score == 0) history_.reset();
@@ -1040,6 +1054,12 @@ GadgetPlan Gadgets::draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Se
   last_ = p;
   if (!p.shown()) return p;
   SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+  draw_columns(r, p);
+  draw_panels(r, text, art, p, h, now_ns);
+  return p;
+}
+
+void Gadgets::draw_columns(SDL_Renderer *r, const GadgetPlan &p) {
   // The side art dims further behind them, its column a little and the panels' ground more.
   for (int side = 0; side < 2; ++side) {
     bool used = false;
@@ -1048,82 +1068,173 @@ GadgetPlan Gadgets::draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Se
                                           : b.x >= p.column[side].x && b.x < p.column[side].x + p.column[side].w));
     if (used) fill_rect(r, p.column[side], rgb(0x000000, 0.30f));
   }
-  draw_panels(r, text, art, p, h, now_ns);
-  return p;
 }
 
-void Gadgets::draw_panels(SDL_Renderer *r, Text &text, ArtTextures &art, const GadgetPlan &p, int h, uint64_t now_ns) {
+void Gadgets::begin(SDL_Renderer *r, Text &text, ArtTextures &art, const GadgetPlan &p, int h) {
   r_ = r;
   text_ = &text;
   art_ = &art;
   u_ = p.u > 0 ? p.u : static_cast<float>(h) / 1080.0f;
-  const bool full = p.layout == GadgetLayout::kFull, tiles = p.tiles;
+}
+
+void Gadgets::draw_frames(const GadgetPlan &p) {
   const float u0 = u_;
   for (const SDL_FRect &b : p.boxes()) {
     if (b.w <= 0) continue;
     u_ = p.bands ? p.scale_of(b) : u0;
-    fill_rect(r, {b.x + std::round(8 * u_), b.y + std::round(14 * u_), b.w, b.h}, rgb(0x000000, 0.35f));
-    fill_rect(r, b, rgb(kDeepNavy, p.dashboard ? 0.90f : 0.86f));
-    frame(r, b, std::max(1.0f, std::round(u_)), rgb(kCream, 0.16f));
-  }
-  // Each at its band's scale (beside the game, all at one).
-  auto at = [&](const SDL_FRect &b) { u_ = p.bands ? p.scale_of(b) : u0; };
-  {
-    const InkLog::Region region_speed(ink_log(), "the speed gadget", p.speed);
-    at(p.speed);
-    if (p.speed.w > 0) tiles ? tile_speed(p.speed, now_ns) : draw_speed(p.speed, full, now_ns);
-  }
-  {
-    const InkLog::Region region_inputs(ink_log(), "the input gadget", p.inputs);
-    at(p.inputs);
-    if (p.inputs.w > 0) tiles ? tile_inputs(p.inputs) : draw_inputs(p.inputs, full);
-  }
-  if (p.rank.w > 0) {
-    const InkLog::Region region(ink_log(), "the rank gadget", p.rank);
-    at(p.rank);
-    tiles ? tile_rank(p.rank) : draw_rank(p.rank, full);
-  }
-  if (p.power.w > 0) {
-    const InkLog::Region region(ink_log(), "the shot power gadget", p.power);
-    at(p.power);
-    tiles ? tile_power(p.power) : draw_power(p.power, full);
-  }
-  if (p.medal.w > 0) {
-    const InkLog::Region region(ink_log(), "the medal gadget", p.medal);
-    at(p.medal);
-    tiles ? tile_medal(p.medal) : draw_medal(p.medal, full);
-  }
-  if (p.lives.w > 0) {
-    const InkLog::Region region(ink_log(), "the ships gadget", p.lives);
-    at(p.lives);
-    tiles ? tile_lives(p.lives) : draw_lives(p.lives, full);
-  }
-  if (p.items.w > 0) {
-    const InkLog::Region region(ink_log(), "the item gadget", p.items);
-    at(p.items);
-    tiles ? tile_items(p.items) : draw_items(p.items, full);
-  }
-  if (p.bombs.w > 0) {
-    const InkLog::Region region(ink_log(), "the bomb gadget", p.bombs);
-    at(p.bombs);
-    tiles ? tile_bombs(p.bombs) : draw_bombs(p.bombs, full);
-  }
-  if (p.shield.w > 0) {
-    const InkLog::Region region(ink_log(), "the shield gadget", p.shield);
-    at(p.shield);
-    tiles ? tile_shield(p.shield) : draw_shield(p.shield, full);
-  }
-  if (p.boss.w > 0) {
-    const InkLog::Region region(ink_log(), "the boss gadget", p.boss);
-    at(p.boss);
-    tiles ? tile_boss(p.boss) : draw_boss(p.boss, full);
-  }
-  if (p.pace.w > 0) {
-    const InkLog::Region region(ink_log(), "the score pace gadget", p.pace);
-    at(p.pace);
-    tiles ? tile_pace(p.pace) : draw_pace(p.pace, full);
+    fill_rect(r_, {b.x + std::round(8 * u_), b.y + std::round(14 * u_), b.w, b.h}, rgb(0x000000, 0.35f));
+    fill_rect(r_, b, rgb(kDeepNavy, p.dashboard ? 0.90f : 0.86f));
+    frame(r_, b, std::max(1.0f, std::round(u_)), rgb(kCream, 0.16f));
   }
   u_ = u0;
+}
+
+void Gadgets::draw_panels(SDL_Renderer *r, Text &text, ArtTextures &art, const GadgetPlan &p, int h, uint64_t now_ns) {
+  begin(r, text, art, p, h);
+  draw_frames(p);
+  for (int i = 0; i < kPanels; ++i) draw_panel(i, p, now_ns);
+}
+
+GadgetPlan Gadgets::draw_ground(SDL_Renderer *r, Text &text, ArtTextures &art, const Settings &s, int w, int h) {
+  const GadgetPlan p = plan(s, w, h);
+  last_ = p;
+  begin(r, text, art, p, h);
+  if (!p.shown()) return p;
+  SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+  draw_columns(r, p);
+  draw_frames(p);
+  return p;
+}
+
+void Gadgets::draw_panel(int which, const GadgetPlan &p, uint64_t now_ns) {
+  const SDL_FRect b = p.boxes()[static_cast<size_t>(which)];
+  if (b.w <= 0) return;
+  const float u0 = u_;
+  // Each at its band's scale (beside the game, all at one).
+  u_ = p.bands ? p.scale_of(b) : u0;
+  const bool full = p.layout == GadgetLayout::kFull, tiles = p.tiles;
+  static const char *const kRegion[kPanels] = {"the speed gadget", "the input gadget",  "the rank gadget",
+                                               "the shot power gadget", "the medal gadget", "the ships gadget",
+                                               "the item gadget",  "the bomb gadget",   "the shield gadget",
+                                               "the boss gadget",  "the score pace gadget"};
+  const InkLog::Region region(ink_log(), kRegion[which], b);
+  switch (which) {
+    case 0: tiles ? tile_speed(b, now_ns) : draw_speed(b, full, now_ns); break;
+    case 1: tiles ? tile_inputs(b) : draw_inputs(b, full); break;
+    case 2: tiles ? tile_rank(b) : draw_rank(b, full); break;
+    case 3: tiles ? tile_power(b) : draw_power(b, full); break;
+    case 4: tiles ? tile_medal(b) : draw_medal(b, full); break;
+    case 5: tiles ? tile_lives(b) : draw_lives(b, full); break;
+    case 6: tiles ? tile_items(b) : draw_items(b, full); break;
+    case 7: tiles ? tile_bombs(b) : draw_bombs(b, full); break;
+    case 8: tiles ? tile_shield(b) : draw_shield(b, full); break;
+    case 9: tiles ? tile_boss(b) : draw_boss(b, full); break;
+    case 10: tiles ? tile_pace(b) : draw_pace(b, full); break;
+    default: break;
+  }
+  u_ = u0;
+}
+
+namespace {
+
+// FNV-1a over what a panel draws from.
+struct Key {
+  uint64_t k = 1469598103934665603ull;
+  void add(uint64_t v) {
+    for (int i = 0; i < 8; ++i, v >>= 8) k = (k ^ (v & 0xff)) * 1099511628211ull;
+  }
+  void addf(float v) {
+    uint32_t u = 0;
+    std::memcpy(&u, &v, sizeof u);
+    add(u);
+  }
+  void rect(const SDL_FRect &r) { addf(r.x), addf(r.y), addf(r.w), addf(r.h); }
+  void points(const std::vector<RankHistory::Point> &pts) {
+    add(pts.size());
+    for (const RankHistory::Point &q : pts) {
+      add(static_cast<uint64_t>(static_cast<uint32_t>(q.hi)) << 32 | static_cast<uint32_t>(q.lo));
+      add(q.life_lost);
+    }
+  }
+};
+
+}  // namespace
+
+uint64_t Gadgets::ground_key(const GadgetPlan &p) const {
+  Key k;
+  k.add(static_cast<uint64_t>(p.off));
+  k.add(static_cast<uint64_t>(p.layout));
+  k.add(p.bands), k.add(p.tiles), k.add(p.dashboard);
+  k.addf(p.u), k.addf(p.band_u[0]), k.addf(p.band_u[1]);
+  for (const SDL_FRect &b : p.boxes()) k.rect(b);
+  k.rect(p.column[0]), k.rect(p.column[1]);
+  return k.k;
+}
+
+uint64_t Gadgets::panel_key(int which, const GadgetPlan &p, uint64_t now_ns) const {
+  // Every value draw_panel(which) reads, with its place, scale and layout, and the faces that set its words: a panel
+  // whose key is the same draws the same.
+  Key k;
+  const SDL_FRect &b = p.boxes()[static_cast<size_t>(which)];
+  k.add(static_cast<uint64_t>(which));
+  k.rect(b);
+  k.addf(p.bands ? p.scale_of(b) : p.u);
+  k.add(static_cast<uint64_t>(p.layout)), k.add(p.tiles), k.add(p.bands), k.add(p.dashboard);
+  k.add(reinterpret_cast<uintptr_t>(art_)), k.add(reinterpret_cast<uintptr_t>(text_));
+  if (art_) {
+    for (const Face f : {Face::kSmall, Face::kLarge, Face::kNumerals}) k.add(art_->type().ok(f));
+    k.add(art_->type().drops());
+  }
+  k.add(mem_ != nullptr);
+  const PlayReading &q = play_;
+  auto n = [](auto v) { return static_cast<uint64_t>(v); };
+  switch (which) {
+    case 0: {
+      k.add(n(speed_.percent())), k.add(n(speed_.advances())), k.add(n(speed_.frames()));
+      k.add(speed_.history().size());
+      for (const uint8_t h : speed_.history()) k.add(h);
+      // The pace by the clock as the panel writes it.
+      const double pace = speed_.pace(now_ns);
+      char pace_text[16];
+      std::snprintf(pace_text, sizeof pace_text, "%.2f", pace > 0 ? pace : -1.0);
+      for (const char *c = pace_text; *c; ++c) k.add(static_cast<uint8_t>(*c));
+      break;
+    }
+    case 1: k.add(ports_[0]), k.add(ports_[1]), k.add(ports_[2]), k.add(two_); break;
+    case 2:
+      k.add(q.in_play), k.add(q.rank_raw), k.add(q.rank_top), k.add(q.rank_ceiling), k.add(counter_ & 8);
+      k.add(n(history_.frames() / 60));
+      k.points(history_.points());
+      break;
+    case 3: k.add(q.in_play), k.add(n(q.power)), k.add(n(q.power_count)), k.add(n(q.power_need)); break;
+    case 4: k.add(q.in_play), k.add(n(q.medal_value)), k.add(n(q.medal_step)), k.add(n(q.medals_out)); break;
+    case 5: k.add(q.in_play), k.add(n(q.lives)), k.add(n(q.hits)), k.add(q.extend_next); break;
+    case 6:
+      k.add(q.in_play), k.add(n(q.drop_place)), k.add(n(q.drop_length)), k.add(q.extend_next);
+      k.add(n(q.medal_step)), k.add(n(q.medal_value)), k.add(n(q.kills_every)), k.add(n(q.kills)), k.add(q.every_kill);
+      k.add(q.next_codes.size());
+      for (const uint8_t c : q.next_codes) k.add(c);
+      k.add(q.items_out.size());
+      for (const int i : q.items_out) k.add(n(i));
+      for (const int i : q.items_sub) k.add(n(i));
+      break;
+    case 7: k.add(q.in_play), k.add(n(q.bombs)), k.add(n(q.pieces)); break;
+    case 8: k.add(q.in_play), k.add(n(q.charge)), k.add(n(q.ship_speed)), k.add(q.speeds_up); break;
+    case 9:
+      k.add(n(boss_.state())), k.add(n(boss_.core().health)), k.add(n(boss_.core().top));
+      k.add(n(boss_.elapsed())), k.add(boss_.timed());
+      k.add(boss_.parts().size());
+      for (const BossWatch::Part &part : boss_.parts()) k.add(n(part.health)), k.add(n(part.top));
+      break;
+    case 10:
+      k.add(n(pace_.state())), k.add(pace_.compares()), k.add(pace_.new_best());
+      k.add(pace_.best().known()), k.add(n(pace_.best().score));
+      k.add(n(pace_.difference()));
+      k.points(pace_.history().points());
+      break;
+    default: break;
+  }
+  return k.k;
 }
 
 }  // namespace rg

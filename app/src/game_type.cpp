@@ -144,9 +144,23 @@ int GameType::baseline(Face f) const { return data(f).baseline; }
 int GameType::descent(Face f) const { return drops_ ? data(f).descent : 0; }
 
 std::vector<GameType::Placed> GameType::layout(std::string_view utf8, Face f, int *width) const {
-  const FaceData &d = data(f);
   std::vector<Placed> out;
-  int pen = 0;          // where the next glyph may start when nothing is before it (after a space)
+  layout(utf8, f, width, out);
+  return out;
+}
+
+namespace {
+// The glyphs placed for width and draw, kept (GameType::layout).
+std::vector<GameType::Placed> &kept_placed() {
+  thread_local std::vector<GameType::Placed> v;
+  return v;
+}
+}  // namespace
+
+void GameType::layout(std::string_view utf8, Face f, int *width, std::vector<Placed> &out) const {
+  const FaceData &d = data(f);
+  out.clear();
+  int pen = 0;         // where the next glyph may start when nothing is before it (after a space)
   int edge = 0;         // the right of the ink so far
   const Glyph *prev = nullptr;
   int prev_x = 0;
@@ -201,12 +215,11 @@ std::vector<GameType::Placed> GameType::layout(std::string_view utf8, Face f, in
     prev_x = x;
   }
   if (width) *width = std::max(edge, pen);
-  return out;
 }
 
 float GameType::width(std::string_view utf8, Face f, int k) const {
   int w = 0;
-  layout(utf8, f, &w);
+  layout(utf8, f, &w, kept_placed());
   return static_cast<float>(w * k);
 }
 
@@ -220,7 +233,9 @@ float GameType::draw(std::string_view utf8, float x, float top, Face f, int k, S
   const float pen = std::round(x), y = std::round(top);
   int w = 0;
   float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;  // the ink drawn (for the self-test's measure)
-  for (const Placed &p : layout(utf8, f, &w)) {
+  std::vector<Placed> &placed = kept_placed();
+  layout(utf8, f, &w, placed);
+  for (const Placed &p : placed) {
     const SDL_FRect src{static_cast<float>(p.g->src.x), static_cast<float>(p.g->src.y), static_cast<float>(p.g->src.w),
                         static_cast<float>(p.g->src.h)};
     const SDL_FRect dst{pen + static_cast<float>(p.x * k), y + static_cast<float>(drop_of(*p.g) * k),

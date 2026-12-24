@@ -89,8 +89,8 @@ double App::board_rate() {
 bool App::pacing_wanted() const {
   if (!machine_ || mode_ != Mode::kGame || fast_ || slow_ || stepping_ || restart_.on || legacy_loop_) return false;
   // Under --selftest the board runs a frame a loop as fast as it goes, but while the self-test measures the loop on
-  // its made-up clock.
-  return !selftest_mode() || clock_ != &system_clock_;
+  // its made-up clock, or as a player's (light-frame).
+  return !selftest_mode() || clock_ != &system_clock_ || (st_ && st_->as_player);
 }
 
 int App::run_ahead_most() const {
@@ -153,17 +153,25 @@ void App::run_frame(bool live) {
     input_.press(B::start1, f >= restart_.start_at && f < restart_.start_at + 6);
   }
   if (player_) {
+    const auto c = cost_.part(LoopCost::kInput);
     player_->apply(*machine_);  // a replay: the inputs it recorded, not the player's
   } else {
     // The self-tests' presses, by the frame; nothing outside them.
-    if (st_)
+    if (st_) {
+      const auto c = cost_.part(LoopCost::kSelftest);
       ach_inputs(), versus_inputs(), games_gadget_inputs(), games_ach_inputs(), session_inputs(), drop_inputs(),
           input_delay_inputs(), rank_screen_inputs();
-    input_.apply(*machine_, live);
+    }
+    {
+      const auto c = cost_.part(LoopCost::kInput);
+      input_.apply(*machine_, live);
+    }
+    const auto c = cost_.part(LoopCost::kRecord);
     rec_.note(*machine_);  // what the board is given, frame by frame, for the credit's replay
   }
   {
     // What a board frame takes here (after the boot's first heavy frames), for the run-ahead's offer.
+    const auto c = cost_.part(LoopCost::kBoard);
     bullets_.before_frame(*machine_, bullet_marks_on());  // logs the frame's draws for the marks, or nothing
     const uint64_t t0 = SDL_GetTicksNS();
     machine_->run_frame();
@@ -176,14 +184,28 @@ void App::run_frame(bool live) {
       ++frames_measured_;
     }
   }
-  story_.after_frame(*machine_);  // reads; changes nothing
-  marks_.after_frame(*machine_);
+  {
+    const auto c = cost_.part(LoopCost::kRankStory);
+    story_.after_frame(*machine_);  // reads; changes nothing
+    marks_.after_frame(*machine_);
+  }
   const bool plain = !player_ && earns(rec_);
-  gadgets_.after_frame(*machine_, SDL_GetTicksNS(), plain);  // they read; they change nothing
-  if (const std::string e = gadgets_.take_problem(); !e.empty()) warn(e);
-  if (st_) versus_after_frame(), games_gadget_after_frame(), games_ach_after_frame(), drop_after_frame(), rank_screen_after_frame();
-  ach_.after_frame(*machine_, plain);  // reads too; reports a plain credit's
-  if (practising()) practice_after_frame();  // reads: a life lost, the score
+  {
+    const auto c = cost_.part(LoopCost::kGadgetRead);
+    gadgets_.after_frame(*machine_, SDL_GetTicksNS(), plain);  // they read; they change nothing
+    if (const std::string e = gadgets_.take_problem(); !e.empty()) warn(e);
+  }
+  if (st_) {
+    const auto c = cost_.part(LoopCost::kSelftest);
+    versus_after_frame(), games_gadget_after_frame(), games_ach_after_frame(), drop_after_frame(),
+        rank_screen_after_frame();
+  }
+  {
+    const auto c = cost_.part(LoopCost::kAchievements);
+    ach_.after_frame(*machine_, plain);  // reads too; reports a plain credit's
+    if (practising()) practice_after_frame();  // reads: a life lost, the score
+  }
+  const auto sound_cost = cost_.part(LoopCost::kSound);
   sound_.clear();
   machine_->take_sound(sound_);
   // Heard already when a run-ahead played it (run_ahead_now: at most its frames back); a board that went back (a
@@ -201,9 +223,9 @@ void App::run_frame(bool live) {
   } else if (!frame_heard_) {
     // heard from the run-ahead
   } else if (slow) {
-    std::vector<int16_t> twice(sound_.size() * 2);
-    for (size_t i = 0; i < sound_.size(); ++i) twice[2 * i] = twice[2 * i + 1] = sound_[i];
-    if (!audio_.push(twice) && st_) st_->push_failed = true;
+    sound_twice_.resize(sound_.size() * 2);  // kept: no memory taken each frame
+    for (size_t i = 0; i < sound_.size(); ++i) sound_twice_[2 * i] = sound_twice_[2 * i + 1] = sound_[i];
+    if (!audio_.push(sound_twice_) && st_) st_->push_failed = true;
   } else if (!audio_.push(sound_) && st_) {
     st_->push_failed = true;
   }
@@ -220,24 +242,48 @@ void App::update_picture() {
   // the board's right edge is the top of the picture.
   // With run-ahead, the picture of the last frame it ran ahead.
   const std::vector<uint32_t> &src = ahead_shown_ ? ahead_.screen() : machine_->screen();
-  constexpr int SW = ibara::Machine::kScreenWidth;
   // The enemy bullets' marks (Settings > Display), on a copy: upright_ stays the board's own picture.
   const int ahead = ahead_shown_ ? ahead_.frames() : 0;
   picture_marked_ = bullet_marks_on() &&
                     (bullets_.draw(src, machine_->video_ram(), settings_.enemy_bullets, ahead, marked_board_) ||
                      draw_paused_ahead());
-  if (picture_marked_) upright_marked_.resize(upright_.size());
-  bool any = false;
-  for (int y = 0; y < kGameHeight; ++y)
-    for (int x = 0; x < kGameWidth; ++x) {
-      const size_t at = static_cast<size_t>(x) * SW + (SW - 1 - y);
-      const uint32_t p = src[at];
-      upright_[static_cast<size_t>(y) * kGameWidth + x] = p;
-      if (picture_marked_) upright_marked_[static_cast<size_t>(y) * kGameWidth + x] = marked_board_[at];
-      any = any || (p & 0xffffff);
-    }
-  game_drawn_ = game_drawn_ || any;
-  SDL_UpdateTexture(game_tex_, nullptr, (picture_marked_ ? upright_marked_ : upright_).data(), kGameWidth * 4);
+  if (picture_marked_) upright_marked_.resize(upright_.size());  // once: kept after
+  // Square by square (16 x 16), so both pictures stay in the processor's cache while one is read down and the other
+  // across (read column by column across the whole picture, as before, it took a third of a millisecond).
+  constexpr int SW = ibara::Machine::kScreenWidth, T = 16;
+  static_assert(kGameWidth % T == 0 && kGameHeight % T == 0);
+  // Turns `from_pic` (the board's picture, or a copy of it with marks) upright into `into`; returns the bits changed.
+  const auto turn = [&](const std::vector<uint32_t> &from_pic, std::vector<uint32_t> &into, uint32_t &lit) {
+    uint32_t changed = 0;
+    for (int y0 = 0; y0 < kGameHeight; y0 += T)
+      for (int x0 = 0; x0 < kGameWidth; x0 += T)
+        for (int x = x0; x < x0 + T; ++x) {
+          const uint32_t *from = from_pic.data() + static_cast<size_t>(x) * SW + (SW - 1 - y0);
+          uint32_t *to = into.data() + static_cast<size_t>(y0) * kGameWidth + x;
+          for (int dy = 0; dy < T; ++dy) {
+            const uint32_t p = *(from - dy);
+            uint32_t &q = to[static_cast<size_t>(dy) * kGameWidth];
+            changed |= q ^ p;
+            q = p;
+            lit |= p;
+          }
+        }
+    return changed;
+  };
+  uint32_t lit = 0, unused = 0;
+  const uint32_t changed = turn(src, upright_, lit);
+  game_drawn_ = game_drawn_ || (lit & 0xffffff) != 0;
+  if (picture_marked_) {
+    // The marks move with the bullets: the marked picture is sent each time, and the plain one again after it.
+    turn(marked_board_, upright_marked_, unused);
+    SDL_UpdateTexture(game_tex_, nullptr, upright_marked_.data(), kGameWidth * 4);
+    game_tex_current_ = false;
+  } else {
+    // The texture holds the last picture uploaded: the same picture again (a still screen, a repeated frame) is not
+    // sent.
+    if (changed || !game_tex_current_) SDL_UpdateTexture(game_tex_, nullptr, upright_.data(), kGameWidth * 4);
+    game_tex_current_ = true;
+  }
   // Now and then, a still of the bullets for the Enemy bullets row (at most a second apart, kept when it has as many).
   if (picture_marked_ && machine_->frame() >= still_next_frame_) {
     still_next_frame_ = machine_->frame() + 60;
@@ -316,7 +362,9 @@ int App::run_loop() {
   if (!open_named_game() && selftest_mode() && (opt_.selftest_phase <= 1 || opt_.selftest_phase == kArtSelftestPhase))
     return selftest_bad_set_exit();
 
+  count_allocations_here();  // the loop's thread: its heap allocations counted (loop_cost.h)
   while (!quit_) {
+    cost_.loop_begin();
     ++ui_frames_;
     // Play at the board's rate (pacing.h): the loop waits for the moment to read the controls and run the frames due
     // for the next refresh, so a press is read as late as it can be before the frame that takes it.
@@ -333,13 +381,25 @@ int App::run_loop() {
         const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
         system_clock_.set_refresh_rate(m ? m->refresh_rate : 0.0f);
       }
-      plan = pacer_.plan(*clock_, board_rate(), vsync_on());
-      clock_->wait_until(plan.start);
+      // Out of sight no refresh is waited for: each board frame when the board's clock says.
+      plan = pacer_.plan(*clock_, board_rate(), vsync_on() && !hidden_);
+      {
+        const auto c = cost_.part(LoopCost::kWait);
+        clock_->wait_until(plan.start);
+      }
       if (st_) input_delay_tick();
     }
     ui_->set_time(ui_now());
-    if (st_) selftest_tick();
-    if (pump_events()) poke();
+    if (st_) {
+      const auto c = cost_.part(LoopCost::kSelftest);
+      selftest_tick();
+    }
+    bool events = false;
+    {
+      const auto c = cost_.part(LoopCost::kEvents);
+      events = pump_events();
+    }
+    if (events) poke();
     const uint64_t read_at = clock_->now();
     if (quit_) break;
     if (collect_art()) poke();
@@ -413,7 +473,10 @@ int App::run_loop() {
           ahead_now_ = run_ahead_wanted();
           loop_board_ns_ = 0;
           for (int n = plan.frames; n > 0 && !replay_done_ && !(st_ && st_->stop_loop); --n, ++ran) run_frame(live);
-          if (ran && ahead_now_ && machine_) run_ahead_now();
+          if (ran && ahead_now_ && machine_) {
+            const auto c = cost_.part(LoopCost::kAhead);
+            run_ahead_now();
+          }
           if (ran && !ahead_now_) ahead_shown_ = false;
         } else {
           // A self-test that wants a picture of the frame just run ends the loop's frames there.
@@ -421,7 +484,10 @@ int App::run_loop() {
           if (ran) ahead_shown_ = false;
         }
       }
-      if (ran) update_picture();
+      if (ran) {
+        const auto c = cost_.part(LoopCost::kUpload);
+        update_picture();
+      }
       // Run-ahead's copy of the board, given back when it is turned off.
       if (settings_.run_ahead == 0 && machine_ && machine_->has_quick_state()) machine_->drop_quick_state();
     }
@@ -438,12 +504,18 @@ int App::run_loop() {
       }
     }
     collect_screenshots();
-    if (st_ && ran) selftest_after_frame(machine_->frame());
+    if (st_ && ran) {
+      const auto c = cost_.part(LoopCost::kSelftest);
+      selftest_after_frame(machine_->frame());
+    }
     if (draw) {
       // The picture handed to the renderer, and presented: once a loop, nothing else queued.
       const uint64_t handed = clock_->now();
       clock_->presenting();
-      present();
+      {
+        const auto c = cost_.part(LoopCost::kPresent);
+        present();
+      }
       clock_->presented();
       if (paced && ran) {
         Pacer::Loop l;
@@ -458,7 +530,10 @@ int App::run_loop() {
       }
     }
     // The gadgets' own screen, after the game's: drawn there only when what it shows changed (gadget_screen.h).
-    update_gadget_screen();
+    {
+      const auto c = cost_.part(LoopCost::kGadgetScreen);
+      update_gadget_screen();
+    }
     if (draw && !picture_logged_) {
       // The start's last stage: its first screen is up.
       picture_logged_ = true;
@@ -470,18 +545,22 @@ int App::run_loop() {
     }
     if (handle_actions()) poke();
     if (quit_) break;
-    if (paced) {
-      // The pacer waits, at the top of the loop.
-    } else if (!draw && idle_waits()) {
-      wait_idle();  // nothing moves: sleep until input comes, or the next thing due
-    } else if (legacy_loop_) {
-      // The loop as it was, measured under --selftest (no vsync there): held to a 60 Hz display as vsync held it.
-      const uint64_t period = 16'666'667, now = SDL_GetTicksNS();
-      SDL_DelayNS(period - now % period);
-    } else if (!selftest_mode() && ran == 0) {
-      // Without vsync the loop would spin: rest a little when there was nothing to run.
-      SDL_DelayNS(mode_ == Mode::kGame ? 1'000'000 : 4'000'000);
+    {
+      const auto c = cost_.part(LoopCost::kWait);
+      if (paced) {
+        // The pacer waits, at the top of the loop.
+      } else if (!draw && idle_waits() && !(mode_ == Mode::kGame && hidden_)) {
+        wait_idle();  // nothing moves: sleep until input comes, or the next thing due
+      } else if (legacy_loop_) {
+        // The loop as it was, measured under --selftest (no vsync there): held to a 60 Hz display as vsync held it.
+        const uint64_t period = 16'666'667, now = SDL_GetTicksNS();
+        SDL_DelayNS(period - now % period);
+      } else if ((!selftest_mode() || (st_ && st_->as_player)) && ran == 0) {
+        // Without vsync the loop would spin: rest a little when there was nothing to run.
+        SDL_DelayNS(mode_ == Mode::kGame ? 1'000'000 : 4'000'000);
+      }
     }
+    cost_.loop_end(draw, ran);
   }
   shutdown_game();
   if (st_) selftest_finish();

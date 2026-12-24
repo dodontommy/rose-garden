@@ -229,6 +229,7 @@ replay-seek-moments-pink
 replay-seek-close-pink
 replay-seek-thin-pink
 gadget-screen
+light-frame
 museum-screen-entry
 museum-screen-first-visit
 museum-screen-pictures

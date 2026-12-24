@@ -45,8 +45,9 @@ struct InkLog {
 
   // Words drawn while one lives are meant to lie inside `rect`.
   struct Region {
-    Region(InkLog &log, const std::string &name, const SDL_FRect &rect) : log_(log) {
-      if (log_.on) log_.regions.emplace_back(name, rect);
+    // The name is copied only while the log is on: a panel in play sets one each time it is drawn.
+    Region(InkLog &log, std::string_view name, const SDL_FRect &rect) : log_(log) {
+      if (log_.on) log_.regions.emplace_back(std::string(name), rect);
       pushed_ = log_.on;
     }
     ~Region() {

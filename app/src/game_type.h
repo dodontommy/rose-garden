@@ -68,6 +68,9 @@ class GameType {
     int x;
   };
   std::vector<Placed> layout(std::string_view utf8, Face f, int *width = nullptr) const;
+  // The same into `out` (emptied first), which keeps its room: width and draw lay out into one kept a thread, so
+  // drawing words takes no memory once it has it.
+  void layout(std::string_view utf8, Face f, int *width, std::vector<Placed> &out) const;
 
   // The piece's pixel (upright, 0xAARRGGBB) the faces were built from, for the self-test's check of what was drawn.
   uint32_t source_pixel(Face f, int x, int y) const;

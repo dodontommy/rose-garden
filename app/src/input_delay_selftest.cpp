@@ -416,6 +416,7 @@ void App::add_input_delay_steps() {
       } else {
         machine_->load_state(g.exact_state);
         upright_.assign(upright_.size(), 0);
+        game_tex_current_ = false;
       }
       g.clock = std::make_unique<SimClock>(16'666'667, true, true);
       clock_ = g.clock.get();

@@ -520,19 +520,26 @@ uint64_t App::boot_hold_frame() const {
 }
 
 bool App::wants_draw(int ran) {
+  // Why a picture is drawn, noted for the self-test (SelfTest::draws_why) when it asks.
+  const auto draw_for = [this](int why) {
+    if (st_ && st_->note_wakes) ++st_->draws_why[why];
+    return true;
+  };
+  // Out of sight: nothing (but a screenshot asked for, which reads the picture).
+  if (hidden_ && !shot_wanted_) return false;
   // Play paced: a picture for each loop that ran the board (or for a screenshot, or a note over it); else nothing is
   // handed to the renderer, and the pacer waits.
   if (paced_ && !pacer_.old_style && mode_ == Mode::kGame && !ran && !shot_wanted_ &&
       (note_.empty() || SDL_GetTicksNS() - note_ns_ >= 2'900'000'000ull))
     return false;
-  if (!idle_waits() || legacy_loop_) return true;
-  if (mode_ == Mode::kGame || restart_.on || shot_wanted_) return true;
+  if (!idle_waits() || legacy_loop_) return draw_for(0);
+  if (mode_ == Mode::kGame || restart_.on || shot_wanted_) return draw_for(1);
   const uint64_t now = SDL_GetTicksNS();
-  if (now < redraw_until_ns_) return true;
-  if (!note_.empty() && now - note_ns_ < 2'900'000'000ull) return true;  // a note fading over the menu
-  if (mode_ == Mode::kMessage) return false;                              // nothing on it moves
-  if (ran && ui_->shows_game()) return true;                             // a page with the live game on it
-  return ui_->animating(ui_now());
+  if (now < redraw_until_ns_) return draw_for(2);                                 // something changed lately (poke)
+  if (!note_.empty() && now - note_ns_ < 2'900'000'000ull) return draw_for(3);  // a note fading over the menu
+  if (mode_ == Mode::kMessage) return false;                                     // nothing on it moves
+  if (ran && ui_->shows_game()) return draw_for(4);                              // a page with the live game on it
+  return ui_->animating(ui_now()) && draw_for(5);
 }
 
 void App::wait_idle() {
@@ -542,7 +549,19 @@ void App::wait_idle() {
   if (machine_ && mode_ == Mode::kMenu && !ui_->covers_game() && machine_->frame() < boot_hold_frame()) ms = 4;
   if (held_dir_ >= 0) ms = 10;
   if (museum_player_ || museum_job_on_ || museum_early_.valid()) ms = 10;  // the museum's sound fed, its job looked at
-  SDL_WaitEventTimeout(nullptr, ms);
+  // The system's events wake the wait at once; the pads, which nothing wakes, are looked at every 8 ms meanwhile (SDL
+  // would every millisecond: app.cpp), so a press on one is answered within half a refresh.
+  constexpr uint64_t kPadLook = 8'000'000;
+  const uint64_t until = SDL_GetTicksNS() + static_cast<uint64_t>(ms) * 1'000'000;
+  for (uint64_t now = SDL_GetTicksNS(); now < until; now = SDL_GetTicksNS()) {
+    const uint64_t step = std::min(until - now, kPadLook);
+    if (SDL_WaitEventTimeout(nullptr, static_cast<Sint32>((step + 999'999) / 1'000'000))) return;
+    SDL_UpdateJoysticks();
+    // Any event the pads brought. Not SDL's poll sentinel, which its wait leaves in the queue each time it pumps: counted,
+    // every look would end the rest.
+    constexpr Uint32 kSentinel = SDL_EVENT_POLL_SENTINEL;
+    if (SDL_HasEvents(SDL_EVENT_FIRST, kSentinel - 1) || SDL_HasEvents(kSentinel + 1, SDL_EVENT_LAST)) return;
+  }
 }
 
 }  // namespace rg

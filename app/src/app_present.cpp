@@ -262,20 +262,34 @@ void App::render() {
     SDL_SetRenderTarget(renderer_, canvas_);
     gadgets_.set_marks(marks_shown());
     place_band_figures(screen_, gadgets_, settings_, canvas_w_, canvas_h_);
-    screen_.draw(renderer_, game_tex_, settings_, canvas_w_, canvas_h_);
-    // The gadgets beside the playfield, over the screen as shown (never into the board's own picture).
-    gadgets_.draw(renderer_, text_, art_, settings_, canvas_w_, canvas_h_, SDL_GetTicksNS());
+    // What the ground is made of besides the screen and the gadgets: the game's colours and its art.
+    const uint64_t outer = reinterpret_cast<uintptr_t>(&palette_of(game_)) * 31 +
+                           static_cast<uint64_t>(art_.ok()) + static_cast<uint64_t>(art_.appeared_at * 1000.0f) * 7;
+    {
+      const auto c = cost_.part(LoopCost::kScreen);
+      const uint64_t now = test_now_ ? test_now_ : SDL_GetTicksNS();
+      if (plain_play_ || !play_canvas_.draw(renderer_, canvas_, screen_, gadgets_, text_, art_, settings_, game_tex_,
+                                            canvas_w_, canvas_h_, now, outer)) {
+        screen_.draw(renderer_, game_tex_, settings_, canvas_w_, canvas_h_);
+        // The gadgets beside the playfield, over the screen as shown (never into the board's own picture).
+        gadgets_.draw(renderer_, text_, art_, settings_, canvas_w_, canvas_h_, now);
+      }
+    }
     // Small marks over play: a replay and how far it is, the play speed, a casual credit.
     // And after a game over, the quiet note that the rank's story is a key away.
-    if (player_ || fast_ || slow_ || stepping_ || rec_.casual || practising() || rank_note_on())
+    if (player_ || fast_ || slow_ || stepping_ || rec_.casual || practising() || rank_note_on()) {
+      const auto c = cost_.part(LoopCost::kMarks);
       ui_->draw_play_marks(ui_state(), canvas_w_, canvas_h_, ui_now());
+    }
     // A replay's bar along the foot, while a key was touched lately (nothing of it while it is away).
     if (player_) {
+      const auto c = cost_.part(LoopCost::kMarks);
       const ReplayBarView bar = replay_bar_view();
       if (bar.alpha > 0) ui_->draw_replay_bar(bar, canvas_w_, canvas_h_, ui_now());
       if (bar_.has_target) bar_.shown_once = true;  // the place asked for is on screen: the jump may come
     }
   } else if (mode_ == Mode::kMenu) {
+    const auto c = cost_.part(LoopCost::kMenus);
     update_replay_picture();
     update_replay_marks();
     if (ui_->wants_screen_preview()) make_screen_preview();
