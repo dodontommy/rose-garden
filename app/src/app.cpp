@@ -42,6 +42,9 @@ App::~App() {
   if (save_job_.valid()) save_job_.wait();  // a state being written is finished
   st_.reset();
   ui_.reset();
+  gadget_window_.close();  // the gadgets' window closes with the game's
+  if (gadget_tex_) SDL_DestroyTexture(gadget_tex_);
+  if (gadget_preview_) SDL_DestroyTexture(gadget_preview_);
   machine_.reset();
   for (SDL_Texture *&t : slot_tex_)
     if (t) SDL_DestroyTexture(t), t = nullptr;
@@ -182,6 +185,7 @@ void App::apply_settings(bool first) {
   apply_game_sound();
   queue_target_ = settings_.latency_ms * 16.0;
   input_.set_controls(settings_.controls);
+  gadget_dirty_ = true;  // the gadgets' screen shows the settings and the language as they are now
   if (!first) apply_window();
   if (mode_ == Mode::kMessage && message_make_) message_ = message_make_();
 }

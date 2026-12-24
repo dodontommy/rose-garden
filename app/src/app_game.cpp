@@ -103,6 +103,7 @@ void App::stop_game() {
   machine_.reset();
   art_.release();
   screen_.set_art(nullptr);
+  art_set_.reset();
   game_ = nullptr;
   set_shown_.clear();
   saved_eeprom_.reset();
@@ -138,6 +139,8 @@ void App::start_game(RomSetResult r, const std::string &shown, bool menu) {
   // The menus' art, from a copy of the machine on a worker thread (or the cache it left last time).
   art_.release();
   screen_.set_art(nullptr);
+  art_set_.reset();
+  gadget_dirty_ = true;
   art_job_.start(*game_, roms, game_dir(opt_.data, game_->id) / "cache");
   start_machine(std::move(roms));
   runlog::stage("game", "game started: " + std::string(game_->title_en) + " (MAME " + game_->mame_set + ") from " +
@@ -258,7 +261,9 @@ bool App::collect_art() {
   art_.make(renderer_, set, game_->art);
   art_.appeared_at = ui_now();
   // The side panels beside the game are composed from the same pictures.
-  screen_.set_art(std::make_shared<const ArtSet>(set));
+  art_set_ = std::make_shared<const ArtSet>(set);
+  screen_.set_art(art_set_);
+  gadget_dirty_ = true;
   if (st_) {
     st_->art_pieces = set.pieces.size();
     st_->art_from_cache = set.from_cache;

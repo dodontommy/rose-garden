@@ -209,6 +209,14 @@ bool App::pump_events() {
   shown_on_ = window_display();
   while (SDL_PollEvent(&e)) {
     any = true;
+    // The gadgets' window takes nothing: a click, a move over it or a close asked of it is not the game's.
+    if (gadget_window_.is_open()) {
+      if (SDL_Window *w = SDL_GetWindowFromEvent(&e); w && SDL_GetWindowID(w) == gadget_window_.id()) {
+        // Its own window's changes (shown again, resized, uncovered): drawn again.
+        if (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST) gadget_dirty_ = true;
+        continue;
+      }
+    }
     switch (e.type) {
       case SDL_EVENT_QUIT:
       case SDL_EVENT_WINDOW_CLOSE_REQUESTED: quit_ = true; break;

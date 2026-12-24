@@ -94,10 +94,15 @@ void App::apply_window(const char *why) {
       const SDL_DisplayID to = screens_[static_cast<size_t>(i)].id;
       screen_on_ = to;
       runlog::line("screen: chosen " + chosen + "; used " + chosen);
+      gadget_dirty_ = true;
       if (!first && to != before_on) {
-        // It may be switched off or out of sight: the player keeps it, or it goes back by itself.
+        // It may be switched off or out of sight: the player keeps it, or it goes back by itself. While it is asked,
+        // the gadgets' own choice stands (they are beside the game while it shares their screen, gadget_target); only
+        // a move that is kept makes it With the game (keep_screen).
         keep_ = {true, ui_now() + kKeepScreenSeconds, before, before_on, before_kept};
         if (ui_) ui_->ask_screen();
+      } else if (!first && !keep_.on) {
+        gadgets_follow_game(i);  // no question: the move stands as it is
       }
       put_window(to, first ? why : "choice");
       return;
@@ -199,6 +204,7 @@ void App::screens_changed() {
   screen_resized_ = 0;
   refresh_screens();
   poke();
+  gadget_dirty_ = true;  // the gadgets' screen may have changed, or gone (update_gadget_screen)
   const SDL_DisplayID on = window_display();
   if (keep_.on && screen_index(on) < 0) {
     keep_screen(false);  // the screen just chosen went: back to the one before, if it is still there
@@ -238,13 +244,24 @@ void App::screens_changed() {
   }
 }
 
+void App::gadgets_follow_game(int game_screen_index) {
+  if (game_screen_index < 0 || settings_.gadget_screen.automatic) return;
+  if (find_screen(settings_.gadget_screen, screens_) != game_screen_index) return;
+  settings_.gadget_screen = ScreenChoice{};
+  gadget_dirty_ = true;
+  runlog::line("gadgets: the game moved onto their screen, so they go with the game");
+  save_settings_now();
+}
+
 void App::keep_screen(bool keep, bool timed_out) {
   if (!keep_.on) return;
   const KeepScreen k = keep_;
   keep_ = KeepScreen{};
   if (ui_) ui_->end_screen_ask();
+  gadget_dirty_ = true;  // the gadgets' window may open or close with the game's move (update_gadget_screen)
   if (keep) {
     runlog::line("screen: kept " + screen_shown(screen_on_));
+    gadgets_follow_game(screen_index(screen_on_));
     save_settings_now();
     return;
   }

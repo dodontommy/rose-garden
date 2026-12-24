@@ -244,6 +244,20 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
        : key == "gadgets.lives" ? s.gadget_lives
        : key == "gadgets.shield" ? s.gadget_shield
                                  : s.gadget_pace) = place;
+    } else if (key == "gadgets.screen" && v.type == T::kString && pick(v.s, {"with_game", "chosen"}) >= 0) {
+      s.gadget_screen.automatic = v.s == "with_game";
+    } else if (key == "gadgets.screen_name" && v.type == T::kString) {
+      s.gadget_screen.name = v.s;
+    } else if ((key == "gadgets.screen_width" || key == "gadgets.screen_height" || key == "gadgets.screen_x" ||
+                key == "gadgets.screen_y") &&
+               v.type == T::kInt) {
+      const int n = static_cast<int>(std::clamp<long long>(v.i, -1000000, 1000000));
+      (key == "gadgets.screen_width"    ? s.gadget_screen.w
+       : key == "gadgets.screen_height" ? s.gadget_screen.h
+       : key == "gadgets.screen_x"      ? s.gadget_screen.x
+                                        : s.gadget_screen.y) = n;
+    } else if (key == "gadgets.screen_same_name" && v.type == T::kInt) {
+      s.gadget_screen.same_name = static_cast<int>(std::clamp<long long>(v.i, 0, 64));
     } else if (key == "game.cpu_timing" && v.type == T::kString && pick(v.s, {"interpreter", "cache"}) >= 0) {
       s.cpu_cache_timing = v.s == "cache";
     } else if (key == "game.run_ahead" && v.type == T::kInt) {
@@ -297,6 +311,9 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
   // A screen chosen with nothing to know it by again is Automatic.
   if (!s.screen.automatic && s.screen.name.empty() && (s.screen.w <= 0 || s.screen.h <= 0)) s.screen = ScreenChoice{};
   if (s.screen.automatic) s.screen = ScreenChoice{};
+  if (!s.gadget_screen.automatic && s.gadget_screen.name.empty() && (s.gadget_screen.w <= 0 || s.gadget_screen.h <= 0))
+    s.gadget_screen = ScreenChoice{};
+  if (s.gadget_screen.automatic) s.gadget_screen = ScreenChoice{};
   if (!bad.empty()) {
     warning = path_to_utf8(settings_path(data_dir)) + ": line";
     if (bad.size() > 1) warning += "s";
@@ -355,7 +372,19 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   o << "bombs = " << quoted(places[static_cast<int>(s.gadget_bombs)]) << "  # off, left or right\n";
   o << "shield = " << quoted(places[static_cast<int>(s.gadget_shield)]) << "  # off, left or right\n";
   o << "boss = " << quoted(places[static_cast<int>(s.gadget_boss)]) << "  # off, left or right\n";
-  o << "score_pace = " << quoted(places[static_cast<int>(s.gadget_pace)]) << "  # off, left or right\n\n";
+  o << "score_pace = " << quoted(places[static_cast<int>(s.gadget_pace)]) << "  # off, left or right\n";
+  o << "screen = " << quoted(s.gadget_screen.automatic ? "with_game" : "chosen")
+    << "  # with_game: beside the game; chosen: a window of their own on the screen below, found as the game's is\n";
+  if (!s.gadget_screen.automatic) {
+    o << "screen_name = " << quoted(s.gadget_screen.name) << "\n";
+    o << "screen_width = " << s.gadget_screen.w << "  # pixels\n";
+    o << "screen_height = " << s.gadget_screen.h << "\n";
+    o << "screen_x = " << s.gadget_screen.x << "  # its place on the desktop\n";
+    o << "screen_y = " << s.gadget_screen.y << "\n";
+    if (s.gadget_screen.same_name > 1)
+      o << "screen_same_name = " << s.gadget_screen.same_name << "  # screens of that name then\n";
+  }
+  o << "\n";
   o << "[game]\n";
   o << "cpu_timing = " << quoted(s.cpu_cache_timing ? "cache" : "interpreter")
     << "  # cache: the CPU's cache timing; interpreter: MAME's interpreter's. From the next credit\n";

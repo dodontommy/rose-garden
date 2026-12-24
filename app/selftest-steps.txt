@@ -218,3 +218,4 @@ replay-seek-pink
 replay-seek-moments-pink
 replay-seek-close-pink
 replay-seek-thin-pink
+gadget-screen

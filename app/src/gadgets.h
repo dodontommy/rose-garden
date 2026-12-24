@@ -217,7 +217,8 @@ class SpeedMeter {
 
 // Where the gadgets go on a `w` x `h` screen with these settings, and why not when they do not.
 struct GadgetPlan {
-  enum class Off { kNone, kLayout, kAllOff, kRotated, kNoRoom };
+  // kAway: they are on a screen of their own (Settings > Gadgets > Gadget screen), not beside the game.
+  enum class Off { kNone, kLayout, kAllOff, kRotated, kNoRoom, kAway };
   Off off = Off::kNone;
   GadgetLayout layout = GadgetLayout::kOff;  // as drawn: Compact when Full has no room
   bool fell_back = false;
@@ -236,6 +237,9 @@ struct GadgetPlan {
   // In `bands`: where the marks over play stand while there are any (marks_place), clear of every gadget and the game.
   SDL_FRect marks{};
   float marks_u = 0;
+  // A dashboard (plan_dashboard): every gadget on a screen of their own, in columns, `columns` of them.
+  bool dashboard = false;
+  int columns = 0;
   // The scale the panel `b` is drawn at.
   float scale_of(const SDL_FRect &b) const {
     if (!bands) return u;
@@ -257,6 +261,12 @@ struct GadgetPlan {
 // its row; without one the gadgets keep nothing for it.
 GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows = 1, uint32_t has = kIbaraGadgets,
                         bool marks = false);
+// The same gadgets on a `w` x `h` screen of their own (gadget_screen.h): a dashboard to be read at a glance from the
+// corner of the eye. Every gadget switched on (whatever its side), in the order they stack, in columns down a block in
+// the middle of the screen; the number of columns the one that lets them be largest (a wide screen takes more, an
+// upright one fewer), never larger than twice the size they have beside the game. Layout Off shows none; the
+// picture's rotation is the game's screen's, not this one's.
+GadgetPlan plan_dashboard(const Settings &s, int w, int h, int inputs_rows = 1, uint32_t has = kIbaraGadgets);
 
 // Where the marks over play (Ui::draw_play_marks: a replay, the speed, a casual credit) and the program's notes in
 // play stand on an upright screen, and the scale they are set at: a strip in a band, beside the row of gadgets there
@@ -291,6 +301,18 @@ class Gadgets {
   GadgetPlan plan(const Settings &s, int w, int h) const;
   // Whether a mark over play or a note shows with the next draw (plan_gadgets' `marks`).
   void set_marks(bool on) { marks_ = on; }
+  // They are on a screen of their own (gadget_screen.h): beside the game none are planned or drawn (Off::kAway).
+  void set_away(bool away) { away_ = away; }
+  bool away() const { return away_; }
+  // Draws them as a dashboard (plan_dashboard) on the current target of `r`, `w` x `h`, with that renderer's own type
+  // and art; the screen under them is the caller's. Returns the plan drawn (also dashboard_plan()).
+  GadgetPlan draw_dashboard(SDL_Renderer *r, Text &text, ArtTextures &art, const Settings &s, int w, int h,
+                            uint64_t now_ns);
+  GadgetPlan dashboard_plan(const Settings &s, int w, int h) const;
+  const GadgetPlan &last_dashboard() const { return dash_last_; }
+  // What they would show now, as words: the same while every number, bar and light they draw is the same (the
+  // gadgets' screen is drawn again only when it changes).
+  std::string shown_key(uint64_t now_ns) const;
 
   const SpeedMeter &speed() const { return speed_; }
   bool reads_memory() const { return mem_ != nullptr; }
@@ -315,6 +337,8 @@ class Gadgets {
   bool button_at(int p, int b, float &x, float &y, float &radius) const;
 
  private:
+  // Every panel of `p` on `r` (its scale, its frames and its contents).
+  void draw_panels(SDL_Renderer *r, Text &text, ArtTextures &art, const GadgetPlan &p, int h, uint64_t now_ns);
   void draw_speed(const SDL_FRect &box, bool full, uint64_t now_ns);
   void draw_inputs(const SDL_FRect &box, bool full);
   // gadgets_play.cpp
@@ -385,7 +409,8 @@ class Gadgets {
   ScorePace pace_;
   bool was_in_play_ = false;
   bool marks_ = false;
-  GadgetPlan last_;
+  GadgetPlan last_, dash_last_;
+  bool away_ = false;
 };
 
 }  // namespace rg

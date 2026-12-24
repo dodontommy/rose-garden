@@ -411,6 +411,8 @@ int App::run_loop() {
         pacer_.done(l, loop_board_ns_);
       }
     }
+    // The gadgets' own screen, after the game's: drawn there only when what it shows changed (gadget_screen.h).
+    update_gadget_screen();
     if (draw && !picture_logged_) {
       // The start's last stage: its first screen is up.
       picture_logged_ = true;

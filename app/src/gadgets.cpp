@@ -597,6 +597,118 @@ GadgetPlan plan_gadgets(const Settings &s, int w, int h, int inputs_rows, uint32
   return p;
 }
 
+GadgetPlan plan_dashboard(const Settings &s, int w, int h, int inputs_rows, uint32_t has) {
+  GadgetPlan p;
+  p.dashboard = true;
+  if (s.gadget_layout == GadgetLayout::kOff) {
+    p.off = GadgetPlan::Off::kLayout;
+    return p;
+  }
+  struct Want {
+    SDL_FRect GadgetPlan::*box;
+    float full_h, compact_h;
+    bool inputs;
+  };
+  std::vector<Want> want;
+  if (s.gadget_speed) want.push_back({&GadgetPlan::speed, kFullSpeedH, kCompactSpeedH, false});
+  if (s.gadget_inputs) want.push_back({&GadgetPlan::inputs, 0, 0, true});
+  for (const PlayPanel &g : kPlayPanels)
+    if ((has & g.gadget) && s.*(g.place) != GadgetPlace::kOff) want.push_back({g.box, g.full_h, g.compact_h, false});
+  if (want.empty() || w <= 0 || h <= 0) {
+    p.off = want.empty() ? GadgetPlan::Off::kAllOff : GadgetPlan::Off::kNoRoom;
+    return p;
+  }
+  const bool full = s.gadget_layout == GadgetLayout::kFull;
+  p.layout = s.gadget_layout;
+  // In 1080p pixels: the panels' width, the gap between two in a column and between two columns (wider: the columns
+  // read as columns), and the room kept free round the block (a share of the screen's shorter side).
+  const float gw = full ? kFullW : kCompactW, gap = full ? 28.0f : 32.0f, col_gap = full ? 64.0f : 56.0f;
+  const float W = static_cast<float>(w), H = static_cast<float>(h);
+  const float margin = std::round(std::min(W, H) * 0.06f);
+  const size_t n = want.size();
+  std::vector<float> hh(n), shown_h(n);
+  for (size_t i = 0; i < n; ++i) {
+    hh[i] = want[i].inputs ? inputs_h(full, 2) : full ? want[i].full_h : want[i].compact_h;  // room for two players
+    shown_h[i] = want[i].inputs ? inputs_h(full, inputs_rows) : hh[i];
+  }
+  // The panels in order split into `cols` columns, each a run of them, the tallest as short as it can be.
+  auto split = [&](int cols, std::vector<size_t> &starts) {
+    // best[k][i]: the tallest column when the first i panels go into k columns.
+    const float inf = 1e30f;
+    std::vector<std::vector<float>> best(static_cast<size_t>(cols) + 1, std::vector<float>(n + 1, inf));
+    std::vector<std::vector<size_t>> from(static_cast<size_t>(cols) + 1, std::vector<size_t>(n + 1, 0));
+    best[0][0] = 0;
+    for (size_t k = 1; k <= static_cast<size_t>(cols); ++k)
+      for (size_t i = 1; i <= n; ++i)
+        for (size_t j = k - 1; j < i; ++j) {
+          if (best[k - 1][j] >= inf) continue;
+          float col = 0;
+          for (size_t q = j; q < i; ++q) col += hh[q] + (q > j ? gap : 0);
+          const float m = std::max(best[k - 1][j], col);
+          if (m < best[k][i]) {
+            best[k][i] = m;
+            from[k][i] = j;
+          }
+        }
+    starts.assign(static_cast<size_t>(cols), 0);
+    size_t i = n;
+    for (size_t k = static_cast<size_t>(cols); k >= 1; --k) {
+      starts[k - 1] = from[k][i];
+      i = from[k][i];
+    }
+    return best[static_cast<size_t>(cols)][n];
+  };
+  // The number of columns that lets them be largest; never more than twice their size beside the game on a screen as
+  // high as this one is (or as wide, upright), so a few gadgets on a large screen do not become posters.
+  const float cap = 2.0f * std::min(W, H) / 1080.0f;
+  float best_u = 0;
+  int best_cols = 1;
+  std::vector<size_t> best_starts;
+  for (int cols = 1; cols <= static_cast<int>(n); ++cols) {
+    std::vector<size_t> starts;
+    const float tall = split(cols, starts);
+    const float block_w = gw * static_cast<float>(cols) + col_gap * static_cast<float>(cols - 1);
+    const float uu = std::min({(W - 2 * margin) / block_w, (H - 2 * margin) / tall, cap});
+    if (uu > best_u * 1.02f) {  // a column more only where it makes them larger
+      best_u = uu;
+      best_cols = cols;
+      best_starts = starts;
+    }
+  }
+  if (best_u <= 0) {
+    p.off = GadgetPlan::Off::kNoRoom;
+    return p;
+  }
+  const float u = best_u;
+  p.u = u;
+  p.columns = best_cols;
+  // Laid out at that scale, in whole pixels: the block in the middle of the screen, each column from its top.
+  const float pw = std::round(gw * u), pg = std::round(gap * u), pcg = std::round(col_gap * u);
+  // The scale leaves room for a second player's row of the input display; the columns stack as they are now (a
+  // second player coming lays them out again, at the same scale), so no gap stands under it meanwhile.
+  float tallest = 0;
+  for (int c = 0; c < best_cols; ++c) {
+    const size_t from = best_starts[static_cast<size_t>(c)];
+    const size_t to = c + 1 < best_cols ? best_starts[static_cast<size_t>(c) + 1] : n;
+    float col = 0;
+    for (size_t q = from; q < to; ++q) col += std::round(shown_h[q] * u) + (q > from ? pg : 0);
+    tallest = std::max(tallest, col);
+  }
+  const float block_w = pw * static_cast<float>(best_cols) + pcg * static_cast<float>(best_cols - 1);
+  const float x0 = std::round((W - block_w) / 2), y0 = std::round((H - tallest) / 2);
+  for (int c = 0; c < best_cols; ++c) {
+    const size_t from = best_starts[static_cast<size_t>(c)];
+    const size_t to = c + 1 < best_cols ? best_starts[static_cast<size_t>(c) + 1] : n;
+    float y = y0;
+    const float x = x0 + static_cast<float>(c) * (pw + pcg);
+    for (size_t q = from; q < to; ++q) {
+      p.*(want[q].box) = {x, y, pw, std::round(shown_h[q] * u)};
+      y += std::round(shown_h[q] * u) + pg;
+    }
+  }
+  return p;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Reading the board
 
@@ -873,7 +985,53 @@ void Gadgets::draw_inputs(const SDL_FRect &box, bool full) {
 }
 
 GadgetPlan Gadgets::plan(const Settings &s, int w, int h) const {
+  if (away_) {
+    GadgetPlan p;
+    p.off = GadgetPlan::Off::kAway;
+    return p;
+  }
   return plan_gadgets(s, w, h, two_ ? 2 : 1, mem_ ? mem_->shows : 0, marks_);
+}
+
+GadgetPlan Gadgets::dashboard_plan(const Settings &s, int w, int h) const {
+  return plan_dashboard(s, w, h, two_ ? 2 : 1, mem_ ? mem_->shows : 0);
+}
+
+std::string Gadgets::shown_key(uint64_t now_ns) const {
+  // Every value a panel draws from, as text. The pace by the clock as the panel rounds it.
+  std::ostringstream k;
+  const double pace = speed_.pace(now_ns);
+  char pace_text[16];
+  std::snprintf(pace_text, sizeof pace_text, "%.2f", pace > 0 ? pace : -1.0);
+  k << speed_.percent() << ' ' << speed_.advances() << '/' << speed_.frames() << ' ' << speed_.history().size() << ' '
+    << (speed_.history().empty() ? 0 : speed_.history().back()) << ' ' << pace_text << " p" << int{ports_[0]} << ','
+    << int{ports_[1]} << ',' << int{ports_[2]} << (two_ ? " 2P" : "") << " c" << counter_;
+  const PlayReading &q = play_;
+  k << " r" << q.in_play << q.out << q.p2_in_play << ' ' << q.stage_counter << ' ' << q.rank_raw << ' ' << q.rank_top << ' '
+    << q.rank_ceiling << " l" << q.lives << ' ' << q.bombs << ' ' << q.pieces << ' ' << q.power << ' ' << q.power_count
+    << ' ' << q.power_need << ' ' << q.charge << ' ' << q.ship_speed << q.speeds_up << ' ' << q.hits << ' ' << q.score
+    << " m" << q.medal_step << ' ' << q.medal_value << ' ' << q.medals_out << " d" << q.drop_place << ' '
+    << q.drop_length << ' ' << q.kills << '/' << q.kills_every << q.every_kill << q.extend_next << ':';
+  for (const uint8_t c : q.next_codes) k << int{c} << ',';
+  int out = 0;
+  for (const int i : q.items_out) out += i >= 0;
+  k << " i" << out << " h" << history_.frames() << ' ' << history_.points().size();
+  k << " b" << static_cast<int>(boss_.state()) << ' ' << boss_.core().health << '/' << boss_.core().top << ' '
+    << boss_.elapsed() << boss_.timed();
+  for (const BossWatch::Part &part : boss_.parts()) k << ',' << part.health << '/' << part.top;
+  k << " s" << static_cast<int>(pace_.state()) << pace_.compares() << ' ' << pace_.difference() << ' '
+    << pace_.best_here() << pace_.new_best() << ' ' << pace_.history().frames();
+  return k.str();
+}
+
+GadgetPlan Gadgets::draw_dashboard(SDL_Renderer *r, Text &text, ArtTextures &art, const Settings &s, int w, int h,
+                                   uint64_t now_ns) {
+  const GadgetPlan p = dashboard_plan(s, w, h);
+  dash_last_ = p;
+  if (!p.shown()) return p;
+  SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+  draw_panels(r, text, art, p, h, now_ns);
+  return p;
 }
 
 GadgetPlan Gadgets::draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Settings &s, int w, int h,
@@ -881,10 +1039,6 @@ GadgetPlan Gadgets::draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Se
   const GadgetPlan p = plan(s, w, h);
   last_ = p;
   if (!p.shown()) return p;
-  r_ = r;
-  text_ = &text;
-  art_ = &art;
-  u_ = p.u > 0 ? p.u : static_cast<float>(h) / 1080.0f;
   SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
   // The side art dims further behind them, its column a little and the panels' ground more.
   for (int side = 0; side < 2; ++side) {
@@ -894,13 +1048,22 @@ GadgetPlan Gadgets::draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Se
                                           : b.x >= p.column[side].x && b.x < p.column[side].x + p.column[side].w));
     if (used) fill_rect(r, p.column[side], rgb(0x000000, 0.30f));
   }
+  draw_panels(r, text, art, p, h, now_ns);
+  return p;
+}
+
+void Gadgets::draw_panels(SDL_Renderer *r, Text &text, ArtTextures &art, const GadgetPlan &p, int h, uint64_t now_ns) {
+  r_ = r;
+  text_ = &text;
+  art_ = &art;
+  u_ = p.u > 0 ? p.u : static_cast<float>(h) / 1080.0f;
   const bool full = p.layout == GadgetLayout::kFull, tiles = p.tiles;
   const float u0 = u_;
   for (const SDL_FRect &b : p.boxes()) {
     if (b.w <= 0) continue;
     u_ = p.bands ? p.scale_of(b) : u0;
     fill_rect(r, {b.x + std::round(8 * u_), b.y + std::round(14 * u_), b.w, b.h}, rgb(0x000000, 0.35f));
-    fill_rect(r, b, rgb(kDeepNavy, 0.86f));
+    fill_rect(r, b, rgb(kDeepNavy, p.dashboard ? 0.90f : 0.86f));
     frame(r, b, std::max(1.0f, std::round(u_)), rgb(kCream, 0.16f));
   }
   // Each at its band's scale (beside the game, all at one).
@@ -961,7 +1124,6 @@ GadgetPlan Gadgets::draw(SDL_Renderer *r, Text &text, ArtTextures &art, const Se
     tiles ? tile_pace(p.pace) : draw_pace(p.pace, full);
   }
   u_ = u0;
-  return p;
 }
 
 }  // namespace rg

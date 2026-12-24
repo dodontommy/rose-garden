@@ -60,6 +60,9 @@ struct Settings {
   GadgetPlace gadget_medal = GadgetPlace::kRight, gadget_items = GadgetPlace::kRight;
   GadgetPlace gadget_lives = GadgetPlace::kRight;
   GadgetPlace gadget_boss = GadgetPlace::kRight, gadget_pace = GadgetPlace::kRight;
+  // The gadgets' own screen (gadget_screen.h): `automatic` means "With the game" (beside it, the default); else a
+  // screen remembered as the game's is, where a second window shows them all as a dashboard.
+  ScreenChoice gadget_screen;
   // [game]: the CPU's cache timing (on), or MAME's interpreter timing; a new board takes it at power-on.
   bool cpu_cache_timing = true;
   // [game] cpu_engine: "auto" (the recompiler where the system gives it executable memory, else the interpreter) or

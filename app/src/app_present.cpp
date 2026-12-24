@@ -72,6 +72,13 @@ UiState App::ui_state() const {
   s.screens = screens_;
   s.screen_on = window_display();
   s.screen_ask_left = keep_.on ? std::max(0.0f, keep_.until - ui_now()) : -1.0f;
+  if (gadget_on_) {
+    const SDL_Point g = gadget_screen_size();
+    s.gadget_screen = screen_index(gadget_on_) + 1;
+    s.gadget_w = g.x;
+    s.gadget_h = g.y;
+    s.gadget_preview = ui_->wants_screen_preview() ? gadget_preview_ : nullptr;
+  }
   s.art_progress = art_job_.running() ? art_job_.progress() : -1.0f;
   s.restart_progress = restart_.on && machine_ ? static_cast<float>(machine_->frame()) /
                                                      static_cast<float>(std::max<uint64_t>(1, restart_.show_at))
@@ -192,6 +199,17 @@ void App::make_screen_preview() {
   SDL_RenderTexture(renderer_, preview_, nullptr, nullptr);
   SDL_SetTextureScaleMode(preview_, SDL_SCALEMODE_NEAREST);
   SDL_SetTextureScaleMode(preview_half_, SDL_SCALEMODE_LINEAR);
+  // With the gadgets on a screen of their own, the Gadgets page shows that screen: the dashboard, in play as it is
+  // there, drawn at half its size.
+  const SDL_Point g = gadget_screen_size();
+  if (gadget_on_ && g.x > 1 && g.y > 1 && make(gadget_preview_, g.x / 2, g.y / 2)) {
+    SDL_SetRenderTarget(renderer_, gadget_preview_);
+    const InkLog::Mute picture(ink_log());
+    use_palette(palette_of(game_));
+    draw_dashboard_ground(renderer_, art_, g.x / 2, g.y / 2, DashScene::kGadgets);
+    gadgets_.draw_dashboard(renderer_, text_, art_, settings_, g.x / 2, g.y / 2, SDL_GetTicksNS());
+    SDL_SetTextureScaleMode(gadget_preview_, SDL_SCALEMODE_LINEAR);
+  }
 }
 
 void App::render() {

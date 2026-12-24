@@ -3643,3 +3643,60 @@ the next, so read the times below as upper bounds, not as what an idle PC does.
   the moments compare 30 frames after each and are held the same way.
 - **Not modelled reads**: while these groups ran, stderr showed "a read at 004671D9 is not modelled" (and 125B27xx)
   lines; every seek was exact all the same. Not looked into here.
+## The gadgets' own screen (the `gadget-screen` task, 2026-12-23)
+
+- **What it is.** Settings > Gadgets > Gadget screen (the page's last row, there with two or more screens or one
+  remembered): "With the game" (default) or another connected screen, named as the Display page's Screen row names it.
+  settings.toml keeps it as `[gadgets] screen = "with_game"` or `"chosen"` with `screen_name`, `screen_width`,
+  `screen_height`, `screen_x`, `screen_y` (and `screen_same_name`), found again by `find_screen` exactly as the game's
+  screen is. The row's choices leave out the screen the game is on; a remembered screen that is not connected, or one the
+  game is now on (Automatic put it there), leaves the gadgets beside the game with the choice kept. Choosing that screen
+  on the Display page for the game sets the gadgets back to With the game. The row takes effect at once and asks
+  nothing: the game's window does not move.
+- **The window** (`app/src/gadget_screen.cpp`): `SDL_WINDOW_BORDERLESS | SDL_WINDOW_UTILITY | SDL_WINDOW_NOT_FOCUSABLE`
+  (and `SDL_PROP_WINDOW_CREATE_FOCUSABLE_BOOLEAN` false), placed on the screen's bounds as a plain window rather than
+  full screen (no full-screen space on a Mac, nothing minimised on a focus change), shown with
+  `SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN` 0, and closed before the game's renderer in `~App`. It has its own renderer
+  with vsync 0, its own `Text` and `ArtTextures` made from the same `ArtSet` the game's renderer uses. Its events
+  (mouse, window) are dropped in `pump_events`; a close asked of it does not quit. Before a ROM set (the message
+  screens) it is closed. Not seen, because no window may be shown on this PC: that Windows keeps it off the task bar and
+  never activates it, and where a Wayland compositor (which lets no program place a window) puts it. The flags are
+  SDL's own for exactly that.
+- **When it is drawn** (`App::update_gadget_screen`, once a loop after the game's `present`): only when the text key of
+  everything it shows (`Gadgets::shown_key`: speed, inputs, each play reading, rank history, boss, pace) or the scene
+  changed, and in play at most once a board frame; a setting, the language, the art, a screen event or its own window
+  event marks it to be drawn again. Measured in the self-test: 120 draws in 120 board frames in play, none in 30 loops
+  paused, none in 40 loops on the title menu. Once, with five groups of the self-test running side by side, Ibara's
+  title menu drew it once more in its 40 loops and never again; it did not come back in runs alone. NOT VERIFIED what
+  marked it (the run's log is not kept): GUESS an event from outside the program, a real screen's, which marks it to
+  be drawn again. The step now says what changed when that happens (what it shows, or a mark from outside) and asks
+  for 40 more loops with no draw at all, so a dashboard that keeps drawing still fails.
+- **The dashboard** (`plan_dashboard`, gadgets.cpp): every gadget switched on (sides ignored), in order, split into
+  the number of columns that lets them be largest (each column a run of them, the tallest column as short as can be),
+  scaled to fit the screen less 6% of its shorter side all round, at most twice their size beside the game. 1920 x 1080
+  with Ibara's eight: 3 columns at 1.35; 1080 x 1920: 2 columns at 1.10 (each game the same). The input display's room
+  for a second player counts for the scale only, so no gap stands under it. The ground is the title's sky at the
+  whole-number scale that covers the screen under the menus' night; in the menus (not paused) only that and the logo,
+  no word.
+- **Frame times** (this Mac, Apple M-series, the `gadget-screen` step: Ibara in play at the board's rate, 300 board
+  frames each, the dashboard drawn into a real hidden 1920 x 1080 window on its own renderer; hidden windows have no
+  refresh of their own, so "a screen of another refresh rate" could only be the made-up 144 Hz one, which a hidden
+  window does not follow; the game's hidden window with vsync on paces at 60 Hz here):
+
+  | the game's renderer | dashboard | board frame to frame: mean / 99% / most | the dashboard's draw + present |
+  |---|---|---|---|
+  | vsync off | none | 17.16 / 26.28 / 149.19 ms (one stall at the switch) | |
+  | vsync off | on | 16.70 / 25.57 / 25.99 ms | 1.14 / 2.72 / 7.47 ms |
+  | vsync on | none | 16.78 / 16.76 / 33.33 ms | |
+  | vsync on | on | 16.83 / 33.46 / 33.68 ms | 1.03 / 1.46 / 1.54 ms |
+
+  A second run, the same four cases: 16.72 / 25.15 / 25.99; 16.70 / 25.46 / 26.57 (drawing 1.02 / 2.60 / 3.33);
+  16.72 / 16.69 / 33.33; 16.76 / 17.51 / 33.76 ms (drawing 0.88 / 1.43 / 1.68). The board's rate holds with it (the
+  mean within 0.1 ms; 60.024 Hz is 16.66 ms). With vsync on, the 99% line moved between runs (33.46 in the first,
+  17.51 in the second): a frame now and then falls to the next vsync with and without the dashboard alike (33.33 ms
+  most without it). Its present never waited (most 7.5 ms including drawing). The same step reports its numbers on
+  Windows and Linux in the gate's report; they were not run here.
+- **The self-test** `gadget-screen` (its own group, after `blk` and `pink`; about 100 s here): two made-up screens,
+  a start of each game, pictures `gadget-screen-<game>-{menu,wide-en,wide-ja,upright-en,upright-ja,game,back}.png` and
+  Ibara's `-row-*` and `-page-*`; each panel's words on the dashboard against the gadgets' beside the game for the same
+  paused moment with a boss and a score pace shown (`show_for_test`), the same in all three games.

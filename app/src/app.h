@@ -22,6 +22,7 @@
 #include "data_dir.h"
 #include "displays.h"
 #include "draw.h"
+#include "gadget_screen.h"
 #include "gadgets.h"
 #include "games.h"
 #include "hud.h"
@@ -199,6 +200,8 @@ class App {
   std::string screen_shown(SDL_DisplayID id) const;  // as the menus name it ("2: LG ULTRAGEAR, 2560 x 1440")
   // The question after a move: kept, or the screen before put back (`timed_out`: no answer in time).
   void keep_screen(bool keep, bool timed_out = false);
+  // The game settled (kept, or moved with no question) on the gadgets' own screen: that means With the game.
+  void gadgets_follow_game(int game_screen_index);
   const ScreenList *screen_list_ = nullptr;
   std::vector<ScreenInfo> screens_;  // numbered, as last read
   SDL_DisplayID screen_on_ = 0;      // the screen the window is kept to (0: where the system puts it)
@@ -220,6 +223,35 @@ class App {
   } keep_;
   // Every ask for the window, in order (the self-test reads them; the log says each).
   std::vector<WindowAsk> window_asks_;
+
+  // The gadgets' own screen (gadget_screen.h, app_gadget_screen.cpp).
+  GadgetWindow gadget_window_;              // the second window, on a real screen (never under --selftest's made-up ones)
+  std::shared_ptr<const ArtSet> art_set_;   // the art cut for the game running, for that window's own renderer
+  SDL_DisplayID gadget_on_ = 0;             // the screen the dashboard is on now (0: the gadgets are beside the game)
+  SDL_DisplayID gadget_failed_ = 0;         // a screen its window could not be made on (not tried again)
+  std::string gadget_key_;                  // what it showed when last drawn
+  uint64_t gadget_frame_ = 0;               // and the board frame it showed then
+  bool gadget_dirty_ = true;                // something it shows changed outside the gadgets (a setting, the art)
+  uint64_t gadget_draws_ = 0;               // dashboards drawn (the self-test counts them)
+  uint64_t gadget_draw_ns_ = 0;             // the time the last one took, drawn and handed to its window
+  // Under --selftest (made-up screens): the dashboard drawn on the main renderer at the screen's size; and the Gadgets
+  // page's picture of it, halved.
+  SDL_Texture *gadget_tex_ = nullptr;
+  SDL_Texture *gadget_preview_ = nullptr;
+  bool gadget_measure_ = false;  // the self-test's measure: drawn into a real window, kept hidden
+  // The screen the dashboard belongs on now, or 0: With the game, before a ROM set, its screen not connected, or the
+  // game's own screen.
+  SDL_DisplayID gadget_target() const;
+  // Once a loop, after the game's screen is shown: the window opened, moved or closed as the choice and the screens
+  // say, and drawn when what it shows changed (at most once a board frame).
+  void update_gadget_screen();
+  // What it shows now, and the dashboard drawn on the current target of `r` at `w` x `h`.
+  DashScene gadget_scene() const;
+  void draw_gadget_screen(SDL_Renderer *r, Text &text, ArtTextures &art, int w, int h);
+  // The size of the gadgets' screen in pixels (0 x 0 with none).
+  SDL_Point gadget_screen_size() const;
+  // The self-test's own (selftest_gadget_screen.cpp).
+  void add_gadget_screen_steps();
   // The Display page's preview: the screen as the game would show it now, made at the canvas's size and halved.
   void make_screen_preview();
   // A screenshot of the game: the board's picture upright at its own 240 x 320, and the screen as shown, into

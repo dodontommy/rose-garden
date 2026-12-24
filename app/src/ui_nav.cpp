@@ -58,6 +58,30 @@ void Ui::adjust(const Item &it, int dir) {
       set_.screen = choices[next];
       break;
     }
+    case kIdGadgetScreen: {
+      // With the game, then each screen connected but the game's own, from left to right, round; and the one
+      // remembered that is not connected, while it is the choice. (The game's own screen would mean With the game.)
+      const std::vector<ScreenInfo> none;
+      const std::vector<ScreenInfo> &list = st_ ? st_->screens : none;
+      const SDL_DisplayID game_on = st_ ? st_->screen_on : 0;
+      std::vector<ScreenChoice> choices = {ScreenChoice{}};
+      const int i = set_.gadget_screen.automatic ? -1 : find_screen(set_.gadget_screen, list);
+      size_t at = 0;
+      for (size_t k = 0; k < list.size(); ++k) {
+        if (list[k].id == game_on && static_cast<int>(k) != i) continue;
+        if (static_cast<int>(k) == i) at = choices.size();
+        choices.push_back(choice_of(list[k], list));
+      }
+      if (!set_.gadget_screen.automatic && i < 0) {
+        choices.push_back(set_.gadget_screen);
+        at = choices.size() - 1;
+      }
+      const int n = static_cast<int>(choices.size());
+      const size_t next = static_cast<size_t>(((static_cast<int>(at) + dir) % n + n) % n);
+      if (next == at) return;
+      set_.gadget_screen = choices[next];
+      break;
+    }
     case kIdVsync: set_.vsync = !set_.vsync; break;
     case kIdLatency: {
       int i = 0;

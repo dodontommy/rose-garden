@@ -25,6 +25,8 @@
 
 namespace rg {
 
+struct GadgetPlan;  // gadgets.h
+
 // kStates: the save-state slots (saving or loading, as two tabs); kReplays: the recorded credits; kReplayEnd: over
 // the last frame of a replay played to its end. kGameData: a game's ROM set and saves, over the game select;
 // kUpdate: a newer release, offered over the menu it was found in. kRecords: the game's achievements and best scores
@@ -129,7 +131,12 @@ struct UiState {
   // game asks to keep the screen it moved to, the seconds left before it goes back (else -1).
   std::vector<ScreenInfo> screens;
   float screen_ask_left = -1;
-  SDL_DisplayID screen_on = 0;  // the screen the window is on now (one of `screens`), 0 when not known
+  // The screen the window is on now (one of `screens`), 0 when not known; the Gadget screen row leaves it out.
+  SDL_DisplayID screen_on = 0;
+  // While the gadgets are on a screen of their own (gadget_screen.h), its number (from 1; else 0), its size, and the
+  // Gadgets page's picture of it (halved), else null.
+  int gadget_screen = 0, gadget_w = 0, gadget_h = 0;
+  SDL_Texture *gadget_preview = nullptr;
   float art_progress = -1;          // 0..1 while the art is being made, else -1
   float restart_progress = 0;       // 0..1 while a credit restarts
   std::string pad_name;             // the first pad, or empty
@@ -254,6 +261,8 @@ class Ui {
   bool screen_choice_in_settings() const;
   // The guide's screen page said last that the screen it is on stands upright and needs no turning.
   bool upright_note_drawn() const { return upright_note_; }
+  // The Gadgets page has its Gadget screen row (last): more than one screen, or one remembered for them.
+  bool gadget_screen_row() const;
 
   // The selection on a page (title, pause, settings rows, game cards, orientation), for the self-test and for
   // remembering where the player was.
@@ -387,6 +396,12 @@ class Ui {
   int upright_screen_number() const;
   int screens_drawn_ = 0;
   bool upright_note_ = false;
+  // The Gadget screen row's value: "With the game", or the screen as the Screen row names it.
+  std::string gadget_screen_value(float max_w) const;
+  // A screen choice as a row shows it (`automatic`: the word for none), shortened to `max_w` (0: whole).
+  std::string choice_value(const ScreenChoice &choice, S automatic, float max_w) const;
+  // Where the gadgets go as things stand: beside the game on this screen, or as the dashboard on their own screen.
+  GadgetPlan gadget_plan() const;
   // The question after a move to another screen (ask_screen), over the page.
   void draw_screen_ask(const UiState &st);
   void screen_ask_nav(Nav n);

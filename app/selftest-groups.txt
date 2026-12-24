@@ -57,3 +57,4 @@ tall: base
 tall-pink: pink
 tall-blk: blk
 select: blk pink first-starts
+gadget-screen: blk pink

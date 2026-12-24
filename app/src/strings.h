@@ -194,6 +194,11 @@ namespace rg {
   X(GadgetsOffNone) \
   X(GadgetsOffRotated) \
   X(GadgetsShown) \
+  X(GadgetsAway) \
+  X(GadgetScreen) \
+  X(GadgetScreenNote) \
+  X(GadgetScreenWithGame) \
+  X(GadgetScreenGone) \
   X(GameDataKey) \
   X(GameVolume) \
   X(GameVolumeNote) \

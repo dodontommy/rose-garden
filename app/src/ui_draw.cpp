@@ -497,10 +497,10 @@ void Ui::draw_rows(const std::vector<Item> &list, float x, float y, float w, flo
         // (In the program's own face where the game's is too wide for it, and shortened only if that is too.)
         std::string v = row_value(it.label);
         bool plain = false;
-        if (it.id == kIdScreen) {
+        if (it.id == kIdScreen || it.id == kIdGadgetScreen) {
           const float room = rx - 50 * u - (label_end + 48 * u);
           if (type_width(v, Face::kLarge, 2, Weight::kBold, vpx) > room) {
-            v = screen_value(room);
+            v = it.id == kIdScreen ? screen_value(room) : gadget_screen_value(room);
             plain = true;
           }
         }

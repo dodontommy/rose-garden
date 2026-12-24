@@ -26,9 +26,11 @@ using namespace ui_parts;
 
 bool Ui::gadget_row_idle(int id) const {
   if (id < kIdGadgetSpeed || id > kIdGadgetPace) return false;
-  const GadgetPlan plan = plan_gadgets(set_, W_, H_, 1, st_ && st_->game ? gadget_set(st_->game->id) : 0);
+  const GadgetPlan plan = gadget_plan();
   using Off = GadgetPlan::Off;
   if (plan.off == Off::kLayout || plan.off == Off::kRotated || plan.off == Off::kNoRoom) return true;
+  // On their own screen the dashboard has no sides: the two side rows do nothing there.
+  if (plan.dashboard && (id == kIdGadgetSpeedSide || id == kIdGadgetInputsSide)) return true;
   if (id == kIdGadgetSpeedSide) return !set_.gadget_speed;
   if (id == kIdGadgetInputsSide) return !set_.gadget_inputs;
   return false;
@@ -203,11 +205,15 @@ void Ui::draw_settings(const UiState &st) {
     draw_tabs(names, tab_, std::round(250 * u), 1);
   }
   const std::vector<Item> list = items(Page::kSettings);
-  // The Display page has ten rows (eleven with its Screen row) and the Gadgets page eleven: set closer, so they stand
-  // clear of the keys at the foot.
+  // The Display page has ten rows (eleven with its Screen row) and the Gadgets page eleven (twelve with its Gadget
+  // screen row): set closer, so they stand clear of the keys at the foot.
   const float pw = std::min(940 * u, W * 0.52f), py = 330 * u,
               row_h = row_for(Face::kLarge, 2,
-                              (tab_ == 5 || (tab_ == 0 && list.size() > 10) ? 54 : tab_ == 0 ? 60 : 70) * u);
+                              (tab_ == 5 && list.size() > 11              ? 50
+                               : tab_ == 5 || (tab_ == 0 && list.size() > 10) ? 54
+                               : tab_ == 0                                ? 60
+                                                                          : 70) *
+                                  u);
   if (tall_) {
     // Upright: the rows across the page under the tabs, and under them the tab's picture, the controls or the screen
     // as it will look.
@@ -281,22 +287,37 @@ void Ui::draw_settings(const UiState &st) {
 
 bool Ui::screen_row() const { return st_ && (st_->screens.size() > 1 || !set_.screen.automatic); }
 
-std::string Ui::screen_value(float max_w) const {
-  if (set_.screen.automatic) return tr(S::kScreenAuto);
+std::string Ui::screen_value(float max_w) const { return choice_value(set_.screen, S::kScreenAuto, max_w); }
+
+// The Gadgets page's last row: the screen the gadgets are on, a second one, as the Screen row names them.
+bool Ui::gadget_screen_row() const { return st_ && (st_->screens.size() > 1 || !set_.gadget_screen.automatic); }
+
+std::string Ui::gadget_screen_value(float max_w) const {
+  return choice_value(set_.gadget_screen, S::kGadgetScreenWithGame, max_w);
+}
+
+GadgetPlan Ui::gadget_plan() const {
+  const uint32_t has = st_ && st_->game ? gadget_set(st_->game->id) : 0;
+  if (st_ && st_->gadget_screen > 0) return plan_dashboard(set_, st_->gadget_w, st_->gadget_h, 1, has);
+  return plan_gadgets(set_, W_, H_, 1, has);
+}
+
+std::string Ui::choice_value(const ScreenChoice &choice, S automatic, float max_w) const {
+  if (choice.automatic) return tr(automatic);
   const std::vector<ScreenInfo> none;
   const std::vector<ScreenInfo> &list = st_ ? st_->screens : none;
-  const int i = find_screen(set_.screen, list);
+  const int i = find_screen(choice, list);
   auto make = [&](const std::string &name) {
     if (i >= 0) {
       ScreenInfo s = list[static_cast<size_t>(i)];
       s.name = name;
       return screen_label(i + 1, s);
     }
-    ScreenChoice c = set_.screen;
+    ScreenChoice c = choice;
     c.name = name;
     return missing_label(c);
   };
-  const std::string name = set_.screen.name;
+  const std::string name = choice.name;
   std::string v = make(name);
   // Measured in the program's own bold face at the row's size, as it is drawn when the game's face is too wide.
   const float px = 28 * s_;

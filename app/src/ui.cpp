@@ -133,6 +133,9 @@ std::vector<Ui::Item> Ui::items(Page p) const {
                                {kPaceGadget, {kIdGadgetPace, S::kGadgetPace, S::kGadgetPaceNote, K::kChoice}}};
           for (const Row &r : plays)
             if (has & r.gadget) rows.push_back(r.item);
+          // Last, the screen they are on: absent with one screen and none remembered (as the Display page's Screen).
+          if (gadget_screen_row())
+            rows.push_back({kIdGadgetScreen, S::kGadgetScreen, S::kGadgetScreenNote, K::kChoice});
           return rows;
         }
         default: {
@@ -382,6 +385,7 @@ std::string Ui::row_value(S label) const {
       case kIdFilter: return tr(kFilterNames[static_cast<int>(set_.filter)]);
       case kIdWindow: return tr(kWindowNames[static_cast<int>(set_.window)]);
       case kIdScreen: return screen_value(0);
+      case kIdGadgetScreen: return gadget_screen_value(0);
       case kIdSide: return tr(kPanelNames[static_cast<int>(set_.side_panels)]);
       case kIdGadgetLayout: return tr(kGadgetLayoutNames[static_cast<int>(set_.gadget_layout)]);
       case kIdGadgetSpeedSide: return tr(place_name(set_.gadget_speed_side ? 2 : 1));

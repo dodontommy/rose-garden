@@ -13,7 +13,10 @@ using namespace palette;
 
 void Ui::draw_gadgets_side(const UiState &st, float x, float y, float w, S label, S note, float h) {
   const float u = s_, e = ease_out_cubic(std::clamp((t() - 0.1f) / 0.5f, 0.0f, 1.0f));
-  const float sw = static_cast<float>(std::max(1, st.screen_w)), sh = static_cast<float>(std::max(1, st.screen_h));
+  // On a screen of their own: that screen, as the dashboard shows them there; else the game's, with them beside it.
+  const bool away = st.gadget_screen > 0 && st.gadget_w > 0 && st.gadget_h > 0;
+  const float sw = static_cast<float>(std::max(1, away ? st.gadget_w : st.screen_w)),
+              sh = static_cast<float>(std::max(1, away ? st.gadget_h : st.screen_h));
   // The whole screen in a thin dark bezel, as the Display page shows it: the gadgets as play will show them. Given a
   // height (an upright screen's page, the room under the rows), it stands at the left as high as that room, the words
   // at its right.
@@ -36,13 +39,13 @@ void Ui::draw_gadgets_side(const UiState &st, float x, float y, float w, S label
   fill_rect(r_, {bezel.x, bezel.y + bezel.h - line, bezel.w, line}, rgb(kCream, 0.22f * e));
   fill_rect(r_, {bezel.x, bezel.y, line, bezel.h}, rgb(kCream, 0.22f * e));
   fill_rect(r_, {bezel.x + bezel.w - line, bezel.y, line, bezel.h}, rgb(kCream, 0.22f * e));
-  if (st.screen_preview) {
-    SDL_SetTextureAlphaModFloat(st.screen_preview, e);
-    SDL_RenderTexture(r_, st.screen_preview, nullptr, &mon);
-    SDL_SetTextureAlphaModFloat(st.screen_preview, 1);
+  if (SDL_Texture *pic = away ? st.gadget_preview : st.screen_preview) {
+    SDL_SetTextureAlphaModFloat(pic, e);
+    SDL_RenderTexture(r_, pic, nullptr, &mon);
+    SDL_SetTextureAlphaModFloat(pic, 1);
   }
-  const GadgetPlan plan =
-      plan_gadgets(set_, st.screen_w, st.screen_h, 1, st.game ? gadget_set(st.game->id) : 0);
+  const GadgetPlan plan = away ? plan_dashboard(set_, st.gadget_w, st.gadget_h, 1, st.game ? gadget_set(st.game->id) : 0)
+                               : plan_gadgets(set_, st.screen_w, st.screen_h, 1, st.game ? gadget_set(st.game->id) : 0);
   // Where each gadget sits, framed in gold on the small screen.
   const float kx = mw / sw, ky = mh / sh;
   for (const SDL_FRect &b : plan.boxes()) {
@@ -76,14 +79,19 @@ void Ui::draw_gadgets_side(const UiState &st, float x, float y, float w, S label
     case Off::kAllOff: status = S::kGadgetsOffNone; break;
     case Off::kRotated: status = S::kGadgetsOffRotated; break;
     case Off::kNoRoom: status = gadget_bands() ? S::kGadgetsOffNoRoomTall : S::kGadgetsOffNoRoom; break;
+    case Off::kAway: break;
     case Off::kNone:
-      status = plan.crowded ? (plan.bands ? S::kGadgetsCrowdedTall : S::kGadgetsCrowded)
+      status = away ? S::kGadgetsAway
+               : plan.crowded ? (plan.bands ? S::kGadgetsCrowdedTall : S::kGadgetsCrowded)
                : plan.fell_back ? S::kGadgetsCompactOnly
                                 : S::kGadgetsShown;
       break;
   }
   // A plate: gold mark when they show, crimson when they are off.
-  const std::vector<std::string> lines = text_.wrap(tr(status), Weight::kBold, 22 * u, tw - 70 * u);
+  std::string said = tr(status);
+  if (status == S::kGadgetsAway && st.gadget_screen > 0 && static_cast<size_t>(st.gadget_screen) <= st.screens.size())
+    said = rg::format(tr(status), {screen_label(st.gadget_screen, st.screens[static_cast<size_t>(st.gadget_screen) - 1])});
+  const std::vector<std::string> lines = text_.wrap(said, Weight::kBold, 22 * u, tw - 70 * u);
   const float ph = std::round(30 * u + 33 * u * static_cast<float>(lines.size()));
   const SDL_FRect plate{std::round(tx), std::round(ty), std::round(tw), ph};
   fill_rect(r_, plate, rgb(kDeepNavy, 0.86f * e));

@@ -29,7 +29,7 @@ enum Id {
   kIdUpdOpen, kIdUpdLater, kIdUpdSkip,
   kIdGadgetLayout, kIdGadgetSpeed, kIdGadgetSpeedSide, kIdGadgetInputs, kIdGadgetInputsSide, kIdGadgetRank,
   kIdGadgetPower, kIdGadgetMedal, kIdGadgetLives, kIdGadgetItems, kIdGadgetBombs, kIdGadgetShield, kIdGadgetBoss,
-  kIdGadgetPace, kIdCpuTiming, kIdRunAhead,
+  kIdGadgetPace, kIdCpuTiming, kIdRunAhead, kIdGadgetScreen,
 };
 
 enum class K { kAction, kLink, kChoice, kSlider, kToggle, kLocked, kKey };
