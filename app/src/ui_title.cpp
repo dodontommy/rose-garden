@@ -463,15 +463,19 @@ void Ui::draw_restarting(const UiState &st) {
   fill_rect(r_, {x, y, cw, ch}, rgb(kDeepNavy, 0.94f * e));
   const InkLog::Region in_box(ink_log(), "the restart box", {x, y, cw, ch});
   fill_rect(r_, {x, y, 6 * u, ch}, rgb(kCrimson, e));
-  type_base(tr(S::kRestarting), x + 60 * u, y + 100 * u, Face::kLarge, 3, Weight::kDisplay, 50 * u, rgb(kCream, e));
+  // The same box while a replay runs on to a moment of the rank's story.
+  type_base(tr(st.seeking ? S::kRankGoing : S::kRestarting), x + 60 * u, y + 100 * u, Face::kLarge, 3, Weight::kDisplay,
+            50 * u, rgb(kCream, e));
   float yy = y + 160 * u;
-  for (const std::string &l : text_.wrap(tr(S::kRestartingNote), Weight::kRegular, 25 * u, cw - 120 * u)) {
+  for (const std::string &l : text_.wrap(tr(st.seeking ? S::kRankGoingNote : S::kRestartingNote), Weight::kRegular, 25 * u,
+                                         cw - 120 * u)) {
     text_.draw(l, x + 60 * u, yy, Weight::kRegular, 25 * u, rgb(kCream, 0.78f * e));
     yy += 38 * u;
   }
   const float bw = cw - 120 * u, by = y + ch - 50 * u;
   fill_rect(r_, {x + 60 * u, by, bw, std::round(6 * u)}, rgb(kCream, 0.15f * e));
   fill_rect(r_, {x + 60 * u, by, std::round(bw * clamp01(st.restart_progress)), std::round(6 * u)}, rgb(kGold, e));
+  if (st.seeking) draw_keys({{cap(Nav::kBack), tr(S::kBack)}});
 }
 
 }  // namespace rg

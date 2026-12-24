@@ -465,6 +465,8 @@ void delete_replay(const std::filesystem::path &replay_file) {
   std::filesystem::path rank = replay_file;  // its rank story (rank_story.h)
   rank.replace_extension(".rank");
   std::filesystem::remove(rank, ec);
+  rank.replace_extension(".marks");  // the credit's marks beside it (rank_view.h)
+  std::filesystem::remove(rank, ec);
   // Its ghost's track, kept beside it (ghost.h).
   std::filesystem::path ghost = replay_file;
   ghost.replace_extension(".ghost");

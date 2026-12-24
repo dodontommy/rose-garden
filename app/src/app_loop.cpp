@@ -155,7 +155,7 @@ void App::run_frame(bool live) {
     // The self-tests' presses, by the frame; nothing outside them.
     if (st_)
       ach_inputs(), versus_inputs(), games_gadget_inputs(), games_ach_inputs(), session_inputs(), drop_inputs(),
-          input_delay_inputs();
+          input_delay_inputs(), rank_screen_inputs();
     input_.apply(*machine_, live);
     rec_.note(*machine_);  // what the board is given, frame by frame, for the credit's replay
   }
@@ -172,10 +172,11 @@ void App::run_frame(bool live) {
     }
   }
   story_.after_frame(*machine_);  // reads; changes nothing
+  marks_.after_frame(*machine_);
   const bool plain = !player_ && earns(rec_);
   gadgets_.after_frame(*machine_, SDL_GetTicksNS(), plain);  // they read; they change nothing
   if (const std::string e = gadgets_.take_problem(); !e.empty()) warn(e);
-  if (st_) versus_after_frame(), games_gadget_after_frame(), games_ach_after_frame(), drop_after_frame();
+  if (st_) versus_after_frame(), games_gadget_after_frame(), games_ach_after_frame(), drop_after_frame(), rank_screen_after_frame();
   ach_.after_frame(*machine_, plain);  // reads too; reports a plain credit's
   sound_.clear();
   machine_->take_sound(sound_);
@@ -326,6 +327,7 @@ int App::run_loop() {
       if (cards_.poll(opt_.data, machine_ ? game_ : nullptr, settings_.rom_set, cards) && cards) poke();
     }
     collect_save_job(false);  // a state written in the background: done, or its trouble said
+    if (collect_rank_job()) poke();  // a replay's rank story told
     if (collect_pick() | collect_check() | collect_update()) poke();
     offer_update_if_calm();
     int ran = 0;
@@ -348,6 +350,22 @@ int App::run_loop() {
         if (machine_->frame() >= restart_.show_at) {
           restart_.on = false;
           input_.release_forced();
+          ui_->actions.push_back(Action::kPlay);
+        }
+      } else if (seek_.on && std::find(ui_->actions.begin(), ui_->actions.end(), Action::kStopReplay) != ui_->actions.end()) {
+        // Back pressed while it runs on: nothing more of it before it stops (and no Play after the stop).
+      } else if (seek_.on) {
+        // A replay running on to a moment of it: as fast as it goes, unseen and unheard (under the self-test a number
+        // of frames a loop, so it repeats).
+        const uint64_t until = SDL_GetTicksNS() + 14'000'000;
+        int budget = selftest_mode() ? 500 : 1 << 30;
+        while (machine_->frame() < seek_.to && budget-- > 0 && (selftest_mode() || SDL_GetTicksNS() < until)) {
+          run_frame(false);
+          ++ran;
+        }
+        audio_.clear();
+        if (machine_->frame() >= seek_.to || !player_) {
+          seek_.on = false;
           ui_->actions.push_back(Action::kPlay);
         }
       } else if (!frozen && !held && !replay_done_ && !(st_ && st_->hold_machine())) {

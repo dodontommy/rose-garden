@@ -505,7 +505,7 @@ void App::add_blk_steps() {
       step("blk-replay-exact", ok, "blk-replay-end.png", note);
       return true;
     });
-    select_entry(1);  // Back to replays
+    select_entry(2);  // Back to replays (after The rank's story)
     press(SDL_SCANCODE_RETURN);
     S_.push_back([this] { return !player_ || st_->stage_frames > 10; });
     S_.push_back(wait(8));

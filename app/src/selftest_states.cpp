@@ -375,7 +375,7 @@ void App::add_replay_steps() {
          "replay-end.png", note);
     return true;
   });
-  select_entry(1);  // Back to replays
+  select_entry(2);  // Back to replays (after The rank's story)
   press(SDL_SCANCODE_RETURN);
   S_.push_back(wait(kSettle));
   S_.push_back([this] { return !player_ || st_->stage_frames > 10; });

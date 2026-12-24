@@ -36,6 +36,7 @@ namespace rg {
   X(ActMenu) \
   X(ActMove) \
   X(ActPause) \
+  X(ActRankStory) \
   X(ActRapidBomb) \
   X(ActRapidC) \
   X(ActRapidD) \
@@ -380,6 +381,7 @@ namespace rg {
   X(NoteFrameAdvance) \
   X(NoteMove) \
   X(NotePause) \
+  X(NoteRankStory) \
   X(NoteService) \
   X(NoteShot) \
   X(NoteSlowMotion) \
@@ -439,6 +441,68 @@ namespace rg {
   X(QuitNote) \
   X(QuitToMenu) \
   X(QuitToMenuNote) \
+  X(RankAtBomb) \
+  X(RankAtEnemy) \
+  X(RankAtEnemyBlk) \
+  X(RankAtItem) \
+  X(RankAtLife) \
+  X(RankAtMedal) \
+  X(RankAtRose) \
+  X(RankAtRoseLet) \
+  X(RankAtShip) \
+  X(RankAtStage) \
+  X(RankAtStartBlk) \
+  X(RankAtUnknown) \
+  X(RankBest) \
+  X(RankBoss) \
+  X(RankCreditOf) \
+  X(RankCredits) \
+  X(RankEasier) \
+  X(RankEmptyBody) \
+  X(RankEmptyTitle) \
+  X(RankFailed) \
+  X(RankFromTo) \
+  X(RankGameOver) \
+  X(RankGoing) \
+  X(RankGoingNote) \
+  X(RankHarder) \
+  X(RankLifeLost) \
+  X(RankLowered) \
+  X(RankMost) \
+  X(RankNoBest) \
+  X(RankNoMoments) \
+  X(RankNoReplay) \
+  X(RankNoteHint) \
+  X(RankNothingLowered) \
+  X(RankNothingRaised) \
+  X(RankRaised) \
+  X(RankReached) \
+  X(RankReading) \
+  X(RankReadingNote) \
+  X(RankScale) \
+  X(RankStage) \
+  X(RankStory) \
+  X(RankStoryNote) \
+  X(RankUnfinished) \
+  X(RankWatch) \
+  X(RankWatchAgain) \
+  X(RankWatchAsk) \
+  X(RankWatchLive) \
+  X(RankWhyBombs) \
+  X(RankWhyEnemies) \
+  X(RankWhyEnemiesBlk) \
+  X(RankWhyItems) \
+  X(RankWhyItemsPink) \
+  X(RankWhyLives) \
+  X(RankWhyMedals) \
+  X(RankWhyRose) \
+  X(RankWhyRoses) \
+  X(RankWhyShip) \
+  X(RankWhyShots) \
+  X(RankWhyStage) \
+  X(RankWhyStartBlk) \
+  X(RankWhyTime) \
+  X(RankWhyUnknown) \
   X(RapidFire) \
   X(RapidFireNote) \
   X(Rate) \

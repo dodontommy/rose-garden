@@ -169,6 +169,7 @@ void App::start_machine(ibara::Roms roms) {
   machine_->set_cpu_timing(wanted_timing());
   apply_cpu_engine();
   story_.attach(*machine_, game_id());
+  marks_.attach(game_id());
   gadgets_.reset(game_id(), opt_.data);
   ach_.board(game_id());
   saved_eeprom_ = startup_eeprom();
@@ -238,6 +239,7 @@ void App::shutdown_game() {
   collect_save_job(true);
   finish_credit();
   save_eeprom_now();
+  close_rank();  // a story being told is let go
   if (st_) st_->saved_at_exit = saved_eeprom_;
 }
 

@@ -10,6 +10,7 @@
 #include <deque>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -27,15 +28,18 @@
 namespace rg {
 
 struct GadgetPlan;  // gadgets.h
+struct RankView;    // rank_view.h
 
 // kStates: the save-state slots (saving or loading, as two tabs); kReplays: the recorded credits; kReplayEnd: over
 // the last frame of a replay played to its end. kGameData: a game's ROM set and saves, over the game select;
 // kUpdate: a newer release, offered over the menu it was found in. kRecords: the game's achievements and best scores
 // (records_page.cpp). kScreenChoice: the screens connected drawn as they stand, one chosen (the guide's screen step
 // with two or more screens; Settings > Display > Screen). kMuseum: the game's own pictures and music, two rooms
-// (ui_museum.cpp).
+// (ui_museum.cpp). kRankStory: what moved the rank in a credit (ui_rank.cpp), over the frozen game after a game over,
+// or over the replays, the end of a replay or the Records page.
 enum class Page { kWelcome, kRomCheck, kScreenChoice, kOrientation, kControlsIntro, kGameSelect, kTitle, kPause, kSettings, kAbout,
-                  kRestarting, kControls, kStates, kReplays, kReplayEnd, kGameData, kUpdate, kRecords, kMuseum };
+                  kRestarting, kControls, kStates, kReplays, kReplayEnd, kGameData, kUpdate, kRecords, kMuseum,
+                  kRankStory };
 
 // kAdd: on the Controls page, bind a further input to a cell, keeping the one it has.
 enum class Nav { kUp, kDown, kLeft, kRight, kConfirm, kBack, kPrevTab, kNextTab, kAlt, kAdd };
@@ -59,7 +63,11 @@ enum class Action { kPlay, kResume, kRestartCredit, kQuitToMenu, kQuit, kOperato
                     kKeepScreen, kRevertScreen,
                     // The museum: opened (made on its first visit); a sound played (action_index), stopped; loop or
                     // once.
-                    kMuseumOpen, kMuseumPlay, kMuseumStop, kMuseumLoop };
+                    kMuseumOpen, kMuseumPlay, kMuseumStop, kMuseumLoop,
+                    // The rank's story: of a replay of the list (action_index), of the player's best credit kept
+                    // (the Records page), of the replay ended; one of its moments watched in the replay (action_index,
+                    // in the credit Ui::rank_credit); the page closed.
+                    kRankOfReplay, kRankOfBest, kRankOfReplayEnded, kRankMoment, kRankClose };
 
 // The game data panel's facts about one game, from the program.
 struct GameDataView {
@@ -177,6 +185,18 @@ struct UiState {
   std::vector<std::string> refused_sets;
   RecordsView records;  // on the Records page
   const MuseumView *museum = nullptr;  // the museum's, kept by the program (null: none)
+  // The rank's story (ui_rank.cpp): each credit of the story shown (null: none yet), or that it is being told (and how
+  // far), or why it could not be; when its replay was recorded (empty: the credit just played); whether its moments
+  // can be watched. In play: the quiet note at a game over that opens it, and its key as shown.
+  std::shared_ptr<const std::vector<RankView>> rank_views;
+  bool rank_reading = false;
+  float rank_progress = 0;
+  std::string rank_problem, rank_when;
+  bool rank_watchable = false;
+  bool rank_live = false;  // the credit just played, at its game over (not a replay's)
+  bool rank_note = false;
+  std::string rank_key;
+  bool seeking = false;  // a replay runs on to a moment of it (the restart page says so)
 };
 
 // The title menu's rows, in 1080ths of the screen's height (type-descenders, in the self-test, draws at them): nine
@@ -376,6 +396,35 @@ class Ui {
   void draw_states(const UiState &st);
   void draw_replays(const UiState &st);
   void draw_replay_end(const UiState &st);
+  // The rank's story (ui_rank.cpp): the credit shown, its three moments (the selection), the chart, the causes.
+ public:
+  int rank_credit() const { return rank_credit_; }
+  void set_rank_credit(int c) {  // a page of the rank's story shown afresh: its band where its selection is, unmoving
+    rank_credit_ = c;
+    sel_anim_.erase(Page::kRankStory);
+    rank_armed_ = -1;
+  }
+  // Where the last draw put the chart's plot (for the self-test).
+  SDL_FRect rank_plot() const { return rank_plot_; }
+  // The page as it stands once its entrance is over (the self-test's pictures, which do not wait for it).
+  void settle() { page_t0_ = now_ - 5.0f; }
+ private:
+  void rank_nav(Nav n);
+  void draw_rank(const UiState &st);
+  void draw_rank_chart(const RankView &v, const SDL_FRect &panel, float a);
+  float draw_rank_causes(const RankView &v, float x, float y, float w, float h, float a);
+  void draw_rank_moments(const RankView &v, float x, float y, float w, float row_h, float a);
+  void draw_rank_panel(const std::string &title, const std::vector<std::string> &body, float progress);
+  const RankView *rank_view() const;
+  int rank_moments() const;  // the moments of the credit shown
+  int rank_credit_ = -1;
+  SDL_FRect rank_plot_{};
+  // A live credit's moment chosen once (the time, or -1), and which: a second press within five seconds watches it.
+  float rank_armed_ = -1;
+  int rank_armed_sel_ = 0;
+  bool rank_armed() const {
+    return rank_armed_ >= 0 && now_ - rank_armed_ < 5.0f && rank_armed_sel_ == selection(Page::kRankStory);
+  }
   // The Records page (records_page.cpp).
   void records_nav(Nav n);
   void draw_records(const UiState &st);

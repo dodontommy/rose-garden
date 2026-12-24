@@ -83,6 +83,25 @@ UiState App::ui_state() const {
   s.restart_progress = restart_.on && machine_ ? static_cast<float>(machine_->frame()) /
                                                      static_cast<float>(std::max<uint64_t>(1, restart_.show_at))
                                                : 0.0f;
+  if (seek_.on && machine_)
+    s.restart_progress = static_cast<float>(machine_->frame()) / static_cast<float>(std::max<uint64_t>(1, seek_.to));
+  s.seeking = seek_.on;
+  if (ui_->page() == Page::kRankStory) {
+    s.rank_views = rank_.views;
+    s.rank_reading = rank_.job.valid();
+    s.rank_progress = rank_.progress ? rank_.progress->load() : 0.0f;
+    s.rank_problem = rank_.problem;
+    s.rank_when = rank_.when;
+    s.rank_live = rank_.live;
+    s.rank_watchable = rank_.live ? rec_.credit && !player_ : !rank_.replay.empty();
+  }
+  s.rank_note = mode_ == Mode::kGame && rank_note_on();
+  if (s.rank_note) {
+    // The key: the keyboard's first, and with a pad connected the pad's beside it.
+    const Binding &b = settings_.controls.bind[static_cast<size_t>(bind_index(Sys::kRankStory))];
+    if (!b.keys.empty()) s.rank_key = key_label(b.keys.front());
+    if (input_.pad(0) && !b.pad.empty()) s.rank_key += (s.rank_key.empty() ? "" : " / ") + pad_label(b.pad.front());
+  }
   s.pad_name = input_.pad_name();
   for (int p = 0; p < 2; ++p) {
     s.pads[static_cast<size_t>(p)] = input_.pad(p) ? input_.pad_name(p) : std::string();
@@ -163,7 +182,7 @@ UiState App::ui_state() const {
 
 bool App::marks_shown() const {
   const bool note = !note_.empty() && SDL_GetTicksNS() - note_ns_ < 2'800'000'000ull;
-  return player_ || fast_ || slow_ || stepping_ || rec_.casual || note || marks_held_;
+  return player_ || fast_ || slow_ || stepping_ || rec_.casual || note || marks_held_ || rank_note_on();
 }
 
 // Upright, the sisters' silhouettes stand in the band below only while no gadget does.
@@ -229,7 +248,9 @@ void App::render() {
     // The gadgets beside the playfield, over the screen as shown (never into the board's own picture).
     gadgets_.draw(renderer_, text_, art_, settings_, canvas_w_, canvas_h_, SDL_GetTicksNS());
     // Small marks over play: a replay and how far it is, the play speed, a casual credit.
-    if (player_ || fast_ || slow_ || stepping_ || rec_.casual) ui_->draw_play_marks(ui_state(), canvas_w_, canvas_h_, ui_now());
+    // And after a game over, the quiet note that the rank's story is a key away.
+    if (player_ || fast_ || slow_ || stepping_ || rec_.casual || rank_note_on())
+      ui_->draw_play_marks(ui_state(), canvas_w_, canvas_h_, ui_now());
   } else if (mode_ == Mode::kMenu) {
     update_replay_picture();
     if (ui_->wants_screen_preview()) make_screen_preview();

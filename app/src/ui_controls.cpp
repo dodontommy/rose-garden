@@ -220,9 +220,9 @@ const S kActNotes[kActs] = {S::kNoteMove, S::kNoteMove, S::kNoteMove,  S::kNoteM
                             S::kNoteBomb, S::kNoteC,    S::kNoteD,     S::kNoteStart,    S::kNoteCoin,
                             S::kRapidFireNote, S::kRapidFireNote, S::kRapidFireNote, S::kRapidFireNote};
 const S kSysLabels[kSystems] = {S::kActService,    S::kActTest,         S::kActPause,     S::kActFastForward,
-                                S::kActSlowMotion, S::kActFrameAdvance, S::kActScreenshot};
+                                S::kActSlowMotion, S::kActFrameAdvance, S::kActScreenshot, S::kActRankStory};
 const S kSysNotes[kSystems] = {S::kNoteService,    S::kNoteTest,         S::kNotePause,        S::kNoteFastForward,
-                               S::kNoteSlowMotion, S::kNoteFrameAdvance, S::kScreenshotKeyNote};
+                               S::kNoteSlowMotion, S::kNoteFrameAdvance, S::kScreenshotKeyNote, S::kNoteRankStory};
 
 S bind_label(int i) { return is_system(i) ? kSysLabels[i - 2 * kActs] : kActLabels[i % kActs]; }
 

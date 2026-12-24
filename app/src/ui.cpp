@@ -68,6 +68,7 @@ std::vector<Ui::Item> Ui::items(Page p) const {
               {kIdQuitToMenu, S::kQuitToMenu, S::kQuitToMenuNote, K::kAction}};
     case Page::kReplayEnd:
       return {{kIdWatchAgain, S::kWatchAgain, S::kWatchAgainNote, K::kAction},
+              {kIdRankOfReplay, S::kRankStory, S::kRankStoryNote, K::kAction},
               {kIdBackToReplays, S::kBackToReplays, S::kBackToReplaysNote, K::kAction}};
     case Page::kSettings:
       switch (tab_) {
@@ -179,6 +180,7 @@ int Ui::count(Page p) const {
     case Page::kReplays: return st_ ? static_cast<int>(st_->replays.size()) : 0;
     case Page::kRecords: return st_ ? static_cast<int>(st_->records.achievements.size()) : 0;
     case Page::kMuseum: return st_ && st_->museum ? static_cast<int>(st_->museum->pictures.size()) : 0;
+    case Page::kRankStory: return rank_moments();
     default: return static_cast<int>(items(p).size());
   }
 }
@@ -205,7 +207,7 @@ void Ui::set_tab(int t) {
 
 bool Ui::covers_game() const {
   return !stack_.empty() && (stack_.front() == Page::kPause || stack_.front() == Page::kRestarting ||
-                             stack_.front() == Page::kReplayEnd);
+                             stack_.front() == Page::kReplayEnd || stack_.front() == Page::kRankStory);
 }
 
 void Ui::set_states_saving(bool save) {
@@ -269,8 +271,14 @@ void Ui::push(Page p) {
 void Ui::back() {
   const Page p = page();
   switch (p) {
-    case Page::kWelcome:
-    case Page::kRestarting: return;
+    case Page::kWelcome: return;
+    case Page::kRestarting:
+      // Restarting a credit takes a second or two; running a replay on to a moment can take long: Back stops it. Asked
+      // whatever the state drawn last says (a Back in the loop the replay began comes before it is drawn); stopping
+      // does nothing without a replay, as while a credit restarts.
+      play(st_ && st_->seeking ? UiSound::kBack : UiSound::kLocked);
+      actions.push_back(Action::kStopReplay);
+      return;
     case Page::kPause:
       play(UiSound::kBack);
       actions.push_back(Action::kResume);
@@ -278,6 +286,17 @@ void Ui::back() {
     case Page::kReplayEnd:
       play(UiSound::kBack);
       actions.push_back(Action::kStopReplay);
+      return;
+    case Page::kRankStory:
+      // Over the game after its game over: back to it, as it was. Over a page: back to that page.
+      play(UiSound::kBack);
+      actions.push_back(Action::kRankClose);
+      if (stack_.size() <= 1) {
+        actions.push_back(Action::kResume);
+        return;
+      }
+      stack_.pop_back();
+      page_t0_ = now_;
       return;
     case Page::kGameSelect:
       // Back from the top level returns to the game's menu it came from; with no game running (its set forgotten)
@@ -364,6 +383,7 @@ bool Ui::animating(float now) const {
       if (c >= 1 && !museum_hidden_ && m.pictures_ready && !m.pictures.empty()) return true;  // the wait before it goes
     }
   }
+  if (page() == Page::kRankStory && st_ && st_->rank_reading) return true;  // its progress
   if (st_ && (st_->saving || (st_->art_progress >= 0 && page() == Page::kWelcome) || !st_->data.busy.empty() ||
               st_->update_checking))
     return true;
@@ -565,6 +585,7 @@ void Ui::draw_page(const UiState &st) {
     case Page::kUpdate: draw_update(st); break;
     case Page::kRecords: draw_records(st); break;
     case Page::kMuseum: draw_museum(st); break;
+    case Page::kRankStory: draw_rank(st); break;
     case Page::kScreenChoice:
       if (screen_choice_in_settings())
         draw_screen_choice(st);

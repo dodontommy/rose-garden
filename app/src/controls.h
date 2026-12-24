@@ -16,7 +16,8 @@ namespace rg {
 enum class Act : uint8_t { kUp, kDown, kLeft, kRight, kA, kB, kC, kD, kStart, kCoin, kRapidA, kRapidB, kRapidC,
                            kRapidD, kCount };
 // The cabinet's and the program's.
-enum class Sys : uint8_t { kService, kTest, kPause, kFastForward, kSlowMotion, kFrameAdvance, kScreenshot, kCount };
+// kRankStory: the rank's story of the credit just ended, from the note shown at its game over (app_rank.cpp).
+enum class Sys : uint8_t { kService, kTest, kPause, kFastForward, kSlowMotion, kFrameAdvance, kScreenshot, kRankStory, kCount };
 
 constexpr int kActs = static_cast<int>(Act::kCount);
 constexpr int kSystems = static_cast<int>(Sys::kCount);

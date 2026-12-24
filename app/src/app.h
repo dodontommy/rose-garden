@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -32,6 +33,7 @@
 #include "museum_view.h"
 #include "pacing.h"
 #include "rank_story.h"
+#include "rank_view.h"
 #include "replay.h"
 #include "romset.h"
 #include "run_ahead.h"
@@ -448,7 +450,8 @@ class App {
   void refresh_replays();
   void update_replay_picture();
   // Plays the replay from power-on on a board of its own. Returns false (with a note) when it cannot be read.
-  bool watch_replay(const std::filesystem::path &file);
+  // `seek_to`: it runs on unseen to that frame first (seek_).
+  bool watch_replay(const std::filesystem::path &file, uint64_t seek_to = 0);
   void end_replay();   // played to its last frame
   void stop_replay();  // back to a board of the player's own, and the list
 
@@ -495,6 +498,45 @@ class App {
   // The rank story (rank_story.h): what moved the rank, told by the game's own stores, attached to every board; kept
   // beside the credit's replay when it is the whole of the recording.
   RankStory story_;
+  // Beside it, the credit's marks (rank_view.h): lives lost, bosses, game overs; kept beside the replay too.
+  RankMarks marks_;
+  // The rank's story's screen (app_rank.cpp, ui_rank.cpp): the story shown and where it comes from. `live`: the credit
+  // just played (its replay is written when one of its moments is watched); else the replay `replay`. A replay kept
+  // without its story beside it has it told on a worker thread (`job`), `progress` as it goes.
+  struct RankScreen {
+    std::shared_ptr<const std::vector<RankView>> views;
+    RankStory story;
+    RankMarks marks;
+    bool live = false;
+    std::filesystem::path replay;
+    std::string when, problem;
+    std::future<std::string> job;
+    std::shared_ptr<std::atomic<float>> progress;
+    std::shared_ptr<std::atomic<bool>> cancel;
+    std::shared_ptr<RankStory> told;
+    std::shared_ptr<RankMarks> told_marks;
+  } rank_;
+  std::vector<std::future<std::string>> rank_dropped_;  // jobs let go (the page closed), finishing on their own
+  // The quiet note over the game after a game over, which the rank's story's key opens (never by itself).
+  bool rank_note_on() const;
+  void open_rank_live();
+  // `push`: over the page shown (the replays, the end of a replay, the Records page).
+  void open_rank_of_replay(const std::filesystem::path &file, const std::string &when, bool push);
+  void open_rank_of_best();
+  bool collect_rank_job();  // true when it finished now
+  void close_rank();
+  void show_rank(std::shared_ptr<const std::vector<RankView>> views);
+  // One of the three moments of the credit shown: its replay played from a few seconds before it.
+  void rank_moment(int index);
+  // A replay running on, unseen and unheard, to a frame (a moment watched), behind the restart page.
+  struct Seek {
+    bool on = false;
+    uint64_t to = 0;
+  } seek_;
+  // The rank screen's starts (rank_screen_selftest.cpp).
+  void add_rank_screen_steps();
+  void rank_screen_inputs();
+  void rank_screen_after_frame();
   // Achievements and leaderboards (achievements.h): fed after every board frame; a plain credit's count.
   Achievements ach_;
   // Started by the launcher for one game and another game's title menu reached: the player is told, once a run, that

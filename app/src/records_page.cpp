@@ -57,6 +57,10 @@ void Ui::records_nav(Nav n) {
     case Nav::kDown: to(sel + 1); return;
     case Nav::kPrevTab: case Nav::kLeft: to(sel - 6); return;
     case Nav::kNextTab: case Nav::kRight: to(sel + 6); return;
+    case Nav::kAdd:
+      play(UiSound::kConfirm);
+      actions.push_back(Action::kRankOfBest);
+      return;
     default: return;
   }
 }
@@ -71,7 +75,9 @@ void Ui::draw_records(const UiState &st) {
   const int n = static_cast<int>(v.achievements.size());
   const float ty = std::round(250 * u);
   fill_rect(r_, {left - 18 * u, ty + 30 * u, W - 2 * left + 18 * u, 1}, rgb(kCream, 0.18f));
-  const std::vector<std::pair<std::string, std::string>> keys = {{cap(Nav::kBack), tr(S::kBack)}};
+  // The rank's story of the player's best credit kept (its replay), a press away.
+  const std::vector<std::pair<std::string, std::string>> keys = {{cap(Nav::kAdd), tr(S::kRankBest)},
+                                                                 {cap(Nav::kBack), tr(S::kBack)}};
   // Over the keys, when what is earned here is not sent: started by the launcher for another game (only that one
   // counts this session), by the launcher with no game named, or not by the launcher.
   std::vector<std::string> note;

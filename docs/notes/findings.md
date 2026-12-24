@@ -3865,3 +3865,62 @@ strictly, played on a board of its own on the recompiler with its own recorded C
   capitals, its presses in reverse order and comment lines between gives the same fingerprint.
 - Measured on the Mac with three games' checks side by side: a 6,000-frame credit in about 50 s per check while the
   other gates ran (the machine shared eight ways).
+
+## The rank's story on screen (the `rank-screen` task, 2026-12-23)
+
+One page for a credit's rank story (`app/src/ui_rank.cpp`, `app_rank.cpp`, `rank_view.*`; `rank_story.*` as it was).
+Made and tried on the Mac only (Apple Clang); plain standard C++ and SDL, nothing of the system's.
+
+- **Where it opens.** At a game over (the player out of play with no life left, `RankMarks` below) a quiet plate
+  over the game, at the top left with the other marks: "The rank's story / Tab / LB What moved the rank". It never opens
+  by itself; Start and a coin play on as always, and the plate goes when the player is back in play, after 60 s, or in
+  practice. The key is a new bindable system control, `rank_story` (Tab, the pad's left shoulder), read only while the
+  plate shows, so it takes nothing from the game. From the replays page the pad's X / Shift+Enter on a replay, from a
+  replay's end page an entry of its own, and from the Records page Shift+Enter (the plain credit kept with the highest
+  score: the Records page shows the board's scores, not replays, so that is "the record's" credit). Esc goes back to the
+  game where it stood (the board frozen under the page, to the frame) or to the page it came from.
+- **What it shows, on the rank gauge's measure** (the gadget's: 0 is the credit's first rank, 100 the hardest the word
+  can be, `rank_gauge`/`rank_amount` = (base - raw) / base x 100 with base the credit's `rank_from`). The line from the
+  story's samples (every 15 frames, exactly the board's rank) and its moments (before and after each), the creep of a
+  sample's interval spread evenly over it; drawn a column a 2 px, each column its highest and lowest, so no peak is lost
+  between two (the self-test compares the highest column with the board's highest frame). The axis' top is a round
+  number just above the line (5, 10, 20, 25, 40, 50, 75, 100, then by 25 or 50), and below 0 when the rank went easier
+  than it began. Stages as grounds with their numbers, bosses as a gold bar from coming to end (a diamond where it came),
+  lives lost as crimson dots on the line, the three moments that moved it most numbered on it and listed below
+  ("A new stage", "A life lost", "An item taken"...: words per game and direction), each one Enter away in the replay;
+  beside it what raised it and what lowered it by cause, largest first, on one scale, in each game's own words (Black
+  Label: "Roses left by bombs" lowered it, "Enemies destroyed"; Pink Sweets: "The rose readied and let go", "Items
+  taken, options kept", "The ship's speed and formation"). No advice and no grade.
+- **The marks** (`RankMarks`, saved as `<replay>.marks` beside the replay and its `.rank`, the text "rank-marks 1"):
+  what the rank story does not keep, read from work RAM each frame by the gadgets' own addresses: a life lost (player
+  1's state going to 0xE0 in play, as the achievements read it), a game over (from play to 0 with the stage counter in a
+  credit), a continue (back in play after one), and the boss (the gadgets' `BossWatch`: came, beaten, or gone). A loaded
+  state leaves them not whole, as the story. GUESS: every boss is called "Boss": the watch does not tell a mid-boss from
+  a stage's boss, and no table of which is which was looked for.
+- **A replay without its story** (made before the rank story, or its files deleted) is told on a worker thread when its
+  page is asked for: the replay played on a board of its own (`tell_rank_of_replay`, the engine the settings choose),
+  the progress drawn, Esc cancels it; both files are written beside the replay after, so it is told once.
+- **A moment in the replay.** Choosing a moment of the credit just played ends that credit (it could still be
+  continued), so the first press only says so (a toast, and the key reads "Again: end this credit and watch") and a
+  second press on the same moment within five seconds goes on: the credit is kept as a replay (as leaving it would),
+  then that replay plays from its start, run on unseen as fast as it goes (500 frames a loop under the self-test, 14 ms
+  a loop otherwise) to 3 s (180 frames) before the moment, and shows it from there. Back while it runs on stops the
+  replay (the replays page, as at a replay's end): a moment late in a long credit is a long way from power-on.
+- **Black Label's "stage" cause** is no stage: its only store of that kind (0x0C06D6FA) is the credit's set-up putting the
+  rank back to the easiest as play begins (again), and the page calls it "Put back as play began" there.
+- **The self-test**, groups `rank-screen` (Ibara), `rank-screen-blk`, `rank-screen-pink`, side by side, each under a
+  minute here and on Windows with two boards at once: each game's long credit (the rank story's scripted credit), short (a coin and Start, nothing pressed, to its end
+  or 8000 frames) and empty (two seconds) told one after another on a board of its own on one worker thread while the
+  program starts (two at once made the group a few seconds shorter but put a third busy thread in a slot the gate counts
+  as one core, beside groups that measure real time), written as replays;
+  every page compared with the engine's sums and moments and with work RAM's rank after every frame (each sample exact,
+  each stage's hardest frame within one sample's creep, the highest column where the board was highest), pictured wide
+  and upright in both languages with every word in its place. Ibara's start plays its short credit in the program
+  (fast-forward) for the note, Start playing on, the key, a moment in the replay (the frame and work RAM's rank there
+  are the credit's), the replays page, telling again, and the Records page.
+- **`clip-pace` on a fast computer** (found by this task's gates, `app/src/clip_selftest.cpp`): the board's pace beside
+  the clip is measured one frame a tick for up to 3 s, then four frames a tick until the clip ends. The Mac made Ibara's
+  clip in 2.0 s, so the second pace had 0 ticks and the step failed ("beside it 0 of 0 ticks"). Now, when the clip ends
+  before both paces have more than 60 ticks, Ibara's clip is made again (the same request at the same low priority, in
+  a folder of its own, removed after) for the pace still unmeasured, at most four times; the note says how many. Tried
+  here with the first four-frame pace forced to nothing: one clip again, 114 ticks beside it.

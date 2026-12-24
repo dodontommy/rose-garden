@@ -258,11 +258,15 @@ bool App::pump_events() {
                             (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) ||
                             input_.presses(e, Sys::kPause);
           const bool slow = input_.presses(e, Sys::kSlowMotion), step = input_.presses(e, Sys::kFrameAdvance);
-          if (!key_down || !(shot || menu || slow || step)) input_.handle(e);  // a key that does these is not the game's
+          // The rank's story: its key, while the note at a game over shows (it never opens by itself).
+          const bool rank = rank_note_on() && input_.presses(e, Sys::kRankStory);
+          if (!key_down || !(shot || menu || slow || step || rank)) input_.handle(e);  // a key that does these is not the game's
           if (shot)
             shot_wanted_ = true;
           else if (menu)
             pause();
+          else if (rank)
+            open_rank_live();
           else if (slow || step)
             play_speed_key(slow ? Sys::kSlowMotion : Sys::kFrameAdvance);
           break;
@@ -437,6 +441,18 @@ bool App::handle_actions() {
         save_settings_now();
         ui_->open(Page::kTitle);
         break;
+      case Action::kRankOfReplay:
+        if (ui_->action_index >= 0 && ui_->action_index < static_cast<int>(replays_.size())) {
+          const ReplayEntry &e = replays_[static_cast<size_t>(ui_->action_index)];
+          open_rank_of_replay(e.file, shown_time(e.head.recorded), true);
+        }
+        break;
+      case Action::kRankOfBest: open_rank_of_best(); break;
+      case Action::kRankOfReplayEnded:
+        if (player_) open_rank_of_replay(playing_file_, shown_time(playing_.recorded), true);
+        break;
+      case Action::kRankMoment: rank_moment(ui_->action_index); break;
+      case Action::kRankClose: close_rank(); break;
       case Action::kKeepScreen: keep_screen(true); break;
       case Action::kRevertScreen: keep_screen(false); break;
       case Action::kMuseumOpen: museum_open(); break;

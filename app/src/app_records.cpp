@@ -170,6 +170,7 @@ bool App::load_state(int slot) {
   // The machine state holds the cache timing model's own state, so the switch continues the run as it was made.
   machine_->set_cpu_timing(rec_.cpu_timing);
   story_.state_loaded();  // its story is no longer the recording's whole: not kept
+  marks_.state_loaded();
   gadgets_.reset(game_id(), opt_.data, h.gadgets);
   ach_.forget();  // the credit from here is casual: it reports nothing, and is not one followed from its start
   stepping_ = false;
@@ -214,6 +215,13 @@ void App::finish_credit() {
         if (st_) st_->replay_error = "rank story: " + e;
       }
     }
+    // And the credit's marks the rank's story is drawn against (rank_view.h): its lives lost, bosses, game overs.
+    if (marks_.known() && marks_.whole()) {
+      if (std::string e = save_rank_marks(rank_marks_file(written), marks_); !e.empty()) {
+        warn("the credit's marks could not be written: " + e);
+        if (st_) st_->replay_error = "marks: " + e;
+      }
+    }
   }
   if (st_) selftest_keep_replay(r);  // beside the pictures: a replay of one system's is played on another's
   rec_.credit = false;
@@ -238,7 +246,7 @@ void App::update_replay_picture() {
   }
 }
 
-bool App::watch_replay(const std::filesystem::path &file) {
+bool App::watch_replay(const std::filesystem::path &file, uint64_t seek_to) {
   if (!machine_ || !game_) return false;
   Replay r;
   if (std::string e = load_replay(file, r); !e.empty() || r.game != game_id()) {
@@ -260,6 +268,7 @@ bool App::watch_replay(const std::filesystem::path &file) {
   machine_->set_cpu_timing(r.cpu_timing);  // as it was recorded, whatever Settings say now
   apply_cpu_engine();  // either engine plays it alike
   story_.attach(*machine_, r.game);  // a replay's board tells its story too (never written)
+  marks_.attach(r.game);
   gadgets_.reset(game_id(), opt_.data);
   ach_.board(game_id());  // a replay's board: watched, never reported
   machine_->set_eeprom(r.eeprom);
@@ -285,6 +294,13 @@ bool App::watch_replay(const std::filesystem::path &file) {
   last_tick_ns_ = SDL_GetTicksNS();
   frame_credit_ = 0;
   queued_avg_ = queue_target_;
+  // A moment of it asked for: it runs on unseen to there first, behind the restart page, then plays.
+  seek_ = Seek{seek_to > 0 && seek_to < player_->frames(), seek_to};
+  if (seek_.on) {
+    mode_ = Mode::kMenu;
+    ui_->open(Page::kRestarting);
+    SDL_ShowCursor();
+  }
   return true;
 }
 
@@ -306,6 +322,7 @@ void App::end_replay() {
 
 void App::stop_replay() {
   if (!player_ || !machine_) return;
+  seek_ = Seek{};
   player_.reset();
   replay_done_ = false;
   ibara::Roms roms = machine_->roms();

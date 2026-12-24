@@ -53,6 +53,9 @@ drop-blk: blk
 drop-replays: blk pink
 loudness: blk pink
 pink-gadgets: pink
+rank-screen: base
+rank-screen-blk: blk
+rank-screen-pink: pink
 blk-gadgets: blk
 tall: base
 tall-pink: pink

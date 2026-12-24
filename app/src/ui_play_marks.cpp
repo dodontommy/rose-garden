@@ -95,6 +95,9 @@ void Ui::draw_play_marks(const UiState &st, int width, int height, float now) {
     plate(tr(S::kBadgeStep), fmt(tr(S::kBadgeStepHint), st.step_key), rgb(kViolet), -1);
   else if (st.slow)
     plate(tr(S::kBadgeSlow), "×½", rgb(kViolet), -1);
+  // After a game over: the rank's story is a key away. Quiet, and never in the way of the next credit.
+  if (st.rank_note && !st.rank_key.empty())
+    plate(tr(S::kRankStory), fmt(tr(S::kRankNoteHint), st.rank_key), rgb(kTealLight), -1);
   if (st.casual && !st.replay) {
     // The casual mark: small and quiet, at the foot of the same side.
     const std::string c = tr(S::kBadgeCasual);

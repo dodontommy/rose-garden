@@ -57,6 +57,16 @@ void Ui::replays_nav(Nav n) {
       actions.push_back(Action::kWatchReplay);
       play(UiSound::kConfirm);
       return;
+    case Nav::kAdd:  // its rank's story
+      if (!r || !r->problem.empty()) {
+        play(UiSound::kLocked);
+        return;
+      }
+      armed_ = Armed::kNone;
+      action_index = sel;
+      actions.push_back(Action::kRankOfReplay);
+      play(UiSound::kConfirm);
+      return;
     case Nav::kAlt:
       if (!r) {
         play(UiSound::kLocked);
@@ -264,14 +274,21 @@ void Ui::draw_replays(const UiState &st) {
     }
   }
   in_detail.reset();
-  draw_keys({{cap(Nav::kConfirm), tr(S::kWatch)}, {cap(Nav::kAlt), tr(S::kDelete)}, {cap(Nav::kBack), tr(S::kBack)}});
+  draw_keys({{cap(Nav::kConfirm), tr(S::kWatch)},
+             {cap(Nav::kAdd), tr(S::kActRankStory)},
+             {cap(Nav::kAlt), tr(S::kDelete)},
+             {cap(Nav::kBack), tr(S::kBack)}});
 }
 
 void Ui::draw_replay_end(const UiState &st) {
   const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
   draw_frozen_game(st, 0.72f);  // the picture the replay ended on, well back behind the card and the keys
   const float e = ease(t() / 0.45f);
-  const float cw = std::round(900 * u), ch = std::round(430 * u);
+  // As tall as its entries: the title and the check, then a row each, and a margin under them.
+  const std::vector<Item> list = items(Page::kReplayEnd);
+  const float row_h = row_for(Face::kLarge, 2, 68 * u);
+  const float cw = std::round(900 * u),
+              ch = std::round(std::max(430 * u, 250 * u + row_h * static_cast<float>(list.size()) + 44 * u));
   const float x = std::round((W - cw) / 2), y = std::round((H - ch) / 2 + (1 - e) * 30 * u);
   fill_rect(r_, {x, y, cw, ch}, rgb(kDeepNavy, 0.95f * e));
   fill_rect(r_, {x, y, 6 * u, ch}, rgb(kCrimson, e));
@@ -291,13 +308,12 @@ void Ui::draw_replay_end(const UiState &st) {
   if (!st.replay_when.empty())
     text_mid(text_, std::string(tr(S::kReplayRecorded)) + "  " + st.replay_when, x + 100 * u, vy + 40 * u,
              Weight::kRegular, 20 * u, rgb(kCream, 0.55f * e));
-  // The two choices, the selected one on the band.
-  const std::vector<Item> list = items(Page::kReplayEnd);
+  // The choices, the selected one on the band.
   const int sel = selection(Page::kReplayEnd);
   float &anim = sel_anim_.try_emplace(Page::kReplayEnd, static_cast<float>(sel)).first->second;
   const float dt = std::clamp(now_ - last_now_, 0.0f, 0.1f);
   anim += (static_cast<float>(sel) - anim) * (1 - std::exp(-dt * 16));
-  const float row_h = row_for(Face::kLarge, 2, 68 * u), ly = y + 250 * u;
+  const float ly = y + 250 * u;
   fill_gradient_v(r_, {x + 6 * u, std::round(ly + anim * row_h), cw - 6 * u, row_h}, rgb(kTealLight, 0.95f * e),
                   rgb(kTealDark, 0.95f * e));
   for (size_t i = 0; i < list.size(); ++i) {

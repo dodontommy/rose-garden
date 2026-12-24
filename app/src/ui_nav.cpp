@@ -195,6 +195,7 @@ void Ui::activate(const Item &it) {
     case kIdWatchAgain: play(UiSound::kConfirm); actions.push_back(Action::kRestartReplay); return;
     case kIdStopReplay:
     case kIdBackToReplays: play(UiSound::kConfirm); actions.push_back(Action::kStopReplay); return;
+    case kIdRankOfReplay: play(UiSound::kConfirm); actions.push_back(Action::kRankOfReplayEnded); return;
     case kIdSettings:
       play(UiSound::kConfirm);
       tab_ = std::clamp(set_.settings_tab, 0, 5);
@@ -340,6 +341,10 @@ void Ui::nav(Nav n, Device d) {
   }
   if (p == Page::kMuseum) {
     museum_nav(n);
+    return;
+  }
+  if (p == Page::kRankStory) {
+    rank_nav(n);
     return;
   }
   if (p == Page::kScreenChoice) {
