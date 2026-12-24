@@ -707,3 +707,57 @@ Names are drawn as plain text and fit their column. Nothing here shows or asks a
 Self-test group `board-screen`: each of these by keys, pad and mouse over the engine's stand-in transport; a run shared,
 found on the list, watched to its end, raced and practised from; pictures wide and upright, both languages."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+# The launcher (the owner, 2026-12-23: "We also need to add more launcher features - in-launcher settings, verified
+# copies?, and a handheld rating"). The launcher gives the handheld mark itself, from three or more players' reports made on
+# a handheld; what is ours is that the program deserves it.
+
+[[task]]
+id = "launcher-page"
+kind = "app"
+depends_on = ["bullets-screen", "ghost-screen", "gadget-screen", "clip-button", "light-frame", "rank-screen"]
+goal = """The game's page in RecompLauncher: its settings there, and a mark for a known good copy.
+
+`recomplauncher.json` gets three things of the launcher's format (its schema is what `manifest-valid` checks against;
+its guide, read on 2026-12-23, says the following).
+- `config`: `[{"id": "main", "format": "toml", "file": "{data}/settings.toml"}]`. The launcher edits the file line by line
+  and keeps comments, order and unknown keys; a key in a section is written `display/window`; values are written as given,
+  so a TOML string keeps its quotes (`"\\"borderless\\""`).
+- `settings`: rows, each with `id`, `label` (short), `help` (one plain sentence), `group`, `advanced`, and either `choices`
+  (`{"label", "set": {key: value}}`) or `slider` (`{"key", "min", "max", "step", "format"}`, format as printf's, `"%g"` when
+  left out), with `defaults` for keys the file lacks, and `when` to grey one out. Offer what a player sets once and what
+  matters before the game starts, in the same words, order and groups as the program's own Settings: window mode,
+  scaling, turning, filter and its strength, vsync, side panels, brightness; gadgets' layout; the easier-to-see
+  bullets; the ghost, off or best run; volumes; free play; run-ahead; the engine and CPU timing under `advanced`. Not the
+  screen choice (found by name and place), the bindings or anything a file must be picked for. Every choice's values,
+  every slider's limits and every default are the program's own (settings.cpp): the self-test reads the manifest and
+  holds them against the program, so a setting changed later cannot leave the manifest behind.
+- `dumps` on each ROM set's input: `[{"name", "size", "crc32"}]`, of the whole zip. A copy that matches is marked as
+  verified; any other still works, checked by the program as today. A TorrentZip has the same bytes for everyone; the
+  three sets as MAME 0.289 names their files, each in a TorrentZip of its own:
+  ibara.zip 33869820 bytes, 0e95d335; ibarablk.zip 41953375, 385aa1cf; pinkswts.zip 43155581, ea5c10a0.
+  The name is shown as "Matches the verified NAME": choose it to read well. The self-test checks the ROM sets it is
+  given against these when they are TorrentZips.
+The program must cope with what the launcher does: a settings.toml edited while it is not running, one made by the launcher
+alone with a few keys in it (all others at their defaults, first-time setup still offered), a value out of range, `CRLF`.
+Self-test group `launcher-settings`: each choice and both ends of each slider written the launcher's way into a file of the
+program's own making and into an empty one, then read by the program as meant and kept when it writes the file again."""
+allowed_paths = ["recomplauncher.json", "app/**", "packaging/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "handheld"
+kind = "app"
+depends_on = ["launcher-page", "board-screen", "challenge-files", "museum-screen"]
+goal = """At home on a handheld: every screen on 1280 x 800, with a pad and nothing else.
+
+Players mark in the launcher whether a game runs well on a Steam Deck. Go through every screen and page of the program at
+1280 x 800, full screen, as a player with a pad alone and no keyboard or mouse: each can be reached, used and left; text
+entered (names, codes) has an on-screen way; no help line names a key while a pad is in use; the smallest text is no
+smaller than 12 pixels high for capitals at that size on screens that are read, and nothing is cut or overlaps, in both
+languages; the picture is as large as it can be, by whole or fitted scale as set, upright turning included. First-time
+setup on such a screen (1280 x 800 or smaller, or `SteamDeck` in the environment) offers what suits it. A suspend and
+resume in play (the clock jumps by hours, the sound device goes and comes back, the pad leaves and returns) pauses the
+game and goes on with no fault, burst of speed or lost credit. An idle menu and a paused game draw almost nothing, for
+the battery's sake. Fix what fails, small and in the style that is there.
+Self-test group `handheld`: the walk by pad, a picture of every screen at 1280 x 800 in both languages, the resume."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
