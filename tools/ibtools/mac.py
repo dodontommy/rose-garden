@@ -11,8 +11,8 @@ now, committed or not, into a tree of this worktree's own there, so its builds a
 worktrees may use the Mac at once; ibtools' slots over there share it out. The Mac holds the owner's ROM sets and a
 copy of the reference traces made here (it has no MAME). Nothing of the game comes back but the self-test's pictures.
 
-With `--or-here` the check goes where there is room: to this PC when the Mac is away or has no room (ROOM). The
-Windows program is built first in any case, so what only MSVC refuses is still found at once.
+With `--or-here` the check goes where there is room: to this PC when the Mac is away, too busy (ROOM) or the tree old
+(PASSES_SINCE). The Windows program is built here at the same time, so what only MSVC refuses is still found at once.
 
 Exit codes are the command's own; 3 when there is no Mac or it does not answer: run the check here instead.
 """
@@ -27,15 +27,16 @@ import shutil
 import subprocess
 import tarfile
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from ibtools import home
+from ibtools import build, home
 
 BASE = "rose-garden"  # in the Mac's home folder: main/ (config, corpus, slots) and checked/<worktree>/
 COPIES = "checked"  # was trees/, which older worktrees' tools empty down to five: one was taken away under a gate
 TREES = 14  # the worktrees' copies kept there, the last used
 PASSES_SINCE = "3175a45f8053f48f168d9011869a845c5869cf35"
-ROOM = 6  # a worker's session there takes one, a gate's self-test two; one self-test always has room
+ROOM = 5  # a worker's session there takes one, a gate's self-test two: beside four sessions one took 40 minutes
 SSH = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4")
 COMMANDS = {
     "smoke": ["ibara", "smoke"],
@@ -118,7 +119,7 @@ def has_room() -> bool:
     if r.returncode != 0:
         return False
     tests, workers = (int(n) for n in r.stdout.split())
-    return tests == 0 or workers + 2 * tests + 2 <= ROOM
+    return workers + 2 * tests + 2 <= ROOM
 
 
 def _send_references(host: str) -> None:
@@ -156,4 +157,20 @@ def run(tree: Path, command: str, args: list[str]) -> int:
             with tarfile.open(fileobj=io.BytesIO(r.stdout)) as t:
                 t.extractall(out, filter="data")
             print(f"the Mac's pictures and selftest.json: {out}")
+    return code
+
+
+def shared_smoke(tree: Path, args: list[str]) -> int:
+    """The self-test on the Mac while this PC builds the Windows program: it passes when both do. InfraError when the
+    Mac is not for this tree or has no room: the caller runs it here."""
+    if not fits(tree):
+        raise home.InfraError("this tree is older than the self-test's Mac rules")
+    if not has_room():
+        raise home.InfraError("the Mac has no room")
+    with ThreadPoolExecutor(1) as pool:
+        built = pool.submit(build.build, tree)
+        code = run(tree, "smoke", args)
+        if not built.result():
+            print("FAIL  the Windows program was not built")
+            return 1
     return code

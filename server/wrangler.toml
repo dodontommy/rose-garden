@@ -1,0 +1,10 @@
+# The board on Cloudflare's free plan (README.md here says how it is put up).
+name = "rose-garden-board"
+main = "src/board.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "rose-garden-board"
+database_id = ""  # what `wrangler d1 create rose-garden-board` prints; an id, not a secret
