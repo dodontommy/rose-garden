@@ -110,10 +110,14 @@ def _send(host: str, tree: Path, there: str) -> str:
 
 def fits(tree: Path) -> bool:
     """Whether the tree has the commit since which the whole self-test passes on a Mac: an older one fails there. So
-    does one with the practice screen but not the exec-memory task's correction (two boards on a thread: SIGBUS)."""
+    does one with the practice screen but not the exec-memory task's correction (two boards on a thread: SIGBUS),
+    and one whose light-frame step still counts the Mac's renderer's own allocations as the program's."""
     memory = tree / "runner" / "recomp" / "exec_memory.cpp"
     practice = (tree / "app" / "src" / "app_practice.cpp").is_file()
     if practice and "if (!kMapJit) protect" not in memory.read_text("utf-8"):
+        return False
+    light = tree / "app" / "src" / "selftest_light_frame.cpp"
+    if light.is_file() and "kRendererAllocs" not in light.read_text("utf-8"):
         return False
     return subprocess.run(["git", "merge-base", "--is-ancestor", PASSES_SINCE, "HEAD"], cwd=tree,
                           capture_output=True).returncode == 0

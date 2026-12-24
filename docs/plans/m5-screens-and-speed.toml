@@ -645,6 +645,25 @@ held for good. Small: one line changed at each place."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
 
 [[task]]
+id = "light-on-mac"
+kind = "app"
+goal = """The light-frame step holds on a Mac.
+
+On the owner's Mac the step `light-frame` fails on `integration` itself (7bd6174), in all three games: "heap allocations
+outside the board 31.12 a frame (limit 2)" (31.05 and 31.08 in the others). The program is right: the counting `operator
+new` also sees the C++ of the Mac's renderer (SDL's Metal driver and the system's), which the task's own notes put at about
+13 a frame in the upload and 6 in present. Until this is in, no self-test can run on the Mac, and the PC carries them all.
+Tell the renderer's apart from the program's: count by part and leave out, on Apple only, what is made inside the
+renderer's calls (render_count.h already wraps each of them), so that an allocation of the program's own in any part is
+still caught at the same limit of 2 on every system. Name the constant or helper that does it `kRendererAllocs`: the
+tool that sends self-tests to the Mac (tools/ibtools/mac.py, not yours to change) looks for that name.
+Show it: the group light-frame passing on the Mac, and failing there with one `std::string` made on the heap each frame
+in the screen's part, put in on purpose and taken out again. Run `uv run ibara mac smoke --only light-frame` if you are
+not on the Mac (that one refuses a tree without the name). Look whether any other step of the self-test fails on the Mac
+with the current code, and mend it here if it is as small. Only the self-test changes. Small and quick."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
 id = "delay-kept"
 kind = "app"
 goal = """A press reaches the picture as soon as it did before the program was made lighter.
