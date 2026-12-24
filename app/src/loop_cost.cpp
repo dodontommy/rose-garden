@@ -11,10 +11,12 @@ namespace rg {
 
 namespace {
 std::atomic<uint64_t> g_allocs{0};
+std::atomic<uint64_t> g_renderer_allocs{0};
 thread_local bool t_count = false;
 }  // namespace
 
 uint64_t allocations() { return g_allocs.load(std::memory_order_relaxed); }
+uint64_t renderer_allocations() { return g_renderer_allocs.load(std::memory_order_relaxed); }
 void count_allocations_here() { t_count = true; }
 
 }  // namespace rg
@@ -23,7 +25,10 @@ void count_allocations_here() { t_count = true; }
 // before. Only the plain forms: the aligned ones stay the library's, with their own delete.
 namespace {
 void *counted_new(std::size_t n) {
-  if (rg::t_count) rg::g_allocs.fetch_add(1, std::memory_order_relaxed);
+  if (rg::t_count) {
+    rg::g_allocs.fetch_add(1, std::memory_order_relaxed);
+    if (rg::render_count::inside > 0) rg::g_renderer_allocs.fetch_add(1, std::memory_order_relaxed);
+  }
   if (n == 0) n = 1;
   for (;;) {
     if (void *p = std::malloc(n)) return p;
@@ -90,6 +95,7 @@ LoopCost::Counts &LoopCost::Counts::operator+=(const Counts &o) {
   uploads += o.uploads;
   targets += o.targets;
   allocs += o.allocs;
+  renderer_allocs += o.renderer_allocs;
   return *this;
 }
 
@@ -100,12 +106,14 @@ LoopCost::Counts LoopCost::counts_now() {
   c.uploads = render_count::uploads.load(std::memory_order_relaxed);
   c.targets = render_count::targets.load(std::memory_order_relaxed);
   c.allocs = allocations();
+  c.renderer_allocs = renderer_allocations();
   return c;
 }
 
 namespace {
 LoopCost::Counts since(const LoopCost::Counts &a, const LoopCost::Counts &b) {
-  return {b.calls - a.calls, b.made - a.made, b.uploads - a.uploads, b.targets - a.targets, b.allocs - a.allocs};
+  return {b.calls - a.calls, b.made - a.made, b.uploads - a.uploads, b.targets - a.targets, b.allocs - a.allocs,
+          b.renderer_allocs - a.renderer_allocs};
 }
 }  // namespace
 

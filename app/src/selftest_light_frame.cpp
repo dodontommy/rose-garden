@@ -49,7 +49,8 @@ constexpr uint64_t kMostMadeInStretch = 0;   // textures made over the whole str
 constexpr double kMostUploadsMean = 1.0;     // the board's picture, once a frame at most
 // Heap allocations on the loop's thread, a frame on average. Outside the board (and run-ahead and the self-test's own
 // probes): what the program around it takes, measured 0 to 1 once the plan, the reading, the lettering and the panels'
-// words were kept (about 6 before; 300 to 500 with the screen drawn whole); held to 2. All of the thread's, the
+// words were kept (about 6 before; 300 to 500 with the screen drawn whole); held to 2, the program's own in every part
+// (on a Mac less what SDL's Metal driver and the system make inside the renderer's calls: kRendererAllocs). All of the thread's, the
 // board's own included (the recompiled game's, under runner/, which this does not change; about 275 a frame) and the
 // renderer's own C++ where it is counted (as on a Mac): measured 240 to 337; held to 500.
 constexpr double kMostAllocsOutside = 2;
@@ -81,11 +82,38 @@ bool measuring() {
   return m && *m;
 }
 
-// The heap allocations of a stretch outside the board, run-ahead and the self-test's probes.
+// The program's own heap allocations of a stretch outside the board, run-ahead and the self-test's probes: in each other
+// part and between the parts, less what the renderer made inside its calls where that is its own (kRendererAllocs).
+bool left_out_of_program(LoopCost::Part p) {
+  return p == LoopCost::kBoard || p == LoopCost::kAhead || p == LoopCost::kSelftest;
+}
 uint64_t allocs_outside(const LoopCost::Sum &s) {
-  const uint64_t in = s.part_counts[LoopCost::kBoard].allocs + s.part_counts[LoopCost::kAhead].allocs +
-                      s.part_counts[LoopCost::kSelftest].allocs;
-  return s.all.allocs > in ? s.all.allocs - in : 0;
+  uint64_t in = 0;
+  for (int p = 0; p < LoopCost::kCount; ++p)
+    if (left_out_of_program(static_cast<LoopCost::Part>(p))) in += s.part_counts[static_cast<size_t>(p)].program_allocs();
+  const uint64_t all = s.all.program_allocs();
+  return all > in ? all - in : 0;
+}
+// The renderer's own allocations left out of those (none where kRendererAllocs is false).
+uint64_t renderer_allocs_outside(const LoopCost::Sum &s) {
+  if (!kRendererAllocs) return 0;
+  uint64_t in = 0;
+  for (int p = 0; p < LoopCost::kCount; ++p)
+    if (left_out_of_program(static_cast<LoopCost::Part>(p))) in += s.part_counts[static_cast<size_t>(p)].renderer_allocs;
+  return s.all.renderer_allocs > in ? s.all.renderer_allocs - in : 0;
+}
+// The part with the most of the program's own allocations outside the board, "name n.nn"; empty when none has any.
+std::string most_allocating_part(const LoopCost::Sum &s, double frames) {
+  int most = -1;
+  uint64_t n = 0;
+  for (int p = 0; p < LoopCost::kCount; ++p) {
+    const auto part = static_cast<LoopCost::Part>(p);
+    const uint64_t a = s.part_counts[static_cast<size_t>(p)].program_allocs();
+    if (!left_out_of_program(part) && a > n) most = p, n = a;
+  }
+  if (most < 0) return "";
+  return std::string(LoopCost::name(static_cast<LoopCost::Part>(most))) + " " +
+         num(static_cast<double>(n) / frames, 2);
 }
 
 // The play thread's time outside the board, run-ahead, the self-test's probes and the waits, per frame drawn (ms).
@@ -136,7 +164,11 @@ std::string per_frame_row(const std::string &what, const LoopCost::Sum &s) {
     if (ns == 0 && c.calls == 0) continue;
     r += std::string(LoopCost::name(part)) + " " + num(ms(ns), 3);
     if (c.calls) r += " [" + num(static_cast<double>(c.calls) / n, 1) + " calls]";
-    if (c.allocs) r += " [" + num(static_cast<double>(c.allocs) / n, 1) + " allocs]";
+    if (c.allocs)
+      r += " [" + num(static_cast<double>(c.allocs) / n, 1) + " allocs" +
+           (c.renderer_allocs ? ", " + num(static_cast<double>(c.renderer_allocs) / n, 1) + " in the renderer's calls"
+                              : std::string()) +
+           "]";
     r += ", ";
   }
   r += "the rest " + num(ms(other), 3) + "); heap allocations a frame in the board " +
@@ -312,6 +344,8 @@ void App::group_steps<LightFrameSteps>() {
     const double calls = static_cast<double>(s.all.calls) / n, uploads = static_cast<double>(s.all.uploads) / n,
                  allocs = static_cast<double>(s.all.allocs) / n;
     const double outside_allocs = static_cast<double>(allocs_outside(s)) / n;
+    const double renderer_outside = static_cast<double>(renderer_allocs_outside(s)) / n;
+    const std::string most_part = most_allocating_part(s, n);
     flat->outside_ms = outside_ms(s);
     flat->board_ms = static_cast<double>(s.ns[LoopCost::kBoard]) / 1e6 / n;
     flat->fixed_us = flat->fixed.median_us();
@@ -327,7 +361,11 @@ void App::group_steps<LightFrameSteps>() {
                 std::to_string(kMostCallsOne) + "), textures made " + std::to_string(s.all.made) + " (limit " +
                 std::to_string(kMostMadeInStretch) + "), uploads " + num(uploads) + " a frame (limit " +
                 num(kMostUploadsMean, 1) + "), heap allocations outside the board " + num(outside_allocs, 2) +
-                " a frame (limit " + num(kMostAllocsOutside, 0) + "), the board's own " +
+                " a frame (limit " + num(kMostAllocsOutside, 0) + "; most in a part: " +
+                (most_part.empty() ? std::string("none") : most_part) +
+                (kRendererAllocs ? "; the renderer's own inside its calls left out: " + num(renderer_outside, 2)
+                                 : std::string("; the renderer's counted as the program's")) +
+                "), the board's own " +
                 num(static_cast<double>(s.part_counts[LoopCost::kBoard].allocs) / n, 1) + ", all of the thread's " +
                 num(allocs, 1) + " a frame (most " + std::to_string(s.most_allocs) + "; limit " +
                 num(kMostAllocsMean, 0) + ")");

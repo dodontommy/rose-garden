@@ -10,7 +10,20 @@ namespace rg {
 
 // The heap allocations (operator new) made so far on threads that count them (count_allocations_here: the loop's).
 uint64_t allocations();
+// Of those, the ones made inside the renderer's calls (render_count.h: Inside).
+uint64_t renderer_allocations();
 void count_allocations_here();
+
+// Whether the heap allocations made inside the renderer's calls are the renderer's own, and left out of the program's.
+// On Apple's systems SDL's Metal driver and the system under it are partly C++ and take the program's operator new
+// (about 19 a frame on the owner's Mac, 13 in the upload and 6 in present). Elsewhere the renderer's code does not
+// (Direct3D, OpenGL and SDL's software renderer measured 0.1 to 0.5 a frame outside the board, all told): an
+// allocation there is counted as the program's, where it would be caught.
+#ifdef __APPLE__
+inline constexpr bool kRendererAllocs = true;
+#else
+inline constexpr bool kRendererAllocs = false;
+#endif
 
 class LoopCost {
  public:
@@ -39,7 +52,10 @@ class LoopCost {
 
   struct Counts {
     uint64_t calls = 0, made = 0, uploads = 0, targets = 0, allocs = 0;
+    uint64_t renderer_allocs = 0;  // of allocs, those made inside the renderer's calls
     Counts &operator+=(const Counts &o);
+    // The program's own allocations: all of them, less the renderer's where they are its own (kRendererAllocs).
+    uint64_t program_allocs() const { return kRendererAllocs ? allocs - renderer_allocs : allocs; }
   };
   static Counts counts_now();
 

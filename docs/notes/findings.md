@@ -3016,3 +3016,31 @@ behind. On macOS and Linux an open file never stops a rename.
   `.new` renamed over them), so `replace_file` has nothing to do there. `challenges`, `challenges-blk`,
   `challenges-pink`, `practice`, `practice-screen`, `replay-screen` and `file-replace` pass here; `light-frame` fails
   as above, with the same 31.06 / 31.56 / 31.07 allocations a frame in SDL's Metal upload, filters and present.
+### The renderer's own allocations, on the Mac (the `light-on-mac` task, 2026-12-24)
+
+On the owner's Mac (Apple Silicon, Apple Clang, SDL's Metal renderer) `light-frame` failed in all three games with
+"heap allocations outside the board 31.12 a frame (limit 2)": the counting `operator new` also sees the C++ of SDL's
+Metal driver and of the system under it. Every wrapper of `render_count.h` (and `SDL_UnlockTexture`,
+`SDL_FlushRenderer`, `SDL_RenderPresent`, wrapped without a count) now marks the thread as inside the renderer while
+the call runs; `operator new` counts what is made there apart (`renderer_allocs`), and on Apple only
+(`kRendererAllocs`, loop_cost.h) that share is left out of the program's own. The program's own stay held to 2 a
+frame outside the board, on every system; the step names the part with the most.
+
+- **Measured on the Mac**, the counted stretch at 1920 x 1080: the renderer's own 31.00 / 30.82 / 31.00 a frame
+  (Ibara / Black Label / Pink Sweets), all of them inside its calls: 13.0 in the picture's upload, 12.0 in the
+  screen's part (its drawing calls and render targets set), 6.0 in present. The program's own outside the board
+  0.06 / 0.21 / 0.07 (gadgets read 0.05, achievements 0.16 the most in a part). The step passes.
+- **A `std::string` made with `new` each frame in the screen's part** (put in and taken out again): 2.06 / 2.21 /
+  2.07 a frame, "most in a part: screen, side art, filters 2.00", and the step fails in all three. Clang removed the
+  object's own allocation (a new-expression may be elided) until its address was stored; then it is two (the
+  object and its 64-letter buffer).
+- **Not caught**: a single allocation a frame (a `std::string` on the stack with a long text, the buffer alone):
+  1.06 / 1.21 / 1.07 a frame, the screen's part 1.00, under the limit of 2. The step reports it, part named, but
+  passes, on every system, as before this task. A tighter hold (at most 1, or a part allocating in most frames) is
+  left to the owner.
+- **Every other group on the Mac**, with this tree (the final one, the deliberate allocation taken out), by
+  `uv run ibara smoke --only` in four runs that together name all 73 groups of `app/selftest-groups.txt`: base,
+  blk, pink, input-delay, pace, gadgets, gadget-screen and light-frame (32 steps); practice to release, the 17
+  groups needing nothing (134 steps); engine-fallback to blk-ach, 20 groups (58 steps); session-ibara to
+  replay-screen-pink, 29 groups (222 steps). Each run printed PASS; no step failed on the Mac, so nothing else was
+  mended here. These are smoke runs on this Mac, not the gate's (which runs on Windows and Linux).
