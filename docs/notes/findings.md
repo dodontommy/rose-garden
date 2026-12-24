@@ -2249,3 +2249,27 @@ machine and compared frame by frame.
   at frame 33 there (work RAM 8e7da42c, the reference df7f06d4), the frames that read the clock chip; they pass on this
   PC. Not looked into: this task changed only the runner's option parsing (`--pokes`), which no check uses. The whole
   check on the Mac stopped first at a scenario whose reference it cannot make there.
+## Two boards on one thread (the `exec-memory` task, 2026-12-24)
+
+Found on 2026-12-23 by the practice screen's Black Label group on the Mac: SIGBUS in generated code, every time.
+
+- **The cause.** On Apple Silicon `ExecMemory` (runner/recomp/exec_memory.cpp) maps its code with `MAP_JIT` and
+  switches between writing and executing with `pthread_jit_write_protect_np`. That switch is the **thread's**, for
+  every `MAP_JIT` page, not one mapping's. The constructor tested executable then writable, and `reset()` (every state
+  loaded: `MachineEngine::state_loaded` forgets all code) made the first chunk writable; both left the thread at
+  writing. A thread that runs two boards (the practice screen, a replay beside a credit), or makes the probe of
+  `recompiler_available` beside a board, then ran a board's next block from pages it could not execute: SIGBUS.
+- **The correction.** The thread is at executable whenever control leaves `ExecMemory`: the constructor tries writable
+  first and executable last, `reset()` changes nothing under `MAP_JIT` (`if (!kMapJit) protect(...)`), and only
+  `generate()` switches to writable, while it writes, and back. Windows (`VirtualProtect`) and Linux (`mprotect`)
+  protect each mapping's own pages and keep their behaviour; their constructor's test now also ends at executable on
+  the first page, which `generate()` makes writable again before it writes there.
+- **The check.** The self-test's `engine-two-boards` (group `engine-same`, on the group's own thread): Ibara on the
+  recompiler, cache timing, alone from power-on with the credits' presses (the coin at 1500), a state at 1400 and one
+  at 1700, to 2000; then boards A, B and C, each from the state at 1400, in turns on one thread: A runs, B is made, A
+  runs, B runs, C is made, A and B run, C runs, B loads the state at 1700, then the three in turns of 75 frames to
+  2000. Every frame of each is the alone board's in work RAM, picture and sound. About 4 s.
+- **Tried on the Mac** (Apple Clang, arm64): with the correction the group passes, `engine-same` too. Without it (the
+  old constructor and `reset()`), the group's process ends with SIGBUS (exit -10) in this step; with the constructor
+  corrected and the old `reset()`, the same. Windows and Linux were not tried here; their code is unchanged but for
+  the order of the constructor's two protections.

@@ -9,6 +9,13 @@
 //   credit's middle each engine saves a state; once both are at the end, each loads the state the other saved and plays
 //   the second half again: every frame the same as before. A picture: each game's last frame, interpreter then
 //   recompiler.
+//   Then, on the group's own thread, `engine-two-boards` (findings.md, "Two boards on one thread"): Ibara on the
+//   recompiler alone from power-on (the credit's presses, the coin at 1500), saving a state at kTwoStart and one at
+//   kTwoState, to kTwoFrames; then three boards of the same game on that one thread, each starting from the first
+//   state, in turns: A runs, B is made, both run, C is made, B loads the alone board's second state (its code
+//   forgotten: ExecMemory::reset) between turns, and the three go on in turns to kTwoFrames. Every frame of each (work
+//   RAM, picture, sound) is the alone board's at that frame. Without the MAP_JIT correction in exec_memory.cpp this
+//   step stops the program with SIGBUS on an Apple Silicon Mac.
 // `engine-fallback`: three starts of the program. (1) executable memory refused by the recompiler's test switch
 //   (ibara::recomp::refuse_exec_memory): the board runs on the interpreter, a credit begun with the same presses plays
 //   (the board's frames go on, the picture changes, the game counts a score), and System > About, reached from the
@@ -46,6 +53,11 @@ constexpr uint64_t kMiddle = kCoinAt + kCredit / 2;
 constexpr uint64_t kEnd = kCoinAt + kCredit;
 constexpr uint64_t kFallbackPlay = 600;      // board frames the fallback's credit is played from its coin
 constexpr int kSettle = 48;                  // loops for a page's motion to settle before its picture
+constexpr uint64_t kTwoStart = kCoinAt - 100;  // engine-two-boards: the frame its boards start from (a state)
+constexpr uint64_t kTwoFrames = kTwoStart + 600;  // and the frame they run to (the coin at kCoinAt, as the credits')
+constexpr uint64_t kTwoState = kTwoStart + 300;   // the alone board's state B loads
+constexpr uint64_t kTwoLoadAt = kTwoStart + 225;  // B's frame when it loads it (so it skips to kTwoState)
+constexpr uint64_t kTwoTurn = 75;                 // frames a turn
 
 // One frame as the step compares it.
 struct Seen {
@@ -112,25 +124,31 @@ struct GameRuns {
   Run runs[2];          // the interpreter's, the recompiler's
 };
 
-void same_game(GameRuns &g, const std::filesystem::path &set) {
-  RomSetResult r = read_rom_set(set, g.game);
+// The game's set read into the machine's ROMs; false, with why in `problem`, when it cannot be.
+bool read_roms(const GameDesc *game, const std::filesystem::path &set, ibara::Roms &roms, std::string &problem) {
+  RomSetResult r = read_rom_set(set, game);
   if (!r.problems.empty()) {
-    g.problem = "its set could not be read: " + describe(r.problems);
-    return;
+    problem = "its set could not be read: " + describe(r.problems);
+    return false;
   }
-  const ibara::Game *machine_game = ibara::find_game(g.game->mame_set);
+  const ibara::Game *machine_game = ibara::find_game(game->mame_set);
   if (!machine_game) {
-    g.problem = "the machine does not know it";
-    return;
+    problem = "the machine does not know it";
+    return false;
   }
-  ibara::Roms roms;
   try {
     roms = ibara::Roms::from_files(std::move(r.files.data[0]), std::move(r.files.data[1]), std::move(r.files.data[2]),
                                    r.files.data[3], *machine_game);
   } catch (const ibara::RomError &e) {
-    g.problem = e.what();
-    return;
+    problem = e.what();
+    return false;
   }
+  return true;
+}
+
+void same_game(GameRuns &g, const std::filesystem::path &set) {
+  ibara::Roms roms;
+  if (!read_roms(g.game, set, roms, g.problem)) return;
   const ibara::RtcTime clock = {2026, 12, 18, 6, 12, 0, 0};  // the self-test's, so a run repeats
   for (int e = 0; e < 2; ++e) {
     Run &run = g.runs[e];
@@ -205,6 +223,133 @@ const char *use_name(CpuEngineUse u) {
     case CpuEngineUse::kInterpreterNoMemory: return "the interpreter, for want of executable memory";
     default: return "nothing";
   }
+}
+
+// engine-two-boards (the head of this file): boards of one game on the recompiler, in turns on one thread.
+struct TwoBoard {
+  const char *name;
+  std::unique_ptr<ibara::Machine> machine;
+  std::vector<Seen> seen;  // each frame it ran from kTwoStart, in order
+  bool loaded = false;     // the alone board's state loaded at kTwoLoadAt (frames kTwoLoadAt + 1 to kTwoState skipped)
+};
+
+void engine_two_boards(SelftestLog &log, const Options &options) {
+  SelftestLog::Step step{"engine-two-boards", false, "", ""};
+  ibara::Roms roms;
+  std::string problem;
+  if (!options.game) {
+    step.note = "no ROM set given";
+  } else if (!read_roms(&default_game(), *options.game, roms, problem)) {
+    step.note = std::string(default_game().title_en) + ": " + problem;
+  }
+  if (!step.note.empty()) {
+    log.steps.push_back(step);
+    return;
+  }
+  const auto started = std::chrono::steady_clock::now();
+  std::string wrong;
+  auto add = [&wrong](const std::string &s) { wrong += (wrong.empty() ? "" : "; ") + s; };
+  auto make = [&](const char *name) {
+    auto m = std::make_unique<ibara::Machine>(roms, ibara::RtcTime{2026, 12, 18, 6, 12, 0, 0});
+    m->set_sound_recording(true);
+    m->set_cpu_timing(ibara::Machine::CpuTiming::cache);
+    if (!ibara::recomp::use_recompiler(*m)) add(std::string("board ") + name + ": the recompiler was refused");
+    if (std::string(m->cpu_engine_name()) != "recompiler")
+      add(std::string("board ") + name + " runs on the " + m->cpu_engine_name());
+    return m;
+  };
+  // Alone: from power-on, the state the boards start from, then the frames every board must show (frame kTwoStart + 1
+  // first) and the state B loads.
+  std::vector<Seen> boot, alone;
+  std::vector<uint8_t> start, state;
+  {
+    auto m = make("alone");
+    play(*m, kTwoStart, boot);
+    start = m->save_state();
+    play(*m, kTwoState, alone);
+    state = m->save_state();
+    play(*m, kTwoFrames, alone);
+  }
+  const double alone_s = since(started);
+  // Then in turns on this thread. Each board made, and each board's code forgotten (a state loaded), while the
+  // others' code is there to run on.
+  TwoBoard boards[3] = {{"A"}, {"B"}, {"C"}};
+  TwoBoard &a = boards[0], &b = boards[1], &c = boards[2];
+  auto load = [&](TwoBoard &x, const std::vector<uint8_t> &s, uint64_t frame) {
+    try {
+      x.machine->load_state(s);
+    } catch (const ibara::StateError &e) {
+      add(std::string("a state would not load into ") + x.name + ": " + e.what());
+      return false;
+    }
+    if (x.machine->frame() != frame)
+      add(std::string(x.name) + " is at frame " + std::to_string(x.machine->frame()) + " after a state, not " +
+          std::to_string(frame));
+    return true;
+  };
+  auto turn = [](TwoBoard &x, uint64_t to) {
+    if (x.machine) play(*x.machine, std::min(to, kTwoFrames), x.seen);
+  };
+  const auto turns_started = std::chrono::steady_clock::now();
+  a.machine = make("A");
+  load(a, start, kTwoStart);
+  turn(a, kTwoStart + 100);
+  b.machine = make("B");  // a second board's memory made: A's code must still run
+  turn(a, kTwoStart + 150);
+  load(b, start, kTwoStart);
+  turn(b, kTwoStart + 150);
+  c.machine = make("C");  // a third, both others having run: theirs must still run
+  turn(a, kTwoLoadAt);
+  turn(b, kTwoLoadAt);
+  load(c, start, kTwoStart);
+  turn(c, kTwoStart + kTwoTurn);
+  b.loaded = load(b, state, kTwoState);  // B's code forgotten: A's and C's must still run
+  for (bool more = true; more;) {
+    for (TwoBoard *x : {&a, &c, &b}) turn(*x, x->machine->frame() + kTwoTurn);
+    more = false;
+    for (const TwoBoard &x : boards) more = more || x.machine->frame() < kTwoFrames;
+  }
+  const double turns_s = since(turns_started);
+  // Each the same as alone.
+  constexpr uint64_t kRun = kTwoFrames - kTwoStart, kSkipFrom = kTwoLoadAt - kTwoStart, kSkipTo = kTwoState - kTwoStart;
+  auto part = [](const std::vector<Seen> &v, uint64_t from, uint64_t to) {  // v[from, to), within what ran
+    from = std::min<uint64_t>(from, v.size());
+    to = std::min<uint64_t>(to, v.size());
+    return std::vector<Seen>(v.begin() + static_cast<std::ptrdiff_t>(from), v.begin() + static_cast<std::ptrdiff_t>(to));
+  };
+  if (alone.size() != kRun) add("the alone board ran " + std::to_string(alone.size()) + " frames, not " + std::to_string(kRun));
+  size_t pictures = 0, sounds = 0;  // frames whose picture, or sound, is not the frame before's
+  for (size_t i = 1; i < alone.size(); ++i) {
+    pictures += alone[i].picture != alone[i - 1].picture;
+    sounds += alone[i].sound != alone[i - 1].sound;
+  }
+  if (pictures < kRun / 4) add("the alone board's picture changed at only " + std::to_string(pictures) + " frames");
+  for (const TwoBoard &x : boards) {
+    std::string d;
+    if (!x.loaded) {
+      d = differ(alone, x.seen, kTwoStart + 1);
+    } else {
+      const uint64_t want = kSkipFrom + (kRun - kSkipTo);
+      if (x.seen.size() != want) d = "frames run " + std::to_string(x.seen.size()) + ", not " + std::to_string(want);
+      if (d.empty()) d = differ(part(alone, 0, kSkipFrom), part(x.seen, 0, kSkipFrom), kTwoStart + 1);
+      if (d.empty()) d = differ(part(alone, kSkipTo, kRun), part(x.seen, kSkipFrom, x.seen.size()), kTwoState + 1);
+    }
+    if (!d.empty()) add(std::string("board ") + x.name + " parts from the alone board at " + d);
+  }
+  char took[200];
+  std::snprintf(took, sizeof took, "; the alone board %.1f s, the three in turns %.1f s", alone_s, turns_s);
+  auto f = [](uint64_t n) { return std::to_string(n); };
+  step.ok = wrong.empty();
+  step.note = std::string(default_game().title_en) + ", the recompiler, cache timing: " +
+              (wrong.empty() ? "" : "DIFFERENT: " + wrong + ". ") + "alone from power-on, a state at frame " +
+              f(kTwoStart) + ", then frames " + f(kTwoStart + 1) + "-" + f(kTwoFrames) + " (the coin at " + f(kCoinAt) +
+              "; the picture changed at " + f(pictures) + " of them, the sound at " + f(sounds) +
+              "); on one thread, each board from that state: A to " + f(kTwoStart + 100) + ", B made, A to " +
+              f(kTwoStart + 150) + ", B to " + f(kTwoStart + 150) + ", C made, A and B to " + f(kTwoLoadAt) + ", C to " +
+              f(kTwoStart + kTwoTurn) + ", B loaded the alone board's state of frame " + f(kTwoState) +
+              ", then the three in turns of " + f(kTwoTurn) + " frames to " + f(kTwoFrames) +
+              (wrong.empty() ? ": every frame of each (work RAM, picture, sound) the alone board's" : "") + took;
+  log.steps.push_back(step);
 }
 
 }  // namespace
@@ -537,6 +682,7 @@ namespace {
     [](int p) { return p >= 51 && p <= 53; }, &App::group_steps<EngineSteps>);
 [[maybe_unused]] const bool kEngineSameGroup = selftest_group("engine-same", 360, [](SelftestRun &r) {
   engine_same_selftests(r.log, r.options);
+  engine_two_boards(r.log, r.options);  // on the group's own thread
 });
 [[maybe_unused]] const bool kEngineFallbackGroup = selftest_group("engine-fallback", 370, [](SelftestRun &r) {
   engine_fallback_selftests(r.log, r.options, r.art);

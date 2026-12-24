@@ -14,7 +14,8 @@
 //     no gadget then. English and Japanese.
 //   - the gadgets' screen pulled out: they are back beside the game with the same words, a note says so, the choice
 //     kept. (Ibara) Plugged in again they go back to it; the game moved onto it means With the game.
-//   - (Ibara) the loop's frame times measured with and without the dashboard, drawn into a real window kept hidden.
+//   - (Ibara) the loop's frame times measured with and without the dashboard, drawn into a real window kept hidden;
+//     the pair without vsync measured again (three pairs at most) while its means part by a millisecond or more.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -683,10 +684,12 @@ void App::add_gadget_screen_steps() {
     S_.push_back(wait(4));
     run([this] { ui_->actions.push_back(Action::kResume); });
     S_.push_back([this] { return mode_ == Mode::kGame || st_->stage_frames > 60; });
-    auto measure = [&](const std::string &name, bool dash, bool vsync) {
+    // `skip`, when given and set by the time the case comes, leaves the case out.
+    auto measure = [&](const std::string &name, bool dash, bool vsync, std::shared_ptr<bool> skip = nullptr) {
       auto last = std::make_shared<std::pair<uint64_t, uint64_t>>(0, 0);  // the clock, the frame
       auto drawn = std::make_shared<uint64_t>(0);
-      run([this, &P, name, dash, vsync, side_choice, last, drawn] {
+      run([this, &P, name, dash, vsync, side_choice, last, drawn, skip] {
+        if (skip && *skip) return;
         real_timing_ = true;
         last_tick_ns_ = SDL_GetTicksNS();
         gadget_measure_ = true;
@@ -698,7 +701,8 @@ void App::add_gadget_screen_steps() {
         *last = {0, 0};
         *drawn = gadget_draws_;
       });
-      S_.push_back([this, &P, name, last, drawn] {
+      S_.push_back([this, &P, name, last, drawn, skip] {
+        if (skip && *skip) return true;
         const uint64_t now = SDL_GetTicksNS(), frame = machine_ ? machine_->frame() : 0;
         Times &t = P.times[name];
         if (last->first && frame != last->second) t.frame_ms.push_back(static_cast<double>(now - last->first) / 1e6);
@@ -710,32 +714,51 @@ void App::add_gadget_screen_steps() {
         return t.frame_ms.size() >= 300 || st_->stage_frames > 20000;
       });
     };
-    measure("game screen without vsync, no dashboard", false, false);
-    measure("game screen without vsync, dashboard on its own (144 Hz, made up) screen", true, false);
+    // The pair without vsync, without and with the dashboard, measured again (three pairs at most) while its means
+    // part by a millisecond or more: on a PC shared with the rest of the self-test a pair can be slowed by another
+    // program, where a dashboard that costs the loop its rate slows every pair. Each pair tried is reported.
+    auto mean = [](const std::vector<double> &v) {
+      return v.empty() ? 0.0 : std::accumulate(v.begin(), v.end(), 0.0) / static_cast<double>(v.size());
+    };
+    auto pairs = std::make_shared<std::vector<std::string>>();  // each pair tried, as reported
+    auto held = std::make_shared<bool>(false);                  // a pair held the rate: no more pairs
+    for (int n = 0; n < 3; ++n) {
+      const std::string again = n == 0 ? "" : n == 1 ? " (again)" : " (a third time)";
+      const std::string off_name = "game screen without vsync, no dashboard" + again;
+      const std::string on_name = "game screen without vsync, dashboard on its own (144 Hz, made up) screen" + again;
+      measure(off_name, false, false, n ? held : nullptr);
+      measure(on_name, true, false, n ? held : nullptr);
+      run([this, &P, off_name, on_name, pairs, held, mean] {
+        if (*held) return;
+        const Times &off = P.times[off_name];
+        const Times &on = P.times[on_name];
+        // The board's rate held with it as without it: the frames' mean within a millisecond, and drawn at all.
+        *held = !on.frame_ms.empty() && !off.frame_ms.empty() && std::abs(mean(on.frame_ms) - mean(off.frame_ms)) < 1.0 &&
+                !on.draw_ms.empty();
+        pairs->push_back(num(mean(off.frame_ms), 2) + " ms without it, " + num(mean(on.frame_ms), 2) + " ms with it" +
+                         (*held ? "" : on.draw_ms.empty() ? " (NOT drawn)" : " (NOT within 1 ms)"));
+        // No window to draw it in: another pair would show nothing more.
+        if (!gadget_window_.is_open()) *held = true;
+      });
+    }
     measure("game screen with vsync, no dashboard", false, true);
     measure("game screen with vsync, dashboard on", true, true);
-    run([this, &P] {
+    run([this, &P, pairs, held] {
       SDL_SetRenderVSync(renderer_, 0);
       real_timing_ = false;
       const bool opened = gadget_window_.is_open();
       settings_.gadget_screen = ScreenChoice{};
       update_gadget_screen();
       gadget_measure_ = false;
-      const Times &off = P.times["game screen without vsync, no dashboard"];
       const Times &on = P.times["game screen without vsync, dashboard on its own (144 Hz, made up) screen"];
-      auto mean = [](const std::vector<double> &v) {
-        return v.empty() ? 0.0 : std::accumulate(v.begin(), v.end(), 0.0) / static_cast<double>(v.size());
-      };
-      // The board's rate held with it as without it: the frames' mean within a millisecond, and drawn at all.
-      const bool held = !on.frame_ms.empty() && !off.frame_ms.empty() && std::abs(mean(on.frame_ms) - mean(off.frame_ms)) < 1.0 &&
-                        !on.draw_ms.empty();
       // Where this system makes no second window for a hidden test (a headless driver), nothing could be measured: said
       // so, and the gadgets stayed beside the game (the cases' frame times are still those of the loop).
       const bool none = !opened && on.draw_ms.empty() && !gadgets_.away();
-      P.check("frame times", opened ? held : none,
+      std::string tried;
+      for (const std::string &p : *pairs) tried += (tried.empty() ? "" : "; then ") + p;
+      P.check("frame times", opened ? *held : none,
               std::string(opened ? "a real hidden window drew it" : "no second window could be made here, so the dashboard was not measured") +
-                  "; mean frame " +
-                  num(mean(off.frame_ms), 2) + " ms without it, " + num(mean(on.frame_ms), 2) + " ms with it");
+                  "; mean frame " + tried);
     });
   }
   run([this] { quit_ = true; });

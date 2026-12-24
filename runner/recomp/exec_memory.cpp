@@ -22,7 +22,10 @@ namespace ibara::recomp {
 namespace {
 
 #if defined(__APPLE__) && defined(__aarch64__)
-constexpr bool kMapJit = true;  // one RWX mapping, W^X switched per thread
+// One RWX mapping, W^X switched per thread: pthread_jit_write_protect_np sets it for every MAP_JIT page the thread
+// touches, every board's. So the thread is left at executable whenever control leaves this class (the constructor and
+// generate() end there, reset() changes nothing), and only generate() switches it to writable, while it writes.
+constexpr bool kMapJit = true;
 #else
 constexpr bool kMapJit = false;
 #endif
@@ -81,9 +84,13 @@ ExecMemory::ExecMemory(size_t limit) : limit_(limit) {
   page_ = static_cast<size_t>(sysconf(_SC_PAGESIZE));
 #endif
   if (!add_chunk()) return;
-  // The system must let a page switch to executable and back.
+  // The system must let a page switch to writable and to executable. Executable last: under MAP_JIT the switch is
+  // the thread's (pthread_jit_write_protect_np), not this mapping's, and every other board this thread runs needs its
+  // code executable when this constructor returns; left at writable, the next block of another board run on this
+  // thread is not executable and raises SIGBUS (findings.md, "Two boards on one thread"). generate() makes writable
+  // what it writes, so ending at executable costs nothing on Windows and Linux either.
   uint8_t *p = chunks_[0].base;
-  available_ = protect(p, p + page_, true) && protect(p, p + page_, false);
+  available_ = protect(p, p + page_, false) && protect(p, p + page_, true);
 }
 
 ExecMemory::~ExecMemory() {
@@ -146,7 +153,10 @@ void ExecMemory::reset() {
   }
   if (chunks_.empty()) return;
   chunks_[0].used = 0;
-  protect(chunks_[0].base, chunks_[0].base + kChunkSize, false);
+  // Under MAP_JIT nothing is changed: the switch is the thread's, and making it writable here would leave the code of
+  // every other board this thread runs not executable (findings.md, "Two boards on one thread"); generate() makes
+  // writable what it writes. Windows and Linux protect this mapping's own pages.
+  if (!kMapJit) protect(chunks_[0].base, chunks_[0].base + kChunkSize, false);
 }
 
 size_t ExecMemory::used() const {

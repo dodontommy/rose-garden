@@ -137,6 +137,7 @@ log-crash
 log-kept
 log-no-folder
 engine-same
+engine-two-boards
 rank-story-sums-ibara
 rank-story-causes-ibara
 rank-story-replay-ibara

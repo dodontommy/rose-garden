@@ -174,7 +174,14 @@ protection changes per block translated, none while code runs. One thread does b
   that refuses executable pages (SELinux `deny_execmem`) leaves the recompiler unavailable, and the interpreter runs
   everything.
 - macOS: `mmap` with `MAP_JIT` (which arm64 requires); the thread switches the mapping between writing and executing
-  with `pthread_jit_write_protect_np`, then `sys_icache_invalidate`.
+  with `pthread_jit_write_protect_np`, then `sys_icache_invalidate`. That switch is the **thread's**, for every
+  `MAP_JIT` page, not one mapping's: when one thread runs two boards (the practice screen, a replay beside a credit),
+  writable for one board's block is writable for the other's code too. So the thread is at executable whenever control
+  leaves `ExecMemory`: the constructor tries writable first and executable last, `reset()` changes nothing under
+  `MAP_JIT` (`generate()` makes writable what it writes), and only `generate()` switches to writable, for as long as
+  it writes. Before, the constructor and `reset()` ended at writable, and the next block of another board on that
+  thread raised SIGBUS (findings.md, "Two boards on one thread"; the self-test's `engine-two-boards`). Windows and
+  Linux protect each mapping's own pages and are not concerned.
 
 Without executable memory (`Engine::available()` false) nothing is translated.
 
