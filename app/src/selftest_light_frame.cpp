@@ -568,13 +568,14 @@ void App::group_steps<LightFrameSteps>() {
 
   // The system clock's wait against SDL_DelayPrecise (what it waited with before), on this thread, turn about, so that
   // whatever else the computer does weighs on both alike: 2 x kWaitPairs waits of 4 to 11 ms. Neither wakes past the
-  // moment by more than the pacer allows (1 ms) more often than the other does, give or take kWaitSlack; and it reads
+  // moment by more than the pacer allows (1 ms) more often than the other does, give or take what chance gives (twice the
+  // square root of the two counts' sum, at least 4); and it reads
   // the controls no earlier on average (by more than 0.15 ms) than the moment, or than SDL_DelayPrecise where it is the
   // earlier. Once, in Ibara's start: it is the clock, not the game.
   if (phase == kLightIbaraPhase) {
     run([this, &P] {
       constexpr int kWaitPairs = 90;
-      const int slack = std::max(2, kWaitPairs / 20);
+      const int least_slack = std::max(2, kWaitPairs / 20);
       struct Side {
         int over = 0;  // woke more than 1 ms past the moment
         double sum_ms = 0, most_ms = 0;
@@ -605,6 +606,11 @@ void App::group_steps<LightFrameSteps>() {
       // it). Reading the controls early is held always: against the moment, or against SDL_DelayPrecise where it woke
       // early itself (where it woke late, as on a busy computer, waking on time is not reading early).
       const bool busy = old_side.over > kWaitPairs / 4;
+      // Two counts of late wakes differ by chance about as much as the square root of their sum (18 and 29 of 90 on a
+      // gate run with every group at once, SDL_DelayPrecise itself late in a fifth); the slack is twice that, at least
+      // least_slack: so on a quiet computer (a few late each) it stays 4, and a wait_until late more often still fails.
+      const int noise = static_cast<int>(std::ceil(2.0 * std::sqrt(static_cast<double>(now_side.over + old_side.over))));
+      const int slack = std::max(least_slack, noise);
       const bool ok =
           (busy || now_side.over <= old_side.over + slack) && mean_now >= std::min(mean_old, 0.0) - 0.15;
       P.check(busy ? "the system's clock (this computer too busy to hold its lateness)" : "the system's clock", ok,

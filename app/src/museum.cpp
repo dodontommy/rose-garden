@@ -13,6 +13,7 @@
 
 #include "crc32.h"
 #include "cv1k_blitter.h"
+#include "file_replace.h"
 #include "machine_engine.h"
 #include "mpeg_audio.h"
 #include "state.h"
@@ -625,7 +626,7 @@ void save_cache(const std::filesystem::path &file, const GameDesc &game, const M
     f.close();
     if (!f) return;
   }
-  std::filesystem::rename(temp, file, ec);
+  replace_file(temp, file, ec);
 }
 
 // Reads into a catalogue of its own and hands it over only whole: a file cut short or spoilt leaves `out` as it was.

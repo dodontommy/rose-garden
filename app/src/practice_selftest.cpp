@@ -480,13 +480,18 @@ void rank_check(GameRun &g, const std::filesystem::path &data) {
       return false;
     });
     // `stop` is asked once at the end of every update, before the file drops replays no longer there.
-    if (!e.empty() || again.replays() != 2 || asked_again > 1) w = "the second update read the replays again";
+    // Each way it can fail said apart: the file not saved (or not read), a replay not listed, one read again.
+    if (!e.empty())
+      w = "the second update gave an error: " + e;
+    else if (again.replays() != 2 || asked_again > 1)
+      w = "the second update read the replays again (" + std::to_string(again.replays()) + " in the file, asked " +
+          std::to_string(asked_again) + " times whether to stop)";
     // A replay gone is dropped from the file.
     std::filesystem::remove(written, ec);
     RankFile gone;
     e = update_rank_file(data, id, g.board, gone);
     if (w.empty() && (!e.empty() || gone.replays() != 1 || gone.has(plain_name)))
-      w = "a replay deleted stays in the file";
+      w = "a replay deleted stays in the file" + (e.empty() ? std::string() : ": " + e);
   }
   g.rank_ok = w.empty();
   g.rank_note = w.empty() ? "the straight credit's rank at stage 1's start " + hex32(o1.usual).substr(2) +

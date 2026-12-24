@@ -2881,3 +2881,63 @@ are untried here.
       that gain.)
     - Loading a state doing nothing under the self-test (`load_state`): `state-exact`, `blk-state-exact` and `pink-state-exact`
       all failed, "loaded back to frame 0 ... DIFFERENT".
+## Saving over a file held for a moment (the `file-replace` task, 2026-12-24)
+
+Every save of the program's own files writes `x.new` (or `x.tmp`, `x.part`) beside the file and renames it over the old
+one. On Windows that rename (`MoveFileExW`, replacing, which is also what MSVC's `std::filesystem::rename` calls) is
+refused while another program holds either file open without delete sharing, as a virus scanner, the search indexer or a
+sync tool does for a moment after a file is written: access denied with the old file held, a sharing violation with the
+new one held (a lock violation with a range locked). Nothing tried again, so the save was lost and the `.new` file left
+behind. On macOS and Linux an open file never stops a rename.
+
+- **The gate's failure of 2026-12-24.** `practice-rank-offer` said "the second update read the replays again" for Ibara
+  and Pink Sweets. Its check took one message for three faults: `update_rank_file` returning an error (which it does when
+  `RankFile::save` fails to rename), the file holding other than both replays, or a replay read again. The second update
+  saves practice-ranks.txt again milliseconds after the first one renamed it into place, the moment a scanner looks at a
+  new file. SUSPECTED, NOT PROVEN that this was the save refused: the step now says which of the three it was and prints
+  the error. The other ways to the same message (the rank file not opened for reading, so every replay read again) are
+  told apart by the count of replays and of times `stop` was asked.
+- **`replace_file`** (`app/src/file_replace.h`): the rename; on Windows, while it is refused with access denied or a
+  sharing or lock violation, tried again every 10 ms (a hold that ends is noticed within one step) until it goes
+  through or `kReplaceWait` (500 ms) has passed, then the last error as before. The old file stays whole (a rename
+  replaces whole or not at all); on failure the new file is removed (unless the other program holds that one for good,
+  when Windows does not let it go). Access denied with a folder or a read-only file in the old file's place is given up
+  on at once (`GetFileAttributesW`). A file still refused when the 500 ms run out is remembered (for the program's run,
+  shared by every thread): later saves of it try once and fail at once, until one goes through, which forgets it. So a
+  refusal that never ends (another lack of rights, a hold for good) costs 500 ms once, not on every save: the EEPROM is
+  saved every 300 frames (`App::step`) and not marked saved on failure, which would otherwise stall play half a second
+  every five seconds (the review's finding). Sixteen places use it, a line each: settings, EEPROM, states, replays (and pictures), the board's own files,
+  ghosts, rank stories and marks, practice-ranks.txt, achievement records, score pace, replay moments, the bullet still,
+  clips, the art and museum caches.
+- **Left alone**, as they do not replace a file: the old EEPROM moved into its game's folder (`carry_over_legacy_saves`,
+  which copies when the rename fails), a damaged shared-runs file set aside (refused and said so), and the run log's
+  last start renamed to the old one after that one is removed (a hold there loses the last start's log, not a save;
+  `replace_file` would remove the log on failure, so it is not for that place).
+- **Who waits on the loop's thread.** Only while a file is held, and no longer than the hold (a hold for good: 500 ms,
+  a stall of about 30 frames, then the error as before; once per file, not again until a save of it goes through). On the loop's thread: the settings (`App::save_settings_now`),
+  the EEPROM (`App::save_eeprom_now`, `import_scores`, `export_scores`), the replay at a credit's end with its picture,
+  rank story and marks (`App::finish_credit`), the achievement records (`Achievements::report`), the score pace's best
+  (`ScorePace::end`), the bullet still (`App::save_still`). On threads of their own: states, practice-ranks.txt, the
+  rank page's story and marks, ghosts, replay moments, clips, the art and museum caches. The board's file functions are
+  not called by the program yet.
+- **The step** `file-replace-held` (the group `file-replace`, no ROM set read): a hold is `CreateFileW` for reading,
+  sharing read and write but not delete. On Windows a plain `std::filesystem::rename` is refused with the old file held
+  and with the new one held (the step fails if not: the hold would not be what it says); `RankFile::save` with the old
+  file held for 100 ms comes through (and took at least 50 ms: it waited); `replace_file` with the new file held for
+  100 ms comes through at a later try; with nothing held it comes through (its tries told: a scanner may look at the new file); the old file held for good: the save's error
+  after 450 ms to 1.5 s, the old file whole, no `.new` left; saved again still held, the error within 250 ms, the file
+  whole; let go, the save comes through, and one held for 100 ms after that waits again (at least 50 ms); the old file
+  read-only, the error within 250 ms, the file whole. Elsewhere a hold is an open descriptor, which holds nothing back,
+  and the save that cannot be done is one over a folder in the file's place (its error at once, twice, the folder
+  whole, no `.new` left; the folder taken away, the save comes through). Tried on the Mac only (Apple Clang): the
+  Windows half is NOT VERIFIED here; the gate's Windows run is its first.
+- **`replay-screen-bar` on a starved gate (2026-12-24).** Ibara's bar was still up 12.4 s after the last touch while
+  that group ran at 25 board frames a second (Black Label's and Pink Sweets' at 60). Under the self-test `ui_now` counts
+  the loop's turns, 60 to a second, so the bar's 3 s and 0.35 s of fading took longer than the step's 12 s of the wall
+  clock. Nothing there saves a file. The step now waits by the bar's own clock (6 s of it at most, 90 s of the wall's
+  against a hang) and asks it gone within 4 s of it.
+- **`light-frame` on a starved gate (2026-12-24).** The system clock's turn about: `wait_until` over 1 ms late in 29
+  of 90 waits, `SDL_DelayPrecise` in 18 (a fifth: under the quarter that marks the computer too busy), held against a
+  slack of 4. Two such counts differ by chance by about the square root of their sum (about 7 here), so the slack is now
+  twice that, at least 4 as before: 14 for that run; on a quiet computer (a few late each) still 4, and 10 late against
+  2 still fails. Nothing of the pacer changed, nor anything this task changed: no file is saved in those waits.

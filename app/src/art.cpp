@@ -8,6 +8,7 @@
 #include <set>
 
 #include "cv1k_blitter.h"
+#include "file_replace.h"
 #include "machine.h"
 #include "utf8.h"
 
@@ -113,7 +114,7 @@ void save_cache(const std::filesystem::path &file, const GameDesc &game, const A
     out.close();
     if (!out) return;
   }
-  std::filesystem::rename(temp, file, ec);
+  replace_file(temp, file, ec);
 }
 
 }  // namespace

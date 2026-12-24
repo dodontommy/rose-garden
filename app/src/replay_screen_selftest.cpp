@@ -25,8 +25,9 @@
 //   replay-screen-bar     pictures of the bar wide (1920 x 1080) and upright (1080 x 1920): its times, legend and keys
 //                         drawn inside it and clear of each other; its marks are those of the straight playback once the
 //                         worker is done; upright it lies in the band below the picture, over none of it; and after a
-//                         few seconds untouched it is away, wide and upright: every pixel of the board's picture on the
-//                         screen is as the picture alone draws it.
+//                         few seconds untouched it is away, wide and upright (within 4 s of its own clock, which counts
+//                         the self-test's loops: a starved PC's loops come slowly): every pixel of the board's picture on
+//                         the screen is as the picture alone draws it.
 //   replay-screen-start   the Replays page shows the replay's stage and score; before the replay has played to its end it
 //                         offers its beginning only and says when it will offer more; once its seek is done (the moments
 //                         file written beside it) its marks are offered, one chosen with Right, and Enter starts the
@@ -85,6 +86,7 @@ struct Probe {
   double slow_rate = 0;  // frames a second in slow motion, by the clock
   uint64_t wait_t0 = 0, played = 0;  // replay-screen-wait: since when, and how many frames played before the jump
   uint64_t mark_t0 = 0;              // since when a press on waits for a mark ahead to be found
+  float ui0 = 0, gone_ui = -1;       // replay-screen-bar: the bar's own clock (ui_now) at the wait's start, and when it went
   bool slow_on = false;
   std::string want_name;
   float want_x = 0;
@@ -911,9 +913,18 @@ void App::group_steps<ReplayScreenSteps>() {
   auto away = [&](bool tall) {
     S_.push_back([this] {
       g.t0 = SDL_GetTicksNS();
+      g.ui0 = ui_now();
+      g.gone_ui = -1;
       return true;
     });
-    S_.push_back([this] { return (bar_alpha() <= 0 && seconds_since(g.t0) > 1) || seconds_since(g.t0) > 12; });
+    // Waited by the bar's own clock: under the self-test ui_now counts loops, 60 to a second, so on a PC starved by the
+    // other groups (the gate runs them all at once) its 3 s come in many more of the wall clock's (once over 12 s). The
+    // wall clock only stops a hang.
+    S_.push_back([this] {
+      const float ui = ui_now() - g.ui0;
+      if (bar_alpha() <= 0 && g.gone_ui < 0) g.gone_ui = ui;
+      return (bar_alpha() <= 0 && ui > 1) || ui > 6 || seconds_since(g.t0) > 90;
+    });
     S_.push_back(wait(2));
     S_.push_back([=, this] {
       std::vector<uint8_t> rgb;
@@ -923,10 +934,14 @@ void App::group_steps<ReplayScreenSteps>() {
       const long n = read ? covered(rgb, w, h) : -1;
       present();
       const std::string where = tall ? "upright" : "wide";
-      const float waited = static_cast<float>(seconds_since(g.t0));
-      char t[16];
-      std::snprintf(t, sizeof t, "%.1f", waited);
-      g.bar.add(n == 0 && bar_alpha() <= 0, where + ": away " + t + " s after the last touch, " +
+      // Gone within its 3 s and 0.35 s of fading (app_replay_bar.cpp) of the last touch, which came before the wait.
+      const bool in_time = g.gone_ui >= 0 && g.gone_ui <= 4.0f;
+      char t[96];
+      std::snprintf(t, sizeof t, "%.1f s of its clock (%.1f s by the wall's)", g.gone_ui < 0 ? ui_now() - g.ui0 : g.gone_ui,
+                    seconds_since(g.t0));
+      g.bar.add(n == 0 && bar_alpha() <= 0 && in_time,
+                where + ": away " + (g.gone_ui < 0 ? std::string("NOT within ") : in_time ? "" : "only after ") + t +
+                    " after the last touch, " +
                                                 (n == 0 ? std::string("every pixel of the board's picture as the picture alone draws it")
                                                         : n < 0 ? std::string("the picture could NOT be read")
                                                                 : std::to_string(n) + " of its pixels COVERED"));

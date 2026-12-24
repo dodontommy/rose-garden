@@ -11,6 +11,7 @@
 #include <mutex>
 #include <thread>
 
+#include "file_replace.h"
 #include "games.h"
 #include "json.h"
 #include "miniz.h"
@@ -153,7 +154,7 @@ std::string write_file(const std::filesystem::path &path, const std::string &tex
     if (!out) return format(tr(S::kIoCannotWrite), {path_to_utf8(temp)});
   }
   std::error_code ec;
-  std::filesystem::rename(temp, path, ec);
+  replace_file(temp, path, ec);
   if (ec) return format(tr(S::kIoCannotReplace), {path_to_utf8(path), ec.message()});
   return {};
 }

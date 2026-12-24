@@ -8,6 +8,7 @@
 
 #include "achievements.h"
 #include "data_dir.h"
+#include "file_replace.h"
 #include "json.h"
 #include "utf8.h"
 
@@ -78,7 +79,7 @@ std::string save_ach_records(const std::filesystem::path &file, const std::strin
     std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
     if (!o || !(o << out) || !o.flush()) return "cannot write " + path_to_utf8(tmp);
   }
-  std::filesystem::rename(tmp, file, ec);
+  replace_file(tmp, file, ec);
   if (ec) return "cannot write " + path_to_utf8(file) + ": " + ec.message();
   return {};
 }

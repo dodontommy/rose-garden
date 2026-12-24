@@ -6,6 +6,7 @@
 #include <iterator>
 
 #include "crc32.h"
+#include "file_replace.h"
 #include "gadgets.h"
 #include "games.h"
 #include "machine_engine.h"
@@ -531,7 +532,7 @@ std::string save_ghost(const std::filesystem::path &file, const GhostTrack &t) {
     if (!out) return format(tr(S::kIoCannotWrite), {path_to_utf8(temp)});
   }
   std::error_code ec;
-  std::filesystem::rename(temp, file, ec);
+  replace_file(temp, file, ec);
   if (ec) return format(tr(S::kIoCannotReplace), {path_to_utf8(file), ec.message()});
   return {};
 }

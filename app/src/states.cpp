@@ -6,6 +6,7 @@
 #include <sstream>
 
 #include "data_dir.h"
+#include "file_replace.h"
 #include "miniz.h"
 #include "strings.h"
 #include "utf8.h"
@@ -146,7 +147,7 @@ std::string write_state(const std::filesystem::path &file, const StateHead &head
     f.close();
     if (!f) return format(tr(S::kIoCannotWrite), {path_to_utf8(temp)});
   }
-  std::filesystem::rename(temp, file, ec);
+  replace_file(temp, file, ec);
   if (ec) return format(tr(S::kIoCannotReplace), {path_to_utf8(file), ec.message()});
   return {};
 }

@@ -36,6 +36,7 @@ gadgets: base
 play-gadgets: base
 packaging: base
 zip: base
+file-replace:
 log:
 log-crash:
 ach-records: ach-off ach-play

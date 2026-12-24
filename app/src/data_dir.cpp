@@ -8,6 +8,7 @@
 #include <iterator>
 #include <vector>
 
+#include "file_replace.h"
 #include "strings.h"
 #include "utf8.h"
 
@@ -133,7 +134,7 @@ std::string save_eeprom(const std::filesystem::path &path, const Eeprom &eeprom)
     out.close();
     if (!out) return format(tr(S::kIoCannotWrite), {path_to_utf8(temp)});
   }
-  std::filesystem::rename(temp, path, ec);
+  replace_file(temp, path, ec);
   if (ec) return format(tr(S::kIoCannotReplace), {path_to_utf8(path), ec.message()});
   return {};
 }

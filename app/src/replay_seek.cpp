@@ -13,6 +13,7 @@
 #include <unordered_map>
 
 #include "cpu_time.h"
+#include "file_replace.h"
 #include "gadgets.h"
 #include "machine_engine.h"
 #include "miniz.h"
@@ -630,7 +631,7 @@ void ReplaySeek::run(ibara::Roms roms) {
       out << text;
     }
     std::error_code ec;
-    std::filesystem::rename(temp, file, ec);
+    replace_file(temp, file, ec);
     if (ec) std::filesystem::remove(temp, ec);
   }
 }

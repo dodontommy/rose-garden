@@ -27,6 +27,7 @@
 #endif
 
 #include "data_dir.h"
+#include "file_replace.h"
 #include "limiter.h"
 #include "machine_engine.h"
 #include "run_log.h"
@@ -453,7 +454,7 @@ void ClipJob::run(ClipRequest r) {
       std::filesystem::remove(part, ec);
     }  // the next making
     std::filesystem::remove(work, ec);
-    std::filesystem::rename(part, out, ec);
+    replace_file(part, out, ec);
     if (ec) {
       fail(format(tr(S::kClipFailed), {format(tr(S::kIoCannotReplace), {path_to_utf8(out.filename()), ec.message()})}),
            "cannot rename " + path_to_utf8(part) + " to " + path_to_utf8(out) + ": " + ec.message());

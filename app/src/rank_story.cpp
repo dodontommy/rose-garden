@@ -8,6 +8,7 @@
 #include <span>
 #include <sstream>
 
+#include "file_replace.h"
 #include "gadgets.h"
 #include "machine_engine.h"
 #include "miniz.h"
@@ -637,7 +638,7 @@ std::string save_rank_story(const std::filesystem::path &file, const RankStory &
     if (!out) return "it could not be written";
   }
   std::error_code ec;
-  std::filesystem::rename(temp, file, ec);
+  replace_file(temp, file, ec);
   if (ec) {
     std::filesystem::remove(temp, ec);
     return "it could not be put in place";

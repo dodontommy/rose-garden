@@ -6,6 +6,7 @@
 #include <system_error>
 
 #include "data_dir.h"
+#include "file_replace.h"
 #include "utf8.h"
 
 namespace rg {
@@ -125,7 +126,7 @@ std::string save_pace(const std::filesystem::path &file, const std::string &game
     std::ofstream f(temp, std::ios::binary | std::ios::trunc);
     if (!f || !(f << o.str()) || !f.flush()) return "cannot write " + path_to_utf8(temp);
   }
-  std::filesystem::rename(temp, file, ec);
+  replace_file(temp, file, ec);
   if (ec) return "cannot write " + path_to_utf8(file) + ": " + ec.message();
   return {};
 }

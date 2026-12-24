@@ -8,6 +8,7 @@
 
 #include "boss_watch.h"
 #include "crc32.h"
+#include "file_replace.h"
 #include "gadgets.h"
 #include "utf8.h"
 
@@ -945,7 +946,7 @@ std::string RankFile::save(const std::filesystem::path &file) const {
     }
     if (!out) return "cannot write " + path_to_utf8(temp);
   }
-  std::filesystem::rename(temp, file, ec);
+  replace_file(temp, file, ec);
   if (ec) return "cannot replace " + path_to_utf8(file) + ": " + ec.message();
   return {};
 }

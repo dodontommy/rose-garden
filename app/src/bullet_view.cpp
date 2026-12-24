@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 
+#include "file_replace.h"
 #include "machine.h"
 #include "run_ahead.h"
 
@@ -282,7 +283,7 @@ bool save_bullet_still(const std::filesystem::path &file, const BulletStill &sti
     o.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     if (!o) return false;
   }
-  std::filesystem::rename(tmp, file, ec);
+  replace_file(tmp, file, ec);
   return !ec;
 }
 
