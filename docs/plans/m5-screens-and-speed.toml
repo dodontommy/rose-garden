@@ -573,15 +573,17 @@ goal = """Enemy bullets can be made easier to see: a setting, off by default.
 Uses `app/src/bullets.*` as it is (findings.md, "Enemy bullets": what holds in which game; the owner asked for this
 setting on 2026-12-23). Settings > Display gets one row, Enemy bullets: Off (the default), Outline, Colour, with the
 module's styles, and a small live picture of the choice beside the row, drawn from the running game's own bullets or
-from a still of it. Remembered for each player, not each game. In a game the module leaves out, the row is there but
-cannot be changed and says why in a sentence. The colours must stand out on every stage's ground, from each other's
+from a still of it. Remembered for each player, not each game. All three games have it, Black Label too (the owner,
+2026-12-23: yes): the module leaves it out for 1.24 stray frames in 1000 over one long credit where the bar was 1 and
+Ibara has 0.98, with no bullet missed; so let `bullet_layout` give Black Label's as well, hold its self-test to 1.5
+stray frames in 1000 and none missed, and correct findings.md. The colours must stand out on every stage's ground, from each other's
 and from the game's own bullets, and for the colour-blind (say how that was checked).
 Picture only: the board's memory, video RAM, timing, inputs, replays, scores, achievements and leaderboards are the same
 with it and without, and it does not make a credit Casual; a test shows a credit bit for bit the same. Drawn in play, in
 the pause picture and in replays; not in screenshots of the board's own size, and it works with every scaling, filter,
 rotation and an upright screen. Its cost a frame goes into findings.md; off costs nothing.
-Self-test group `bullets-screen`: each game that has it, the same credit with it off and on (identical), the row in both
-languages, the pictures of each style in a dense pattern, the note in the game left out."""
+Self-test group `bullets-screen`: each game, the same credit with it off and on (identical), the row in both languages,
+the pictures of each style in a dense pattern."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
 
 [[task]]
