@@ -235,6 +235,22 @@ bool App::copy_fits(const std::string &file, std::string &note, const std::strin
                        ui_->show_practice_told(false);
                        practice_leave();
                      }});
+    // Challenges, only where asked for by name (the challenges groups, which have some in the folder): the tab (each
+    // challenge's card, and the file's row), the page that makes one (each row's note), and the end of a try while
+    // one has just ended (it is drawn from the try's own state).
+    auto asked = [&only](const char *name) { return std::find(only.begin(), only.end(), name) != only.end(); };
+    if (asked("practice-challenges"))
+      shots.push_back({"practice-challenges", practice_page(2), Page::kPractice, true, [this] { practice_leave(); }});
+    if (asked("challenge-make"))
+      shots.push_back({"challenge-make",
+                       [this, practice_page] {
+                         practice_page(0)();
+                         render();  // the page as the menus are told it, before the one that makes a challenge opens
+                         ui_->open_challenge_make();
+                       },
+                       Page::kChallengeMake, true, [this] { practice_leave(); }});
+    if (asked("challenge-end") && practice_ && practice_->challenge_ended)
+      shots.push_back({"challenge-end", ui(Page::kChallengeEnd), Page::kChallengeEnd, true});
   }
   shots.push_back({"replay-end", ui(Page::kReplayEnd), Page::kReplayEnd, true});
   shots.push_back({"restarting", ui(Page::kRestarting)});

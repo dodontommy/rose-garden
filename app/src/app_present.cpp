@@ -176,6 +176,7 @@ UiState App::ui_state() const {
                                  : 0.0f;
   }
   s.practice = practice_view();
+  s.challenge = challenge_view();
   s.slow = slow_;
   s.stepping = stepping_;
   s.fast = fast_;

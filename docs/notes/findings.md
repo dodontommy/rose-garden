@@ -2941,3 +2941,78 @@ behind. On macOS and Linux an open file never stops a rename.
   slack of 4. Two such counts differ by chance by about the square root of their sum (about 7 here), so the slack is now
   twice that, at least 4 as before: 14 for that run; on a quiet computer (a few late each) still 4, and 10 late against
   2 still fails. Nothing of the pacer changed, nor anything this task changed: no file is saved in those waits.
+
+## Challenges (the `challenge-files` task, 2026-12-24)
+
+- **The file** (`challenge.h`, `.rgchallenge`, at most 8 KB of UTF-8): a comment line, then `key = value` lines in
+  TOML's own spelling (`challenge = 1`, the format; `game`; `name`, at most 40 code points; `text`, at most 120;
+  `stage`, `boss`; the start's numbers the game has: `ship`, `custom`, `lives`, `bombs`, `power`, `options`,
+  `option_type`, `medal`, `shield`, `rank` as six hex digits; `goal` = `boss`, `stage` or `score`; `rules`, a list of
+  `"score N"`, `"time S"`, `"no-bombs"`, `"no-miss"`, `"same-ship"`, `"same-shot"`), and `check`: the first 16 hex
+  digits of the SHA-256 of the lines as the program writes them (the canonical body, without comments). It holds no
+  game data and nothing of the player's (no name, path, date or machine). Saved in `{data}/<game>/challenges/`, named
+  `<game>-<the name's letters>-<the check's first 8>.rgchallenge`.
+- **Read as a stranger's**: every line is read on its own (a comment, a space, the order of lines may change; those
+  read as the same challenge); any key twice, any key or rule unknown, a value of the wrong kind or out of the game's
+  own range (`practice.h`'s limits, the rank's ceiling), a key the game has not (`option_type` in Black Label), a
+  format above 1 or a check that does not match is refused in words naming what (the quoted part through
+  `challenge_shown`: control characters and bidirectional marks dropped, cut to 32 code points). Name and text are
+  shown only through `challenge_shown` (control and bidi characters dropped, cut to size with an ellipsis) in the
+  shipped faces. A file for another game the program knows says to choose that game first. The group damages one
+  file a thousand ways (bytes flipped, cut, lines swapped or doubled, values changed; seeded): each read either refuses
+  it in words or reads the very same challenge (same check); none reads as another.
+- **The judge** (`challenge_judge.h`) reads only what `MomentWatch` reads (replay_seek.h) and the player block: a bomb
+  (Pink Sweets: a full shield let go), a life lost, a game over, the boss's end (a core worth 100000 or more: a stage
+  boss, not Pink Sweets' mid-boss), the next stage's counter, the score, the ship and option type, and the frames since
+  the start (`time`, counted in board frames from the start's frame, 60.024 a second). It decides the frame it is
+  done or failed, and the end page opens at once over the frozen game.
+  GUESS: the last stage's goal is the credit's end with no game over first (its ending), not checked on a board.
+- **Option type** is not part of the proof's start check: options are items the game gives after the start, picked up
+  by its own code, and the self-test's first run read type 5 in the player block at the start's frame for a chosen 0.
+  `same-shot` fails when, with options out and the ship in play, the player block's type is not the one chosen.
+- **The proof**: the try's replay is kept as any credit's, and beside it `<replay>.challenge` (`proof = 1`, the start's
+  frame, the verdict: done or failed, why, frame, frames played, score; the replay's fingerprint, `replay_check.h`;
+  and the challenge's own text). Checking it plays the replay again from power-on on a board of its own (a worker,
+  the recompiler when the setting says so, the progress shown, stopped with the page's other workers): the
+  challenge's board is the same everywhere (the factory EEPROM, the clock at 2026-12-18 12:00:00, a Friday by the
+  chip's count of 6, `CpuTiming::cache`), not the player's own, so a proof made on one PC plays the same on another.
+  It holds only if the replay is the one fingerprinted; it writes nothing after the start's frame + 1 (a write in
+  play proves nothing); the start is made again for the challenge on that board (`practice_start`, a stage start's
+  seconds or a boss start's 20–40 s more) and the replay matches it: the same clock, EEPROM and CPU timing, the same
+  writes up to the start's frame + 1, the same frame taken over at, and work RAM's CRC there the same (so a score, the
+  time without harm or the settings changed before the start are refused, even with the proof's fingerprint signed
+  again); the start reads as the challenge sets it; and the judge decides the same at the same frame.
+- **Typing** a name or line is from the keyboard (SDL text input, on only while a box is open); a pad alone leaves
+  the name made from the place and the first rule ("Stage 1 boss, no bombs") and the line empty.
+- **A file dropped on the window** with a game loaded is a challenge only if it is named `.rgchallenge` or its
+  first 4 KB start like one (`challenge = ...` the first key); any other file (a ROM set's zip) is left alone. One
+  kept opens the Practice page on it, except in play, in the first-start guide or on the maker's page: there it is
+  kept with a toast and nothing is left. One refused is said on the Practice page if that is open, else in a toast.
+- **The plate in play** (a challenge's): wide, as wide as the room left of the game at most (the name cut with
+  "..." in the game's face, the hint's parts after the first left out as they stop fitting), one line each as the
+  gadgets below it expect; upright, in the marks' strip, the name on a line of its own cut with an ellipsis.
+- **Pink Sweets' shield in the self-test**: it fills while the shot is let go, and the shot pressed on a full shield
+  sets it off (counted as a bomb). A ship coming back after a life lost comes back with it full, so a held shot then
+  sets it off; the group starts its tries with the shield empty and the shot held, and sets the boss's health low
+  120 frames after it opens (again if a phase gives it more) so the boss goes before the ship is hit.
+- **The self-test**: `challenges`, `challenges-blk`, `challenges-pink` (one game each, about 120–160 s here, a slow
+  Linux box): the file written and read back, 16 made-up files refused each for its reason in both languages, the
+  thousand damaged files, a challenge made on the page and saved, a file dropped on the window and shown, one done
+  (every rule kept), each rule broken in turn (time, bomb or shield, life lost, option type or ship), the stage 1 boss
+  beaten (done, and failed short of a score), the proof checked from the end page, an input changed (refused by its
+  fingerprint), the verdict edited (refused), a write in play (refused); the pages' copy in both languages, wide and
+  upright. Tried here on Linux (GCC 13) only; the file and folder code is portable C++17 (`std::filesystem`, UTF-8
+  paths through `path_from_utf8`), the drop and the open dialog are SDL's.
+- **Merged onto light-frame (2026-12-24, on the owner's Mac).** In the loop, a decided challenge stops the frames as
+  before, and run-ahead is counted as light-frame's own part. `challenges`, `challenges-blk`, `challenges-pink` and
+  `pace` pass here. `light-frame` fails here with 31 heap allocations outside the board a frame (13 in the
+  picture's upload, 12 in the filters, 6 in the present, by `ROSEGARDEN_MEASURE_FRAME`'s parts: SDL's Metal
+  renderer, through the program's own `operator new`, which on macOS counts the system's C++ too), and it fails
+  the same way (31.06 / 31.14 / 31.07) for HEAD built alone from `git archive` with none of this change. So this Mac
+  fails it either way, and none of those allocations comes from the challenge code. NOT VERIFIED here: the step on
+  Windows and Linux, which the gate runs.
+- **Merged onto file-replace and the named pokes (2026-12-24, on the owner's Mac).** The loop's `challenge_tick` wakes
+  the drawing as `poke("a challenge")`, beside the others' reasons. The challenge files are written in place (no
+  `.new` renamed over them), so `replace_file` has nothing to do there. `challenges`, `challenges-blk`,
+  `challenges-pink`, `practice`, `practice-screen`, `replay-screen` and `file-replace` pass here; `light-frame` fails
+  as above, with the same 31.06 / 31.56 / 31.07 allocations a frame in SDL's Metal upload, filters and present.

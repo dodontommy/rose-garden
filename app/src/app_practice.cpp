@@ -236,7 +236,7 @@ PracticeChoice parse_choice(const std::string &text) {
     const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
     const long long n = std::strtoll(v.c_str(), nullptr, k == "rank" ? 16 : 10);
     const int i = static_cast<int>(std::clamp<long long>(n, -1000000, 1000000));
-    if (k == "tab") c.tab = std::clamp(i, 0, 1);
+    if (k == "tab") c.tab = std::clamp(i, 0, 2);
     else if (k == "entry") c.entry = std::max(0, i);
     else if (k == "ship") c.ship = std::max(0, i);
     else if (k == "custom") c.custom = std::max(0, i);
@@ -266,6 +266,8 @@ void PracticeState::stop_all() {
   if (ranks_stop) *ranks_stop = true;
   cancelled = true;  // a start being made: its credit dropped when it is done
   pending.reset();
+  challenge_pending.reset();
+  if (proof_stop) *proof_stop = true;
 }
 
 bool PracticeState::busy() const {
@@ -273,7 +275,7 @@ bool PracticeState::busy() const {
   if (pictures_thread.joinable() && pictures && !pictures->done) return true;
   for (const auto &[sh, t] : pictures_retired)
     if (t.joinable() && !sh->done) return true;
-  return running(ranks_job) || running(preview_job) || running(start_job);
+  return running(ranks_job) || running(preview_job) || running(start_job) || running(proof_job);
 }
 
 void PracticeState::join_retired_pictures(bool all) {
@@ -294,6 +296,7 @@ PracticeState::~PracticeState() {
   if (ranks_job.valid()) ranks_job.wait();
   if (preview_job.valid()) preview_job.wait();
   if (start_job.valid()) start_job.wait();
+  if (proof_job.valid()) proof_job.wait();
   seek.reset();
   for (PracticeEntryView &e : entries)
     if (e.picture) SDL_DestroyTexture(e.picture);
@@ -436,6 +439,7 @@ void App::practice_open() {
   for (size_t i = 0; i < p.replays.size(); ++i)
     if (path_to_utf8(p.replays[i].file.filename()) == ui_->practice_choice().replay) replay = static_cast<int>(i);
   ui_->set_practice_place(0, replay, 0);
+  challenge_list();  // the Challenges tab: the folder and the proofs, read again
 }
 
 void App::practice_stop_jobs() {
@@ -475,19 +479,26 @@ void App::practice_save_choice() {
   if (!out) warn("practice: " + path_to_utf8(file) + " could not be written");
 }
 
-void App::practice_start_now(const PracticeSetup &setup) {
+void App::practice_start_now(const PracticeSetup &setup, const std::optional<Challenge> &challenge) {
   if (!machine_ || !game_) return;
   PracticeState &p = practice();
   if (!p.game || !p.board_set) return;
   practice_save_choice();
   p.problem.clear();
-  p.making_what = entry_label(setup.stage, setup.boss);
+  p.making_what = challenge ? challenge_shown(challenge->name, kNameMost) : entry_label(setup.stage, setup.boss);
   p.start_t0 = ui_now();
   if (p.start_job.valid()) {
     // A start let go is still being made: this one follows it.
-    if (p.cancelled) p.pending = setup;
+    if (p.cancelled) {
+      p.pending = setup;
+      p.challenge_pending = challenge;
+    }
     return;
   }
+  p.challenge_making = challenge;
+  // A challenge starts on the board that is the same for everyone (challenge_board), not the player's own.
+  const PracticeBoard board = challenge ? challenge_board(p.board.roms, ibara::Machine::CpuTiming::cache, p.board.engine)
+                                        : p.board;
   if (setup.boss && ++p.kept_bosses > kKeptBossesMost) {
     p.keep.clear();
     p.kept_bosses = 1;
@@ -498,7 +509,7 @@ void App::practice_start_now(const PracticeSetup &setup) {
   p.report = PracticeReport{};
   if (p.pictures) p.pictures->hold = true;  // the start has the computer to itself
   PracticeState *ps = &p;
-  p.start_job = std::async(std::launch::async, [ps, board = p.board, setup] {
+  p.start_job = std::async(std::launch::async, [ps, board, setup] {
     return practice_start(board, ps->game_id, setup, *ps->making, &ps->report, &ps->keep);
   });
 }
@@ -507,6 +518,7 @@ void App::practice_cancel() {
   if (!practice_ || !practice_->start_job.valid()) return;
   practice_->cancelled = true;
   practice_->pending.reset();
+  practice_->challenge_pending.reset();
 }
 
 void App::practice_open_replay(int index) {
@@ -629,6 +641,9 @@ void App::begin_practice(std::unique_ptr<PracticeCredit> c, const std::string &w
   p.prompt_until = 0;
   p.watch.reset(game_id());
   p.watched.clear();
+  p.challenge.reset();  // a challenge's start says so after this (challenge_begin)
+  p.challenge_ended = false;
+  p.proof_replay.clear();
   // The board is one the player plays from here: told to the story, the gadgets and the achievements (which report
   // nothing for it: earns() is false).
   story_.attach(*machine_, game_id());
@@ -675,6 +690,12 @@ void App::practice_again() {
   p.prompt_until = 0;
   p.watch.reset(game_id());
   p.watched.clear();
+  if (p.challenge) {  // judged afresh from its start
+    p.judge.begin(*p.challenge, p.credit->start_frame);
+    p.challenge_ended = false;
+    p.proof_replay.clear();
+    ui_->open(Page::kPause);  // the end page goes: the menus as Start again from the pause menu leaves them
+  }
   story_.attach(*machine_, game_id());
   story_.state_loaded();
   gadgets_.reset(game_id(), opt_.data);
@@ -698,11 +719,13 @@ void App::practice_again() {
 
 void App::practice_change() {
   if (!practising()) return;
+  const std::optional<Challenge> c = practice_->challenge;
   practice_end();
   restart_machine();  // the try's replay kept, and the board behind the menus powered on again
   ui_->open(Page::kTitle);
   ui_->push(Page::kPractice);
   practice_open();
+  if (c) challenge_select(*c);  // a challenge's: back to it, on the Challenges tab
 }
 
 void App::practice_end() {
@@ -710,12 +733,18 @@ void App::practice_end() {
   practice_->active = false;
   practice_->credit.reset();
   practice_->prompt_until = 0;
+  practice_->challenge.reset();
+  practice_->challenge_ended = false;
 }
 
 void App::practice_after_frame() {
   PracticeState &p = *practice_;
   p.watched.clear();
   p.watch.after_frame(*machine_, p.watched);
+  if (p.challenge && !p.challenge_ended) {
+    p.judge.after_frame(*machine_, p.watched);
+    if (p.judge.decided()) challenge_decided();
+  }
   for (const Moment &m : p.watched)
     if (m.kind == MomentKind::kLifeLost || m.kind == MomentKind::kGameOver) p.prompt_until = ui_now() + kPromptSeconds;
   if (machine_->frame() % 30 == 0) {
@@ -784,8 +813,10 @@ bool App::practice_tick() {
       p.cancelled = false;
       if (p.pending) {
         const PracticeSetup s = *p.pending;
+        const std::optional<Challenge> c = p.challenge_pending;
         p.pending.reset();
-        practice_start_now(s);
+        p.challenge_pending.reset();
+        practice_start_now(s, c);
       }
     } else if (!e.empty()) {
       p.making.reset();
@@ -797,7 +828,9 @@ bool App::practice_tick() {
       p.last_report = p.report;
       p.last_take_over = 0;
       p.last_seconds = p.making->made_seconds;
+      const std::optional<Challenge> c = p.challenge_making;
       begin_practice(std::move(p.making), p.making_what);
+      if (c) challenge_begin(*c);
     }
   }
   // Pictures made.

@@ -472,6 +472,10 @@ void delete_replay(const std::filesystem::path &replay_file) {
   std::filesystem::path ghost = replay_file;
   ghost.replace_extension(".ghost");
   std::filesystem::remove(ghost, ec);
+  // A challenge's proof beside it (challenge.h, proof_file): `{replay}.challenge`.
+  std::filesystem::path proof = replay_file;
+  proof += ".challenge";
+  std::filesystem::remove(proof, ec);
 }
 
 std::string local_time_now() {

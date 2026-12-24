@@ -16,6 +16,7 @@
 
 #include "art.h"
 #include "audio.h"
+#include "challenge_view.h"
 #include "displays.h"
 #include "draw.h"
 #include "games.h"
@@ -39,9 +40,11 @@ struct RankView;    // rank_view.h
 // with two or more screens; Settings > Display > Screen). kMuseum: the game's own pictures and music, two rooms
 // (ui_museum.cpp). kRankStory: what moved the rank in a credit (ui_rank.cpp), over the frozen game after a game over,
 // or over the replays, the end of a replay or the Records page.
+// kChallengeMake: a challenge made from the start the Practice page shows, over it (ui_challenge.cpp);
+// kChallengeEnd: over the frozen game, a challenge done or failed.
 enum class Page { kWelcome, kRomCheck, kScreenChoice, kOrientation, kControlsIntro, kGameSelect, kTitle, kPause, kSettings, kAbout,
                   kRestarting, kControls, kStates, kReplays, kReplayEnd, kGameData, kUpdate, kRecords, kMuseum,
-                  kRankStory, kPractice };
+                  kRankStory, kPractice, kChallengeMake, kChallengeEnd };
 
 // kAdd: on the Controls page, bind a further input to a cell, keeping the one it has.
 enum class Nav { kUp, kDown, kLeft, kRight, kConfirm, kBack, kPrevTab, kNextTab, kAlt, kAdd };
@@ -75,7 +78,12 @@ enum class Action { kPlay, kResume, kRestartCredit, kQuitToMenu, kQuit, kOperato
                     // list) and a moment taken over (practice_choice().moment); a start being made let go; Start
                     // again; back to the page from play; the replay watched taken over where it is.
                     kPracticeOpen, kPracticeLeave, kPracticeStart, kPracticeMoments, kPracticeTakeOver,
-                    kPracticeCancel, kPracticeAgain, kPracticeChange, kPracticeTakeOverHere };
+                    kPracticeCancel, kPracticeAgain, kPracticeChange, kPracticeTakeOverHere,
+                    // Challenges (challenge_view.h): a file picked; one of the list started or its proof checked
+                    // (action_index, its place in the list; -1: the proof of the try just ended); the one made saved
+                    // (challenge_draft()); at the end, tried again or back to it on the Practice page.
+                    kChallengeOpenFile, kChallengeStart, kChallengeCheckProof, kChallengeSave, kChallengeAgain,
+                    kChallengeBack };
 
 // The game data panel's facts about one game, from the program.
 struct GameDataView {
@@ -242,6 +250,7 @@ struct UiState {
   std::vector<ReplayMark> replay_marks;
   bool replay_marks_known = false;
   int replay_marks_for = -1;
+  ChallengeView challenge;  // the Challenges tab, the plate in a challenge, its end
 };
 
 // The title menu's rows, in 1080ths of the screen's height (type-descenders, in the self-test, draws at them): nine
@@ -306,6 +315,7 @@ class Ui {
   void set_states_saving(bool save);
   // A short note shown at the foot for a moment (a locked entry chosen).
   void toast(const std::string &s);
+  const std::string &toast_text() const { return toast_; }  // the last toast's words (the self-test reads them)
   // Started by the launcher for `session` and `other`'s title menu reached: a note on the title menu, for its first
   // kSessionNoteFor seconds there, that only `session` counts in this session and `other` has a tile of its own.
   static constexpr float kSessionNoteFor = 10.0f;
@@ -426,6 +436,22 @@ class Ui {
   }
   // The values a start from a stage would be made with now, as the page shows them (the usual ones until changed).
   PracticeSetup practice_setup() const;
+
+  // Challenges (ui_challenge.cpp). The Practice page's third tab lists them (its selection: a challenge, or Open a
+  // challenge file after them); the page that makes one holds the one being made (its start practice_setup()'s, its
+  // game the one running), whose name and line are typed: typing() is 0, or 1 the name and 2 the line, and the program
+  // starts and stops the system's text input as it changes, handing over what is typed.
+  int challenge_selected() const { return challenge_sel_; }
+  void set_challenge_selected(int i) { challenge_sel_ = std::max(0, i); }
+  const Challenge &challenge_draft() const { return draft_; }
+  void set_challenge_draft(const Challenge &c) { draft_ = c; }
+  int challenge_make_row() const { return make_row_; }
+  int challenge_make_rows() const;
+  int typing() const { return typing_; }
+  void type_text(const std::string &utf8);
+  void type_key(SDL_Scancode sc);  // Backspace, Enter, Esc while typing
+  // The page that makes a challenge, opened over the Practice page on the start it shows.
+  void open_challenge_make();
 
  private:
   struct Item;
@@ -738,6 +764,25 @@ class Ui {
   void draw_practice_preparing(const UiState &st);
   // The rank's gauge in `g`: `raw` as the game holds it, the marks of the offer, and the line that says what it means.
   void draw_rank_gauge(const PracticeView &v, const SDL_FRect &g, uint32_t raw, const RankOffer &offer, float a);
+  // Challenges (ui_challenge.cpp): the tab, the page that makes one, the end of a try.
+  struct MakeRow;
+  std::vector<MakeRow> make_rows() const;
+  void challenges_nav(Nav n);
+  void make_nav(Nav n);
+  void make_adjust(int id, int dir);
+  void draw_practice_challenges(const UiState &st, float top);
+  // What a challenge asks, in `area`: its name and line, the place's picture, the start, the rules, how it stands.
+  void draw_challenge_card(const UiState &st, const ChallengeEntryView &e, const SDL_FRect &area, float a);
+  void draw_challenge_make(const UiState &st);
+  void draw_challenge_end(const UiState &st);
+  int challenge_sel_ = 0;
+  float challenge_scroll_ = 0;
+  Challenge draft_;
+  int make_row_ = 0;
+  int typing_ = 0;
+  std::string typing_before_;
+  float typing_t0_ = 0;
+  bool name_auto_ = true;  // the name is the one made from the place and rules (it follows them until typed)
   PracticeChoice practice_;
   int practice_row_ = 0, practice_level_ = 0, practice_replay_ = 0, practice_moment_ = 0;
   float practice_moment_scroll_ = 0, practice_replay_scroll_ = 0;

@@ -416,6 +416,7 @@ int App::run_loop() {
     if (collect_rank_job()) poke("a rank story");  // a replay's rank story told
     if (collect_pick() | collect_check() | collect_update()) poke("a picker, a check or the update");
     if (practice_tick()) poke("practice");
+    if (challenge_tick()) poke("a challenge");
     offer_update_if_calm();
     int ran = 0;
     if (machine_) {
@@ -464,7 +465,7 @@ int App::run_loop() {
         }
         if (stepping_ && live && !fast_) {
           // Frame advance: the board stands still but for a frame each press of the key.
-          for (; steps_ > 0 && !replay_done_; --steps_, ++ran) run_frame(live);
+          for (; steps_ > 0 && !replay_done_ && !challenge_held(); --steps_, ++ran) run_frame(live);
           if (ran) ahead_shown_ = false;  // the frames stepped show themselves, not a run-ahead's from before
           steps_ = 0;
           last_tick_ns_ = SDL_GetTicksNS();
@@ -472,15 +473,18 @@ int App::run_loop() {
           // The frames due for the refresh planned, then run-ahead's, whose picture and sound go out instead.
           ahead_now_ = run_ahead_wanted();
           loop_board_ns_ = 0;
-          for (int n = plan.frames; n > 0 && !replay_done_ && !(st_ && st_->stop_loop); --n, ++ran) run_frame(live);
-          if (ran && ahead_now_ && machine_) {
+          // A challenge decided stops the frames there: its end shows the frame it was decided on.
+          for (int n = plan.frames; n > 0 && !replay_done_ && !(st_ && st_->stop_loop) && !challenge_held(); --n, ++ran)
+            run_frame(live);
+          if (ran && ahead_now_ && machine_ && !challenge_held()) {
             const auto c = cost_.part(LoopCost::kAhead);
             run_ahead_now();
           }
           if (ran && !ahead_now_) ahead_shown_ = false;
         } else {
           // A self-test that wants a picture of the frame just run ends the loop's frames there.
-          for (int n = frames_due(); n > 0 && !replay_done_ && !(st_ && st_->stop_loop); --n, ++ran) run_frame(live);
+          for (int n = frames_due(); n > 0 && !replay_done_ && !(st_ && st_->stop_loop) && !challenge_held(); --n, ++ran)
+            run_frame(live);
           if (ran) ahead_shown_ = false;
         }
       }

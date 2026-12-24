@@ -14,6 +14,8 @@
 #include <thread>
 #include <vector>
 
+#include "challenge.h"
+#include "challenge_judge.h"
 #include "practice.h"
 #include "practice_view.h"
 #include "replay.h"
@@ -134,6 +136,32 @@ struct PracticeState {
   uint64_t last_take_over = 0;
   PracticeReport last_report;
   double last_seconds = 0;
+
+  // Challenges (app_challenge.cpp): the game's challenges folder as read, with the proofs kept of each.
+  struct ChallengeFile {
+    std::filesystem::path file;
+    Challenge c;
+    int tries = 0;
+    bool done = false;
+    std::string done_when;
+    std::filesystem::path proof;  // the newest proof's replay (a done one first), or empty
+  };
+  std::vector<ChallengeFile> challenges;
+  std::string challenge_refused;  // the last file refused, in words
+  // A start being made is a challenge's; the credit in play is one, judged frame by frame, and how it ended.
+  std::optional<Challenge> challenge_making, challenge_pending;
+  std::optional<Challenge> challenge;
+  ChallengeJudge judge;
+  bool challenge_ended = false;
+  std::filesystem::path proof_replay;  // the try's replay kept as proof, or empty
+  // A proof checked again on a worker: its replay, how far, the result.
+  std::future<ProofCheck> proof_job;
+  std::shared_ptr<std::atomic<float>> proof_progress;
+  std::shared_ptr<std::atomic<bool>> proof_stop;
+  std::filesystem::path proof_checking;
+  bool proof_checked = false;
+  std::filesystem::path proof_checked_of;
+  ProofCheck proof_result;
 };
 
 }  // namespace rg

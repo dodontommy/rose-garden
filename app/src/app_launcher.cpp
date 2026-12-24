@@ -81,14 +81,17 @@ void App::pick(PickFor what, int game) {
   };
   // The filters' names in the menus' language; kept until the next picker (one is open at a time, and SDL reads
   // them while its dialog is up).
-  static std::string zip_name, all_name, nvram_name;
+  static std::string zip_name, all_name, nvram_name, challenge_name;
   zip_name = tr(S::kPickFilterZip);
   all_name = tr(S::kPickFilterAll);
   nvram_name = tr(S::kPickFilterNvram);
-  static SDL_DialogFileFilter kZip[2], kAny[1];
+  challenge_name = tr(S::kPracticeTabChallenges);
+  static SDL_DialogFileFilter kZip[2], kAny[1], kChallengeFiles[2];
   kZip[0] = {zip_name.c_str(), "zip"};
   kZip[1] = {all_name.c_str(), "*"};
   kAny[0] = {nvram_name.c_str(), "*"};
+  kChallengeFiles[0] = {challenge_name.c_str(), kChallengeExt + 1};  // without its dot
+  kChallengeFiles[1] = {all_name.c_str(), "*"};
   std::string where;  // the set's folder, when there is one
   if (game >= 0 && settings_.rom_set.count(games()[static_cast<size_t>(game)].id))
     where = path_to_utf8(path_from_utf8(settings_.rom_set[games()[static_cast<size_t>(game)].id]).parent_path());
@@ -102,6 +105,7 @@ void App::pick(PickFor what, int game) {
     case PickFor::kScoresFile: SDL_ShowOpenFileDialog(done, hold, window_, kAny, 1, nullptr, false); break;
     case PickFor::kScoresFolder: SDL_ShowOpenFolderDialog(done, hold, window_, nullptr, false); break;
     case PickFor::kExport: SDL_ShowSaveFileDialog(done, hold, window_, kAny, 1, "eeprom"); break;
+    case PickFor::kChallenge: SDL_ShowOpenFileDialog(done, hold, window_, kChallengeFiles, 2, nullptr, false); break;
   }
 }
 
@@ -127,6 +131,7 @@ bool App::collect_pick() {
     case PickFor::kScoresFile:
     case PickFor::kScoresFolder: read_mame_scores(game, *path); break;
     case PickFor::kExport: export_scores(game, *path); break;
+    case PickFor::kChallenge: challenge_open_file(*path); break;
   }
   return true;
 }

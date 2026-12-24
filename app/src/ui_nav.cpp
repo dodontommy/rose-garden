@@ -199,6 +199,13 @@ void Ui::activate(const Item &it) {
       actions.push_back(Action::kPracticeOpen);
       push(Page::kPractice);
       return;
+    case kIdChallengeAgain: play(UiSound::kConfirm); actions.push_back(Action::kChallengeAgain); return;
+    case kIdChallengeProof:
+      play(UiSound::kConfirm);
+      action_index = -1;  // the proof of the try just ended
+      actions.push_back(Action::kChallengeCheckProof);
+      return;
+    case kIdChallengeBack: play(UiSound::kConfirm); actions.push_back(Action::kChallengeBack); return;
     case kIdPracticeAgain: play(UiSound::kConfirm); actions.push_back(Action::kPracticeAgain); return;
     case kIdPracticeChange: play(UiSound::kConfirm); actions.push_back(Action::kPracticeChange); return;
     case kIdTakeOverHere:
@@ -373,6 +380,10 @@ void Ui::nav(Nav n, Device d) {
     practice_nav(n);
     return;
   }
+  if (p == Page::kChallengeMake) {
+    make_nav(n);
+    return;
+  }
   if (p == Page::kScreenChoice) {
     screen_choice_nav(n);
     return;
@@ -515,6 +526,13 @@ void Ui::mouse_move(float x, float y) {
     device_ = Device::kMouse;
     if (page() == Page::kMuseum) return;  // its targets answer a click, not the pointer passing over
     if (h.kind == 15) return;  // the strip's pictures change nothing until clicked
+    if (h.kind == 16 || h.kind == 17) {  // a challenge of the list, a row of the page that makes one
+      int &at = h.kind == 16 ? challenge_sel_ : make_row_;
+      if (typing_ && h.kind == 17) return;
+      if (at != h.index) play(UiSound::kMove);
+      at = h.index;
+      return;
+    }
     if (h.kind >= 11 && h.kind <= 14) {  // the Practice page's rows, replays, moments and dialog buttons
       int &at = h.kind == 11 ? practice_row_ : h.kind == 12 ? practice_replay_ : h.kind == 13 ? practice_moment_
                                                                                               : practice_ask_sel_;
@@ -617,10 +635,35 @@ void Ui::mouse_down(float x, float y, int button) {
       museum_mouse(h.kind, h.index, x, h.r);
       return;
     }
+    if (p == Page::kChallengeMake) {
+      // A row chosen (as Enter on it), a value's chevron, a key.
+      switch (h.kind) {
+        case 17:
+          make_row_ = h.index;
+          make_nav(Nav::kConfirm);
+          break;
+        case 2:
+        case 3:
+          make_row_ = h.index;
+          make_nav(h.kind == 2 ? Nav::kLeft : Nav::kRight);
+          break;
+        case 4: nav(static_cast<Nav>(h.index), Device::kMouse); break;
+        default: break;
+      }
+      return;
+    }
     if (p == Page::kPractice) {
       // A row chosen (Start starts), a value's chevron, a replay (its moments), a moment (taken over), a tab, a key, a
       // button of the dialog.
       switch (h.kind) {
+        case 16:  // a challenge: selected, and chosen when it was already
+          if (challenge_sel_ == h.index) {
+            challenges_nav(Nav::kConfirm);
+          } else {
+            challenge_sel_ = h.index;
+            play(UiSound::kMove);
+          }
+          break;
         case 11:  // a row is chosen; the Start row (the last) starts
           practice_row_ = h.index;
           if (practice_.tab == 0 && h.index + 1 == practice_row_count()) practice_nav(Nav::kConfirm);

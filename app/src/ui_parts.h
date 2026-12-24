@@ -19,6 +19,7 @@ enum Id {
   kIdPlay, kIdPractice, kIdReplays, kIdSettings, kIdControls, kIdRecords, kIdMuseum, kIdGames, kIdQuit,
   kIdResume, kIdSave, kIdLoad, kIdRestart, kIdQuitToMenu, kIdRestartReplay, kIdStopReplay, kIdWatchAgain,
   kIdBackToReplays, kIdRankOfReplay, kIdPracticeAgain, kIdPracticeChange, kIdTakeOverHere,
+  kIdChallengeAgain, kIdChallengeProof, kIdChallengeBack,
   kIdRotation, kIdWindow, kIdScaling, kIdSmoothing, kIdFilter, kIdStrength, kIdBrightness, kIdVsync, kIdSide,
   kIdShotKey, kIdScreen,
   kIdVolume, kIdGameVolume, kIdLatency, kIdUiSounds,

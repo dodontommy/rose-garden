@@ -149,6 +149,21 @@ void App::menu_event(const SDL_Event &e) {
     dir_latched_ = true;  // poll_pad_directions: what ended the wait moves nothing while held
     return;
   }
+  if (ui_->typing()) {
+    // A challenge's name or line being typed: the system's text, and Backspace, Enter and Esc; other keys are letters,
+    // not the menus'. A pad and the mouse go on as everywhere (A keeps what is typed, B what was there).
+    if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text) {
+      ui_->type_text(e.text.text);
+      return;
+    }
+    if (e.type == SDL_EVENT_KEY_DOWN) {
+      const SDL_Scancode sc = e.key.scancode;
+      if (sc == SDL_SCANCODE_BACKSPACE || (!e.key.repeat && (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER ||
+                                                             sc == SDL_SCANCODE_ESCAPE)))
+        ui_->type_key(sc);
+      return;
+    }
+  }
   if (ui_->page() == Page::kPause && practising() && input_.presses(e, Sys::kPracticeAgain)) {
     practice_again();  // Start again at one press, from the pause menu too
     return;
@@ -292,8 +307,17 @@ bool App::pump_events() {
       case SDL_EVENT_QUIT:
       case SDL_EVENT_WINDOW_CLOSE_REQUESTED: quit_ = true; break;
       case SDL_EVENT_DROP_FILE:
-        // A dropped ROM set is tried when no game is running.
-        if (mode_ == Mode::kMessage && e.drop.data) open_rom_set(path_from_utf8(e.drop.data));
+        // A dropped ROM set is tried when no game is running; with a game, a dropped challenge is opened (any other
+        // file is left alone).
+        if (mode_ == Mode::kMessage && e.drop.data) {
+          open_rom_set(path_from_utf8(e.drop.data));
+        } else if (machine_ && e.drop.data) {
+          const std::filesystem::path f = path_from_utf8(e.drop.data);
+          if (challenge_file_like(f))
+            challenge_open_file(f, true);
+          else
+            runlog::line("a file dropped on the window, not a challenge: left alone");
+        }
         break;
       default: {
         if (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST) window_seen(e);
@@ -382,6 +406,14 @@ bool App::pump_events() {
   }
   const uint64_t pokes = redraw_until_ns_;
   if (mode_ == Mode::kMenu) poll_pad_directions();
+  // The system's text input, on while a challenge's name or line is typed (an input method's window may come with it).
+  if (const bool want = mode_ == Mode::kMenu && ui_->typing() != 0; want != text_input_on_) {
+    text_input_on_ = want;
+    if (want)
+      SDL_StartTextInput(window_);
+    else
+      SDL_StopTextInput(window_);
+  }
   // Player 1's pad Start held for a second opens the pause menu, for a stick with no Guide button.
   if (input_.start_held(ui_now(), mode_ == Mode::kGame)) {
     pause();
@@ -578,6 +610,12 @@ bool App::handle_actions() {
       case Action::kPracticeAgain: practice_again(); break;
       case Action::kPracticeChange: practice_change(); break;
       case Action::kPracticeTakeOverHere: practice_take_over_here(); break;
+      case Action::kChallengeOpenFile: challenge_pick_file(); break;
+      case Action::kChallengeStart: challenge_start(ui_->action_index); break;
+      case Action::kChallengeCheckProof: challenge_check_proof(ui_->action_index); break;
+      case Action::kChallengeSave: challenge_save(); break;
+      case Action::kChallengeAgain: practice_again(); break;
+      case Action::kChallengeBack: practice_change(); break;
     }
   }
   // A screen moved to and not answered for: back to the one before.

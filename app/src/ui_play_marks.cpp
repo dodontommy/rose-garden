@@ -13,6 +13,7 @@
 #include "gadgets.h"
 #include "ink_log.h"
 #include "replay.h"
+#include "screen.h"
 #include "states.h"
 #include "ui_parts.h"
 #include "update.h"
@@ -34,37 +35,41 @@ void Ui::draw_play_marks(const UiState &st, int width, int height, float now) {
   const float u = s_;
   if (!text_.ok()) return;
   SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
-  std::optional<InkLog::Region> in_strip;  // the self-test's measure: their words stay in the strip
-  if (place.bands) in_strip.emplace(ink_log(), "the marks' strip", place.strip);
   // At the top left of the screen, beside the game where there is room: a plate for each, one under another.
   float y = std::round(place.bands ? place.strip.y : 36 * u);
   float x = std::round(36 * u);
+  // Wide: the plates keep to the room left of the game (a stretched game leaves none: then 320 wide at most, over it).
+  const float game_left = layout_screen(set_, width, height).footprint.x;
+  const float wide_room = std::round(std::max(320 * u, game_left - 24 * u - x));
+  std::optional<InkLog::Region> in_strip;  // the self-test's measure: their words stay in the strip, or beside the game
+  if (place.bands)
+    in_strip.emplace(ink_log(), "the marks' strip", place.strip);
+  else if (game_left - 24 * u - x >= 320 * u)
+    in_strip.emplace(ink_log(), "the marks beside the game", SDL_FRect{0, 0, game_left, static_cast<float>(height)});
   auto plate = [&](std::string title, const std::string &hint, SDL_FColor accent, float progress) {
     float tw = type_width(title, Face::kSmall, 2, Weight::kBold, 18 * u);
     const float hw = hint.empty() ? 0 : text_.width(hint, Weight::kRegular, 17 * u);
     float w = std::round(std::max({tw + 48 * u, hw + 48 * u, progress >= 0 ? 260 * u : 0.0f}));
-    // Upright, in the strip: as wide as it at most, set against its right end; a title too long for it gives what
-    // follows its first wide gap (the replay's date) a line of its own, and the hint goes over as many as it needs.
+    // Upright, in the strip: as wide as it at most, set against its right end. Wide: as wide as the room left of the
+    // game at most. A title too long gives what follows its first wide gap (the replay's date, a challenge's name) a
+    // line of its own, cut to the plate, and the hint goes over as many lines as it needs.
     std::string after;
     std::vector<std::string> hints;
     if (!hint.empty()) hints.push_back(hint);
-    if (place.bands) {
-      w = std::min(w, place.strip.w);
-      x = place.strip.x + place.strip.w - w;
-      if (tw + 48 * u > w) {
-        if (const size_t gap = title.find("  "); gap != std::string::npos) {
-          after = title.substr(gap + 2);
-          while (!after.empty() && after.front() == ' ') after.erase(0, 1);
-          title.erase(gap);
-          tw = type_width(title, Face::kSmall, 2, Weight::kBold, 18 * u);
-        }
+    w = std::min(w, place.bands ? place.strip.w : wide_room);
+    if (place.bands) x = place.strip.x + place.strip.w - w;
+    if (tw + 48 * u > w) {
+      if (const size_t gap = title.find("  "); gap != std::string::npos) {
+        after = title.substr(gap + 2);
+        while (!after.empty() && after.front() == ' ') after.erase(0, 1);
+        title.erase(gap);
+        tw = type_width(title, Face::kSmall, 2, Weight::kBold, 18 * u);
+        after = elide_end(text_, after, Weight::kRegular, 17 * u, w - 48 * u);
       }
-      if (!hint.empty()) hints = text_.wrap(hint, Weight::kRegular, 17 * u, w - 48 * u);
     }
+    if (!hint.empty()) hints = text_.wrap(hint, Weight::kRegular, 17 * u, w - 48 * u);
     const float lines = static_cast<float>(hints.size()) + (after.empty() ? 0.0f : 1.0f);
-    const float h = place.bands ? std::round(44 * u + (lines > 0 ? 30 * u + 26 * u * (lines - 1) : 0) +
-                                             (progress >= 0 ? 14 * u : 0))
-                                : std::round((hint.empty() ? 44 : 74) * u + (progress >= 0 ? 14 * u : 0));
+    const float h = std::round(44 * u + (lines > 0 ? 30 * u + 26 * u * (lines - 1) : 0) + (progress >= 0 ? 14 * u : 0));
     fill_rect(r_, {x, y, w, h}, rgb(kDeepNavy, 0.86f));
     fill_rect(r_, {x, y, std::round(4 * u), h}, accent);
     type_mid(title, x + 24 * u, y + 22 * u, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kCream, 0.95f));
@@ -93,7 +98,45 @@ void Ui::draw_play_marks(const UiState &st, int width, int height, float now) {
     plate(tr(S::kBadgeFast), "×3", rgb(kGold), -1);
   const PracticeView &pv = st.practice;
   const bool practising = pv.active && !st.replay;
-  if (practising) {
+  const ChallengeView &cv = st.challenge;
+  if (practising && cv.active) {
+    // In a challenge: its name; the time left, the score against the one asked, the tries and the Start again key; the
+    // time left as the bar when it has a limit.
+    std::vector<std::string> parts;
+    float progress = -1;
+    if (cv.frames_left >= 0) {
+      parts.push_back(fmt(tr(S::kChallengeTimeLeft), shown_length(static_cast<double>(cv.frames_left) / 60.024)));
+      const uint64_t all = challenge_frames(cv.c.seconds);
+      if (all > 0) progress = static_cast<float>(cv.frames_left) / static_cast<float>(all);
+    }
+    if (cv.c.score > 0)
+      parts.push_back(shown_score(cv.score) + " / " + shown_score(cv.c.score));
+    parts.push_back(fmt(tr(S::kPracticeTry), std::to_string(std::max(1, pv.tries))));
+    if (!pv.again_key.empty()) parts.push_back(fmt(tr(S::kPracticeAgainHint), pv.again_key));
+    // Wide, the plate keeps one line of each beside the game, as the gadgets below it expect: the name cut to the room
+    // with "...", the parts after the first left out as they stop fitting. Upright, the strip gives the name its own
+    // line (cut there) and the parts as many lines as they need.
+    const float most = (place.bands ? place.strip.w : wide_room) - 48 * u;
+    std::string hint;
+    for (const std::string &p : parts) {
+      const std::string more = hint + (hint.empty() ? "" : "  ·  ") + p;
+      if (!place.bands && !hint.empty() && text_.width(more, Weight::kRegular, 17 * u) > most) break;
+      hint = more;
+    }
+    const std::string head = tr(S::kChallengePlate) + std::string("  ");
+    std::string name = challenge_shown(cv.c.name, kNameMost), title = head + name;
+    if (!place.bands)
+      while (!name.empty() && type_width(title, Face::kSmall, 2, Weight::kBold, 18 * u) > most) {
+        while (!name.empty()) {  // the last code point off
+          const unsigned char ch = static_cast<unsigned char>(name.back());
+          name.pop_back();
+          if ((ch & 0xC0) != 0x80) break;
+        }
+        while (!name.empty() && name.back() == ' ') name.pop_back();
+        title = head + name + "...";
+      }
+    plate(title, hint, rgb(kGold), progress);
+  } else if (practising) {
     // In practice: the place, this sitting's tries and best, and the Start again key (a binding of its own).
     std::string hint = fmt(tr(S::kPracticeTry), std::to_string(std::max(1, pv.tries)));
     if (pv.best >= 0) hint += "  ·  " + fmt(tr(S::kPracticeBest), shown_score(pv.best));

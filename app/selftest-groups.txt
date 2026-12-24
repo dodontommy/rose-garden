@@ -65,6 +65,9 @@ bullets-screen: base
 practice-screen: base
 practice-screen-blk: blk
 practice-screen-pink: pink
+challenges: base
+challenges-blk: blk
+challenges-pink: pink
 select: blk pink first-starts
 gadget-screen: blk pink
 light-frame: blk pink

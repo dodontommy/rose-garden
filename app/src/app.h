@@ -504,7 +504,8 @@ class App {
   PracticeState &practice();  // made for the game running on first use
   void practice_open();       // the page opened: its pictures, ranks and the player's replays
   void practice_leave();      // left: its jobs stop
-  void practice_start_now(const PracticeSetup &setup);  // a start from a stage or boss, made on a worker
+  // A start from a stage or boss, made on a worker; a challenge's on the board that is the same for everyone.
+  void practice_start_now(const PracticeSetup &setup, const std::optional<Challenge> &challenge = std::nullopt);
   void practice_open_replay(int index);                 // a replay's moments, on the page
   void practice_take_over();                            // the moment chosen of the replay open
   void practice_take_over_here();                       // the replay playing, where it is
@@ -581,6 +582,28 @@ class App {
   // The replay-screen groups' (replay_screen_selftest.cpp): after each board frame, the frames shown held against the
   // straight playback.
   void replay_screen_after_frame(uint64_t frame);
+
+  // Challenges (app_challenge.cpp; challenge.h): the game's challenges folder and the proofs kept of each; a file
+  // opened (picked or dropped), refused in words or kept there and selected; one started, judged after each frame of
+  // its credit, its end over the frozen game with the replay kept as proof; a proof checked again on a worker.
+  std::filesystem::path challenges_dir() const;
+  void challenge_list();  // the folder and the proofs read again
+  // A file read: refused in words (false), or kept in the folder and selected on the page. Picked (from the Practice
+  // page), the page says either. `dropped` on the window: the menus are left for the Practice page only for one kept,
+  // and not while the first-start guide or the challenge maker is open (a toast says so then, or says why it was
+  // refused; the page says why only if it is already open).
+  bool challenge_open_file(const std::filesystem::path &file, bool dropped = false);
+  void challenge_pick_file();  // Open a challenge file: the system's picker
+  void challenge_select(const Challenge &c);  // the Practice page's Challenges tab, on it
+  void challenge_start(int index);  // the one listed at `index`
+  void challenge_begin(const Challenge &c);  // its credit in play, judged from now
+  void challenge_decided();  // the judge has decided: the replay kept as proof, the end page
+  void challenge_save();     // the one made (Ui::challenge_draft) written to the folder
+  void challenge_check_proof(int index);  // of the one listed at `index`, or -1: the try just ended
+  bool challenge_tick();     // once a loop: a proof's check collected
+  bool challenge_held() const;  // a challenge's credit decided: no further frame runs under its end
+  ChallengeView challenge_view() const;
+  bool text_input_on_ = false;  // the system's text input started for the name or line being typed
 
   // Save states: the slots' heads and pictures, and the state being written.
   std::array<StateHead, kStateSlots> slot_heads_{};
@@ -754,7 +777,7 @@ class App {
 
   // Pickers: the system's file or folder dialog, open while the menus go on; its answer arrives on another thread and
   // is collected once a loop. Under --selftest no dialog opens: the answer is the one the self-test planted.
-  enum class PickFor { kRomZip, kRomFolder, kScoresFile, kScoresFolder, kExport };
+  enum class PickFor { kRomZip, kRomFolder, kScoresFile, kScoresFolder, kExport, kChallenge };
   struct Pick;
   std::shared_ptr<Pick> pick_;
   PickFor pick_for_ = PickFor::kRomZip;

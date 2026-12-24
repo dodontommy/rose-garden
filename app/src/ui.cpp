@@ -76,6 +76,12 @@ std::vector<Ui::Item> Ui::items(Page p) const {
               {kIdSettings, S::kSettings, S::kSettingsNote, K::kLink},
               {kIdControls, S::kControls, S::kControlsNote, K::kLink},
               {kIdQuitToMenu, S::kQuitToMenu, S::kQuitToMenuNote, K::kAction}};
+    case Page::kChallengeEnd:  // a challenge done or failed: again, its proof, back to it, or out
+      return {{kIdChallengeAgain, S::kChallengeTryAgain, S::kChallengeTryAgainNote, K::kAction},
+              {kIdChallengeProof, S::kChallengeCheckProof, S::kChallengeCheckProofNote,
+               st_ && st_->challenge.proof_kept && !st_->challenge.checking ? K::kAction : K::kLocked},
+              {kIdChallengeBack, S::kChallengeBackTo, S::kChallengeBackToNote, K::kAction},
+              {kIdQuitToMenu, S::kQuitToMenu, S::kQuitToMenuNote, K::kAction}};
     case Page::kReplayEnd:
       return {{kIdWatchAgain, S::kWatchAgain, S::kWatchAgainNote, K::kAction},
               {kIdRankOfReplay, S::kRankStory, S::kRankStoryNote, K::kAction},
@@ -194,13 +200,18 @@ int Ui::count(Page p) const {
     case Page::kMuseum: return st_ && st_->museum ? static_cast<int>(st_->museum->pictures.size()) : 0;
     case Page::kRankStory: return rank_moments();
     case Page::kPractice: return practice_row_count();
+    case Page::kChallengeMake: return challenge_make_rows();
     default: return static_cast<int>(items(p).size());
   }
 }
 
 int Ui::selection(Page p) const {
-  if (p == Page::kPractice)  // the row, the replay or the moment, as the page shows them
-    return practice_.tab == 0 ? practice_row_ : practice_level_ == 0 ? practice_replay_ : practice_moment_;
+  if (p == Page::kPractice)  // the row, the replay or the moment, or the challenge, as the page shows them
+    return practice_.tab == 0   ? practice_row_
+           : practice_.tab == 2 ? challenge_sel_
+           : practice_level_ == 0 ? practice_replay_
+                                  : practice_moment_;
+  if (p == Page::kChallengeMake) return make_row_;
   const auto it = sel_.find(p);
   return it == sel_.end() ? 0 : it->second;
 }
@@ -208,8 +219,14 @@ int Ui::selection(Page p) const {
 void Ui::set_selection(Page p, int i) {
   const int n = std::max(1, count(p));
   if (p == Page::kPractice) {
-    (practice_.tab == 0 ? practice_row_ : practice_level_ == 0 ? practice_replay_ : practice_moment_) =
-        std::clamp(i, 0, n - 1);
+    (practice_.tab == 0   ? practice_row_
+     : practice_.tab == 2 ? challenge_sel_
+     : practice_level_ == 0 ? practice_replay_
+                            : practice_moment_) = std::clamp(i, 0, n - 1);
+    return;
+  }
+  if (p == Page::kChallengeMake) {
+    make_row_ = std::clamp(i, 0, n - 1);
     return;
   }
   sel_[p] = std::clamp(i, 0, n - 1);
@@ -227,7 +244,8 @@ void Ui::set_tab(int t) {
 
 bool Ui::covers_game() const {
   return !stack_.empty() && (stack_.front() == Page::kPause || stack_.front() == Page::kRestarting ||
-                             stack_.front() == Page::kReplayEnd || stack_.front() == Page::kRankStory);
+                             stack_.front() == Page::kReplayEnd || stack_.front() == Page::kRankStory ||
+                             stack_.front() == Page::kChallengeEnd);
 }
 
 void Ui::set_states_saving(bool save) {
@@ -240,6 +258,7 @@ void Ui::set_states_saving(bool save) {
 void Ui::open(Page p) {
   stack_.clear();
   practice_ask_ = false;  // the dialog said once belongs to the page it was asked over
+  typing_ = 0;
   if (p == Page::kPractice) practice_level_ = 0;
   if (p == Page::kTitle) stack_.push_back(Page::kGameSelect);  // the level above every game's own menu
   stack_.push_back(p);
@@ -312,6 +331,21 @@ void Ui::back() {
     case Page::kReplayEnd:
       play(UiSound::kBack);
       actions.push_back(Action::kStopReplay);
+      return;
+    case Page::kChallengeEnd:  // as Back to the challenge
+      play(UiSound::kBack);
+      actions.push_back(Action::kChallengeBack);
+      return;
+    case Page::kChallengeMake:
+      play(UiSound::kBack);
+      if (typing_) {  // what was there is kept
+        draft_.name = typing_ == 1 ? typing_before_ : draft_.name;
+        draft_.text = typing_ == 2 ? typing_before_ : draft_.text;
+        typing_ = 0;
+        return;
+      }
+      if (stack_.size() > 1) stack_.pop_back();
+      page_t0_ = now_ - kSettled;
       return;
     case Page::kRankStory:
       // Over the game after its game over: back to it, as it was. Over a page: back to that page.
@@ -434,9 +468,11 @@ bool Ui::animating(float now) const {
     // A start being made, pictures and ranks coming, a replay's moments being found: each shows as it comes.
     const PracticeView &v = st_->practice;
     if (v.preparing || v.ranks_reading || v.pictures_made < static_cast<int>(v.entries.size()) ||
-        (v.replay_open >= 0 && !v.moments_complete) || practice_ask_)
+        (v.replay_open >= 0 && !v.moments_complete) || practice_ask_ || st_->challenge.checking)
       return true;
   }
+  if (page() == Page::kChallengeEnd && st_ && st_->challenge.checking) return true;  // the proof's check, as it goes
+  if (typing_) return true;  // the caret
   if (st_ && (st_->saving || (st_->art_progress >= 0 && page() == Page::kWelcome) || !st_->data.busy.empty() ||
               st_->update_checking))
     return true;
@@ -650,6 +686,8 @@ void Ui::draw_page(const UiState &st) {
     case Page::kMuseum: draw_museum(st); break;
     case Page::kRankStory: draw_rank(st); break;
     case Page::kPractice: draw_practice(st); break;
+    case Page::kChallengeMake: draw_challenge_make(st); break;
+    case Page::kChallengeEnd: draw_challenge_end(st); break;
     case Page::kScreenChoice:
       if (screen_choice_in_settings())
         draw_screen_choice(st);

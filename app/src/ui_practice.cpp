@@ -148,13 +148,14 @@ std::vector<Ui::PracticeRow> Ui::practice_rows() const {
 int Ui::practice_row_count() const {
   if (practice_.tab == 0) return static_cast<int>(practice_rows().size());
   if (!st_) return 0;
+  if (practice_.tab == 2) return static_cast<int>(st_->challenge.list.size()) + 1;  // and Open a challenge file
   return practice_level_ == 0 ? static_cast<int>(st_->practice.replays.size())
                               : static_cast<int>(st_->practice.moments.size());
 }
 
 void Ui::set_practice_choice(const PracticeChoice &c) {
   practice_ = c;
-  practice_.tab = std::clamp(practice_.tab, 0, 1);
+  practice_.tab = std::clamp(practice_.tab, 0, 2);
   practice_row_ = 0;
   practice_level_ = 0;
   practice_replay_ = 0;
@@ -270,7 +271,10 @@ void Ui::practice_start() {
     return;
   }
   play(UiSound::kConfirm);
-  actions.push_back(practice_.tab == 0 ? Action::kPracticeStart : Action::kPracticeTakeOver);
+  if (practice_.tab == 2) action_index = challenge_sel_;
+  actions.push_back(practice_.tab == 0   ? Action::kPracticeStart
+                    : practice_.tab == 2 ? Action::kChallengeStart
+                                         : Action::kPracticeTakeOver);
 }
 
 void Ui::ask_practice_told() {
@@ -313,7 +317,7 @@ void Ui::practice_nav(Nav n) {
     return;
   }
   if (n == Nav::kPrevTab || n == Nav::kNextTab) {
-    const int t = n == Nav::kNextTab ? 1 : 0;
+    const int t = std::clamp(practice_.tab + (n == Nav::kNextTab ? 1 : -1), 0, 2);
     if (t == practice_.tab) return;
     practice_.tab = t;
     practice_level_ = 0;
@@ -322,7 +326,15 @@ void Ui::practice_nav(Nav n) {
     play(UiSound::kPage);
     return;
   }
+  if (practice_.tab == 2) {
+    challenges_nav(n);
+    return;
+  }
   if (practice_.tab == 0) {
+    if (n == Nav::kAdd) {  // a challenge made from the start shown
+      open_challenge_make();
+      return;
+    }
     const std::vector<PracticeRow> rows = practice_rows();
     const int count = static_cast<int>(rows.size());
     if (count == 0) return;
@@ -467,14 +479,18 @@ void Ui::draw_practice(const UiState &st) {
     }
     practice_follow_usual();
     const float ty = std::round((tall_ ? 280 : 250) * u);
-    draw_tabs({tr(S::kPracticeTabStage), tr(S::kPracticeTabRun)}, practice_.tab, ty, 1);
+    draw_tabs({tr(S::kPracticeTabStage), tr(S::kPracticeTabRun), tr(S::kPracticeTabChallenges)}, practice_.tab, ty, 1);
     const float top = tall_ ? std::round(tabs_bottom_ + 40 * u) : std::round(312 * u);
-    under_ = over;
+    // Under a panel of its own, or under the page that makes a challenge (draw_under): no keys, no targets of its own.
+    const bool was_under = under_;
+    under_ = over || was_under;
     if (practice_.tab == 0)
       draw_practice_stage(st, top);
+    else if (practice_.tab == 2)
+      draw_practice_challenges(st, top);
     else
       draw_practice_run(st, top);
-    under_ = false;
+    under_ = was_under;
   }
   if (v.preparing)
     draw_practice_preparing(st);
@@ -718,6 +734,7 @@ void Ui::draw_practice_stage(const UiState &st, float top) {
   draw_keys({{cap(Nav::kConfirm), tr(S::kPracticeStart)},
              {cap(Nav::kLeft), tr(S::kChange)},
              {cap(Nav::kAlt), tr(S::kPracticeUsualKey)},
+             {cap(Nav::kAdd), tr(S::kChallengeMake)},
              {cap(Nav::kBack), tr(S::kBack)}});
 }
 

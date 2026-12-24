@@ -124,6 +124,92 @@ namespace rg {
   X(CardSetBad) \
   X(CardSetKept) \
   X(CardSetKeptNote) \
+  X(ChallengeAsks) \
+  X(ChallengeAt) \
+  X(ChallengeBackTo) \
+  X(ChallengeBackToNote) \
+  X(ChallengeBadCheck) \
+  X(ChallengeBadGame) \
+  X(ChallengeBadGoal) \
+  X(ChallengeBadLine) \
+  X(ChallengeBadMissing) \
+  X(ChallengeBadNewer) \
+  X(ChallengeBadNotInGame) \
+  X(ChallengeBadNotOne) \
+  X(ChallengeBadRule) \
+  X(ChallengeBadRuleGame) \
+  X(ChallengeBadText) \
+  X(ChallengeBadTooBig) \
+  X(ChallengeBadTwice) \
+  X(ChallengeBadUnknown) \
+  X(ChallengeBadUnreadable) \
+  X(ChallengeBadValue) \
+  X(ChallengeCheckProof) \
+  X(ChallengeCheckProofNote) \
+  X(ChallengeDone) \
+  X(ChallengeDoneOn) \
+  X(ChallengeDoneTitle) \
+  X(ChallengeFailedTitle) \
+  X(ChallengeGoal) \
+  X(ChallengeGoalBoss) \
+  X(ChallengeGoalNote) \
+  X(ChallengeGoalScore) \
+  X(ChallengeGoalStage) \
+  X(ChallengeKept) \
+  X(ChallengeLine) \
+  X(ChallengeLineNote) \
+  X(ChallengeListEmptyBody) \
+  X(ChallengeListEmptyTitle) \
+  X(ChallengeMake) \
+  X(ChallengeMakeNote) \
+  X(ChallengeMakeTitle) \
+  X(ChallengeName) \
+  X(ChallengeNameNote) \
+  X(ChallengeNoBombs) \
+  X(ChallengeNoMiss) \
+  X(ChallengeNoShield) \
+  X(ChallengeNone) \
+  X(ChallengeNotDone) \
+  X(ChallengeOpenFile) \
+  X(ChallengeOpenFileNote) \
+  X(ChallengeOtherGame) \
+  X(ChallengePlate) \
+  X(ChallengeProofKept) \
+  X(ChallengeRefused) \
+  X(ChallengeRuleNote) \
+  X(ChallengeRuleReach) \
+  X(ChallengeRuleScore) \
+  X(ChallengeRuleTime) \
+  X(ChallengeSameCharacter) \
+  X(ChallengeSameShip) \
+  X(ChallengeSameShot) \
+  X(ChallengeSave) \
+  X(ChallengeSaveFailed) \
+  X(ChallengeSaveNote) \
+  X(ChallengeSaved) \
+  X(ChallengeScore) \
+  X(ChallengeScoreNote) \
+  X(ChallengeStart) \
+  X(ChallengeStartNote) \
+  X(ChallengeTime) \
+  X(ChallengeTimeLeft) \
+  X(ChallengeTimeNote) \
+  X(ChallengeTries) \
+  X(ChallengeTryAgain) \
+  X(ChallengeTryAgainNote) \
+  X(ChallengeTyping) \
+  X(ChallengeWhyBomb) \
+  X(ChallengeWhyBossGone) \
+  X(ChallengeWhyGameOver) \
+  X(ChallengeWhyGoalBoss) \
+  X(ChallengeWhyGoalScore) \
+  X(ChallengeWhyGoalStage) \
+  X(ChallengeWhyLifeLost) \
+  X(ChallengeWhyScoreShort) \
+  X(ChallengeWhyShield) \
+  X(ChallengeWhyShip) \
+  X(ChallengeWhyShot) \
+  X(ChallengeWhyTime) \
   X(Change) \
   X(CheckBadCrc) \
   X(CheckBytes) \
@@ -515,6 +601,7 @@ namespace rg {
   X(PracticeStageN) \
   X(PracticeStart) \
   X(PracticeStartNote) \
+  X(PracticeTabChallenges) \
   X(PracticeTabRun) \
   X(PracticeTabStage) \
   X(PracticeTakeOver) \
@@ -534,6 +621,19 @@ namespace rg {
   X(Preview) \
   X(PreviewDetail) \
   X(PreviewScreen) \
+  X(ProofBadFile) \
+  X(ProofBadReplay) \
+  X(ProofChanged) \
+  X(ProofChecking) \
+  X(ProofCheckingNote) \
+  X(ProofEndDiffers) \
+  X(ProofHolds) \
+  X(ProofHoldsFailed) \
+  X(ProofNone) \
+  X(ProofStartDiffers) \
+  X(ProofStopped) \
+  X(ProofVerdictDiffers) \
+  X(ProofWrites) \
   X(Quit) \
   X(QuitNote) \
   X(QuitToMenu) \
