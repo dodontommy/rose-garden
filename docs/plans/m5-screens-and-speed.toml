@@ -767,3 +767,21 @@ game and goes on with no fault, burst of speed or lost credit. An idle menu and 
 the battery's sake. Fix what fails, small and in the style that is there.
 Self-test group `handheld`: the walk by pad, a picture of every screen at 1280 x 800 in both languages, the resume."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "clip-pace-steady"
+kind = "app"
+goal = """The check that a clip does not slow the game says the same on a full PC as on an idle one.
+
+`clip-pace` (group `clip`, app/src/clip_selftest.cpp) failed two other tasks on 2026-12-23 though nothing was wrong: beside
+the clip the board made 190.0 frames a second at four frames a tick, where 85% of what it had made alone some seconds
+before and after was 190.8. Other builds and self-tests come and go on that PC between the three measurements. Compare
+like with like: take the board alone and beside the clip in short turns (half a second or so each, the clip's threads
+held between them, or two clips' worth of turns), so that whatever else runs weighs on both; judge by the middle of
+several pairs, not by one; and when the process did not get the processor it needed even alone, measure again, a few
+times, before calling it a failure. Other limits in seconds or milliseconds in the group `clip` the same way. It must
+still catch the fault it is there for: raise the clip's threads to a normal priority or above, or let the clip take
+the board's lock, see it fail, put it back, and say so in findings.md.
+Only the self-test changes, unless the holding needs a small hook in the clip's code. Try it ten times with every core
+kept busy. Small and quick: other tasks wait for it."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
