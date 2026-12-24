@@ -246,6 +246,8 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
                                  : s.gadget_pace) = place;
     } else if (key == "game.cpu_timing" && v.type == T::kString && pick(v.s, {"interpreter", "cache"}) >= 0) {
       s.cpu_cache_timing = v.s == "cache";
+    } else if (key == "game.run_ahead" && v.type == T::kInt) {
+      s.run_ahead = static_cast<int>(std::clamp<long long>(v.i, 0, 2));
     } else if (key == "game.cpu_engine" && v.type == T::kString && pick(v.s, {"auto", "interpreter"}) >= 0) {
       s.cpu_engine_auto = v.s == "auto";
     } else if (key == "controls.screenshot_key" && v.type == T::kString) {
@@ -359,7 +361,9 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
     << "  # cache: the CPU's cache timing; interpreter: MAME's interpreter's. From the next credit\n";
   o << "cpu_engine = " << quoted(s.cpu_engine_auto ? "auto" : "interpreter")
     << "  # auto: the recompiler where the system allows it, else the interpreter; interpreter: always it. The same\n"
-       "# game either way. From the next credit\n\n";
+       "# game either way. From the next credit\n";
+  o << "run_ahead = " << s.run_ahead
+    << "  # 0, 1 or 2: frames the board runs ahead of the picture, so a press is seen sooner. The same game\n\n";
   o << "[sound]\n";
   o << "master_volume = " << s.master_volume << "  # percent\n";
   o << "latency_ms = " << s.latency_ms << "  # 30, 50, 80 or 120\n";

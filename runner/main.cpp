@@ -3,7 +3,7 @@
 //                [--ram-window BASE LENGTH] [--ram-every N] [--watch FILE ADDR:LENGTH[,...]]
 //                [--poke FRAME ADDR:HEX]... [--state-out FRAME FILE]... [--state-in FILE]
 //                [--cpu-timing interpreter|cache] [--engine interpreter|recomp] [--sound-trace FILE]
-//                [--speed-out FILE] [--blit fast|plain] [--watch-pc FILE PC[,PC...]]
+//                [--speed-out FILE] [--blit fast|plain] [--watch-pc FILE PC[,PC...]] [--run-ahead N]
 // Runs the game from power-on without a window and writes one trace line per video frame (docs/spec/trace-format.md).
 // --game names the game by MAME's set name (game.h: ibara, the default, ibarablk or pinkswts); DIR holds that set's
 // files as MAME names them.
@@ -26,6 +26,11 @@
 // its fast path, the default (Cv1kBlitter::draw_sprite), and copies the screen as the old code did: the same video
 // RAM, picture and trace, slower. For measuring the fast path against the old code (docs/notes/findings.md, "A faster
 // blitter"; `runner/recomp/prove.py --blit-speed`).
+// --run-ahead N (1 or 2) runs the program's run-ahead after every frame (run_ahead.h): N frames more with the buttons
+// held, then back. The trace, the sound and the files are of the frames really run, so they are those of a run without
+// it (`ibara check` of such a run passes as the plain one does); with --speed-out, then the lines `ahead_us T1 T2 ...`
+// (the time each frame's run-ahead took: its save, its N frames and its load) and `quick saves S loads L saved_mb A
+// loaded_mb B code_loads C` (what the quick state copied, Machine::quick_stats).
 // --wav also writes what the sound chip gave the speaker from power-on to the end of frame N: 16,000 Hz, 16-bit
 // signed, mono (docs/spec/trace-format.md, "Sound").
 // --cputrace also writes every instruction executed in frames FIRST to LAST to FILE, one line each with PC, R0-R15,
@@ -87,6 +92,7 @@
 #include "png.h"
 #include "power_on_clock.h"
 #include "roms.h"
+#include "run_ahead.h"
 #include "state.h"
 #include "trace.h"
 #include "wav.h"
@@ -100,7 +106,7 @@ constexpr const char *kUsage =
     "[--wav OUT.wav] [--ram-window BASE LENGTH] [--ram-every N] [--watch FILE ADDR:LENGTH[,...]] "
     "[--poke FRAME ADDR:HEX]... [--state-out FRAME FILE]... [--state-in FILE] "
     "[--cpu-timing interpreter|cache] [--engine interpreter|recomp] [--sound-trace FILE] [--speed-out FILE] "
-    "[--blit fast|plain] [--watch-pc FILE PC[,PC...]]";
+    "[--blit fast|plain] [--watch-pc FILE PC[,PC...]] [--run-ahead N]";
 
 struct Options {
   std::filesystem::path rom_dir, inputs, trace;
@@ -125,6 +131,7 @@ struct Options {
   std::filesystem::path speed_out;                       // --speed-out: empty for none
   bool recomp = false;                                   // --engine recomp
   bool plain_blit = false;                               // --blit plain
+  int run_ahead = 0;                                     // --run-ahead: 0 for none
   ibara::Machine::CpuTiming cpu_timing = ibara::Machine::CpuTiming::interpreter;
   const ibara::Game *game = &ibara::game_ibara();
 };
@@ -313,7 +320,7 @@ std::string parse_options(int argc, char **argv, Options &out) {
     }
     if (name != "--rom-dir" && name != "--inputs" && name != "--frames" && name != "--trace" && name != "--wav" &&
         name != "--cpu-timing" && name != "--game" && name != "--state-in" && name != "--engine" &&
-        name != "--sound-trace" && name != "--speed-out" && name != "--blit")
+        name != "--sound-trace" && name != "--speed-out" && name != "--blit" && name != "--run-ahead")
       return "unknown option `" + name + "`; " + kUsage;
     if (given.count(name)) return "option " + name + " given twice";
     if (i + 1 >= argc) return "option " + name + " needs a value";
@@ -354,6 +361,12 @@ std::string parse_options(int argc, char **argv, Options &out) {
     if (given["--blit"] != "fast" && given["--blit"] != "plain")
       return "--blit takes `fast` or `plain`, not `" + given["--blit"] + "`";
     out.plain_blit = given["--blit"] == "plain";
+  }
+  if (given.count("--run-ahead")) {
+    const auto n = parse_count(given["--run-ahead"]);
+    if (!n || *n > static_cast<uint64_t>(ibara::RunAhead::kMaxFrames))
+      return "--run-ahead takes 1 or 2, not `" + given["--run-ahead"] + "`";
+    out.run_ahead = static_cast<int>(*n);
   }
   if (given.count("--sound-trace")) out.sound_trace = std::filesystem::path(given["--sound-trace"]);
   if (given.count("--game")) {
@@ -479,7 +492,8 @@ int run(int argc, char **argv) {
   }
   long long machine_ns = 0, longest_ns = 0;
   uint64_t frames_run = 0, longest_at = 0;
-  std::vector<long long> frame_us, made_us;
+  std::vector<long long> frame_us, made_us, ahead_us;
+  ibara::RunAhead ahead;
   size_t next = 0;
   while (next < events.size() && events[next].frame <= machine.frame()) ++next;  // before the state it starts from
   for (uint64_t frame = machine.frame() + 1; frame <= opt.frames; ++frame) {
@@ -567,6 +581,10 @@ int run(int argc, char **argv) {
       out.write(reinterpret_cast<const char *>(vram.data()), static_cast<std::streamsize>(vram.size() * 4));
       if (!out) return fail(1, "cannot write the video RAM " + it->second.string());
     }
+    if (opt.run_ahead > 0) {
+      if (!ahead.run(machine, opt.run_ahead)) return fail(1, "no memory for the run-ahead's quick state");
+      if (!opt.speed_out.empty()) ahead_us.push_back(static_cast<long long>(ahead.last().total_ns / 1000));
+    }
   }
   machine.set_cpu_trace(nullptr);
   if (!trace.finish()) return fail(1, "writing the trace " + opt.trace.string() + " failed");
@@ -584,6 +602,14 @@ int run(int argc, char **argv) {
           << " bytes " << st.code_bytes << " remade " << st.remade << " deferred " << st.deferred << "\nmade_us";
       for (const long long t : made_us) out << ' ' << t;
       out << '\n';
+    }
+    if (opt.run_ahead > 0) {
+      out << "ahead_us";
+      for (const long long t : ahead_us) out << ' ' << t;
+      const ibara::Machine::QuickStats q = machine.quick_stats();
+      out << "\nquick saves " << q.saves << " loads " << q.loads << " saved_mb "
+          << static_cast<double>(q.saved_bytes) / 1048576.0 << " loaded_mb "
+          << static_cast<double>(q.loaded_bytes) / 1048576.0 << " code_loads " << q.code_loads << '\n';
     }
     if (!out) return fail(1, "cannot write " + opt.speed_out.string());
   }

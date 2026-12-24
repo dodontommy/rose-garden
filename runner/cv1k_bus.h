@@ -69,6 +69,10 @@ class Cv1kBus final : public Sh3Bus, private Sh3Ports {
   // One flag per kRamPage bytes of work RAM, set when anything on the bus writes there; whoever hashes the RAM clears
   // them (Machine::ram_crc). Set them all after changing work RAM from outside the bus.
   std::vector<uint8_t> &ram_written() { return ram_written_; }
+  // The 16 MB at 0xF0000000, and a flag per kRamPage bytes of it, set when the bus writes there (Machine::quick_save
+  // clears them).
+  std::vector<uint8_t> &cache_ram() { return cache_ram_; }
+  std::vector<uint8_t> &cache_written() { return cache_written_; }
 
   // A read of all of work RAM through the CPU's address space while the CPU is not running, at scheduler time
   // `now`, as a Lua script's read_range does: its only effect is that of reading the idle-loop speedup's 8 bytes
@@ -109,6 +113,7 @@ class Cv1kBus final : public Sh3Bus, private Sh3Ports {
   std::set<uint32_t> reported_;
   uint32_t reported_ports_ = 0;
   std::vector<uint8_t> ram_written_;
+  std::vector<uint8_t> cache_written_;
 };
 
 }  // namespace ibara

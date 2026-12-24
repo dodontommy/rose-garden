@@ -38,7 +38,8 @@ Cv1kBus::Cv1kBus(const Game &game, const std::vector<uint8_t> &rom, std::vector<
       nand_(nand),
       blitter_(ram),
       sound_(sound),
-      ram_written_(kRamSize >> kRamPageShift, 1) {
+      ram_written_(kRamSize >> kRamPageShift, 1),
+      cache_written_(kCacheRamSize >> kRamPageShift, 1) {
   // What the CPU may reach without the calls below: work RAM but for the speedup's bytes, and the program ROM where it
   // repeats at a power-of-two size (as u4 does).
   direct.ram = ram_.data();
@@ -236,8 +237,10 @@ void Cv1kBus::write_other(uint32_t address, int size, uint32_t data) {
     if (a - kRamBase < kRamSize) {
       ram_[a - kRamBase] = b;
       ram_written_[(a - kRamBase) >> kRamPageShift] = 1;
-    } else if (a - kCacheRam < kCacheRamSize)
+    } else if (a - kCacheRam < kCacheRamSize) {
       cache_ram_[a - kCacheRam] = b;
+      cache_written_[(a - kCacheRam) >> kRamPageShift] = 1;
+    }
     else
       write_device_byte(a, b);
   }

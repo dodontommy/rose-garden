@@ -96,9 +96,15 @@ std::vector<Ui::Item> Ui::items(Page p) const {
                   {kIdSwapPads, S::kSwapPads, S::kSwapPadsNote, K::kAction},
                   {kIdResetAll, S::kResetAll, S::kResetAllNote, K::kAction}};
         case 3:
+        {
+          // Run-ahead's note says so when this computer cannot hold all of it at full speed.
+          const int most = st_ ? st_->run_ahead_most : 2;
+          const S ahead_note = most >= 2 ? S::kRunAheadNote : most == 1 ? S::kRunAheadSlow : S::kRunAheadSlowAll;
           return {{kIdOperator, S::kOperatorMenu, S::kOperatorMenuNote, K::kAction},
                   {kIdCpuTiming, S::kCpuTiming, S::kCpuTimingNote, K::kToggle},
+                  {kIdRunAhead, S::kRunAhead, ahead_note, K::kChoice},
                   {kIdResetScores, S::kResetScores, S::kResetScoresNote, K::kLocked}};
+        }
         case 5: {
           // Then a row for each play gadget this game has, in the order they stack; one it has not is not here.
           // On a screen standing upright they sit above and below the game, and the rows say so.
@@ -397,6 +403,8 @@ std::string Ui::row_value(S label) const {
         return v.empty() ? tr(S::kKeyNone) : v;
       }
       case kIdLatency: return std::to_string(set_.latency_ms) + " " + tr(S::kMs);
+      case kIdRunAhead:
+        return tr(set_.run_ahead <= 0 ? S::kOff : set_.run_ahead == 1 ? S::kRunAheadOne : S::kRunAheadTwo);
       case kIdLanguage:
         return set_.language == "auto" ? format(tr(S::kLanguageAuto), {language_name(system_language())})
                                        : language_name(set_.language);

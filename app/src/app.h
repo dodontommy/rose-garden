@@ -27,9 +27,11 @@
 #include "hud.h"
 #include "input.h"
 #include "machine.h"
+#include "pacing.h"
 #include "rank_story.h"
 #include "replay.h"
 #include "romset.h"
+#include "run_ahead.h"
 #include "screen.h"
 #include "screens.h"
 #include "settings.h"
@@ -138,6 +140,44 @@ class App {
   int frames_due();
   void run_frame(bool live);
   void update_picture();
+  // Play at the board's rate (pacing.h): the clock the loop goes by (the system's; the self-test's made-up one while
+  // it measures the loop, with its own vertical sync), the pacer, and whether this loop is paced (in play, not
+  // fast-forwarded, slowed or stepping).
+  SystemClock system_clock_;
+  PaceClock *clock_ = &system_clock_;
+  bool clock_vsync_ = true;  // the made-up clock's vertical sync
+  Pacer pacer_;
+  bool paced_ = false;
+  uint64_t loop_board_ns_ = 0;  // the time the loop's board frames took (the run-ahead not counted)
+  bool pacing_wanted() const;
+  bool vsync_on() const { return clock_ == &system_clock_ ? settings_.vsync : clock_vsync_; }
+  // The board's frames a second: its own rate, nudged by at most half a percent to keep the sound's queue at its
+  // target (and the queue dropped after a stall).
+  double board_rate();
+  // Run-ahead (Settings > Game; runner/run_ahead.h): the frames run ahead in this loop (0: none), and whether the
+  // last picture is the run-ahead's.
+  ibara::RunAhead ahead_;
+  int ahead_now_ = 0;
+  bool ahead_shown_ = false, ahead_failed_ = false;
+  // Each board frame's sound goes out once: the last frame whose sound has (a run-ahead's goes out before the real
+  // frame's, which is then not heard), whether the frame just run was heard, and the first frame run ahead that was.
+  uint64_t heard_until_ = 0;
+  bool frame_heard_ = false;
+  int ahead_heard_from_ = 0;
+  // What this computer takes: a board frame, a run-ahead's quick save and load, and a frame run ahead (more than a
+  // real one: the recompiler makes again what it made from code the board went back over), all as measured lately;
+  // and the board frames measured.
+  double frame_ns_avg_ = 0, quick_ns_avg_ = 0, ahead_frame_ns_avg_ = 0;
+  uint64_t frames_measured_ = 0;
+  // The most frames run-ahead runs here at full speed (2 until enough is measured); and those it runs now.
+  int run_ahead_most() const;
+  int run_ahead_wanted() const;
+  void run_ahead_now();  // after the loop's frames
+  // The input-delay group's (input_delay_selftest.cpp): before each board frame, after it, and once a loop.
+  void add_input_delay_steps();
+  void input_delay_inputs();
+  void input_delay_after_frame();
+  void input_delay_tick();
   void render();   // into the canvas, which stays the render target
   void present();  // the canvas onto the window, and the screenshot's note over it
   bool ensure_canvas();

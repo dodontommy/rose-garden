@@ -88,6 +88,9 @@ class Engine {
   void ram_written(uint32_t phys, uint32_t size);
   // Every block is forgotten (the CPU's state was loaded, or the code memory is full).
   void forget_all();
+  // The code model cut back to `size` entries (Machine::quick_load): the blocks made from entries past it go; the
+  // others were made from entries that are as they were. Every link is looked up again (the hash table went back).
+  void code_cut(size_t size);
 
   Stepper &stepper() { return stepper_; }
   Sh3 &cpu() { return cpu_; }
@@ -172,6 +175,10 @@ class Engine {
   uint32_t table_gen_ = 1;  // moves on whenever a block is forgotten (links found before are not trusted)
   size_t model_size_ = 0;   // the code model's size when last seen (smaller: it was reset)
   bool blocks_cache_timing_ = false;
+  // The keys of the blocks made since the last code_cut or forget_all; past kMadeKept, none (every block looked at).
+  static constexpr size_t kMadeKept = 65536;
+  std::vector<uint64_t> made_since_cut_;
+  bool made_overflowed_ = false;
   BlockRunner *runner_ = nullptr;
   bool blocks_on_ = true;
   uint32_t link_budget_ = kNoLinkBudget;

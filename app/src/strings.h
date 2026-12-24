@@ -444,6 +444,12 @@ namespace rg {
   X(Rot180) \
   X(Rot270) \
   X(Rot90) \
+  X(RunAhead) \
+  X(RunAheadNote) \
+  X(RunAheadOne) \
+  X(RunAheadSlow) \
+  X(RunAheadSlowAll) \
+  X(RunAheadTwo) \
   X(SaveKey) \
   X(SaveState) \
   X(SaveStateNote) \

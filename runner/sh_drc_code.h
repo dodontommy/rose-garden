@@ -65,6 +65,17 @@ class ShDrcCode {
 
   void save(StateWriter &w) const;
   void load(StateReader &r);
+  // How many times it has changed (compiled, reset, loaded or put back). Not state.
+  uint64_t changes() const { return changes_; }
+
+  // Machine's quick state: from mark() on, the changes are kept so back() can undo them. Compiling only adds entries
+  // after the mark's size and changes the hash table, so going back cuts the entries off and undoes the hash table's
+  // changes; after a reset or a load the model as it was then is kept whole. back() returns false in that case (the
+  // entries before the mark's size were not kept as they were: an engine forgets what it made from them), true when
+  // it only cut. unmark() stops keeping. None of this is state.
+  void mark();
+  bool back();
+  void unmark();
 
  private:
   // A map from a PC to an index in descs_, open-addressed (the recompiler's hash table is looked up at every jump).
@@ -91,6 +102,7 @@ class ShDrcCode {
       return find(pc, at);
     }
     void set(uint32_t pc, uint32_t at);
+    void erase(uint32_t pc);
     size_t size() const { return count_; }
     template <class F>
     void for_each(F f) const {
@@ -107,8 +119,22 @@ class ShDrcCode {
     size_t count_ = 0;
   };
 
+  void stash();
+
   std::vector<Desc> descs_;  // every block's instructions, block after block
   PcMap hash_;               // sequence head PC -> its index in descs_
+  uint64_t changes_ = 0;
+  // mark() and back().
+  struct Undo {
+    uint32_t pc = 0, at_plus_one = 0;  // the hash table's entry for pc before a compile set it (0: none)
+  };
+  bool marked_ = false;
+  uint32_t mark_size_ = 0;
+  std::vector<Undo> undo_;
+  bool stashed_ = false;  // reset or loaded since the mark: the model as it was then
+  size_t stash_undo_ = 0;
+  std::vector<Desc> stash_descs_;
+  PcMap stash_hash_;
 };
 
 }  // namespace ibara

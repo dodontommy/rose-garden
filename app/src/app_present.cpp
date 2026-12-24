@@ -59,6 +59,7 @@ UiState App::ui_state() const {
   }
   s.machine_running = machine_ != nullptr;
   s.cpu_engine = machine_ ? engine_use_ : CpuEngineUse::kNone;
+  s.run_ahead_most = run_ahead_most();
   s.machine_frame = machine_ ? machine_->frame() : 0;
   s.game_tex = game_tex_;
   s.game_drawn = game_drawn_;

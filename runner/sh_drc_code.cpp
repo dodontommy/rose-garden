@@ -88,9 +88,73 @@ void ShDrcCode::PcMap::set(uint32_t pc, uint32_t at) {
   }
 }
 
+// Linear probing's deletion: the entries after it in its run move back where a lookup would no longer reach them.
+void ShDrcCode::PcMap::erase(uint32_t pc) {
+  if (slots_.empty()) return;
+  const size_t mask = slots_.size() - 1;
+  size_t i = hash(pc) & mask;
+  for (;; i = (i + 1) & mask) {
+    if (slots_[i].at_plus_one == 0) return;
+    if (slots_[i].pc == pc) break;
+  }
+  for (size_t j = (i + 1) & mask; slots_[j].at_plus_one != 0; j = (j + 1) & mask) {
+    const size_t home = hash(slots_[j].pc) & mask;
+    // It stays when its home lies after the hole, up to where it is (cyclically).
+    const bool stays = i <= j ? (i < home && home <= j) : (i < home || home <= j);
+    if (stays) continue;
+    slots_[i] = slots_[j];
+    i = j;
+  }
+  slots_[i] = Slot{};
+  --count_;
+}
+
+void ShDrcCode::stash() {
+  if (!marked_ || stashed_) return;
+  stash_descs_ = descs_;
+  stash_hash_ = hash_;
+  stash_undo_ = undo_.size();
+  stashed_ = true;
+}
+
 void ShDrcCode::reset() {
+  stash();
+  ++changes_;
   descs_.clear();
   hash_.clear();
+}
+
+void ShDrcCode::mark() {
+  marked_ = true;
+  mark_size_ = static_cast<uint32_t>(descs_.size());
+  undo_.clear();
+  stashed_ = false;
+  stash_descs_.clear();
+  stash_hash_.clear();
+}
+
+void ShDrcCode::unmark() {
+  mark();
+  marked_ = false;
+}
+
+bool ShDrcCode::back() {
+  const bool cut = !stashed_;
+  if (stashed_) {
+    descs_ = std::move(stash_descs_);
+    hash_ = std::move(stash_hash_);
+    undo_.resize(stash_undo_);
+  }
+  for (auto it = undo_.rbegin(); it != undo_.rend(); ++it) {
+    if (it->at_plus_one)
+      hash_.set(it->pc, it->at_plus_one - 1);
+    else
+      hash_.erase(it->pc);
+  }
+  descs_.resize(mark_size_);
+  ++changes_;
+  mark();
+  return cut;
 }
 
 bool ShDrcCode::next(uint32_t at, uint32_t &following) const {
@@ -100,6 +164,7 @@ bool ShDrcCode::next(uint32_t at, uint32_t &following) const {
 }
 
 void ShDrcCode::compile(uint32_t startpc, Sh3Bus &bus) {
+  ++changes_;
   // drc_frontend_base::do_describe_code: walk the code from startpc and from every branch target inside the window,
   // each walk ending at a sequence end, the window's edge or code already described.
   struct Slot {
@@ -174,6 +239,10 @@ void ShDrcCode::compile(uint32_t startpc, Sh3Bus &bus) {
       const bool exists = hash_.contains(d.pc);
       if (override || !exists || i == first) {
         if (exists && i == first) override = true;
+        if (marked_ && !stashed_) {
+          uint32_t was = 0;
+          undo_.push_back({d.pc, hash_.find(d.pc, was) ? was + 1 : 0});
+        }
         hash_.set(d.pc, i);
         d.flags |= kHead;
         // validate this code block if we're not pointing into ROM
@@ -202,6 +271,8 @@ void ShDrcCode::save(StateWriter &w) const {
 }
 
 void ShDrcCode::load(StateReader &r) {
+  stash();
+  ++changes_;
   r.vec(descs_);
   std::vector<HashEntry> hash;
   r.vec(hash);

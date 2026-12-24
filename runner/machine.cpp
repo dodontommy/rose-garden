@@ -52,7 +52,8 @@ Machine::Machine(Roms roms, const RtcTime &clock)
       picture_(static_cast<size_t>(kScreenWidth) * kScreenHeight, 0),
       drawn_(picture_.size(), 0),
       bus_(std::make_unique<Cv1kBus>(*roms_.game, roms_.program, work_ram_, roms_.nand, roms_.sound, clock)),
-      cpu_(std::make_unique<Sh3>(*bus_)) {
+      cpu_(std::make_unique<Sh3>(*bus_)),
+      crc_unseen_(kWorkRamSize >> Cv1kBus::kRamPageShift, 0) {
   bus_->attach(*cpu_);
   bus_->reset();
   cpu_->reset();
@@ -182,8 +183,10 @@ uint32_t Machine::ram_crc() const {
   std::vector<uint8_t> &written = bus_->ram_written();
   page_crc_.resize(written.size());
   for (size_t i = 0; i < written.size(); ++i) {
-    if (!written[i]) continue;
+    if (!written[i] && !crc_unseen_[i]) continue;
+    note_unseen(i);  // a flag the quick state has not seen yet
     written[i] = 0;
+    crc_unseen_[i] = 0;
     page_crc_[i] = crc32_page(work_ram_.data() + i * kCrcPageSize);
   }
   return crc32_of_pages(page_crc_.data(), page_crc_.size());

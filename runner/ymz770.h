@@ -11,6 +11,7 @@
 // only then changes the registers. The periodic stream updates in between only produce samples the same way, so the
 // samples depend only on each write's time; the runner produces them at the writes and at the end of the run.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -54,6 +55,11 @@ class Ymz770 {
   }
   // Samples produced so far.
   uint64_t samples_done() const { return next_sample_; }
+  // Forgets the last `n` samples kept (at most all of them): those of frames a quick state goes back over
+  // (Machine::quick_load).
+  void drop_speaker(uint64_t n) {
+    speaker_.resize(speaker_.size() - static_cast<size_t>(std::min<uint64_t>(n, speaker_.size())));
+  }
 
   // Save states (state.h, machine_state.cpp): the registers, channels, sequences and decoders, and the stream's
   // position. The speaker's kept samples are output, not state: a load leaves them as they are.

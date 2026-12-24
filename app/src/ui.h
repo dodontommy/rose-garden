@@ -115,6 +115,7 @@ struct UiState {
   bool set_given = false;        // on the command line, as the launcher's Easy Setup does: the guide says nothing of it
   bool machine_running = false;  // a machine exists (the set is good)
   CpuEngineUse cpu_engine = CpuEngineUse::kNone;  // what runs its CPU
+  int run_ahead_most = 2;  // the most frames run-ahead holds at full speed on this computer (App::run_ahead_most)
   uint64_t machine_frame = 0;
   SDL_Texture *game_tex = nullptr;  // the live picture, upright 240 x 320
   bool game_drawn = false;          // the game has drawn something

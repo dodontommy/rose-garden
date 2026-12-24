@@ -55,6 +55,8 @@ struct App::SelfTest {
   // The canvas is the size of the made-up screen the window is on in full screen, not test_canvas_ (the guide's
   // screen page, selftest_first_run_screen.cpp).
   bool canvas_follows_screen = false;
+  // The input-delay start's measures: run-ahead as set, whatever this computer's speed (App::run_ahead_most).
+  bool run_ahead_any = false;
 
   SDL_JoystickID pad_id = 0;  // the virtual pad that presses fire and walks the menus
   SDL_Joystick *pad = nullptr;

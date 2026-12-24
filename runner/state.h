@@ -5,6 +5,10 @@
 // The bytes are for this build of the machine: each device writes its own fields in a fixed order, and a snapshot
 // starts with a version that changes whenever that order does. Large memories (work RAM, the blitter's video RAM)
 // are written run-length coded, so the mostly empty video RAM costs little; the program compresses the whole.
+//
+// A quick state (Machine::Snapshot, for the program's run-ahead) is the same fields kept in memory, but for the large
+// memories (work RAM, the cache RAM, the video RAM, the code model): those the snapshot keeps itself, copying only
+// what was written since, so a snapshot and its restore take well under a millisecond.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -22,7 +26,9 @@ struct StateError : std::runtime_error {
 
 class StateWriter {
  public:
-  explicit StateWriter(std::vector<uint8_t> &out) : out_(out) {}
+  // `quick`: a snapshot in memory (Machine::Snapshot): the large memories are left out.
+  explicit StateWriter(std::vector<uint8_t> &out, bool quick = false) : quick(quick), out_(out) {}
+  const bool quick;
 
   void bytes(const void *p, size_t n) {
     const auto *b = static_cast<const uint8_t *>(p);
@@ -50,7 +56,8 @@ class StateWriter {
 
 class StateReader {
  public:
-  StateReader(const uint8_t *data, size_t size) : p_(data), end_(data + size) {}
+  StateReader(const uint8_t *data, size_t size, bool quick = false) : quick(quick), p_(data), end_(data + size) {}
+  const bool quick;  // as StateWriter's
 
   void bytes(void *p, size_t n) {
     if (static_cast<size_t>(end_ - p_) < n) throw StateError("the state is cut short");

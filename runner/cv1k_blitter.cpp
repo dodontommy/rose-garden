@@ -152,6 +152,13 @@ inline void blend(Clr &s, const Clr &d, uint8_t s_alpha, uint8_t d_alpha) {
 
 constexpr int64_t kVramPixels = int64_t{Cv1kBlitter::kVramWidth} * Cv1kBlitter::kVramHeight;
 
+// Marks the chunks of the video RAM pixels `dst` to `end` - 1 lie in as written (Cv1kBlitter::vram_written); none
+// without a list (ibara-blit's draws into a video RAM of their own).
+inline void mark_written(uint8_t *written, int64_t dst, int64_t end) {
+  if (written == nullptr || dst >= end) return;
+  for (int64_t c = dst >> Cv1kBlitter::kWrittenShift; c <= (end - 1) >> Cv1kBlitter::kWrittenShift; ++c) written[c] = 1;
+}
+
 #if IBARA_BLIT_SIMD
 // The fast path's arithmetic: blend() above, four pens at a time (cv1k_blit_simd.h; ibara-blit prove compares the
 // two for every channel value).
@@ -338,6 +345,7 @@ void draw_rows(uint32_t *vram, const Rect &clip, const DrawParams &p) {
       gfx2 += FlipX ? -skip : skip;
     }
     end = std::min(end, kVramPixels);
+    mark_written(p.written, dst, end);
 #if IBARA_BLIT_SIMD
     if constexpr (Fast) {
       if (dst >= end) continue;
@@ -459,7 +467,10 @@ const char *Cv1kBlitter::fast_path_name() {
 
 // device_start: the video RAM and the firmware buffer are zeroed (bitmap_t::allocate clears to 0), no version.
 Cv1kBlitter::Cv1kBlitter(const std::vector<uint8_t> &ram)
-    : ram_(ram), vram_(static_cast<size_t>(kVramPixels), 0), firmware_(kFirmwareBytes, 0) {
+    : ram_(ram),
+      vram_(static_cast<size_t>(kVramPixels), 0),
+      vram_written_(static_cast<size_t>(kVramPixels >> kWrittenShift), 1),
+      firmware_(kFirmwareBytes, 0) {
   clip_ = {0, kVramWidth - 1, 0, kVramHeight - 1};
 }
 
@@ -625,6 +636,7 @@ void Cv1kBlitter::upload(uint32_t &addr) {
   const uint32_t dimy = (read_word(addr) & 0x0fffu) + 1;
   for (uint32_t y = 0; y < dimy; y++) {
     int64_t dst = int64_t{dst_y_start + y} * kVramWidth + dst_x_start;
+    mark_written(vram_written_.data(), dst, std::min<int64_t>(dst + dimx, kVramPixels));
     for (uint32_t x = 0; x < dimx; x++, dst++) {
       const uint32_t pendat = read_word(addr);
       if (dst >= kVramPixels) continue;
@@ -665,6 +677,7 @@ void Cv1kBlitter::draw(uint32_t &addr) {
   p.dimx = (w & 0x1fff) + 1;
   p.dimy = (h & 0x0fff) + 1;
   p.flipy = flipy;
+  p.written = vram_written_.data();
   // tint_to_clr: biases 0..0x80..0xff become 0..0x20..0x3f; 0x20 is 100%.
   p.tint = {static_cast<uint8_t>((tint_r & 0xff) >> 2), static_cast<uint8_t>(((tint_gb >> 8) & 0xff) >> 2),
             static_cast<uint8_t>((tint_gb & 0xff) >> 2)};

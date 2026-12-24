@@ -62,7 +62,18 @@ int App::frames_due() {
     frame_credit_ -= static_cast<int>(frame_credit_);
     return n;
   }
-  if (audio_.ok()) {
+  rate = board_rate();
+  frame_credit_ += dt * rate;
+  int n = static_cast<int>(frame_credit_);
+  frame_credit_ -= n;
+  if (n > 4) n = 4;
+  return n;
+}
+
+double App::board_rate() {
+  double rate = kFrameRate;
+  // The self-test's made-up clock runs faster than the sound plays: its loops keep the board's own rate.
+  if (audio_.ok() && clock_ == &system_clock_) {
     const int queued = audio_.queued();
     if (queued > 6 * queue_target_) {
       audio_.clear();  // far behind (after a stall): drop the backlog rather than play it late
@@ -72,11 +83,62 @@ int App::frames_due() {
     }
     rate *= 1.0 + std::clamp((queue_target_ - queued_avg_) / queue_target_ * 0.01, -0.005, 0.005);
   }
-  frame_credit_ += dt * rate;
-  int n = static_cast<int>(frame_credit_);
-  frame_credit_ -= n;
-  if (n > 4) n = 4;
-  return n;
+  return rate;
+}
+
+bool App::pacing_wanted() const {
+  if (!machine_ || mode_ != Mode::kGame || fast_ || slow_ || stepping_ || restart_.on || legacy_loop_) return false;
+  // Under --selftest the board runs a frame a loop as fast as it goes, but while the self-test measures the loop on
+  // its made-up clock.
+  return !selftest_mode() || clock_ != &system_clock_;
+}
+
+int App::run_ahead_most() const {
+  // Full speed: the board's frames and the run-ahead's (and its quick save and load) in 85% of a board frame's time,
+  // by what they took here lately, the rest for the picture. Until enough is measured, everything is offered.
+  if (ahead_failed_) return 0;
+  if (frames_measured_ < 300 || (st_ && st_->run_ahead_any)) return ibara::RunAhead::kMaxFrames;
+  const double budget = 0.85e9 / kFrameRate;
+  const double quick = quick_ns_avg_ > 0 ? quick_ns_avg_ : 0.25 * frame_ns_avg_;
+  const double ahead = ahead_frame_ns_avg_ > 0 ? ahead_frame_ns_avg_ : 2 * frame_ns_avg_;
+  int most = 0;
+  for (int n = 1; n <= ibara::RunAhead::kMaxFrames; ++n)
+    if (frame_ns_avg_ + quick + n * ahead <= budget) most = n;
+  return most;
+}
+
+int App::run_ahead_wanted() const {
+  // Not for a replay watched (there is no press to answer), nor out of play.
+  if (player_ || mode_ != Mode::kGame) return 0;
+  return std::min(settings_.run_ahead, run_ahead_most());
+}
+
+void App::run_ahead_now() {
+  const bool fresh = !machine_->has_quick_state();
+  if (!ahead_.run(*machine_, ahead_now_)) {
+    // No memory for its copies: run-ahead is off for this run, and the sound held back for it is played.
+    ahead_failed_ = true;
+    ahead_shown_ = false;
+    warn("run-ahead is off: there is no memory for its copy of the board");
+    return;
+  }
+  ahead_shown_ = true;
+  const ibara::RunAhead::Times &t = ahead_.last();
+  // Not the first save's, which copies the whole board, nor one far past the rest (after a state loaded, which marks
+  // the whole board written).
+  const double q = static_cast<double>(t.save_ns + t.load_ns);
+  if (!fresh && !(quick_ns_avg_ > 0 && q > 8 * quick_ns_avg_))
+    quick_ns_avg_ = quick_ns_avg_ == 0 ? q : quick_ns_avg_ + (q - quick_ns_avg_) * 0.01;
+  const double a = static_cast<double>(t.frames_ns) / ahead_now_;
+  if (!fresh) ahead_frame_ns_avg_ = ahead_frame_ns_avg_ == 0 ? a : ahead_frame_ns_avg_ + (a - ahead_frame_ns_avg_) / 256.0;
+  // The sound heard: as far ahead as the picture, each frame's once (the real frames' already heard go unheard:
+  // run_frame).
+  const uint64_t last = machine_->frame();
+  ahead_heard_from_ = ahead_now_;
+  for (int i = ahead_now_ - 1; i >= 0 && last + 1 + static_cast<uint64_t>(i) > heard_until_; --i) ahead_heard_from_ = i;
+  for (int i = ahead_heard_from_; i < ahead_now_; ++i)
+    if (!audio_.push(ahead_.sound(i)) && st_) st_->push_failed = true;
+  heard_until_ = std::max(heard_until_, last + static_cast<uint64_t>(ahead_now_));
 }
 
 void App::run_frame(bool live) {
@@ -91,11 +153,24 @@ void App::run_frame(bool live) {
     player_->apply(*machine_);  // a replay: the inputs it recorded, not the player's
   } else {
     // The self-tests' presses, by the frame; nothing outside them.
-    if (st_) ach_inputs(), versus_inputs(), games_gadget_inputs(), games_ach_inputs(), session_inputs(), drop_inputs();
+    if (st_)
+      ach_inputs(), versus_inputs(), games_gadget_inputs(), games_ach_inputs(), session_inputs(), drop_inputs(),
+          input_delay_inputs();
     input_.apply(*machine_, live);
     rec_.note(*machine_);  // what the board is given, frame by frame, for the credit's replay
   }
-  machine_->run_frame();
+  {
+    // What a board frame takes here (after the boot's first heavy frames), for the run-ahead's offer.
+    const uint64_t t0 = SDL_GetTicksNS();
+    machine_->run_frame();
+    const uint64_t dt = SDL_GetTicksNS() - t0;
+    loop_board_ns_ += dt;
+    if (machine_->frame() > 120 && !restart_.on) {
+      const double d = static_cast<double>(dt);
+      frame_ns_avg_ = frames_measured_ == 0 ? d : frame_ns_avg_ + (d - frame_ns_avg_) / 256.0;
+      ++frames_measured_;
+    }
+  }
   story_.after_frame(*machine_);  // reads; changes nothing
   const bool plain = !player_ && earns(rec_);
   gadgets_.after_frame(*machine_, SDL_GetTicksNS(), plain);  // they read; they change nothing
@@ -104,9 +179,20 @@ void App::run_frame(bool live) {
   ach_.after_frame(*machine_, plain);  // reads too; reports a plain credit's
   sound_.clear();
   machine_->take_sound(sound_);
+  // Heard already when a run-ahead played it (run_ahead_now: at most its frames back); a board that went back (a
+  // state loaded, a new credit) or on is heard from where it is.
+  {
+    const uint64_t f = machine_->frame();
+    if (f + ibara::RunAhead::kMaxFrames <= heard_until_ || f > heard_until_ + 1) heard_until_ = f - 1;
+    frame_heard_ = f > heard_until_;
+    heard_until_ = std::max(heard_until_, f);
+  }
+  if (st_) input_delay_after_frame();
   const bool slow = slow_ && !fast_ && live;
   if (fast_ || (stepping_ && live)) {
     audio_.clear();  // fast-forward and frame advance are silent
+  } else if (!frame_heard_) {
+    // heard from the run-ahead
   } else if (slow) {
     std::vector<int16_t> twice(sound_.size() * 2);
     for (size_t i = 0; i < sound_.size(); ++i) twice[2 * i] = twice[2 * i + 1] = sound_[i];
@@ -125,7 +211,8 @@ void App::run_frame(bool live) {
 void App::update_picture() {
   // The board draws 320 x 240; MAME shows it turned 270 degrees (ROT270), so the player sees it upright, 240 x 320:
   // the board's right edge is the top of the picture.
-  const std::vector<uint32_t> &src = machine_->screen();
+  // With run-ahead, the picture of the last frame it ran ahead.
+  const std::vector<uint32_t> &src = ahead_shown_ ? ahead_.screen() : machine_->screen();
   constexpr int SW = ibara::Machine::kScreenWidth;
   bool any = false;
   for (int y = 0; y < kGameHeight; ++y)
@@ -208,9 +295,29 @@ int App::run_loop() {
 
   while (!quit_) {
     ++ui_frames_;
+    // Play at the board's rate (pacing.h): the loop waits for the moment to read the controls and run the frames due
+    // for the next refresh, so a press is read as late as it can be before the frame that takes it.
+    const bool paced = pacing_wanted();
+    if (paced != paced_) {
+      paced_ = paced;
+      pacer_.reset();
+      last_tick_ns_ = SDL_GetTicksNS();  // back to the old pace from now
+      frame_credit_ = 0;
+    }
+    Pacer::Plan plan;
+    if (paced) {
+      if (clock_ == &system_clock_ && (ui_frames_ % 120 == 1 || system_clock_.period() == 0)) {
+        const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
+        system_clock_.set_refresh_rate(m ? m->refresh_rate : 0.0f);
+      }
+      plan = pacer_.plan(*clock_, board_rate(), vsync_on());
+      clock_->wait_until(plan.start);
+      if (st_) input_delay_tick();
+    }
     ui_->set_time(ui_now());
     if (st_) selftest_tick();
     if (pump_events()) poke();
+    const uint64_t read_at = clock_->now();
     if (quit_) break;
     if (collect_art()) poke();
     {
@@ -236,6 +343,7 @@ int App::run_loop() {
           run_frame(false);
           ++ran;
         } while (!selftest_mode() && SDL_GetTicksNS() < until && machine_->frame() < restart_.show_at);
+        ahead_shown_ = false;
         audio_.clear();
         if (machine_->frame() >= restart_.show_at) {
           restart_.on = false;
@@ -252,15 +360,27 @@ int App::run_loop() {
         if (stepping_ && live && !fast_) {
           // Frame advance: the board stands still but for a frame each press of the key.
           for (; steps_ > 0 && !replay_done_; --steps_, ++ran) run_frame(live);
+          if (ran) ahead_shown_ = false;  // the frames stepped show themselves, not a run-ahead's from before
           steps_ = 0;
           last_tick_ns_ = SDL_GetTicksNS();
+        } else if (paced && live && !fast_ && !slow_) {
+          // The frames due for the refresh planned, then run-ahead's, whose picture and sound go out instead.
+          ahead_now_ = run_ahead_wanted();
+          loop_board_ns_ = 0;
+          for (int n = plan.frames; n > 0 && !replay_done_ && !(st_ && st_->stop_loop); --n, ++ran) run_frame(live);
+          if (ran && ahead_now_ && machine_) run_ahead_now();
+          if (ran && !ahead_now_) ahead_shown_ = false;
         } else {
           // A self-test that wants a picture of the frame just run ends the loop's frames there.
           for (int n = frames_due(); n > 0 && !replay_done_ && !(st_ && st_->stop_loop); --n, ++ran) run_frame(live);
+          if (ran) ahead_shown_ = false;
         }
       }
       if (ran) update_picture();
+      // Run-ahead's copy of the board, given back when it is turned off.
+      if (settings_.run_ahead == 0 && machine_ && machine_->has_quick_state()) machine_->drop_quick_state();
     }
+    const uint64_t frames_done = clock_->now();
     if (tell_session()) poke();
     const bool draw = wants_draw(ran);
     if (draw) {
@@ -273,7 +393,24 @@ int App::run_loop() {
     }
     collect_screenshots();
     if (st_ && ran) selftest_after_frame(machine_->frame());
-    if (draw) present();
+    if (draw) {
+      // The picture handed to the renderer, and presented: once a loop, nothing else queued.
+      const uint64_t handed = clock_->now();
+      clock_->presenting();
+      present();
+      clock_->presented();
+      if (paced && ran) {
+        Pacer::Loop l;
+        l.plan = plan;
+        l.read = read_at;
+        l.frames_done = frames_done;
+        l.handed = handed;
+        l.presented = clock_->now();
+        l.first_frame = machine_ ? machine_->frame() + 1 - static_cast<uint64_t>(ran) : 0;
+        if (clock_ != &system_clock_) l.shown = static_cast<SimClock *>(clock_)->last_shown();
+        pacer_.done(l, loop_board_ns_);
+      }
+    }
     if (draw && !picture_logged_) {
       // The start's last stage: its first screen is up.
       picture_logged_ = true;
@@ -285,7 +422,9 @@ int App::run_loop() {
     }
     if (handle_actions()) poke();
     if (quit_) break;
-    if (!draw && idle_waits()) {
+    if (paced) {
+      // The pacer waits, at the top of the loop.
+    } else if (!draw && idle_waits()) {
       wait_idle();  // nothing moves: sleep until input comes, or the next thing due
     } else if (legacy_loop_) {
       // The loop as it was, measured under --selftest (no vsync there): held to a 60 Hz display as vsync held it.

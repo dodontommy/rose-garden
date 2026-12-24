@@ -520,6 +520,11 @@ uint64_t App::boot_hold_frame() const {
 }
 
 bool App::wants_draw(int ran) {
+  // Play paced: a picture for each loop that ran the board (or for a screenshot, or a note over it); else nothing is
+  // handed to the renderer, and the pacer waits.
+  if (paced_ && !pacer_.old_style && mode_ == Mode::kGame && !ran && !shot_wanted_ &&
+      (note_.empty() || SDL_GetTicksNS() - note_ns_ >= 2'900'000'000ull))
+    return false;
   if (!idle_waits() || legacy_loop_) return true;
   if (mode_ == Mode::kGame || restart_.on || shot_wanted_) return true;
   const uint64_t now = SDL_GetTicksNS();

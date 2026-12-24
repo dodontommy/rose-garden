@@ -188,3 +188,9 @@ clip-pace
 clip-disk-full
 clip-cancel
 tall-pink-gadget-sizes
+input-delay-measured
+input-delay-no-drop
+input-delay-game-frames
+run-ahead-exact
+run-ahead-setting
+run-ahead-frame-advance

@@ -84,6 +84,21 @@ void Ui::adjust(const Item &it, int dir) {
     case kIdGadgetBombs: set_.gadget_bombs = step3(set_.gadget_bombs, dir); break;
     case kIdGadgetBoss: set_.gadget_boss = step3(set_.gadget_boss, dir); break;
     case kIdGadgetPace: set_.gadget_pace = step3(set_.gadget_pace, dir); break;
+    case kIdRunAhead: {
+      // Off, 1 or 2 frames, as far as this computer holds them at full speed; from the next frame.
+      const int most = st_ ? st_->run_ahead_most : 2;
+      const int v = std::clamp(set_.run_ahead + dir, 0, std::max(0, std::min(most, 2)));
+      if (v == set_.run_ahead) {
+        if (dir > 0 && set_.run_ahead >= most && most < 2) {
+          play(UiSound::kLocked);
+          shake_t0_ = now_;
+          toast(tr(most == 0 ? S::kRunAheadSlowAll : S::kRunAheadSlow));
+        }
+        return;
+      }
+      set_.run_ahead = v;
+      break;
+    }
     case kIdCpuTiming:
       set_.cpu_cache_timing = !set_.cpu_cache_timing;
       // The board running now keeps its timing; a credit started from here takes the new one (App::start_machine).

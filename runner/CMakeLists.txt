@@ -4,6 +4,7 @@
 add_library(ibara-machine STATIC
   machine.cpp
   machine_state.cpp
+  run_ahead.cpp
   state.cpp
   game.cpp
   roms.cpp

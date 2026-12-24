@@ -1,0 +1,238 @@
+#include "pacing.h"
+
+#include <algorithm>
+#include <cmath>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <dwmapi.h>
+#include <intrin.h>
+#else
+#include <time.h>
+#endif
+
+namespace rg {
+namespace {
+
+constexpr uint64_t kStall = 250'000'000;  // a gap longer than this is a stall: play carries on rather than catch up
+constexpr int kMostFrames = 4;            // board frames one loop runs at most (after a slow one)
+
+}  // namespace
+
+// --- A thread's time on a processor ---
+
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+// The thread's cycles (QueryThreadCycleTime counts the processor's time-stamp counter while the thread runs), in
+// nanoseconds by the counter's rate, measured once against the performance counter.
+uint64_t thread_cpu_ns() {
+  static const double ns_per_cycle = [] {
+    LARGE_INTEGER f, q0, q1;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&q0);
+    const uint64_t t0 = __rdtsc();
+    SDL_Delay(30);
+    QueryPerformanceCounter(&q1);
+    const uint64_t t1 = __rdtsc();
+    const double seconds = static_cast<double>(q1.QuadPart - q0.QuadPart) / static_cast<double>(f.QuadPart);
+    return t1 > t0 && seconds > 0 ? seconds * 1e9 / static_cast<double>(t1 - t0) : 0.0;
+  }();
+  ULONG64 cycles = 0;
+  if (ns_per_cycle <= 0 || !QueryThreadCycleTime(GetCurrentThread(), &cycles)) return SDL_GetTicksNS();
+  return static_cast<uint64_t>(static_cast<double>(cycles) * ns_per_cycle);
+}
+#elif defined(_WIN32)
+uint64_t thread_cpu_ns() { return SDL_GetTicksNS(); }  // no time-stamp counter to read: the wall clock
+#else
+uint64_t thread_cpu_ns() {
+  timespec ts{};
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0) return SDL_GetTicksNS();
+  return static_cast<uint64_t>(ts.tv_sec) * 1'000'000'000ull + static_cast<uint64_t>(ts.tv_nsec);
+}
+#endif
+
+// --- The system's clock ---
+
+void SystemClock::wait_until(uint64_t t) {
+  const uint64_t n = now();
+  if (t > n) SDL_DelayPrecise(t - n);
+}
+
+void SystemClock::set_refresh_rate(float hz) {
+  period_ = hz >= 20.0f && hz <= 1000.0f ? static_cast<uint64_t>(std::llround(1e9 / static_cast<double>(hz))) : 0;
+}
+
+bool SystemClock::refresh_after(uint64_t t, uint64_t &at) {
+  compositor_ = false;
+#ifdef _WIN32
+  // The desktop compositor's clock: its last refresh and its period, in the performance counter's ticks, which SDL's
+  // own clock counts too (SDL_GetPerformanceCounter is QueryPerformanceCounter).
+  DWM_TIMING_INFO info{};
+  info.cbSize = sizeof info;
+  if (FAILED(DwmGetCompositionTimingInfo(nullptr, &info)) || info.qpcRefreshPeriod == 0 || info.qpcVBlank == 0)
+    return false;
+  const uint64_t freq = SDL_GetPerformanceFrequency(), counter = SDL_GetPerformanceCounter(), now_ns = now();
+  if (freq == 0) return false;
+  const auto to_ns = [freq](uint64_t ticks) {
+    return static_cast<uint64_t>(static_cast<double>(ticks) * 1e9 / static_cast<double>(freq));
+  };
+  const uint64_t period = to_ns(info.qpcRefreshPeriod);
+  // Its period must be the screen's the window is on (with screens of two rates the compositor keeps one clock).
+  if (period < 2'000'000 || period > 60'000'000) return false;
+  if (period_ && (period > period_ + period_ / 33 || period + period_ / 33 < period_)) return false;
+  const uint64_t since = counter > info.qpcVBlank ? to_ns(counter - info.qpcVBlank) : 0;
+  if (since > now_ns) return false;
+  const uint64_t vblank = now_ns - since;
+  at = t < vblank ? vblank : vblank + ((t - vblank) / period + 1) * period;
+  compositor_ = true;
+  return true;
+#else
+  (void)t;
+  (void)at;
+  return false;
+#endif
+}
+
+// --- The self-test's clock ---
+
+void SimClock::presenting() {
+  ++presents_;
+  const uint64_t t = now();
+  if (!vsync_) {
+    shown_ = t;
+    return;
+  }
+  // One picture deep: the one before still waiting is shown first.
+  if (pending_ > t) offset_ += pending_ - t;
+  pending_ = (now() / period_ + 1) * period_;
+  shown_ = pending_;
+}
+
+// --- The pacer ---
+
+void Pacer::reset() {
+  credit_ = 0;
+  last_target_ = 0;
+  next_due_ = 0;
+  presented_ = 0;
+}
+
+uint64_t Pacer::lead(int frames) const {
+  // Before anything is learnt: a few milliseconds, as a board frame and a picture take on a slow computer.
+  // The present's own usual time on top: a picture is handed early enough for its present to be done by the refresh
+  // (a present still going at the refresh looks like one that waited behind the picture before).
+  const uint64_t work = work_.n ? work_.high() : 4'000'000;
+  const uint64_t frame = frame_.n ? frame_.high() : 2'000'000;
+  const uint64_t present = present_.n >= 10 ? present_.median() : 0;
+  return work + static_cast<uint64_t>(std::max(0, frames - 1)) * frame + present + kMargin;
+}
+
+Pacer::Plan Pacer::plan(PaceClock &clock, double rate, bool vsync) {
+  const uint64_t now = clock.now();
+  const double frame_ns = 1e9 / rate;
+  Plan p;
+  if (!vsync && old_style) {
+    // The frames due by now; with none, a millisecond's rest first.
+    p.start = now;
+    p.frames = 0;
+    double c = credit_ + (last_target_ ? static_cast<double>(now - last_target_) / frame_ns : 1.0);
+    if (last_target_ && now > last_target_ + kStall) c = credit_ + 1.0;
+    p.frames = std::min(kMostFrames, static_cast<int>(c));
+    credit_ = std::min(c - p.frames, 1.0);
+    last_target_ = now;
+    if (p.frames == 0) p.start = now + 1'000'000;
+    return p;
+  }
+  if (!vsync) {
+    // No refresh to make: each frame when the board's clock says, the controls read just before. Behind it (after a
+    // slow loop), the frames due since, at most four; after a stall, from now.
+    const double t = static_cast<double>(now);
+    if (next_due_ == 0 || t > next_due_ + kStall) next_due_ = t;
+    p.start = static_cast<uint64_t>(next_due_);
+    p.frames = 1;
+    if (t > next_due_) p.frames = std::min(kMostFrames, 1 + static_cast<int>((t - next_due_) / frame_ns));
+    next_due_ += p.frames * frame_ns;
+    return p;
+  }
+  const uint64_t period = clock.period();
+  uint64_t next = 0;
+  bool known = !old_style && clock.refresh_after(now, next);
+  if (!known && !old_style && learnt_ && period && now >= learnt_) {
+    next = learnt_ + ((now - learnt_) / period + 1) * period;
+    known = true;
+  }
+  // The board's frames due by the refresh (or by now, when no refresh is known): its clock's credit since the last.
+  auto due = [&](uint64_t at) {
+    double c = credit_;
+    if (last_target_ == 0 || at > last_target_ + kStall)
+      c += 1;
+    else if (at > last_target_)
+      c += static_cast<double>(at - last_target_) / frame_ns;
+    const int n = std::min(kMostFrames, static_cast<int>(c));
+    credit_ = std::min(c - n, 1.0);
+    last_target_ = at;
+    return n;
+  };
+  if (!known || period == 0) {
+    // As the loop ran before: the frames due by now at once, the present waiting for the refresh. With none due yet
+    // nothing is drawn: the loop waits for the next one rather than spin (at most a millisecond more, as it rested
+    // before).
+    p.start = now;
+    p.frames = due(now);
+    if (p.frames == 0) p.start = now + static_cast<uint64_t>(std::clamp((1.0 - credit_) * frame_ns, 0.0, 1e6));
+    return p;
+  }
+  // The first refresh the loop can still make at all, and never the one the last picture is shown at (a picture late
+  // for its refresh waits in the swap chain for the next: planned for that one, the next picture would wait behind
+  // it, and so on, a refresh late for good). The last picture is shown at the first refresh after its present
+  // returned (a present that waited returned at the refresh the picture before it is shown at).
+  uint64_t early = next;
+  while (early < now + kMargin) early += period;
+  uint64_t last = 0;
+  bool shown_at = presented_ && clock.refresh_after(presented_, last);
+  if (!shown_at && presented_ && learnt_ && presented_ >= learnt_) {
+    last = learnt_ + ((presented_ - learnt_) / period + 1) * period;
+    shown_at = true;
+  }
+  if (shown_at)
+    while (early <= last) early += period;
+  // Then the first with room for the work the loops just past took, but less than a board frame past that one: a
+  // refresh further on would go without a new picture (at 60 Hz, every one gets one: a slow loop is not given a
+  // refresh more, it tries, and is late only if it is slow, as it would have shown the same picture twice anyway).
+  uint64_t target = early;
+  // (Half a refresh to spare: a display a little over 60 Hz has no refresh to give either.)
+  while (target < now + lead(1) &&
+         static_cast<double>(target + period + period / 2) <= static_cast<double>(early) + frame_ns)
+    target += period;
+  p.target = target;
+  p.frames = due(target);
+  p.start = p.frames ? std::max(now, target > lead(p.frames) ? target - lead(p.frames) : 0) : target;
+  return p;
+}
+
+void Pacer::done(const Loop &l, uint64_t board_ns) {
+  const int n = l.plan.frames;
+  if (n <= 0 || l.presented < l.read) return;
+  const uint64_t present = l.presented - l.handed;
+  // A present that waited returned at a refresh: the display's clock, where the system gives none.
+  const bool wait = waited(present);
+  if (wait && !old_style) learnt_ = l.presented;
+  presented_ = wait ? l.presented : l.handed;
+  present_.add(present);
+  const uint64_t per = board_ns / static_cast<uint64_t>(n);
+  frame_.add(per);
+  // A loop's work for one frame: up to the picture handed over.
+  uint64_t work = l.handed - l.read;
+  const uint64_t more = static_cast<uint64_t>(n - 1) * per;
+  work = work > more ? work - more : 0;
+  work_.add(work);
+  if (keep) {
+    kept.push_back(l);
+    if (kept.size() > 20000) kept.pop_front();
+  }
+}
+
+}  // namespace rg

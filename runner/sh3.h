@@ -146,12 +146,26 @@ class Sh3 {
   using Watch = std::function<void(const Sh3 &cpu, uint32_t pc)>;
   void set_watch(std::vector<uint32_t> pcs, Watch watch);
   const std::vector<uint32_t> &watched() const { return watched_; }
+  // While muted the watch is not called (the instructions stay watched, so nothing the recompiler made changes): for
+  // frames that are run and then undone (run_ahead.h), which the watch must not see as played.
+  void mute_watch(bool on) { watch_muted_ = on; }
   uint32_t r(int n) const { return s_.r[n & 15]; }
   uint32_t pr() const { return s_.pr; }
 
   // Save states (state.h, machine_state.cpp): every field that decides what the CPU does next.
   void save(StateWriter &w) const;
   void load(StateReader &r);
+  // The code model alone (a quick state leaves it out of save and load: Machine::quick_save), and how many times it
+  // has changed.
+  void save_code(StateWriter &w) const;
+  void load_code(StateReader &r);
+  uint64_t code_changes() const { return code_.changes(); }
+  // Machine's quick state: the code model marked, and put back as it was at the mark (ShDrcCode::back: true when
+  // only the entries compiled since were cut off).
+  void code_mark() { code_.mark(); }
+  bool code_back();
+  void code_unmark() { code_.unmark(); }
+  size_t code_size() const { return code_.size(); }
 
  private:
   friend struct recomp::Sh3Access;
@@ -369,6 +383,7 @@ class Sh3 {
   bool observe_ = false;  // a trace or a watch: the loops' one test before each instruction
   std::vector<uint32_t> watched_;
   Watch watch_;
+  bool watch_muted_ = false;  // mute_watch
   // One bit for each value of address bits 1-12: set where a watched instruction's are (none without a watch).
   static constexpr uint32_t kWatchFilterBits = 4096;
   std::array<uint64_t, kWatchFilterBits / 64> watch_filter_{};

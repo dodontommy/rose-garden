@@ -173,6 +173,7 @@ bool App::load_state(int slot) {
   gadgets_.reset(game_id(), opt_.data, h.gadgets);
   ach_.forget();  // the credit from here is casual: it reports nothing, and is not one followed from its start
   stepping_ = false;
+  ahead_shown_ = false;  // the state's own picture, not a run-ahead's from before it
   update_picture();
   hud_ = find_hud(machine_->work_ram());
   audio_.clear();

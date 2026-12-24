@@ -180,6 +180,8 @@ void App::start_machine(ibara::Roms roms) {
   std::fill(upright_.begin(), upright_.end(), 0u);
   SDL_UpdateTexture(game_tex_, nullptr, upright_.data(), kGameWidth * 4);
   game_drawn_ = false;
+  ahead_shown_ = false;
+  pacer_.reset();
   audio_.clear();
   input_.release_forced();
   test_frames_ = 0;

@@ -40,6 +40,9 @@ class CpuEngine {
   virtual void state_loaded() = 0;
   // The instructions watched changed (Machine::set_watch): no block may hold one from now on.
   virtual void watch_changed() = 0;
+  // Machine's quick state went back: work RAM written outside the CPU, and the code model cut back to `size` entries
+  // (ShDrcCode::back; those before it as they were), its hash table as it was.
+  virtual void code_cut(size_t size) = 0;
   // Its name, as the program shows it: "recompiler".
   virtual const char *name() const = 0;
   // A video frame begins (Machine::run_frame): the engine may spread its own work over frames.
@@ -74,6 +77,7 @@ class Machine {
   // Power-on state. Takes the ROM set it runs (which names its game, Roms::game) and the time the clock chip holds
   // at power-on.
   Machine(Roms roms, const RtcTime &clock);
+  ~Machine();
   Machine(const Machine &) = delete;
   Machine &operator=(const Machine &) = delete;
 
@@ -117,6 +121,8 @@ class Machine {
     cpu_->set_watch(std::move(pcs), std::move(watch));
     if (engine_) engine_->watch_changed();
   }
+  // While muted the watch is not called (Sh3::mute_watch); the run-ahead's frames, undone after, are run so.
+  void mute_watch(bool on) { cpu_->mute_watch(on); }
 
   // Work RAM in address order (big-endian memory as the SH-3 sees it).
   const std::vector<uint8_t> &work_ram() const { return work_ram_; }
@@ -194,11 +200,45 @@ class Machine {
   // machine half loaded. What the machine computes from it is the same as after load_state.
   void load_own_state(const std::vector<uint8_t> &state);
 
+  // The quick state, for going back a frame or two many times a second (the program's run-ahead, run_ahead.h): one
+  // snapshot kept in the machine. quick_save() takes it between two frames; quick_load() puts the machine back to it,
+  // as often as asked, until the next quick_save() (it throws StateError if none was taken). The same fields as
+  // save_state, so the machine runs on from it exactly as from a state saved and loaded; but it keeps its own copy of
+  // the large memories and copies only the parts written since, so each takes well under a millisecond (the first
+  // copies all, about 150 MB). The sound kept since the save (take_sound) is forgotten by the load. It changes
+  // nothing the machine computes.
+  void quick_save();
+  void quick_load();
+  void drop_quick_state();  // frees its memory
+  bool has_quick_state() const { return quick_ != nullptr; }
+  struct QuickStats {
+    uint64_t saves = 0, loads = 0;
+    uint64_t saved_bytes = 0, loaded_bytes = 0;  // the large memories' bytes copied
+    uint64_t code_loads = 0;                     // loads that put the code model back
+  };
+  QuickStats quick_stats() const;
+
  private:
   void load_state(const std::vector<uint8_t> &state, bool keep_before);
   uint32_t program_crc() const;  // the program ROM's CRC-32, worked out once
   mutable uint32_t program_crc_ = 0;
   mutable bool program_crc_known_ = false;
+  // The quick state: the fields save_state writes, in its order, but the large memories, which are copied apart where
+  // written since (each has a flag per chunk, set by every write there and cleared here).
+  struct Quick {
+    std::vector<uint8_t> fields;     // a quick StateWriter's
+    uint64_t code_changes = 0;       // the code model's count of changes at the save (marked there: ShDrcCode::mark)
+    uint64_t samples = 0;            // the sound chip's samples done
+    std::vector<uint8_t> work_ram, cache_ram;
+    std::vector<uint32_t> vram;
+    // Pages of work RAM written since the last quick save or load whose written flag ram_crc has cleared.
+    std::vector<uint8_t> ram_unseen;
+    bool saved = false;
+    QuickStats stats;
+  };
+  Quick &quick();
+  // ram_crc clears page `page`'s written flag: the quick state is told, if it has not seen it.
+  void note_unseen(size_t page) const;
   Roms roms_;
   std::vector<uint8_t> work_ram_;
   std::vector<uint32_t> picture_, drawn_;
@@ -209,6 +249,10 @@ class Machine {
   uint64_t rtc_ticks_ = 0;  // seconds the clock chip has counted since power-on
   bool frame_end_ram_read_ = true;
   mutable std::vector<uint32_t> page_crc_;  // ram_crc's part for each page of work RAM, as it was last hashed
+  // Pages of work RAM written, or put back by quick_load, since ram_crc last hashed them, whose written flag the quick
+  // state has cleared.
+  mutable std::vector<uint8_t> crc_unseen_;
+  std::unique_ptr<Quick> quick_;
   std::unique_ptr<CpuEngine> engine_;       // last: it runs on the parts above, and goes before them
 };
 

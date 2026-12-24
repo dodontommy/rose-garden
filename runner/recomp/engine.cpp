@@ -36,6 +36,8 @@ void Engine::forget_all() {
   std::fill(code_map_.begin(), code_map_.end(), uint8_t{0});
   for (auto &v : region_blocks_) v.clear();
   std::fill(hot_.begin(), hot_.end(), Hot{});
+  made_since_cut_.clear();
+  made_overflowed_ = false;
   ++table_gen_;
   ++stats_.flushes;
 }
@@ -93,6 +95,13 @@ Block *Engine::insert(std::unique_ptr<Block> made) {
     }
   }
   const uint64_t k = key(b->pc, b->at);
+  if (blocks_cache_timing_ && !made_overflowed_) {
+    made_since_cut_.push_back(k);
+    if (made_since_cut_.size() > kMadeKept) {
+      made_since_cut_.clear();
+      made_overflowed_ = true;
+    }
+  }
   blocks_[k] = std::move(made);
   hot_[hot_index(k)] = Hot{k, b};
   return b;
@@ -114,6 +123,21 @@ void Engine::erase(uint64_t k) {
   if (h.key == k) h = Hot{};
   blocks_.erase(it);
   ++table_gen_;  // links to it are not trusted any more
+}
+
+void Engine::code_cut(size_t size) {
+  // A block past `size` was made since the mark the model went back to, and so since the last cut.
+  if (blocks_cache_timing_) {
+    std::vector<uint64_t> all;
+    if (made_overflowed_)
+      for (const auto &[k, b] : blocks_) all.push_back(k);
+    for (const uint64_t k : made_overflowed_ ? all : made_since_cut_)
+      if (auto it = blocks_.find(k); it != blocks_.end() && it->second->at >= size) erase(k);
+  }
+  made_since_cut_.clear();
+  made_overflowed_ = false;
+  ++table_gen_;
+  model_size_ = size;
 }
 
 // The code model only grows while the CPU runs; smaller, it was reset (a state load, a reset), and the blocks that

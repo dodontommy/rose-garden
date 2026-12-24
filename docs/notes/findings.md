@@ -3205,3 +3205,120 @@ and tried on the Mac only (Apple Clang); the C++ is plain standard C++ and the g
   matches its reference; m0 and the pace cases pass as they are. `checks/harness.toml` needs MAME and was not run
   here. GUESS: the references were made on Windows, whose `time.localtime` applies today's daylight-saving rules to
   2005 (it began on 13 March under them, on 3 April in 2005), where macOS's time zone data has 2005's own.
+
+## From a press to the picture (the `input-delay` task, 2026-12-23)
+
+Measured on this PC (Windows 11, the program's own loop, `RoseGardenCheck.exe --selftest`, group `input-delay`; every
+number below is in `OUT/input-delay.json` of a run). The window is hidden there, so the display is a made-up one
+(`SimClock`, `app/src/pacing.h`): the program's own clock plus the time a present waits, refreshes every 1/60 or
+1/144 s, the swap chain one picture deep (a picture handed waits for the next refresh; a second one handed before it
+is shown waits for the first). Its time is the loop thread's own time on a processor (`thread_cpu_ns`: the
+thread's cycles on Windows, `CLOCK_THREAD_CPUTIME_ID` elsewhere) plus the waits it asks for, so the self-test's other
+groups, run side by side, do not stall it (by wall time they did: loops of up to half a second); alone, the numbers are
+the same either way. Presses are real key events of player 1's D (the bound key, through SDL's queue, the
+program's own input path), at times spread over the refresh by the golden ratio, 40 or so a configuration. For each:
+when the loop read the controls, when its board frames were done, when the picture was handed to the renderer, when
+the present returned, and the refresh it is shown at.
+
+**The time from a press to the refresh that shows the frame that took it** (mean, 95th percentile; one run):
+
+| loop | 60 Hz, vsync | 144 Hz, vsync | 60 Hz, no vsync |
+| --- | --- | --- | --- |
+| before (frames due when the loop came round, the present waiting) | 41.6 ms (2.49 refreshes), 49.4 | 22.0 ms, 29.1 | 11.1 ms, 19.0 |
+| now, the display's refreshes known | 12.1 ms (0.72 refreshes), 19.8 | 12.8 ms, 17.6 | 10.4 ms, 18.0 |
+| now, the refreshes only learnt from presents | 13.6 ms, 21.8 | | |
+| now, run-ahead 2 | 21.5 ms, 40.8 (the picture 2 frames on: the game's answer 33.3 ms sooner) | | |
+
+The owner's Mac (Apple Silicon, the same group there, its board frame 5 ms): before 41.1 ms, 48.8 at 60 Hz; now
+17.1, 24.6; refreshes learnt 22.5, 33.1; no vsync 15.8 before, 13.7 now; run-ahead offered up to 1 there (27.2 ms to
+its picture, one frame on: the game's answer 10.6 against 17.1 without). By wall time its hidden window's presents
+took 2–3.5 ms; by the thread's time 0.6.
+
+- **Before**, at 60 Hz: the controls were read on average 8.3 ms after the press (the loop comes round once a
+  refresh), the board took 2–3 ms, and then the present waited 14 ms for a refresh and the picture another 16.5 for
+  the one after: the loop ran just after a refresh and handed its picture behind the one still waiting, so every
+  picture was a refresh late. At 144 Hz the waits are shorter but the same in kind (3.2 refreshes).
+- **Now** (`Pacer`, `app/src/pacing.cpp`): the loop plans for a refresh. It reads the controls and runs the board's
+  frames due by that refresh (by the board's clock, 60.024 Hz nudged by at most half a percent to keep the sound's
+  queue where it should be, as before) as late as that refresh can still be made: the lead is the third longest of
+  the last two seconds' loops (read to picture handed over), plus a present's usual time (the median of the last
+  two seconds', 0.1 ms here, 2–3.5 ms on the Mac's hidden window), plus 1 ms; so one slow frame that comes back is
+  allowed for and a single stall of the system is not carried for two seconds. It never plans for the refresh the
+  last picture is shown at (a late picture would otherwise push every one after it a refresh late), and never gives
+  up a refresh that would carry a new picture for more room (at 60 Hz every refresh gets one: with a lead longer than
+  the time left, the loop starts at once and tries; at 144 Hz it may take a later refresh within the same board
+  frame). It hands one picture a loop and waits once, before reading (the present then finds the refresh free and
+  does not wait). A present counts as having waited only when it took half a millisecond more than usual (the Mac's
+  presents, slow without waiting, were taken for waits at first and cost a refresh each). The read is 8–9 ms after
+  the press on average (half a board frame: a press waits for the next frame either way), the board 2 ms, the present
+  0.1 ms, and the picture is shown 1.7 ms later. 60 Hz: 29.5 ms less than before, 1.8 refreshes.
+- **Vertical sync off**: each board frame when the board's clock says, the controls read just before; the picture is
+  presented at once (and tears). It was nearly this already: 10.4 against 11.1 ms.
+- **No display clock** (the system gives none: Linux, macOS, or Windows when DWM's timing call fails): the refreshes
+  are learnt from presents that waited (13.6 ms here, 28 ms less than before). Until a present has waited, the loop
+  runs as before. On Windows the refreshes come from `DwmGetCompositionTimingInfo` (checked against the display's
+  mode, ±3%). On a real Mac a Metal present may not wait at all (the wait comes when the next drawable is taken, in
+  the next loop's drawing), so there the loop may stay as before: only a camera or Instruments on that Mac can say.
+- **Nothing dropped**: over every configuration every board frame ran once and in order, as many as the board's rate
+  gives for the time (240 in 240 by the rate), and each loop's picture at a refresh of its own. A picture late for its
+  refresh is a stall of the computer (1 of 239 loops in one run at 60 Hz and at 144 Hz, here with a person using the
+  PC; 4 of 231 on the Mac): its frames are still all shown, the next loop takes two.
+- **The board's frames** are as before: the same inputs at the same frames (input is still applied a board frame at a
+  time), the sound without gaps (the rate's nudge unchanged), replays unchanged (a replay plays its recorded inputs
+  frame by frame whatever the loop's timing, and run-ahead never runs for one).
+
+**The game's own frames before it answers** (`input-delay-game-frames`): from a state in play, the ship pushed from a
+frame on and not: the picture first differs 2 frames after the frame whose input has the press (that frame's own
+picture is frame 0). That is the board's own: the machine computes MAME's frames bit for bit (the reference
+check), so MAME's picture answers at the same frame. So the press is seen on screen, at 60 Hz: before 41.6 + 33.3 =
+75 ms; now 12.1 + 33.3 = 45 ms; with run-ahead 2, 21.5 + 0 = 22 ms.
+
+**The sound**: the board's sound is queued `latency` ms ahead of the device (Settings > Sound, 50 ms by default, the
+queue kept there by nudging the board's rate), and SDL's device has its own buffer on top, which the program does not
+see (GUESS: about 10 ms in WASAPI's shared mode). So a press is heard some 50–60 ms after its frame, unchanged by this
+task (a shorter queue is the player's choice on that page). With run-ahead the sound heard is that of the frames run
+ahead, so it too is that many frames sooner.
+
+**What cannot be measured without a camera at a real screen**: the time from the refresh to the light (the display's
+own processing, from a few ms on a gaming monitor to 30+ ms on a television), where on the screen the ship is (scan-out
+takes the whole refresh, top to bottom), the keyboard's or pad's own scan and USB polling (1–8 ms), Windows' delivery of
+the event to SDL, and what DWM really does with the program's swap chain on that display. SDL's Direct3D 11 renderer,
+which the program uses on Windows, already asks for a frame latency of 1 (`SetMaximumFrameLatency`) with two buffers,
+but uses the older blt model (`DXGI_SWAP_EFFECT_DISCARD`): in a window or borderless full screen DWM composes it, which
+may add a refresh that the made-up display does not have (exclusive full screen, or a flip-model swap chain that DWM
+can promote to independent flip, does not). SDL's Direct3D 12 renderer uses the flip model; switching renderers was
+not done here, as its behaviour can only be judged with a camera or PresentMon on the owner's display.
+
+**Run-ahead** (Settings > Game, Off / 1 frame / 2 frames, `settings.toml` `[game] run_ahead`, off by default): after the
+loop's real frames, the board is quick-saved, runs 1 or 2 frames more with the buttons held now, its last picture is
+shown and the sound of those frames heard, and it goes back. The real frames are never touched by it: the credit is
+the same, frame for frame, and stays plain (not Casual) with it on.
+- **Quick state** (`Machine::quick_save` / `quick_load`, `runner/machine_state.cpp`): the fields a save state holds,
+  but the large memories (work RAM, cache RAM, video RAM) copied only where written since the last save or load (a flag
+  per 4 KB page, per 256 pixels of video RAM, set by every write: about 1.3 MB a frame in play, against some 160 MB
+  for all of them). The CPU-timing code model is not copied: from the save on its changes are kept (`ShDrcCode::mark`), and going
+  back cuts off the entries compiled since and undoes its hash table's changes (it only grows while the CPU runs; after
+  a reset or a load inside the frames run ahead it is put back whole). The recompiler forgets only the blocks made from
+  the entries cut off (`Engine::code_cut`); at first it forgot every block on each such load, which with the cache
+  timing (the model changes in about half the frames run ahead) made a frame run ahead cost 20–50 ms.
+- **Exact**: `ibara-headless --run-ahead N` runs it after every frame; over the long play (6000 frames, the recompiler,
+  both timings, fixed power-on clock) the trace (every frame's work RAM, picture and sound) and the sound file are byte
+  for byte those without, for 1 and for 2. In the program, `run-ahead-exact` plays 240 frames with changing presses
+  three times from a saved state: every frame the same with 1 and 2 as without, the picture shown after frame f that of
+  frame f+N wherever the buttons stayed, every frame's sound heard once (none missing or twice, also as it turns on).
+  The rank story's instruction watch (`Machine::set_watch`) is muted over the frames run ahead (`Machine::mute_watch`:
+  the instructions stay watched, so nothing the recompiler made is forgotten), else it would count their rank writes
+  as played; the same step checks it saw the same writes in each frame with 1 and 2 as without.
+- **What it costs here** (cache timing, the program's default, recompiler; frames 300–6000 of the long play): a board
+  frame 2.1 ms (p99 4.8); with run-ahead 1 the frames run ahead and the quick save and load 3.3 ms more (p99 10;
+  frames run ahead cost more than real ones: the recompiler makes again what it made from code the board went back
+  over); with run-ahead 2, 4.6 ms more (p99 9.1). A quick save and load is 0.3–0.4 ms.
+- **On a computer four times slower** that is 8.5 ms a frame without, about 25 ms with 1 and 27 ms with 2: neither
+  holds 60 frames a second (16.7 ms, of which the program allows itself 85%). So the row says it needs a fast computer,
+  and the program offers only what holds on the computer it runs on: it measures a board frame, a frame run ahead and
+  the quick save and load as it plays (`App::run_ahead_most`); where 2 does not fit, the row offers 1 and says 2 needs a
+  faster one; where neither does, it offers none and says so. On this PC both hold with room (6.8 ms of 16.7 for 2).
+- With run-ahead on, the loop's work is longer, so it starts sooner (lead 11 ms against 4): the time to the picture
+  of the frame that took the press is 9 ms longer, but that picture is already 2 frames on, so the game's answer is
+  seen 24 ms sooner than without. The self-test measures it with as many frames as the computer offers (2 here, 1 on
+  the Mac); `run-ahead-exact` checks 1 and 2 whatever is offered.

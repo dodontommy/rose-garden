@@ -65,6 +65,9 @@ struct Settings {
   // [game] cpu_engine: "auto" (the recompiler where the system gives it executable memory, else the interpreter) or
   // "interpreter". No menu entry: About says which runs.
   bool cpu_engine_auto = true;
+  // [game] run_ahead: the frames the board runs ahead of what it shows (app/src/pacing.h, runner/run_ahead.h): 0
+  // (off), 1 or 2. The game is the same either way; only how soon it is seen and heard changes.
+  int run_ahead = 0;
   // [sound]
   int master_volume = 80;  // percent
   int latency_ms = 50;     // the sound kept queued: 30, 50, 80 or 120

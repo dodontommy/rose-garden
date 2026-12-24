@@ -62,6 +62,11 @@ class Cv1kBlitter {
   // The video RAM, kVramWidth x kVramHeight pens row by row (bit 29 the opaque bit, then 8-bit R, G, B with the
   // low three bits clear), for a reader outside the machine (the program's art, app/src/art.cpp). Read-only.
   const std::vector<uint32_t> &vram() const { return vram_; }
+  // For Machine's quick state (machine.h, quick_save) only: the video RAM to put back, and a flag per kWrittenChunk
+  // pixels of it (in its row-by-row order), set by every upload and draw that writes there.
+  static constexpr int kWrittenShift = 8;
+  std::vector<uint32_t> &vram_for_quick_state() { return vram_; }
+  std::vector<uint8_t> &vram_written() { return vram_written_; }
 
   // A colour channel as the blending code holds it (clr_t): five bits, more while tinting.
   struct Clr {
@@ -76,6 +81,7 @@ class Cv1kBlitter {
     bool flipy;
     uint8_t s_alpha, d_alpha;
     Clr tint;
+    uint8_t *written;  // vram_written_: the chunks the draw writes are marked
   };
   // Which of MAME's draw functions an operation takes (gfx_draw's choice). Unblended and untinted is the "really
   // simple" copy; s_mode and d_mode (0-7) count only when blended.
@@ -126,6 +132,7 @@ class Cv1kBlitter {
   const std::vector<uint8_t> &ram_;
   Sh3 *cpu_ = nullptr;
   std::vector<uint32_t> vram_;  // m_bitmaps
+  std::vector<uint8_t> vram_written_;
   Rect clip_;                   // m_clip
   uint32_t gfx_addr_ = 0, gfx_scroll_x_ = 0, gfx_scroll_y_ = 0, gfx_clip_x_ = 0, gfx_clip_y_ = 0;
   uint32_t gfx_clip_x_shadow_ = 0, gfx_clip_y_shadow_ = 0;

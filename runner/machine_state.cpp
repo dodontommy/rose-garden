@@ -65,7 +65,22 @@ void Sh3::save(StateWriter &w) const {
   w.pod(drc_pc_);
   w.pod(arg0_);
   w.pod(slot_update_);
-  code_.save(w);
+  if (!w.quick) code_.save(w);
+}
+
+void Sh3::save_code(StateWriter &w) const { code_.save(w); }
+
+bool Sh3::code_back() {
+  const bool cut = code_.back();
+  desc_info_.resize(std::min(desc_info_.size(), code_.size()));
+  sync_desc_info();
+  return cut;
+}
+
+void Sh3::load_code(StateReader &r) {
+  code_.load(r);
+  desc_info_.clear();
+  sync_desc_info();
 }
 
 void Sh3::load(StateReader &r) {
@@ -93,9 +108,7 @@ void Sh3::load(StateReader &r) {
   r.pod(drc_pc_);
   r.pod(arg0_);
   r.pod(slot_update_);
-  code_.load(r);
-  desc_info_.clear();
-  sync_desc_info();
+  if (!r.quick) load_code(r);
 }
 
 void Sh7709sOnChip::save(StateWriter &w) const {
@@ -155,7 +168,7 @@ void Rtc9701::load(StateReader &r) {
 }
 
 void Cv1kBlitter::save(StateWriter &w) const {
-  w.rle(vram_);
+  if (!w.quick) w.rle(vram_);
   w.pod(clip_);
   w.pod(gfx_addr_);
   w.pod(gfx_scroll_x_);
@@ -168,14 +181,20 @@ void Cv1kBlitter::save(StateWriter &w) const {
   w.pod(blit_delay_ns_);
   w.pod(blit_idle_op_bytes_);
   put_when(w, busy_until_);
-  w.rle(firmware_);
+  if (w.quick)
+    w.vec(firmware_);
+  else
+    w.rle(firmware_);
   w.pod(firmware_pos_);
   w.pod(firmware_port_);
   w.pod(firmware_version_);
 }
 
 void Cv1kBlitter::load(StateReader &r) {
-  r.rle(vram_);
+  if (!r.quick) {
+    r.rle(vram_);
+    std::fill(vram_written_.begin(), vram_written_.end(), uint8_t{1});
+  }
   r.pod(clip_);
   r.pod(gfx_addr_);
   r.pod(gfx_scroll_x_);
@@ -188,7 +207,10 @@ void Cv1kBlitter::load(StateReader &r) {
   r.pod(blit_delay_ns_);
   r.pod(blit_idle_op_bytes_);
   get_when(r, busy_until_);
-  r.rle(firmware_);
+  if (r.quick)
+    r.vec(firmware_, firmware_.size());
+  else
+    r.rle(firmware_);
   r.pod(firmware_pos_);
   r.pod(firmware_port_);
   r.pod(firmware_version_);
@@ -344,7 +366,7 @@ void Ymz770::load(StateReader &r) {
 }
 
 void Cv1kBus::save(StateWriter &w) const {
-  w.rle(cache_ram_);
+  if (!w.quick) w.rle(cache_ram_);
   w.pod(eeprom_lines_);
   w.pod(port_c_);
   w.pod(port_d_);
@@ -357,7 +379,10 @@ void Cv1kBus::save(StateWriter &w) const {
 }
 
 void Cv1kBus::load(StateReader &r) {
-  r.rle(cache_ram_);
+  if (!r.quick) {
+    r.rle(cache_ram_);
+    std::fill(cache_written_.begin(), cache_written_.end(), uint8_t{1});
+  }
   r.pod(eeprom_lines_);
   r.pod(port_c_);
   r.pod(port_d_);
@@ -408,6 +433,7 @@ void Machine::load_state(const std::vector<uint8_t> &state, bool keep_before) {
     if (head.get<uint32_t>() != kVersion) throw StateError("the state is from another version of the program");
     if (head.get<uint32_t>() != program_crc()) throw StateError("the state is from another ROM set");
   }
+  drop_quick_state();  // nothing goes back past a state loaded
   // A state damaged past its head is found only while it is read: the machine as it was is put back then.
   const std::vector<uint8_t> before = keep_before ? save_state() : std::vector<uint8_t>();
   auto read = [this](const std::vector<uint8_t> &s) {
@@ -439,5 +465,131 @@ void Machine::load_state(const std::vector<uint8_t> &state, bool keep_before) {
   std::fill(written.begin(), written.end(), uint8_t{1});
   if (engine_) engine_->state_loaded();
 }
+
+namespace {
+
+// Brings the chunks flagged in `written` (a flag per 1 << `shift` values) of `to` level with `from`, clearing the
+// flags, and calls `copied(chunk)` for each. Returns the bytes copied.
+template <typename T, typename F>
+uint64_t level(const std::vector<T> &from, std::vector<T> &to, uint8_t *written, const uint8_t *also, int shift,
+               F copied) {
+  const size_t chunks = from.size() >> shift, chunk = size_t{1} << shift;
+  uint64_t bytes = 0;
+  for (size_t c = 0; c < chunks; ++c) {
+    if (!written[c] && !(also && also[c])) continue;
+    // Runs of flagged chunks in one copy.
+    size_t e = c + 1;
+    while (e < chunks && (written[e] || (also && also[e]))) ++e;
+    std::memcpy(to.data() + (c << shift), from.data() + (c << shift), (e - c) * chunk * sizeof(T));
+    bytes += (e - c) * chunk * sizeof(T);
+    for (size_t i = c; i < e; ++i) {
+      written[i] = 0;
+      copied(i);
+    }
+    c = e - 1;
+  }
+  return bytes;
+}
+
+}  // namespace
+
+Machine::Quick &Machine::quick() {
+  if (quick_) return *quick_;
+  quick_ = std::make_unique<Quick>();
+  Quick &q = *quick_;
+  // The first save copies everything.
+  q.work_ram.assign(work_ram_.size(), 0);
+  q.cache_ram.assign(bus_->cache_ram().size(), 0);
+  q.vram.assign(bus_->blitter().vram().size(), 0);
+  q.ram_unseen.assign(bus_->ram_written().size(), 1);
+  std::fill(bus_->cache_written().begin(), bus_->cache_written().end(), uint8_t{1});
+  std::fill(bus_->blitter().vram_written().begin(), bus_->blitter().vram_written().end(), uint8_t{1});
+  return q;
+}
+
+void Machine::quick_save() {
+  Quick &q = quick();
+  q.fields.clear();
+  StateWriter w(q.fields, true);
+  w.pod(buttons_);
+  w.pod(frame_);
+  w.pod(rtc_ticks_);
+  w.vec(picture_);
+  w.vec(drawn_);
+  cpu_->save(w);
+  bus_->save(w);
+  // The code model: kept as it is from here, its changes undone on the way back.
+  cpu_->code_mark();
+  q.code_changes = cpu_->code_changes();
+  q.samples = bus_->sound().samples_done();
+  // Work RAM's pages: a flag cleared here is one ram_crc has not seen yet.
+  uint8_t *written = bus_->ram_written().data();
+  for (size_t p = 0; p < crc_unseen_.size(); ++p) crc_unseen_[p] |= written[p];
+  q.stats.saved_bytes += level(work_ram_, q.work_ram, written, q.ram_unseen.data(), Cv1kBus::kRamPageShift,
+                               [&](size_t p) { q.ram_unseen[p] = 0; });
+  q.stats.saved_bytes += level(bus_->cache_ram(), q.cache_ram, bus_->cache_written().data(), nullptr,
+                               Cv1kBus::kRamPageShift, [](size_t) {});
+  Cv1kBlitter &b = bus_->blitter();
+  q.stats.saved_bytes += level(b.vram(), q.vram, b.vram_written().data(), nullptr, Cv1kBlitter::kWrittenShift,
+                               [](size_t) {});
+  q.saved = true;
+  ++q.stats.saves;
+}
+
+void Machine::quick_load() {
+  if (!quick_ || !quick_->saved) throw StateError("no quick state was saved");
+  Quick &q = *quick_;
+  // The samples kept from the frames gone back over.
+  Ymz770 &chip = bus_->sound();
+  chip.drop_speaker(chip.samples_done() - q.samples);
+  uint8_t *written = bus_->ram_written().data();
+  q.stats.loaded_bytes += level(q.work_ram, work_ram_, written, q.ram_unseen.data(), Cv1kBus::kRamPageShift,
+                                [&](size_t p) {
+                                  q.ram_unseen[p] = 0;
+                                  crc_unseen_[p] = 1;  // changed behind the bus: hashed again
+                                });
+  q.stats.loaded_bytes += level(q.cache_ram, bus_->cache_ram(), bus_->cache_written().data(), nullptr,
+                                Cv1kBus::kRamPageShift, [](size_t) {});
+  Cv1kBlitter &b = bus_->blitter();
+  q.stats.loaded_bytes += level(q.vram, b.vram_for_quick_state(), b.vram_written().data(), nullptr,
+                                Cv1kBlitter::kWrittenShift, [](size_t) {});
+  StateReader r(q.fields.data(), q.fields.size(), true);
+  r.pod(buttons_);
+  r.pod(frame_);
+  r.pod(rtc_ticks_);
+  r.vec(picture_, picture_.size());
+  r.vec(drawn_, drawn_.size());
+  cpu_->load(r);
+  bus_->load(r);
+  // The code model put back; the engine's blocks compared with RAM again before they run, those made from the code
+  // model's entries cut off forgotten (all of them, if it was reset or loaded since).
+  bool cut = true;
+  if (cpu_->code_changes() != q.code_changes) {
+    cut = cpu_->code_back();
+    ++q.stats.code_loads;
+  }
+  cpu_->code_mark();
+  q.code_changes = cpu_->code_changes();
+  if (engine_) {
+    if (cut)
+      engine_->code_cut(cpu_->code_size());
+    else
+      engine_->state_loaded();
+  }
+  ++q.stats.loads;
+}
+
+void Machine::drop_quick_state() {
+  quick_.reset();
+  cpu_->code_unmark();
+}
+
+void Machine::note_unseen(size_t page) const {
+  if (quick_ && bus_->ram_written()[page]) quick_->ram_unseen[page] = 1;
+}
+
+Machine::~Machine() = default;
+
+Machine::QuickStats Machine::quick_stats() const { return quick_ ? quick_->stats : QuickStats{}; }
 
 }  // namespace ibara

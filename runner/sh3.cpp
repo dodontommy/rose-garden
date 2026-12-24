@@ -972,6 +972,7 @@ void Sh3::set_watch(std::vector<uint32_t> pcs, Watch watch) {
 }
 
 void Sh3::watch_scan() {
+  if (watch_muted_) return;
   const uint32_t pc = s_.pc & 0x1fffffff;
   for (uint32_t w : watched_)
     if (w == pc) {
