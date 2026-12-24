@@ -13,6 +13,9 @@ rank-story:
 ghost:
 ghost-again:
 bullets:
+replay-seek:
+replay-seek-blk:
+replay-seek-pink:
 first-starts:
 release:
 blk: base

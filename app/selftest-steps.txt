@@ -206,3 +206,15 @@ input-delay-game-frames
 run-ahead-exact
 run-ahead-setting
 run-ahead-frame-advance
+replay-seek
+replay-seek-moments
+replay-seek-close
+replay-seek-thin
+replay-seek-blk
+replay-seek-moments-blk
+replay-seek-close-blk
+replay-seek-thin-blk
+replay-seek-pink
+replay-seek-moments-pink
+replay-seek-close-pink
+replay-seek-thin-pink

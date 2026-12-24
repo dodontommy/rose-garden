@@ -3500,3 +3500,146 @@ part that knows is `app/src/bullets.*` (`BulletFinder`, `draw_bullet_marks`); th
   taken), then forgets as a state loaded would (no marks then nor over the next two pictures); and draws each look over
   a picture with bullets of each game (`bullets-marks`: changed round the bullets only, the outlines on none of the
   bullets' own pixels, the cost). The Mac plays the same credit over these frames (the same counts).
+## Seeking in a replay (the `replay-seek` task, 2026-12-23)
+
+`app/src/replay_seek.*`, the engine only (no screen yet). Measured on the owner's Mac (Apple Silicon, Apple Clang
+release build) while it was heavily loaded by other work: the same run's times varied up to four times from one run to
+the next, so read the times below as upper bounds, not as what an idle PC does.
+
+- **A state** (`Machine::save_state`) is 41–47 MB: work RAM rle 2.5–4.8 MB, VRAM rle 36–42 MB, the picture and the
+  drawn picture about 0.3 MB each. Between two states 120 frames apart (a credit in play, the three games): 38–68 of
+  work RAM's 4 KB pages differ (13–52 KB of bytes, about 50 KB compressed); 500–880 of VRAM's (0.6–0.96 MB of bytes,
+  390–950 KB compressed plain, 350–690 KB as an XOR against the state before); all 75 of the drawn picture's (about
+  130 KB compressed). So nearly all of what changes is VRAM, and a state is mostly the one before it.
+- **Kept as pieces**: a state is cut where its contents say (a gear rolling hash, a cut where its low 11 bits are zero,
+  pieces 1–16 KB, about 3 KB on average), and each piece kept once (two 64-bit hashes) and deflated (miniz, level 1,
+  one compressor reused). New per state 120 frames on: with 8 KB pieces 5.8 MB raw, 2.1 MB deflated; with 3 KB pieces
+  3.6–4.0 MB raw, 1.4–1.6 MB deflated; with 1.5 KB pieces 2.8–3.0 MB raw, 1.1–1.3 MB, but gathering that many pieces
+  for a seek took up to 0.48 s. 3 KB it is: about 11 KB a frame at full density (a state every 120 frames), so the
+  default budget of 256 MB holds about six minutes of a credit before it thins. An XOR against the state before would
+  be smaller still, but makes a state depend on the chain before it (thinning and seeking get dearer); not done.
+- **Thinning**: past the budget the state that matters least goes, by a priority: a state on a multiple of 120 × 2^n
+  has priority n (so the grid's spacing doubles, every other one at a time); those up to 600 frames before a moment
+  that gets a state of its own (the credit, a stage, a boss's coming and end, game over, continue, the end), or 120
+  frames before a life lost, a bomb or an extend, three more (eight times as dense there); a moment's own state 7.
+  (Changed since, see "A reviewer's findings" below: a moment's own state and the last state before it now outrank
+  every level of the grid, and the step's budget is 96 MB.) Of equal priority, the one leaving the smallest gap goes; power-on and the last 600 frames (a moment may still come)
+  never do. Measured with a budget of 64 MB (the self-test's thin step): Ibara, 13842 frames, 132 states made, 35
+  kept (62.5 MB), the grid at 7680 frames, the widest gap 1479, the state before each of its 16 moments at most 960
+  frames back; Black Label, 10105 frames, 33 of 94 (63.2 MB), the grid 3840, widest gap 1680; Pink Sweets, 14095
+  frames, 26 of 131 (63.8 MB), the grid 15360, widest gap 1934, every moment's own state still there. At the default
+  256 MB none of the three credits thinned (132, 94, 131 states, 138–214 MB). An earlier rule (doubling the spacing and
+  protecting a window before each moment outright) failed at 64 MB on Pink Sweets: its protected windows alone were
+  over the budget, so the spacing ran to 15360 and the moments' own states went too.
+- **A seek**: the nearest state at or before the frame is copied out under the lock (compressed), put together outside
+  it, loaded (0.07–0.14 s with the unpack), and the board plays on to the frame, keeping its own engine. Playing on with
+  the recompiler is twice the interpreter's speed even straight after a load forgets all its blocks: 1.78 ms a frame
+  against 3.59 (the same 505 frames, A/B in one run). The first ~100 frames after a load are dearer (blocks to compile
+  again), most on a loaded machine (load average 32–45): there, of 50 places a game, the seeks took 0.75–1.41 s on
+  average and 1.30–1.46 s of the thread's CPU at most (Ibara's worst: 0.30 s putting the state together, 0.13 s
+  loading, 0.93 s for 114 frames on), against 0.1–0.4 s in an earlier run on a quieter Mac. A frame is exactly the
+  straight playback's (work RAM, picture, sound) from there on, in every place tried (150 a run, three runs).
+- **Frames are not all alike to play**: a seek from power-on into Pink Sweets' start-up failed its limit (frame 88:
+  1.53 s of CPU). Measured (a whole seek's thread CPU in s, the load's 0.1–0.2 s with it, loaded Mac, recompiler then
+  interpreter): Pink Sweets from power-on to frame 30 0.87 / 0.99, to 60 1.36 / 1.54, to 88 1.40 / 1.64, to 119
+  1.41 / 1.87, while 100 frames of play further on took 0.47–1.07 / 0.45–1.08; Black Label to 30 0.14 / 0.20, to 60
+  0.20 / 0.45, to 88 0.79 / 1.32, to 119 1.34 / 2.18, and 100 frames of play 0.71–1.34 / 0.84–1.51. So some 30–60
+  frames of a start-up cost as much as 100 of play, on either engine, so it is not the recompiler translating (the
+  interpreter is no cheaper); a guess, not looked into: the game runs flat out there, with no wait for the next
+  frame. Mid-play the interpreter is no better than the recompiler. Hence `Options::dear`: the worker also keeps a
+  state when its thread's CPU since the last state passes 0.25 s or half again what `every` frames cost last,
+  whichever is more; such states are off the grid (thinned as those before a moment are, since the change below).
+  With it the worker kept 9, 5 and 7
+  such states (Ibara, Black Label, Pink Sweets), and seeks to frames 30 and 90 took 0.16, 0.69 and 0.34 s of CPU at
+  most, against 1.4 s before; the groups then took 191–241 s on the loaded Mac.
+- **Long credits** (estimated, not measured: no replay that long was played here): a whole credit (some 25 minutes,
+  90000 frames) at full density (a state every 60 frames, about 23 KB a frame) would take about 2 GB. The default
+  budget is now a quarter of the PC's memory, 512 MB to 4 GB, so it stays unthinned on a PC with 8 GB or more; past
+  the budget the grid away from the moments doubles, and a seek far from a moment plays up to that many frames.
+- **The worker** plays a credit at about 62–113 frames a second on the loaded Mac (not measured idle), on its own
+  board, at `SDL_THREAD_PRIORITY_LOW`; 26–41% of its time goes to keeping states (`save_state` itself 11–17%, the rest
+  cutting, hashing and deflating). It never holds the lock while it plays, only to add a state, thin, or add moments,
+  so a seek does not slow it. Closing it (`close()` or the end of the ReplaySeek) stops it between two frames: 0.00–0.07
+  s measured, and every state goes with it.
+- **Moments** are read from the gadgets' addresses (`gadget_memory`) through an `AchTracker` and a `BossWatch` fed as
+  `Gadgets::after_frame` feeds it: credit (the stage counter from below 2 to 2), stage (the counter up one), boss and
+  its end (beaten or gone, from BossWatch's states), life lost (player 1's state to 0xE0 while playing), bomb (bombs or
+  pieces down, or a full Pink shield spent), extend (lives up one), game over, continue, the credit's end and the
+  replay's end. A credit of the self-test's presses has 20–40 of them.
+- **The moments file**: once the worker has played the whole replay it writes `<replay>.moments` beside it (text, a
+  head line with the rules' version, the replay's frame count, then a moment a line), only when it differs, through a
+  temporary file. A replay opened again has its moments at once from it; a file whose head, frame count or order is
+  wrong is ignored. `delete_replay` deletes it too. No state is ever written to disk.
+- **Replays from 0.1.0 on**: the replay format has not changed since 0.1.0 (`cpu_timing` was already in it; a replay
+  without it plays in the interpreter's timing, as `load_replay` reads it), so they seek as they play.
+- **The self-test**: `replay-seek`, `replay-seek-blk`, `replay-seek-pink` (one group a game): a credit recorded with the
+  achievements' presses and continues to three seconds after the first boss's end, fifty places against the recording
+  frame by frame, the moments against the game's memory both ways, the close, and a 64 MB seeker's thinning. Each
+  took 343–425 s on the loaded Mac, the three side by side at a load average of 37–57 (recording 65–131 s, the worker
+  133–185 s after it, the seeks the rest); the quieter run's recording was four times faster, so about 100 s each on
+  a free PC. The seek's limit is the larger of 0.5 s and 400 of the recording's frames of the thread's CPU, so a loaded
+  PC does not fail it.
+- **Seeks too slow in the whole self-test on Windows, and the fix** (2026-12-23): in the gate's run of every group
+  at once on the Windows PC (MSVC), 5, 6 and 12 of the 50 places of Ibara, Black Label and Pink Sweets went over
+  their limit (1.14, 1.26 and 0.71 s of the thread's CPU): their seeks took 0.77–1.69 s of CPU, of it 0.22–0.35 s
+  putting the state together, 0.12–0.17 s loading it, and the rest playing 93–112 frames on, at 7–12.5 ms a frame
+  against 1.8–3.1 ms a frame of the recording. The recompiler forgets every block on a load (runner/recomp,
+  `MachineEngine::state_loaded`) and then translates at most 3 ms a frame, running the rest on the interpreter, so the
+  first hundred frames after a load cost four to six times those of play (about four times on the Mac). Two changes,
+  both in `replay_seek.*`: (1) `seek` keeps the state it put together last, and of the next one inflates only the
+  pieces that one did not have, copying the others from it (a piece is known by its two hashes); putting a state
+  together then took 0.001 s for a state near the last and 0.05–0.21 s for one far from it, against 0.2–0.58 s before
+  (it holds two states, about 90 MB, while a replay is open). (2) A state every 60 frames, not 120, so a seek plays at
+  most 59 frames on; that keeps about 23 KB a frame (1.3–1.4 MB new in each state), so the default budget went from
+  256 to 512 MB (at 256 MB Pink Sweets' 13,572-frame credit thinned to every 480 frames and its seeks went over again).
+  A state kept for dear frames now stands as one before a moment when thinning (it was the first to go, and seeks
+  into Pink Sweets' start-up went from 0.17 to 0.84 s of CPU once it had). Measured on the Mac with the three groups
+  side by side (Apple Clang, a quieter hour): every place exact, the slowest seek 0.39, 0.43 and 0.38 s of CPU
+  (allowed 0.66, 0.68 and 0.50), 0.17–0.20 s on average; states 314, 251 and 359 MB, none thinned; the worker 230–276
+  frames a second, 51–65% of it keeping states; the groups 102, 87 and 83 s. Not tried on Windows here.
+- **The engine for the frames after a load differs by system** (2026-12-23): with the two changes above, the gate's
+  next run on Windows passed Ibara and Black Label (slowest seek 1.00 and 1.14 s of CPU, allowed 1.09 and 1.20) and
+  failed Pink Sweets in 3 places (0.70–0.83 s, allowed 0.69). There the frames after a load cost 20, 17.6 and 12.4 ms
+  each on the recompiler (0.79 s for 39 frames, 0.95 s for 54, 0.72 s for 58), while the same run's `engine-same` had
+  the interpreter at 126–131 frames a second (under 8 ms a frame) and the warm recompiler at 288–306. So on Windows a
+  recompiler starting afresh is slower than the interpreter; translating must cost much more there (a guess, not looked
+  into: making each block's code memory executable). On the Mac it is the other way: a seek playing its frames on the
+  interpreter took 6.4–7.0 ms a frame for Ibara and Black Label against 3.5–4.0 ms on a fresh recompiler (2.7–3.0 for
+  Pink Sweets, alike), and the slowest seeks got slower (0.74 s against 0.39). Hence the worker's trials
+  (`Options::interpret_after_load`): from a state at frame 300, and every 1200 frames after, it plays 30 frames on the
+  interpreter and 30 on a recompiler made afresh, its thread's CPU in `run_frame` alone counted, and `seek` plays its
+  frames on whichever has cost less a frame so far (on the recompiler until both are known), then gives the board a
+  fresh recompiler back. On the Mac (three groups side by side): trials 6.61 / 4.76 ms (Ibara), 6.78 / 5.09 (Black
+  Label), 2.80 / 2.81 (Pink Sweets, 34 of 50 seeks on the interpreter); every place exact; slowest seeks 0.46, 0.59
+  and 0.52 s of CPU (allowed 0.95, 0.95 and 0.57: Pink Sweets' slowest was a far jump, 0.28 s of it putting a state
+  together with little shared with the last); the groups 121, 111 and 116 s. Whether the trials choose the interpreter
+  on Windows and Linux is for their runs to show: the `replay-seek` steps' notes give both measurements and how many
+  seeks used the interpreter.
+- **A reviewer's findings, and what changed** (2026-12-23): (1) Seeks took seconds on a thinned store: the thin
+  step's random places on a 96 MB store took up to 3.0, 2.5 and 8.0 s of CPU (Ibara, Black Label, Pink Sweets; widest
+  gaps 1440, 960, 1920 frames). A kept state adds about 1.3 MB of its own whatever the spacing (60 or 120 frames
+  apart alike; mostly video RAM, where the game draws its picture, and the two pictures in the state), and the
+  frames after a load cost 3–8 ms each, so on a fixed memory budget the two cannot both hold for a long credit;
+  making the state smaller or the frames after a load cheaper would mean changing the runner. So the default budget
+  is now a quarter of the PC's memory, at least 512 MB and at most 4 GB (`ReplaySeek::default_budget`, from
+  `SDL_GetSystemRAM`): 25 minutes of a credit unthinned on a PC with 8 GB, 50 on one with 16 GB or more. Also, a
+  moment's own state and the last before it now go only once every state of the grid has, so a seek to a moment or
+  just before it stays cheap however thin the rest is. The `replay-seek` step's limit is now never more than 0.9 s
+  (it had been up to 1.16 s on the loaded Windows PC). (2) A seek to frame 0 before the worker had kept its power-on
+  state was refused as if the replay were closed; it now answers "not yet". (3) The thin step no longer waives its
+  checks once the grid is wide: at 96 MB every moment worth a state has its own, and the last state before each is at
+  most 60 frames back (55, 58 and 60 measured). Seeks to each moment and to the frame before it were exact and took
+  at most 0.51, 0.58 and 0.37 s of CPU. Measured on the loaded Mac, the three groups side by side (the recording at
+  2.4–4.3 ms a frame): the 50 places' slowest seeks were 0.68, 0.74 and 0.61 s of CPU against 0.9 allowed; the
+  default budget here was 4096 MB, nothing thinned; the groups took 205, 162 and 156 s.
+- **The limit measured at the seek, not at the recording** (2026-12-23): in the gate's run of every group on the
+  Windows PC, Pink Sweets failed one place of 50 (frame 2458: 0.52 s of the thread's CPU, 0.50 allowed) while every
+  frame was exact. Its recording, made before the other groups crowded the PC, took 1.14 ms a frame, so the limit was
+  the floor of 0.5 s; the seeks, later, played their frames on the interpreter at about 9.6 ms each (0.559 s for 58),
+  against 2.69 ms in the worker's trial. The load of the moment, not the seek's design: a PC with two threads to a core
+  makes each thread's CPU dearer. So each seek's limit now also takes 400 of the compared frames that follow it
+  on the same thread (their last two thirds; the first make the fresh recompiler's blocks), still at least 0.5 s and
+  never more than 0.9 s; a place with too few after it (the end) takes the last such measure. The thin step's seeks to
+  the moments compare 30 frames after each and are held the same way.
+- **Not modelled reads**: while these groups ran, stderr showed "a read at 004671D9 is not modelled" (and 125B27xx)
+  lines; every seek was exact all the same. Not looked into here.

@@ -83,6 +83,9 @@ class ReplayPlayer {
  public:
   explicit ReplayPlayer(const Replay &r);
   void apply(ibara::Machine &m);
+  // Where a board at `frame` (Machine::frame()) is: the presses up to that frame done, as a state of that frame holds
+  // them (replay_seek.h). Earlier or later than where it was.
+  void seek(uint64_t frame);
   uint64_t frames() const { return frames_; }
 
  private:
@@ -118,6 +121,7 @@ std::string save_replay(const std::filesystem::path &dir, const Replay &r, const
 std::string load_replay(const std::filesystem::path &file, Replay &out);
 // The replay's picture, 240 x 320, if there is one.
 bool load_replay_picture(const std::filesystem::path &replay_file, std::vector<uint32_t> &upright);
+// The replay, its picture and its moments (replay_seek.h).
 void delete_replay(const std::filesystem::path &replay_file);
 
 // The local time now, "YYYY-MM-DDTHH:MM:SS".

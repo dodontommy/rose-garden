@@ -371,6 +371,12 @@ void ReplayPlayer::apply(ibara::Machine &m) {
   for (; next_poke_ < pokes_.size() && pokes_[next_poke_].frame <= f; ++next_poke_) apply_poke(m, pokes_[next_poke_]);
 }
 
+void ReplayPlayer::seek(uint64_t frame) {
+  next_ = static_cast<size_t>(std::upper_bound(edges_.begin(), edges_.end(), frame,
+                                               [](uint64_t f, const Edge &e) { return f < e.frame; }) -
+                              edges_.begin());
+}
+
 std::filesystem::path replays_dir(const std::filesystem::path &data_dir, const std::string &game_id) {
   return game_dir(data_dir, game_id) / "replays";
 }
@@ -451,8 +457,11 @@ void delete_replay(const std::filesystem::path &replay_file) {
   std::error_code ec;
   std::filesystem::path png = replay_file;
   png.replace_extension(".png");
+  std::filesystem::path moments = replay_file;
+  moments.replace_extension(".moments");  // replay_seek.h's moments_file
   std::filesystem::remove(replay_file, ec);
   std::filesystem::remove(png, ec);
+  std::filesystem::remove(moments, ec);
   std::filesystem::path rank = replay_file;  // its rank story (rank_story.h)
   rank.replace_extension(".rank");
   std::filesystem::remove(rank, ec);
