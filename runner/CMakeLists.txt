@@ -62,3 +62,5 @@ if(MSVC)
 else()
   target_compile_options(ibara-blit PRIVATE -Wall -Wextra -ffp-contract=off)
 endif()
+
+add_subdirectory(whole_game)  # the whole games' bot (whole_game/README.md)

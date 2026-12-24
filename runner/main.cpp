@@ -1,7 +1,7 @@
 // ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--game SET] [--cputrace FIRST LAST FILE]
 //                [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--ram FIRST LAST FILE] [--wav OUT.wav]
 //                [--ram-window BASE LENGTH] [--ram-every N] [--watch FILE ADDR:LENGTH[,...]]
-//                [--poke FRAME ADDR:HEX]... [--state-out FRAME FILE]... [--state-in FILE]
+//                [--poke FRAME ADDR:HEX]... [--pokes FILE] [--state-out FRAME FILE]... [--state-in FILE]
 //                [--cpu-timing interpreter|cache] [--engine interpreter|recomp] [--sound-trace FILE]
 //                [--speed-out FILE] [--blit fast|plain] [--watch-pc FILE PC[,PC...]] [--run-ahead N]
 //                [--draws FIRST LAST FILE]
@@ -62,6 +62,10 @@
 // before FRAME is run, as nothing on the board does. A research aid for what takes the game an hour to reach
 // (Machine::poke_work_ram; docs/notes/findings.md, "Gadgets for Black Label and Pink Sweets"): such a run follows no
 // reference trace from there on, and no check uses it.
+// --pokes FILE gives many: one `<frame> <ADDR>:<HEX>` a line, as --poke takes them (blank lines and lines starting `#`
+// are skipped); the pokes of one frame are written in the order the file and the command line give them. The whole
+// games' lists (runner/whole_game/README.md) are played with it, and MAME is given the same writes at the same frame
+// boundary, so such a run is compared with MAME's.
 // --state-out FRAME FILE, which may be given more than once, writes the whole machine at the end of FRAME
 // (Machine::save_state); --state-in FILE starts from one of them instead of from power-on, at the frame after it, with
 // the inputs and pokes from there on. A research aid for what comes late in a credit (docs/notes/findings.md,
@@ -109,7 +113,7 @@ constexpr const char *kUsage =
     "usage: ibara-headless --rom-dir DIR --inputs FILE --frames N --trace OUT [--game SET] "
     "[--cputrace FIRST LAST FILE] [--snap FRAME FILE.png]... [--vram FRAME FILE]... [--ram FIRST LAST FILE] "
     "[--wav OUT.wav] [--ram-window BASE LENGTH] [--ram-every N] [--watch FILE ADDR:LENGTH[,...]] "
-    "[--poke FRAME ADDR:HEX]... [--state-out FRAME FILE]... [--state-in FILE] "
+    "[--poke FRAME ADDR:HEX]... [--pokes FILE] [--state-out FRAME FILE]... [--state-in FILE] "
     "[--cpu-timing interpreter|cache] [--engine interpreter|recomp] [--sound-trace FILE] [--speed-out FILE] "
     "[--blit fast|plain] [--watch-pc FILE PC[,PC...]] [--run-ahead N] [--draws FIRST LAST FILE]";
 
@@ -180,6 +184,32 @@ std::optional<uint64_t> parse_count(std::string_view s) {
   auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
   if (ec != std::errc() || end != s.data() + s.size() || v == 0) return std::nullopt;
   return v;
+}
+
+using Pokes = std::multimap<uint64_t, std::pair<uint32_t, std::vector<uint8_t>>>;
+
+// One poke, as --poke and a --pokes line give it: a frame number and `ADDR:HEX`, a work RAM address and its new bytes
+// in hexadecimal. False, adding nothing, for anything else.
+bool add_poke(std::string_view frame_text, std::string_view one, Pokes &pokes) {
+  const auto frame = parse_count(frame_text);
+  const size_t colon = one.find(':');
+  const std::string_view digits = colon == std::string_view::npos ? std::string_view() : one.substr(colon + 1);
+  auto hex = [](std::string_view v, uint32_t &x) {
+    auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), x, 16);
+    return !v.empty() && ec == std::errc() && end == v.data() + v.size();
+  };
+  uint32_t base = 0;
+  std::vector<uint8_t> bytes;
+  const uint32_t ram_end = ibara::Machine::kWorkRamBase + static_cast<uint32_t>(ibara::Machine::kWorkRamSize);
+  bool ok = frame && !digits.empty() && digits.size() % 2 == 0 && hex(one.substr(0, colon), base) &&
+            base >= ibara::Machine::kWorkRamBase && base < ram_end && digits.size() / 2 <= ram_end - base;
+  for (size_t k = 0; ok && k < digits.size(); k += 2) {
+    uint32_t b = 0;
+    ok = hex(digits.substr(k, 2), b);
+    bytes.push_back(static_cast<uint8_t>(b));
+  }
+  if (ok) pokes.emplace(*frame, std::make_pair(base, std::move(bytes)));
+  return ok;
 }
 
 // Returns an error message, or an empty string with `out` filled.
@@ -298,27 +328,27 @@ std::string parse_options(int argc, char **argv, Options &out) {
     }
     if (name == "--poke") {
       if (i + 2 >= argc) return "option --poke needs FRAME ADDR:HEX";
-      const auto frame = parse_count(argv[i + 1]);
-      const std::string_view one = argv[i + 2];
-      const size_t colon = one.find(':');
-      const std::string_view digits = colon == std::string_view::npos ? std::string_view() : one.substr(colon + 1);
-      auto hex = [](std::string_view v, uint32_t &x) {
-        auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), x, 16);
-        return ec == std::errc() && end == v.data() + v.size();
-      };
-      uint32_t base = 0;
-      std::vector<uint8_t> bytes;
-      const uint32_t ram_end = ibara::Machine::kWorkRamBase + static_cast<uint32_t>(ibara::Machine::kWorkRamSize);
-      bool ok = frame && !digits.empty() && digits.size() % 2 == 0 && hex(one.substr(0, colon), base) &&
-                base >= ibara::Machine::kWorkRamBase && base < ram_end && digits.size() / 2 <= ram_end - base;
-      for (size_t k = 0; ok && k < digits.size(); k += 2) {
-        uint32_t b = 0;
-        ok = hex(digits.substr(k, 2), b);
-        bytes.push_back(static_cast<uint8_t>(b));
-      }
-      if (!ok) return "--poke takes a frame number and ADDR:HEX, a work RAM address and its new bytes in hexadecimal";
-      out.pokes.emplace(*frame, std::make_pair(base, std::move(bytes)));
+      if (!add_poke(argv[i + 1], argv[i + 2], out.pokes))
+        return "--poke takes a frame number and ADDR:HEX, a work RAM address and its new bytes in hexadecimal";
       i += 2;
+      continue;
+    }
+    if (name == "--pokes") {
+      if (i + 1 >= argc) return "option --pokes needs FILE";
+      std::ifstream in{std::filesystem::path(argv[i + 1])};
+      if (!in) return std::string("cannot open the pokes file ") + argv[i + 1];
+      std::string line;
+      for (int n = 1; std::getline(in, line); ++n) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.find_first_not_of(" \t") == std::string::npos || line[line.find_first_not_of(" \t")] == '#')
+          continue;
+        std::istringstream fields(line);
+        std::string frame, spec, extra;
+        fields >> frame >> spec;
+        if (fields >> extra || !add_poke(frame, spec, out.pokes))
+          return "pokes line " + std::to_string(n) + " is not `<frame> <ADDR>:<HEX>`: " + line;
+      }
+      i += 1;
       continue;
     }
     if (name == "--state-out") {
