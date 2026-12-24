@@ -29,7 +29,7 @@ enum Id {
   kIdUpdOpen, kIdUpdLater, kIdUpdSkip,
   kIdGadgetLayout, kIdGadgetSpeed, kIdGadgetSpeedSide, kIdGadgetInputs, kIdGadgetInputsSide, kIdGadgetRank,
   kIdGadgetPower, kIdGadgetMedal, kIdGadgetLives, kIdGadgetItems, kIdGadgetBombs, kIdGadgetShield, kIdGadgetBoss,
-  kIdGadgetPace, kIdCpuTiming, kIdRunAhead, kIdGadgetScreen,
+  kIdGadgetPace, kIdCpuTiming, kIdRunAhead, kIdGadgetScreen, kIdEnemyBullets,
 };
 
 enum class K { kAction, kLink, kChoice, kSlider, kToggle, kLocked, kKey };
@@ -42,6 +42,7 @@ const S kScalingNames[3] = {S::kScaleFit, S::kScaleInteger, S::kScaleStretch};
 const S kFilterNames[3] = {S::kFilterOff, S::kFilterScanlines, S::kFilterCrt};
 const S kWindowNames[3] = {S::kWindowed, S::kBorderless, S::kExclusive};
 const S kPanelNames[3] = {S::kPanelsOff, S::kPanelsPlain, S::kPanelsArt};
+const S kBulletNames[3] = {S::kOff, S::kBulletsOutline, S::kBulletsColour};
 
 // One of three, a step on and round.
 template <typename E>

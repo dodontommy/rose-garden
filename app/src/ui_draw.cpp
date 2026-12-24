@@ -413,7 +413,47 @@ void Ui::draw_list(const std::vector<Item> &list, Page p, float x, float y, floa
   }
 }
 
+void Ui::draw_bullet_still(float x0, float x1, float cy, float row_h, bool on, float alpha) {
+  bullet_still_rect_ = {};
+  SDL_Texture *tex = st_ ? st_->bullet_still : nullptr;
+  if (!tex) return;
+  const float u = s_;
+  float tw = 0, th = 0;
+  SDL_GetTextureSize(tex, &tw, &th);
+  // The game's pixels at a whole scale, two of the screen's for one at 1080 lines, as tall as the row allows, set
+  // against the value; the middle of the picture where it is cut.
+  const float h = std::round(row_h - 16 * u);
+  int k = std::max(1, static_cast<int>(std::round(2 * u)));
+  while (k > 1 && h / static_cast<float>(k) < 14) --k;
+  const float room = std::min(x1 - x0, std::round(240 * u));
+  if (room < 60 * u || h < 10) return;
+  const float sh = std::min(th, std::floor(h / static_cast<float>(k)));
+  const float sw = std::min(tw, std::floor(room / static_cast<float>(k)));
+  const SDL_FRect src{std::floor((tw - sw) / 2), std::floor((th - sh) / 2), sw, sh};
+  const float kf = static_cast<float>(k);
+  const SDL_FRect dst{std::round(x1 - sw * kf), std::round(cy - sh * kf / 2), sw * kf, sh * kf};
+  // On a dark plate in a thin frame, as the key caps are set: gold on the selected row.
+  const float b = std::max(1.0f, std::round(1.5f * u));
+  fill_rect(r_, {dst.x - 2 * b, dst.y - 2 * b, dst.w + 4 * b, dst.h + 4 * b}, rgb(kDeepNavy, 0.95f * alpha));
+  SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+  SDL_SetTextureAlphaModFloat(tex, alpha);
+  SDL_RenderTexture(r_, tex, &src, &dst);
+  SDL_SetTextureAlphaModFloat(tex, 1);
+  stroke_rect(r_, {dst.x - 2 * b, dst.y - 2 * b, dst.w + 4 * b, dst.h + 4 * b}, b,
+              rgb(on ? kGold : kCream, (on ? 0.9f : 0.3f) * alpha));
+  if (st_->bullet_still_sample) {
+    // Not the game's bullets yet: said in the picture's corner, as the close-up's caption is set.
+    const std::string cap = tr(S::kEnemyBulletsSample);
+    const float cw = std::round(type_width(cap, Face::kSmall, 2, Weight::kBold, 15 * u) + 14 * u);
+    const float ch = std::round(std::min(22 * u, dst.h));
+    fill_rect(r_, {dst.x, dst.y + dst.h - ch, std::min(cw, dst.w), ch}, rgb(kPlate, 0.9f * alpha));
+    type_mid(cap, dst.x + 7 * u, dst.y + dst.h - ch / 2, Face::kSmall, 2, Weight::kBold, 15 * u, rgb(kGold, alpha));
+  }
+  bullet_still_rect_ = dst;
+}
+
 void Ui::draw_rows(const std::vector<Item> &list, float x, float y, float w, float row_h) {
+  bullet_still_rect_ = {};
   const float u = s_;
   const int sel = selection(Page::kSettings);
   float &anim = sel_anim_.try_emplace(Page::kSettings, static_cast<float>(sel)).first->second;
@@ -505,6 +545,13 @@ void Ui::draw_rows(const std::vector<Item> &list, float x, float y, float w, flo
           }
         }
         const float vw = plain ? text_.width(v, Weight::kBold, vpx) : type_width(v, Face::kLarge, 2, Weight::kBold, vpx);
+        if (it.id == kIdEnemyBullets) {
+          // Set against the widest of the three values, so the picture stays in place as the choice changes.
+          float widest = vw;
+          for (const S name : kBulletNames)
+            widest = std::max(widest, type_width(tr(name), Face::kLarge, 2, Weight::kBold, vpx));
+          draw_bullet_still(label_end + 28 * u, rx - widest - 62 * u, cy, row_h, on, e);
+        }
         const float arrows = on ? 1.0f : 0.35f;
         chevron(r_, rx - vw - 34 * u, cy, 9 * u, std::max(2.0f, 3 * u), -1, rgb(kGold, arrows * e));
         if (plain)

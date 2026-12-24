@@ -3391,16 +3391,17 @@ checked against pictures of the ship held at each side of the screen.
   its stage 1 matched to the ghost's). A follower taken up 600 frames into the first credit shows nothing until the
   second begins, then the same as the other in every frame. 53 s here.
 
-## Enemy bullets (the `bullets-found` task, 2026-12-23)
+## Enemy bullets (the `bullets-found` task, then `bullets-screen`, 2026-12-23)
 
-Can enemy bullets be told apart, reliably, to outline or recolour them over the finished picture? **Not yet to the
-bar, in any of the three games**: no bullet that can hit is missed anywhere, but over the 60,000-frame credit the
-self-test's presses play today another thing is marked in 1.5 to 1.6 lists in 1000 (numbers below; an earlier credit
-gave 0.98 and 0.54, and the first answer was "yes in Ibara and Pink Sweets"). Every game is left out
-(`bullet_layout` gives null); the finder and the marks are built and held to the bar on the stretches that pass. The
-part that knows is `app/src/bullets.*` (`BulletFinder`, `draw_bullet_marks`); the measurement is
-`app/src/bullets_tally.*`, run by the self-test's group `bullets` and by the research tool `bullet-survey`
-(`app/tools/bullet_survey.cpp`, not shipped). No menu entry yet.
+Can enemy bullets be told apart, reliably, to outline or recolour them over the finished picture? **Yes, in all three
+games, to the bar the owner set on 2026-12-23**: no bullet that can hit is missed, none goes unmarked past its first two
+lists, and over the 60,000-frame credit another thing is marked in at most 2 lists in 1000 (Ibara 1.20, Black Label
+0.64, Pink Sweets 1.28; numbers below). The first bar, 1.5 in 1000, was not met by any game (1.2 to 1.6) until strays
+were held back (below); the owner then offered the setting in all three. Settings > Display, **Enemy bullets**: Off
+(the default), Outline (lime green), Colour (violet). The part that knows is `app/src/bullets.*` (`BulletFinder`,
+`draw_bullet_marks`, `bullet_layout`: each game's layout `offered`); the program's use of it `app/src/bullet_view.*`
+(`BulletView`, the row's picture `BulletStill`) and `app_bullets.cpp`; the measurement `app/src/bullets_tally.*`, run by
+the self-test's group `bullets` and by the research tool `bullet-survey` (`app/tools/bullet_survey.cpp`, not shipped).
 
 - **The pools** (big-endian records in work RAM; flags at +0, 0x80000000 in use; kind at +0x10; the sprite's frame
   pointer at +0x1C, its low 28 bits in work RAM; a hit-box list pointer at +0x20). Each is the one the game's own
@@ -3430,76 +3431,165 @@ part that knows is `app/src/bullets.*` (`BulletFinder`, `draw_bullet_marks`); th
   buffer keeps its bullets (GUESS: 32; a field takes hundreds).
 - **Pairing**: for each record, the draws in its frame's box at least a quarter of its size are its candidates; of them
   the run that best follows the pool's order is taken (a step to the very next draw free, a skip on 2, a step back 4, a
-  draw smaller than the biggest in its box 1). The biggest-in-the-box alone took the score's digits (8 x 8, drawn over
+  draw smaller than the biggest in its box 1, a draw in the blitter's mode 1 or 4 (attribute & 7) 4 more: of the marks
+  over the credit such draws were nearly all other things (Black Label's 0x1f04: 3 right), the blended 0x..07 glows
+  mostly bullets (Ibara's 0x1307: 36,597 pairs, 44 wrong), so only modes 1 and 4 cost; a sole candidate is still
+  taken). The biggest-in-the-box alone took the score's digits (8 x 8, drawn over
   bullets near the top) and the bomb icon; the last-in-the-box alone took the HUD drawn after; a centre-within-a-pixel
   rule missed bullets as they appear (their glow is offset 4 or 5 pixels). Asking a draw to cover half its frame, or
   letting a box take no draw, lost tens of thousands of real bullets (drawn small): not done.
+- **Strays held back** (`BulletFinder`, `set_hold_back`, on by default; `BulletPairing::held_back`, `kHoldMost` = 2).
+  A draw wrongly taken is nearly always a source the bullet's slot has not been drawn from: a glow, a digit or an item
+  in the box of a bullet the game did not draw that list. So each slot keeps the last 4 sources (the cell's page and
+  the draw's x in video RAM) it was marked from, and the source taken in the list before. A draw from a source in
+  neither is held back, not marked, **only in the bullet's first 2 lists** (its age counted per slot from when the slot
+  is given out, or the record can first hit, or the finder forgets); from its third list it is marked whatever its
+  source. (A first version held at any age, for 2 lists in a row: a bullet whose animation steps between sources not
+  yet in the 4 was then unmarked every other list in mid-flight, which the tally, counting runs, did not see. The
+  review found it.) So a bullet that can hit is unmarked at most over its first 2 lists; the tally counts every list in
+  which a visible bullet that can hit, older than 2 lists, is held back or has no draw (`held_long`, with
+  `bullets-*-unmarked.txt` naming each): none in any game, in the stretches or over the credits. Held back: 1,149, 714
+  and 1,355 pairs over the stretches; 24,596, 28,967 and 34,200 over the credits (under 2%). The finder for a still
+  under the pause menu (`BulletView::look_ahead`, a fresh finder over 2 frames) holds nothing back: it has no lists
+  before. What the hold and the mode cost save: the lists with a draw wrongly taken over the credits fell from 94, 73
+  and 89 to 69, 37 and 74 (below); with the hold alone (no mode cost) 91, 54 and 76.
 - **New bullets not drawn yet**: in Pink Sweets a burst a boss fires (up to 32 records at one place, slots 0 up) is
   made after the frame's list: in the pool, not in the picture. A record whose slot was free the frame before and that
-  has no draw is not marked and not counted missed (`unseen`): 557 in a 60,000-frame credit; those looked at (the
+  has no draw is not marked and not counted missed (`unseen`): 557 to 775 in a 60,000-frame credit; those looked at (the
   long-play's frame 3716, the credit's 9080: no draw anywhere near) are absent from the picture.
 - **The check of a pair**, asking nothing of places: the draw's source must lie in a bullet's picture in video RAM
   (the column of its page where draws of that page came from, as wide as its widest frame, 256 rows give or take a
   frame). A draw of another bullet's picture (bullets on top of each other, a missile of three records) counts as right:
   it marks a bullet. Every draw the finder marks is judged: of a bullet placed past an edge too, where its draw reaches
-  the screen (3,515 of 94,806 pairs in Ibara's stretch; at first they were not). Ruled out on the way: one source per
-  cell (pages move between stages, animation steps ±16 rows), the order in the list (34,646 right pairs were off the
-  longest run), a sheet corner per cell (24-pixel cells are not laid out by the cell's bytes).
+  the screen (3,511 of 91,811 marked pairs in Ibara's stretch). A draw held back marks nothing and is not judged, but
+  where the pages lie is learned from it too: learned from the marked pairs alone, the purple spear Ibara fires once
+  (frames 5991-5993) was judged wrong again. Ruled out on the way: one source per cell (pages move between stages,
+  animation steps ±16 rows), the order in the list (34,646 right pairs were off the longest run), a sheet corner per
+  cell (24-pixel cells are not laid out by the cell's bytes).
 - **Where a page lies is learned from the pairs it judges**, so a wrong source taken often enough would be learned
   and counted right. A place (x, y less the row) is proposed by 3 draws, and learned only where those were at 3 places on
   the screen, or where 3 bullets (slot and cell) of the page were drawn from inside its column: a wrong draw taken for
   one still bullet frame after frame (a digit of the score under it) is one bullet's at one place. Each test alone judged
-  real bullets wrong (pictures looked at): 3 bullets alone, a kind fired once (Ibara's purple spear, its frames 5991-
-  5993: 13 lists in 7,974) and large frames drawn in a piece leaving out their empty rows; 3 places alone, bullets standing
-  still and the glow Pink Sweets draws where bullets appear (pieces of one picture, x 2392-2440 of video RAM, for bullets
-  of every page: 72 lists in 8,999). Together they gave the stretches' counts of the 3-draws rule (4 and 4 lists), and
-  over the credit 7 lists more in Pink Sweets, none in Ibara.
-- **Measured** (cache timing, the recompiler; `local/` scratch). First, with `bullet-survey`: inputs the scenarios',
-  and a credit of the achievements' presses put on again by a coin and Start every 180 frames, 60,000 frames, through
-  each game's bosses, judged by the 3-draws rule, and the draws of bullets placed past an edge not judged:
+  real bullets wrong (pictures looked at): 3 bullets alone, a kind fired once (Ibara's purple spear: 13 lists in 7,974)
+  and large frames drawn in a piece leaving out their empty rows; 3 places alone, bullets standing still and the glow
+  Pink Sweets draws where bullets appear (pieces of one picture, x 2392-2440 of video RAM, for bullets of every page: 72
+  lists in 8,999).
+- **Measured** (cache timing, the recompiler; `local/` scratch). First, before strays were held back, with
+  `bullet-survey`: inputs the scenarios', and a credit of the achievements' presses put on again by a coin and Start
+  every 180 frames, 60,000 frames, through each game's bosses, judged by the 3-draws rule, and the draws of bullets
+  placed past an edge not judged:
 
   | | stretch | bullets that can hit, on screen | missed | lists with a draw wrongly taken |
   |---|---|---|---|---|
   | Ibara | long-play, 18,000 | 51,985 | 0 | 5 of 17,272 (0.29 in 1000) |
   | Ibara | credit, 60,000 (the most 148 on one screen) | 973,674 | 0 | 58 of 58,903 (0.98) |
   | Black Label | blk-long-play, 18,000 | 47,917 | 0 | 7 of 17,358 (0.40) |
-  | Black Label | credit, 60,000 (215) | 1,209,580 | 0 | **73 of 58,907 (1.24)** |
+  | Black Label | credit, 60,000 (215) | 1,209,580 | 0 | 73 of 58,907 (1.24) |
   | Pink Sweets | pink-long-play, 18,000 | 46,289 | 0 (19 unseen) | 7 of 16,700 (0.42) |
   | Pink Sweets | credit, 60,000 (549) | 2,052,566 | 0 (557 unseen) | 32 of 59,042 (0.54) |
 
-  Then the credit the self-test's group plays today (the same scheme; the achievements' presses have changed since, and
-  so has the credit), frames 2000 to 60000 (`ROSEGARDEN_BULLETS_TO=60000`, the group alone), every mark judged, by the
-  rule above (and by the 3-draws rule):
+  Then the credit the self-test's group plays today (the same scheme, other presses), frames 2000 to 60000
+  (`ROSEGARDEN_BULLETS_TO=60000`, `ROSEGARDEN_SELFTEST_GROUP=bullets`, run once by hand on the Mac), every mark judged:
+  before the hold, Ibara 94 lists of 57,514 (1.63) and Pink Sweets 89 of 57,892 (1.54); with it (the finder as it
+  ships):
 
-  | | bullets that can hit, on screen | missed | lists with a draw wrongly taken |
-  |---|---|---|---|
-  | Ibara (the most 180 on one screen) | 1,348,576 (and 56,226 draws of bullets past an edge) | 0 | **94 of 57,514 (1.63)**; 94 |
-  | Pink Sweets (352) | 1,796,982 (105,101; 775 unseen) | 0 | **89 of 57,892 (1.54)**; 82 |
+  | | bullets that can hit, on screen | held back | missed | unmarked past 2 lists | lists with a draw wrongly taken |
+  |---|---|---|---|---|---|
+  | Ibara (the most 180 on one screen) | 1,348,576 (and 56,220 marked draws of bullets past an edge) | 24,596 | 0 | 0 | **69 of 57,514 (1.20 in 1000)**, 90 draws |
+  | Black Label (217) | 1,537,264 (47,944) | 28,967 | 0 | 0 | **37 of 57,509 (0.64)**, 52 draws |
+  | Pink Sweets (352) | 1,796,982 (104,141; 775 unseen) | 34,200 | 0 | 0 | **74 of 57,892 (1.28)**, 93 draws |
 
-  The draws wrongly taken are other things in the box of a bullet the game did not draw, or over it, mostly one list
-  at a time: blended glows (attributes 0x..07; Ibara's from x 4136-4160 and 6176-6256 of video RAM), the score's digits
-  (8 x 8 from about x 1700, y 0), items and things drawn from far down in video RAM (y 2750-3050); in Black Label runs of
-  them in consecutive frames (frames 9437-9461, 15121-15135, 31588-31634 of its credit); of bullets past an edge 3 and 2.
-  **Every game is left out** (`bullet_layout` gives null; `bullet_layout_found` keeps each layout for the survey and the
-  self-test). Telling those apart would take the drawing code's own say of what a bullet's draw is (its attribute, the
-  page's place), not a rule learned from the play; a later change to the pairing should re-run both credits
-  (`ROSEGARDEN_BULLETS_TO=60000` on the group alone, `ROSEGARDEN_SELFTEST_GROUP=bullets`, writes `bullets-*-wrong.txt`
-  with each draw wrongly taken; `ROSEGARDEN_BULLETS_SHOOT=F1,F2` pictures those frames).
-- **Cost**: the finder 8 to 28 us a frame on average over the stretches on this PC (40 us on the Mac, Pink Sweets);
-  its single worst frame, 0.2 to 30 ms from run to run, is the machine's scheduling, not the finder (the self-test
-  notes it and judges the mean). Marks over a frame with 500 bullets, the fastest of 20 with the other game running
-  beside: this PC outline 520 to 910 us, 2-pixel outline 1040 to 1230 us, tint 270 to 450 us, box 15 to 25 us (from run
-  to run); the Mac 490 to 1340, 670 to 1740, 200 to 430 and 10 to 30 us (the higher with the Mac busy: the tint, unchanged, doubled too). The outline is the shape's opaque pixels widened across, then down (twice as
-  fast as looking round each pixel), and never paints a bullet's own pixels: every bullet's shape is laid on the screen
-  first, so a dense burst stays bullets, each ringed, and not a block of the outline's colour (at first each ring
-  painted over its neighbours). The marks are drawn on a copy of the picture; the video RAM is only read (its CRC is the
-  same after). After a state is loaded (`forget()`) no marks are shown until a list after it is paired and shown.
-- **The self-test**: `bullets` (its own group, about 30 s, the machine alone, Ibara and Pink Sweets side by side) plays
-  the credit from power-on and holds frames 2000-10000 (Ibara) and 2000-11000 (Pink Sweets) to the bar
-  (`bullets-ibara`, `bullets-pink`: 91,291 and 129,452 bullets, none missed, 4 lists of 7,974 and 4 of 8,999 wrongly
-  taken), then forgets as a state loaded would (no marks then nor over the next two pictures); and draws each look over
-  a picture with bullets of each game (`bullets-marks`: changed round the bullets only, the outlines on none of the
-  bullets' own pixels, the cost). The Mac plays the same credit over these frames (the same counts).
+  The draws still wrongly taken are other things in the box of a bullet the game did not draw that list, drawn from a
+  source the slot had been marked from, or past the bullet's first 2 lists: plain draws (Ibara's 0x1100: 777,867
+  pairs, 45 wrong), blended glows (attributes 0x..07; Ibara's from x
+  4136-4160 and 6176-6256 of video RAM), the score's digits (8 x 8 from about x 1700, y 0: Black Label's frames
+  11838-11840), Pink Sweets' pieces from x 640 of video RAM (frames 15367-15379); of bullets past an edge 1. Telling the
+  rest apart would take the drawing code's own say of what a bullet's draw is (its attribute, the page's place), not a
+  rule learned from the play. A later change to the pairing should re-run the three credits (as above; writes
+  `bullets-*-wrong.txt` with each draw wrongly taken and `bullets-*-unmarked.txt` with each bullet unmarked past 2 lists;
+  `ROSEGARDEN_BULLETS_SHOOT=F1,F2` pictures those frames; the wrong file ends with the marked pairs by the draw's
+  attribute). A bullet's age in the tally starts again where it cannot hit, as the finder's does.
+- **In the program** (`BulletView`, `App::update_picture`). With the setting on, the machine logs its draws, the finder
+  pairs each list with the pool, and the marks are drawn on a copy of the game's picture; that copy goes to the screen.
+  The board's own picture (`upright_`) is never touched, so the native-size screenshot, a replay's and a record's
+  picture are plain; the scaled picture shown, the pause picture and replays as they play are marked. The marks are in
+  the game's pixels before the texture, so every scaling, filter, rotation and the upright screen treat them as the
+  game's own. With run-ahead of 1 frame the picture shown is the buffer the last list drew (`BulletFinder::drawn`); of 2,
+  a copy of the finder is paired with the first list of the frames run ahead (`before_ahead`, `after_ahead`). A frame
+  that does not follow the last (a state loaded, a replay restarted, the game stopped) forgets the bullets: no marks
+  until a list after it is paired. A change of look under the pause menu redraws the frozen picture at once. Turned on
+  there with the marks off in play, the finder knows no bullets of the frame paused on (its list was not logged): the
+  Display page then runs 2 frames ahead and puts the board back (`look_ahead`, `ibara::RunAhead`, a fresh finder), and
+  the frozen picture shown is that one, marked (`App::draw_paused_ahead`); `upright_` stays the frame paused on, and
+  play goes on from it.
+  The setting is a picture's: it is not among the casual rules, a credit with it earns and is ranked as without, and it
+  is remembered per player (`settings.toml`, `display.enemy_bullets`), not per game.
+- **Picture only, shown** (`bullets-screen-same-*`): two boards of each game, the same presses from power-on through a
+  dense pattern (8,460, 9,240 and 10,620 frames), run-ahead of 2 then 1 on both, one with the marks off, one with them
+  on, the look changed every 400 frames, turned off and on again, and the 2-frame look ahead: the work RAM, the picture
+  and the sound the same at every frame, the whole work RAM, video RAM and picture the same at the end, and the states
+  the same byte for byte, but for this: **a save state holds bytes that are not the machine's**, the padding inside
+  structs written whole and left as the heap had it when the Machine was made: 2 bytes inside `Sh7709sOnChip::Tmu`
+  after `tocr` and `tstr` (`w.pod(tmu_)`; found by decoding two states), and 4 bytes about 220 into the CPU's part
+  (GUESS: padding in `Sh3`'s `s_`, not decoded). Two boards that compute the same can differ there: seen in all three
+  games, from run to run, 0 to 4 bytes; one run with both boards unmarked had none, but the bytes are padding whatever
+  the marks do. A state loaded copies them back. The self-test lets at most 16 such bytes differ, and then runs the
+  machine on 300 frames from each state and asks for the same frames. A runner task could zero the padding
+  (value-initialise those structs, or write their fields one by one).
+- **The colours** (`bullet_view.h`: `kOutlineColour` 0xa0ff00, `kColourColour` 0x8000ff at 210 of 255,
+  `kColourStrength`). Measured over the three credits above (`bullets-screen-colours`, every other frame): the ground
+  round every bullet marked (a ring 2 to 4 pixels out from its box, in no bullet's box: 11.9 million pixels of every
+  stage the credits reach) and the bullets' own opaque pixels as drawn (8.3 million), in histograms of 4 bits a channel,
+  **each game judged alone** and the three together. Two colours are near when their CIE 1976 distance in Lab is under
+  20. Each vision: plain, and protanopia, deuteranopia and tritanopia at full strength (Machado, Oliveira and Fernandes
+  2009, on linear RGB). The bars, for each game in every vision: of the ground, at most 3% near the outline or near a
+  bullet coloured; of the bullets, at most 5% near the outline; the colour moves the bullets 30 at least on average,
+  and moves at most a third of their pixels less than 20 ("barely", so a game's own bullets of a colour near the tint
+  still change); the two looks' colours 40 apart at least. Violet 0x8000ff at 210 of 255 (how far the colour moves a
+  bullet on average / the share it barely moves):
+
+  | | plain | protanopia | deuteranopia | tritanopia |
+  |---|---|---|---|---|
+  | Ibara | 69.1 / 12.6% | 53.2 / 22.2% | 56.5 / 9.3% | 37.0 / 19.8% |
+  | Black Label | 70.9 / 1.3% | 54.2 / 13.7% | 59.2 / 5.5% | 42.4 / 8.9% |
+  | Pink Sweets | 70.1 / 6.8% | 50.8 / 20.1% | 53.5 / 28.9% | 40.0 / 31.7% |
+
+  The ground near a bullet coloured: at most 0.2% in any game and vision; the outline and the colour 69.1 apart at the
+  least (tritanopia); the bullets near the outline at most 3.2% (Ibara, tritanopia). Ruled out
+  (`ROSEGARDEN_BULLETS_COLOURS=1` writes the histograms, `bullets-colours-<game>.bin`): the first colour, magenta
+  (0xff00ff at 185): pooled it passed, but alone Black Label under deuteranopia moved 30.0, and it barely moved 46.9% of
+  Ibara's bullets under protanopia (its purple spears) and 32.6% of Black Label's in plain sight; a yellow outline
+  (0xffff00: under tritanopia near 11.4% of the ground and 13.1% of the bullets); white, orange, red, cyan and
+  yellowish colours (near the ground or the lime); bluer violets (barely shares as high). Looked at
+  (`bullets-screen-looks.png`): Outline keeps every bullet's shape, each ringed; Colour turns Ibara's purple spears and
+  blue bullets clearly violet, and a dense burst of Pink Sweets into one violet mass (the tint covers the bullets'
+  shading): for counting bullets in a burst Outline reads better.
+- **The row's picture** (`BulletStill`, 120 x 40 game pixels, upright, each look). Taken in play at most once a second
+  where the marks are densest (4 bullets at least; one with fewer replaces it after 30 s), or under the pause menu
+  from the marks shown or from 2 frames run ahead; kept between starts in `{data}/<game>/cache/bullet-still.bin` (its version tied to the colours).
+  Its left edge is set by the widest of the three values, so it stays put as the value changes (x 574 in all three
+  looks in the self-test's pictures; anchored to the value shown it slid about 80 px).
+  Until a game has drawn a bullet the row shows drawn discs captioned "Example" (`sample_bullet_still`). The close-up on
+  the Display page centres on the still's bullets when the still is of the frame shown.
+- **Cost**: the finder 11 to 46 us a frame on average on the Mac (12, 11 and 21 us over the stretches with three
+  boards; 16, 16 and 34 us beside five other boards and the program), the marks 40 to 72 us a frame drawn (the self-test's
+  play, all looks); a frame with 500 bullets: outline 0.8 to 1.7 ms, tint 0.25 to 0.57 ms (busy Mac; this PC 0.52 to
+  0.91 and 0.27 to 0.45 ms); its single worst frame, 0.1 to 10 ms from run to run, is the machine's scheduling, not the
+  finder. **Off costs nothing**: no draw is logged (the blitter's `if (draw_log_)`), no finder runs, no copy of the
+  picture is made (`BulletView::before_frame` returns at once; `update_picture` tests one flag). The outline is the
+  shape's opaque pixels widened across, then down (twice as fast as looking round each pixel), and never paints a
+  bullet's own pixels: every bullet's shape is laid on the screen first, so a dense burst stays bullets, each ringed.
+  The video RAM is only read (its CRC is the same after).
+- **The self-test**: `bullets` (the machine alone, the three games side by side, about 30 s) plays the credit from
+  power-on and holds frames 2000-10000 (Ibara, Black Label) and 2000-11000 (Pink Sweets) to today's counts
+  (`bullets-ibara`, `-blk`, `-pink`: 91,291, 54,400 and 129,452 bullets, none missed, none unmarked past 2 lists, 4, 4
+  and 3 lists of 7,974, 7,992 and 8,999 wrongly taken, at most), then forgets as a state loaded would; `bullets-marks` draws each
+  look over a picture of each game. `bullets-screen` (about a minute): the two boards a game above, the looks in a dense
+  pattern (`bullets-screen-looks`), the colours (`bullets-screen-colours`), then a start of the program: play with
+  Outline (marked only round the bullets, the native screenshot's picture plain, the credit plain), and the row from
+  the title menu (the sample) and under the pause menu, each look, in English and Japanese, then turned on under the
+  pause menu after play with it off (`bullets-screen-row-en`, `-ja`).
+
 ## Seeking in a replay (the `replay-seek` task, 2026-12-23)
 
 `app/src/replay_seek.*`, the engine only (no screen yet). Measured on the owner's Mac (Apple Silicon, Apple Clang

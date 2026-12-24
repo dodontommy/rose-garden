@@ -17,6 +17,8 @@ enum class Filter { kOff, kScanlines, kCrt };
 enum class WindowMode { kWindowed, kBorderless, kExclusive };
 // What fills the screen beside the playfield.
 enum class SidePanels { kOff, kPlain, kArt };
+// The marks over the enemy bullets (bullet_view.h): none, a ring round each, or each in one strong colour.
+enum class EnemyBullets { kOff, kOutline, kColour };
 // The gadgets beside the playfield (gadgets.h): none, small panels, or full ones.
 enum class GadgetLayout { kOff, kCompact, kFull };
 // Where one of the play gadgets (gadgets.h, kPlayGadgets) sits: not shown, left or right of the game.
@@ -50,6 +52,8 @@ struct Settings {
   ScreenChoice screen;  // Automatic by default
   bool vsync = true;
   SidePanels side_panels = SidePanels::kArt;
+  // The player's, for every game whose bullets are told apart (bullets.h, bullet_layout); off by default.
+  EnemyBullets enemy_bullets = EnemyBullets::kOff;
   // [gadgets]: the layout, and each gadget on or off and its side (0 left, 1 right).
   GadgetLayout gadget_layout = GadgetLayout::kFull;
   bool gadget_speed = true, gadget_inputs = true;

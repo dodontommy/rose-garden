@@ -115,7 +115,10 @@ int App::run_ahead_wanted() const {
 
 void App::run_ahead_now() {
   const bool fresh = !machine_->has_quick_state();
-  if (!ahead_.run(*machine_, ahead_now_)) {
+  bullets_.before_ahead(*machine_, ahead_now_);
+  const bool ran = ahead_.run(*machine_, ahead_now_);
+  bullets_.after_ahead(*machine_);
+  if (!ran) {
     // No memory for its copies: run-ahead is off for this run, and the sound held back for it is played.
     ahead_failed_ = true;
     ahead_shown_ = false;
@@ -161,9 +164,11 @@ void App::run_frame(bool live) {
   }
   {
     // What a board frame takes here (after the boot's first heavy frames), for the run-ahead's offer.
+    bullets_.before_frame(*machine_, bullet_marks_on());  // logs the frame's draws for the marks, or nothing
     const uint64_t t0 = SDL_GetTicksNS();
     machine_->run_frame();
     const uint64_t dt = SDL_GetTicksNS() - t0;
+    bullets_.after_frame(*machine_);  // reads; changes nothing
     loop_board_ns_ += dt;
     if (machine_->frame() > 120 && !restart_.on) {
       const double d = static_cast<double>(dt);
@@ -215,15 +220,31 @@ void App::update_picture() {
   // With run-ahead, the picture of the last frame it ran ahead.
   const std::vector<uint32_t> &src = ahead_shown_ ? ahead_.screen() : machine_->screen();
   constexpr int SW = ibara::Machine::kScreenWidth;
+  // The enemy bullets' marks (Settings > Display), on a copy: upright_ stays the board's own picture.
+  const int ahead = ahead_shown_ ? ahead_.frames() : 0;
+  picture_marked_ = bullet_marks_on() &&
+                    (bullets_.draw(src, machine_->video_ram(), settings_.enemy_bullets, ahead, marked_board_) ||
+                     draw_paused_ahead());
+  if (picture_marked_) upright_marked_.resize(upright_.size());
   bool any = false;
   for (int y = 0; y < kGameHeight; ++y)
     for (int x = 0; x < kGameWidth; ++x) {
-      const uint32_t p = src[static_cast<size_t>(x) * SW + (SW - 1 - y)];
+      const size_t at = static_cast<size_t>(x) * SW + (SW - 1 - y);
+      const uint32_t p = src[at];
       upright_[static_cast<size_t>(y) * kGameWidth + x] = p;
+      if (picture_marked_) upright_marked_[static_cast<size_t>(y) * kGameWidth + x] = marked_board_[at];
       any = any || (p & 0xffffff);
     }
   game_drawn_ = game_drawn_ || any;
-  SDL_UpdateTexture(game_tex_, nullptr, upright_.data(), kGameWidth * 4);
+  SDL_UpdateTexture(game_tex_, nullptr, (picture_marked_ ? upright_marked_ : upright_).data(), kGameWidth * 4);
+  // Now and then, a still of the bullets for the Enemy bullets row (at most a second apart, kept when it has as many).
+  if (picture_marked_ && machine_->frame() >= still_next_frame_) {
+    still_next_frame_ = machine_->frame() + 60;
+    const std::vector<BulletMark> &shown = bullets_.marks(ahead);
+    if (shown.size() >= 4 && (!still_.ok || still_.sample || shown.size() >= still_.bullets ||
+                              machine_->frame() > still_.frame + 1800))
+      take_still(src, shown, false);
+  }
 }
 
 int App::run() {

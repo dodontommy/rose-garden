@@ -69,6 +69,19 @@ UiState App::ui_state() const {
   s.screen_full = ui_->wants_screen_preview() ? preview_ : nullptr;
   s.screen_w = canvas_w_;
   s.screen_h = canvas_h_;
+  s.bullet_still = still_tex_;
+  s.bullet_still_sample = !still_.ok;
+  if (still_.ok && machine_ && still_.frame <= machine_->frame() + 2 && still_.frame + 2 >= machine_->frame() &&
+      game_rect_.w > 0) {
+    // Its middle on the upright picture, on the canvas where the game is drawn, turned as the game is.
+    const float px = game_rect_.x + static_cast<float>(still_.cx) * game_rect_.w / kGameWidth;
+    const float py = game_rect_.y + static_cast<float>(still_.cy) * game_rect_.h / kGameHeight;
+    const float mx = game_rect_.x + game_rect_.w / 2, my = game_rect_.y + game_rect_.h / 2;
+    const float a = static_cast<float>(settings_.rotation) * 3.14159265f / 180.0f;
+    s.bullet_focus = true;
+    s.bullet_focus_x = mx + (px - mx) * std::cos(a) - (py - my) * std::sin(a);
+    s.bullet_focus_y = my + (px - mx) * std::sin(a) + (py - my) * std::cos(a);
+  }
   s.screens = screens_;
   s.screen_on = window_display();
   s.screen_ask_left = keep_.on ? std::max(0.0f, keep_.until - ui_now()) : -1.0f;
@@ -254,6 +267,7 @@ void App::render() {
   } else if (mode_ == Mode::kMenu) {
     update_replay_picture();
     if (ui_->wants_screen_preview()) make_screen_preview();
+    if (ui_->page() == Page::kSettings && ui_->tab() == 0) update_still_texture();
     SDL_SetRenderTarget(renderer_, canvas_);
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
     SDL_RenderClear(renderer_);

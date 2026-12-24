@@ -94,6 +94,8 @@ namespace rg {
   X(Borderless) \
   X(Brightness) \
   X(BrightnessNote) \
+  X(BulletsColour) \
+  X(BulletsOutline) \
   X(Cancel) \
   X(CancelCapture) \
   X(CaptureFor) \
@@ -162,6 +164,9 @@ namespace rg {
   X(Delete) \
   X(DropToRetry) \
   X(EepromUnreadable) \
+  X(EnemyBullets) \
+  X(EnemyBulletsNote) \
+  X(EnemyBulletsSample) \
   X(Exclusive) \
   X(Faster) \
   X(FilterCrt) \

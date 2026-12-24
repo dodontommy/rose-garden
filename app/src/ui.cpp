@@ -86,6 +86,8 @@ std::vector<Ui::Item> Ui::items(Page p) const {
           rows.push_back({kIdWindow, S::kWindowMode, on_this_system(S::kWindowModeNote, S::kWindowModeNoteMac), K::kChoice});
           rows.push_back({kIdVsync, S::kVsync, S::kVsyncNote, K::kToggle});
           rows.push_back({kIdShotKey, S::kScreenshotKey, S::kScreenshotKeyNote, K::kKey});
+          // Last, so the rows above keep their places: the marks over the enemy bullets, with a picture of the look.
+          rows.push_back({kIdEnemyBullets, S::kEnemyBullets, S::kEnemyBulletsNote, K::kChoice});
           return rows;
         }
         case 1:
@@ -436,6 +438,7 @@ std::string Ui::row_value(S label) const {
       case kIdScreen: return screen_value(0);
       case kIdGadgetScreen: return gadget_screen_value(0);
       case kIdSide: return tr(kPanelNames[static_cast<int>(set_.side_panels)]);
+      case kIdEnemyBullets: return tr(kBulletNames[static_cast<int>(set_.enemy_bullets)]);
       case kIdGadgetLayout: return tr(kGadgetLayoutNames[static_cast<int>(set_.gadget_layout)]);
       case kIdGadgetSpeedSide: return tr(place_name(set_.gadget_speed_side ? 2 : 1));
       case kIdGadgetInputsSide: return tr(place_name(set_.gadget_inputs_side ? 2 : 1));

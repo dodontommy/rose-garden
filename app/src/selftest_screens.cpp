@@ -391,7 +391,7 @@ void App::add_screen_steps() {
     run([this, &P] {
       const int rows = ui_->entries(Page::kSettings);
       const std::string v = ui_->row_value(S::kScreenPick);
-      P.check("one screen, none remembered", !ui_->screen_row() && rows == 10 && v.empty() && screens_.size() == 1,
+      P.check("one screen, none remembered", !ui_->screen_row() && rows == 11 && v.empty() && screens_.size() == 1,
               std::to_string(screens_.size()) + " screen connected: the Display page has " + std::to_string(rows) +
                   " rows, " + (v.empty() ? "no Screen row" : "a Screen row (" + v + ")"));
       quit_ = true;
@@ -421,7 +421,7 @@ void App::add_screen_steps() {
   S_.push_back(wait(kSettle));
   run([this, &P] {
     const std::string v = ui_->row_value(S::kScreenPick);
-    P.check("row", ui_->screen_row() && ui_->entries(Page::kSettings) == 11 && v == "4: DELL P2419H, 1920 x 1080",
+    P.check("row", ui_->screen_row() && ui_->entries(Page::kSettings) == 12 && v == "4: DELL P2419H, 1920 x 1080",
             "the Display page has " + std::to_string(ui_->entries(Page::kSettings)) + " rows; Screen says \"" + v + "\"");
   });
   both_languages(0, "screen-row", "DELL P2419H", "DELL P2419H", "the settings rows");

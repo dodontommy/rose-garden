@@ -97,6 +97,11 @@ bool App::open_rom_set(const std::filesystem::path &path, const GameDesc *want) 
 void App::stop_game() {
   // A replay's board keeps its scores to itself (the player's own are on disk already).
   if (machine_ && !player_) shutdown_game();
+  if (game_) save_still();
+  still_ = BulletStill{};
+  still_tex_look_ = -1;
+  paused_ahead_marks_.clear();
+  paused_ahead_frame_ = ~uint64_t{0};
   player_.reset();
   replay_done_ = false;
   art_job_.cancel();
@@ -170,6 +175,13 @@ void App::start_machine(ibara::Roms roms) {
   apply_cpu_engine();
   story_.attach(*machine_, game_id());
   marks_.attach(game_id());
+  bullets_.attach(game_id());
+  save_still();  // one taken on the board before (a credit restarted) is kept
+  still_tex_look_ = -1;
+  still_ = BulletStill{};  // the game's own still kept from a run before, if one is
+  if (load_bullet_still(game_dir(opt_.data, game_id()) / "cache" / "bullet-still.bin", still_)) still_.frame = 0;
+  still_unsaved_ = false;
+  still_next_frame_ = 0;
   gadgets_.reset(game_id(), opt_.data);
   ach_.board(game_id());
   saved_eeprom_ = startup_eeprom();
@@ -252,6 +264,9 @@ void App::pause() {
     refresh_slots();
   }
   ui_->open(Page::kPause);
+  still_looked_ahead_ = false;  // the Enemy bullets row's picture is taken again from the picture paused on
+  paused_ahead_marks_.clear();
+  paused_ahead_frame_ = ~uint64_t{0};
   input_.release_keys();
   SDL_ShowCursor();
 }

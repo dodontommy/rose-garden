@@ -65,6 +65,16 @@ float Ui::draw_row_note(float x, float y, float w) {
   return ty;
 }
 
+void Ui::bullet_focus(const UiState &st, float &x, float &y) const {
+  // With the Enemy bullets row selected, the close-up looks where the game's bullets are (UiState::bullet_focus).
+  if (!st.bullet_focus) return;
+  const std::vector<Item> list = items(Page::kSettings);
+  const int sel = selection(Page::kSettings);
+  if (sel < 0 || sel >= static_cast<int>(list.size()) || list[static_cast<size_t>(sel)].id != kIdEnemyBullets) return;
+  x = st.bullet_focus_x;
+  y = st.bullet_focus_y;
+}
+
 void Ui::draw_display_preview(const UiState &st, float x, float y, float w, float h) {
   const float u = s_, e = ease((t() - 0.1f) / 0.5f);
   const float sw = static_cast<float>(std::max(1, st.screen_w)), sh = static_cast<float>(std::max(1, st.screen_h));
@@ -88,8 +98,10 @@ void Ui::draw_display_preview(const UiState &st, float x, float y, float w, floa
   // as they will; its place marked on the screen above.
   const float box = std::round(236 * u), crop = std::round(box / 2);
   const SDL_FRect &fp = st.footprint;
-  const float fcx = std::clamp(fp.x + fp.w * 0.5f, crop / 2, sw - crop / 2);
-  const float fcy = std::clamp(fp.y + fp.h * 0.42f, crop / 2, sh - crop / 2);
+  float fx = fp.x + fp.w * 0.5f, fy = fp.y + fp.h * 0.42f;
+  bullet_focus(st, fx, fy);
+  const float fcx = std::clamp(fx, crop / 2, sw - crop / 2);
+  const float fcy = std::clamp(fy, crop / 2, sh - crop / 2);
   const SDL_FRect src{std::round(fcx - crop / 2), std::round(fcy - crop / 2), crop, crop};
   const SDL_FRect loupe{mon.x, std::round(bezel.y + bezel.h + 34 * u), box, box};
   fill_rect(r_, {loupe.x + 8 * u, loupe.y + 18 * u, box, box}, rgb(0x000000, 0.35f * e));
@@ -152,8 +164,10 @@ void Ui::draw_display_preview_tall(const UiState &st, float x, float y, float w,
   const float tx = bezel.x + bezel.w + 44 * u, tw = x + w - tx;
   const float box = std::round(std::min(236 * u, tw)), crop = std::round(box / 2);
   const SDL_FRect &fp = st.footprint;
-  const float fcx = std::clamp(fp.x + fp.w * 0.5f, crop / 2, sw - crop / 2);
-  const float fcy = std::clamp(fp.y + fp.h * 0.42f, crop / 2, sh - crop / 2);
+  float fx = fp.x + fp.w * 0.5f, fy = fp.y + fp.h * 0.42f;
+  bullet_focus(st, fx, fy);
+  const float fcx = std::clamp(fx, crop / 2, sw - crop / 2);
+  const float fcy = std::clamp(fy, crop / 2, sh - crop / 2);
   const SDL_FRect src{std::round(fcx - crop / 2), std::round(fcy - crop / 2), crop, crop};
   const SDL_FRect loupe{std::round(tx), std::round(y), box, box};
   fill_rect(r_, {loupe.x + 8 * u, loupe.y + 18 * u, box, box}, rgb(0x000000, 0.35f * e));

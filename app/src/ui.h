@@ -140,6 +140,14 @@ struct UiState {
   // size (screen_w x screen_h, the canvas's size), else null.
   SDL_Texture *screen_preview = nullptr, *screen_full = nullptr;
   int screen_w = 0, screen_h = 0;
+  // The Display page's Enemy bullets row: its picture of the look chosen (BulletStill::kW x kH, upright), from the
+  // game's own picture, or the program's sample before the game has shown its bullets.
+  SDL_Texture *bullet_still = nullptr;
+  bool bullet_still_sample = false;
+  // Where its bullets are on the screen (canvas pixels) when it was taken from the picture standing now: the Display
+  // page's close-up looks there while the row is selected.
+  bool bullet_focus = false;
+  float bullet_focus_x = 0, bullet_focus_y = 0;
   // The screens connected, numbered left to right (displays.h), for the Display page's Screen row; and while the
   // game asks to keep the screen it moved to, the seconds left before it goes back (else -1).
   std::vector<ScreenInfo> screens;
@@ -460,6 +468,16 @@ class Ui {
   void draw_list(const std::vector<Item> &list, Page p, float x, float y, float row_h, float band_w, int k,
                  float px, bool emblem, float label_w, float inset = -1);
   void draw_rows(const std::vector<Item> &list, float x, float y, float w, float row_h);
+  // The Enemy bullets row's picture (UiState::bullet_still), between `x0` and `x1`, its middle at `cy`; and where it
+  // went last (for the self-test), empty when it was not drawn.
+  void draw_bullet_still(float x0, float x1, float cy, float row_h, bool on, float alpha);
+  void bullet_focus(const UiState &st, float &x, float &y) const;  // the close-up's middle, for that row
+  SDL_FRect bullet_still_rect_{};
+
+ public:
+  SDL_FRect bullet_still_rect() const { return bullet_still_rect_; }
+
+ private:
   // The Display page's right side: the screen as it will look, a part of it up close, and the selected row's note.
   // `h` > 0: an upright page's room, `w` x `h`: the screen as high as it allows, the close-up and the note beside it.
   void draw_display_preview(const UiState &st, float x, float y, float w, float h = 0);

@@ -13,20 +13,19 @@ namespace {
 struct NamedLayout {
   std::string_view id;
   BulletLayout layout;
-  bool meets_bar;  // its marks met the bar over the measured play (findings.md)
+  bool offered;  // Settings offers its marks (findings.md)
 };
-// None meets the bar over the 60,000-frame credit the self-test's presses play: a draw that is not a bullet's was
-// taken in more than one list in 1000 (glows, the score's digits, items over bullets; findings.md).
+// Each is offered (the owner, 2026-12-23: all three games). Over the 60,000-frame credit the self-test's presses play,
+// with the marks held back for a source seen in one list alone (BulletPairing::held_back), no bullet that can hit is
+// missed and a draw that is not a bullet's is marked in fewer than 2 lists in 1000 (findings.md, "Enemy bullets").
 constexpr NamedLayout kLayouts[] = {
-    // Ibara: the collision at 0x0C05F460 walks 256 records of 0x54 from 0x0C27E0FC, those with 0x10000000. Left out:
-    // 94 lists of 57,514 (1.63 in 1000).
-    {"ibara", {0x0C27E0FC, 0x54, 256, 0x80000000u, 0x10000000u, 0x10, 0x28, 0x1C, 0x0C3929E0}, false},
-    // Black Label: the same routine at 0x0C06EF40, its pool at 0x0C297B40. Left out: over a long credit a draw was
-    // wrongly taken in 1.24 lists in 1000 (the score's digits and items over bullets the game did not draw).
-    {"ibarablk", {0x0C297B40, 0x54, 256, 0x80000000u, 0x10000000u, 0x10, 0x28, 0x1C, 0x0C3C4048}, false},
+    // Ibara: the collision at 0x0C05F460 walks 256 records of 0x54 from 0x0C27E0FC, those with 0x10000000.
+    {"ibara", {0x0C27E0FC, 0x54, 256, 0x80000000u, 0x10000000u, 0x10, 0x28, 0x1C, 0x0C3929E0}, true},
+    // Black Label: the same routine at 0x0C06EF40, its pool at 0x0C297B40.
+    {"ibarablk", {0x0C297B40, 0x54, 256, 0x80000000u, 0x10000000u, 0x10, 0x28, 0x1C, 0x0C3C4048}, true},
     // Pink Sweets: 2048 records of 0x90 from 0x0C4541B4 (cleared at 0x0C088370); the collision at 0x0C076E60 takes
-    // those with 0x00800000. Left out: 89 lists of 57,892 (1.54 in 1000).
-    {"pinkswts", {0x0C4541B4, 0x90, 2048, 0x80000000u, 0x00800000u, 0x10, 0x30, 0x1C, 0x0C5BFF8C}, false},
+    // those with 0x00800000.
+    {"pinkswts", {0x0C4541B4, 0x90, 2048, 0x80000000u, 0x00800000u, 0x10, 0x30, 0x1C, 0x0C5BFF8C}, true},
 };
 
 uint32_t be32(const std::vector<uint8_t> &ram, uint32_t address) {
@@ -66,7 +65,7 @@ int grid_cell_of(const ibara::Cv1kBlitter::DrawRecord &d, uint32_t list, uint16_
 
 const BulletLayout *bullet_layout(std::string_view game_id) {
   for (const NamedLayout &l : kLayouts)
-    if (l.id == game_id && l.meets_bar) return &l.layout;
+    if (l.id == game_id && l.offered) return &l.layout;
   return nullptr;
 }
 
@@ -113,12 +112,21 @@ void BulletFinder::forget() {
   now_.clear();
   // The buffers' bullets are the play's before: neither buffer shows any until a list after this pairs it.
   for (Buffer &b : buffers_) b = Buffer{};
-  shown_ = -1;
+  shown_ = drawn_ = -1;
+  known_src_.clear();
+  seen_src_.clear();
+  age_.clear();
+  known_next_.clear();
 }
 
 const std::vector<BulletMark> &BulletFinder::shown() const {
   static const std::vector<BulletMark> none;
   return shown_ >= 0 ? buffers_[shown_].marks : none;
+}
+
+const std::vector<BulletMark> &BulletFinder::drawn() const {
+  static const std::vector<BulletMark> none;
+  return drawn_ >= 0 ? buffers_[drawn_].marks : none;
 }
 
 void BulletFinder::pair(const ibara::Machine &m, uint16_t bx, uint16_t by) {
@@ -139,8 +147,10 @@ void BulletFinder::pair(const ibara::Machine &m, uint16_t bx, uint16_t by) {
   // keeps that picture's bullets.
   if (p.draws < kFullList && buf.valid && buf.x == bx && buf.y == by) {
     p.partial = true;
+    drawn_ = k;
     return;
   }
+  drawn_ = k;
   buf.x = bx;
   buf.y = by;
   buf.valid = true;
@@ -204,7 +214,11 @@ void BulletFinder::pair(const ibara::Machine &m, uint16_t bx, uint16_t by) {
     int biggest = 0;
     for (uint32_t c = a; c < b; ++c) biggest = std::max(biggest, draw_area(log_[cand_[c]]));
     for (uint32_t c = a; c < b; ++c) {
-      const uint32_t own = draw_area(log_[cand_[c]]) < biggest ? 1 : 0;
+      // A draw in the destination modes 1 or 4 (attribute & 7) costs as much as a step back: the bullets were drawn so in
+      // a few dozen of 1.4 to 1.9 million pairs a credit, nearly all of those other things in their box (findings.md);
+      // where it is the only draw in the box it is still taken.
+      const uint32_t mode = log_[cand_[c]].attr & 7u;
+      const uint32_t own = (draw_area(log_[cand_[c]]) < biggest ? 1 : 0) + (mode == 1 || mode == 4 ? 4 : 0);
       uint32_t best = own, from = kNone;
       if (before != SIZE_MAX) {
         best = UINT32_MAX;
@@ -244,6 +258,13 @@ void BulletFinder::pair(const ibara::Machine &m, uint16_t bx, uint16_t by) {
   if (have_older_)
     for (const BulletRecord &o : now_) older_live_[o.slot] = 1;
   p.fresh.assign(prev_.size(), 0);
+  p.held_back.assign(prev_.size(), 0);
+  if (seen_src_.size() != layout_.count) {
+    known_src_.assign(static_cast<size_t>(layout_.count) * kKnownSources, kNone);
+    seen_src_.assign(layout_.count, kNone);
+    age_.assign(layout_.count, 0);
+    known_next_.assign(layout_.count, 0);
+  }
 
   uint32_t last_index = 0;
   bool any = false;
@@ -254,6 +275,36 @@ void BulletFinder::pair(const ibara::Machine &m, uint16_t bx, uint16_t by) {
     if (rec.hit && on_screen) ++p.on_screen;
     const uint32_t chosen = p.draw_of[r];
     p.fresh[r] = have_older_ && !older_live_[rec.slot];
+    // Its source against its slot's (held_back): a new bullet's slot starts afresh.
+    const uint16_t s = rec.slot;
+    uint32_t *known = known_src_.data() + static_cast<size_t>(s) * kKnownSources;
+    if (p.fresh[r]) {
+      std::fill(known, known + kKnownSources, kNone);
+      seen_src_[s] = kNone;
+      age_[s] = 0;
+    }
+    // Its lists from when its slot was given out or it could first hit, this one counted: held back only within the
+    // first kHoldMost of them, so a bullet that can hit is marked in every list after those whatever its source.
+    if (!rec.hit)
+      age_[s] = 0;
+    else if (age_[s] < 0xffff)
+      ++age_[s];
+    bool hold = false;
+    if (chosen != kNone) {
+      const uint32_t src = uint32_t{static_cast<uint8_t>(rec.cell >> 8)} << 16 | (log_[chosen].src_x & 0x1fffu);
+      const bool marked_from = std::find(known, known + kKnownSources, src) != known + kKnownSources;
+      if (!hold_back_ || marked_from || src == seen_src_[s] || age_[s] > BulletPairing::kHoldMost) {
+        if (!marked_from) {
+          known[known_next_[s]] = src;
+          known_next_[s] = static_cast<uint8_t>((known_next_[s] + 1) % kKnownSources);
+        }
+      } else {
+        hold = true;
+      }
+      seen_src_[s] = src;
+    } else {
+      seen_src_[s] = kNone;
+    }
     // A new bullet not drawn: not in the picture yet, so not marked.
     if (chosen == kNone && p.fresh[r]) {
       if (rec.hit && on_screen) ++p.unseen;
@@ -269,6 +320,11 @@ void BulletFinder::pair(const ibara::Machine &m, uint16_t bx, uint16_t by) {
       any = true;
     }
     if (!rec.hit) continue;
+    if (hold) {
+      p.held_back[r] = 1;
+      if (on_screen) ++p.held;
+      continue;
+    }
     BulletMark mk;
     mk.slot = rec.slot;
     mk.kind = rec.kind;

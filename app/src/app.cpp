@@ -59,6 +59,7 @@ App::~App() {
   if (preview_) SDL_DestroyTexture(preview_);
   if (preview_half_) SDL_DestroyTexture(preview_half_);
   if (game_tex_) SDL_DestroyTexture(game_tex_);
+  if (still_tex_) SDL_DestroyTexture(still_tex_);
   if (canvas_) SDL_DestroyTexture(canvas_);
   if (renderer_) SDL_DestroyRenderer(renderer_);
   if (window_) SDL_DestroyWindow(window_);

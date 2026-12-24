@@ -37,6 +37,9 @@ struct BulletTally {
   uint64_t bullets = 0;             // bullets that can hit, on the screen, summed over the lists
   uint64_t paired = 0, missed = 0, lists_missed = 0;
   uint64_t unseen = 0;              // new bullets with no draw: made after the list, not in its picture (not counted)
+  uint64_t held = 0;                // paired, but the mark held back (BulletPairing::held_back): not judged
+  uint64_t held_long = 0;           // lists a bullet on the screen went unmarked (held back or missed) past its first
+                                    // kHoldMost, from when its slot was given out or it could first hit
   uint64_t ambiguous = 0;           // paired where more than one draw was in the box
   uint64_t harmless = 0;            // draws paired with records the collision does not take
   uint64_t edge = 0;                // draws paired with bullets placed past an edge that reach the screen (judged too)
@@ -54,6 +57,7 @@ struct BulletTally {
   std::vector<uint64_t> wrong_frames;     // the first lists with a draw wrongly taken (at most 64)
   std::vector<std::string> wrong_notes;   // the first such draws (at most 256), a line each
   std::vector<std::string> missed_notes;  // the first bullets missed, a line each
+  std::vector<std::string> unmarked_notes;  // the first bullets unmarked past kHoldMost lists (held_long), a line each
   std::vector<std::string> pages;         // the draws' modes (attributes): pairs and wrongly taken, a line each
   static constexpr uint32_t kSeen = 3;
 
@@ -81,6 +85,7 @@ struct BulletTally {
     uint16_t src_x, src_y, w, h, fw, fh, attr;
     bool off_run;
     bool edge;  // its bullet placed past an edge
+    bool marked;  // false: held back (BulletPairing::held_back), not judged
   };
   struct Pending {
     uint64_t frame = 0;
@@ -90,6 +95,7 @@ struct BulletTally {
     std::vector<BulletMark> doubtful;  // draws from a place their page has not been drawn from kSeen times so far
     bool most = false;
   };
+  std::vector<uint16_t> bullet_age_;  // by slot: its bullet's lists since the slot was given out or it could first hit
   std::vector<int> seg_;
   std::vector<uint32_t> seg_size_;
   std::unordered_map<uint64_t, uint32_t> seen_so_far_;

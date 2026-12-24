@@ -161,6 +161,9 @@ bool App::load_state(int slot) {
   } catch (const ibara::StateError &e) {
     return fail(e.what());
   }
+  bullets_.forget();  // the bullets of the play before the load are not this board's
+  paused_ahead_marks_.clear();
+  paused_ahead_frame_ = ~uint64_t{0};
   eeprom_from_state_ = true;
   // The credit's recording goes on from the moment saved; it now holds a load, so it is casual.
   rec_ = std::move(rec);

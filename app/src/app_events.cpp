@@ -315,6 +315,8 @@ bool App::handle_actions() {
     ui_->settings_changed = false;
     apply_settings(false);
     save_settings_now();
+    // The enemy bullets' marks as now set, on the picture standing under the menus too.
+    if (machine_ && game_drawn_ && (picture_marked_ || bullet_marks_on())) update_picture();
     // CPU timing is a board's from power-on. A board with no credit begun (booting or waiting behind the menus)
     // starts again with the new one, so the next credit has it; a credit under way keeps its own.
     if (machine_ && !player_ && !rec_.credit && !restart_.on && machine_->cpu_timing() != wanted_timing())

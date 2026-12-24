@@ -59,10 +59,11 @@ void BulletTally::add(const ibara::Machine &m, const BulletFinder &finder) {
                                            : static_cast<int>(std::max_element(seg_size_.begin(), seg_size_.end()) -
                                                               seg_size_.begin());
     // A pair to judge in finish(): the record and the draw taken for it.
-    auto take = [&](size_t r, const BulletRecord &rec, const ibara::Cv1kBlitter::DrawRecord &dr, bool past) {
+    auto take = [&](size_t r, const BulletRecord &rec, const ibara::Cv1kBlitter::DrawRecord &dr, bool past,
+                    bool marked) {
       const uint64_t key = uint64_t{rec.cell} >> 8 << 40 | uint64_t{static_cast<uint16_t>(dr.src_x & 0x1fff)} << 20 |
                            static_cast<uint32_t>(((dr.src_y & 0x0fff) - (rec.cell & 0xff)) & 0xfffff);
-      if (++seen_so_far_[key] < kSeen) {
+      if (++seen_so_far_[key] < kSeen && marked) {
         BulletMark mk;
         mk.x = static_cast<int16_t>(dr.dst_x - p.buffer_x);
         mk.y = static_cast<int16_t>(dr.dst_y - p.buffer_y);
@@ -74,16 +75,35 @@ void BulletTally::add(const ibara::Machine &m, const BulletFinder &finder) {
                         static_cast<int16_t>(dr.dst_y - p.buffer_y), static_cast<uint16_t>(dr.src_x & 0x1fff),
                         static_cast<uint16_t>(dr.src_y & 0x0fff), static_cast<uint16_t>((dr.w & 0x1fff) + 1),
                         static_cast<uint16_t>((dr.h & 0x0fff) + 1), static_cast<uint16_t>(rec.fw),
-                        static_cast<uint16_t>(rec.fh), dr.attr, seg_[r] != main_seg, past});
+                        static_cast<uint16_t>(rec.fh), dr.attr, seg_[r] != main_seg, past, marked});
     };
     for (size_t r = 0; r < recs.size(); ++r) {
       const BulletRecord &rec = recs[r];
       const uint32_t d = r < p.draw_of.size() ? p.draw_of[r] : kNone;
+      const bool held_back = r < p.held_back.size() && p.held_back[r];
+      // Its bullet's age: the lists since its slot was given out or it could first hit, this one counted. Past the first
+      // kHoldMost, a list in which it lies on the screen with no mark (held back, or no draw found) is counted, each
+      // one: held_long.
+      if (bullet_age_.size() < static_cast<size_t>(rec.slot) + 1) bullet_age_.resize(rec.slot + 1u, 0);
+      uint16_t &age = bullet_age_[rec.slot];
+      if (r < p.fresh.size() && p.fresh[r]) age = 0;
       if (!rec.can_hit()) {
+        age = 0;
         if (d != kNone) ++harmless;
         continue;
       }
+      if (age < 0xffff) ++age;
       const bool visible = rec.x >= 0 && rec.x < kW && rec.y >= 0 && rec.y < kH;
+      if (visible && age > BulletPairing::kHoldMost && (held_back || d == kNone)) {
+        ++held_long;
+        if (unmarked_notes.size() < 200) {
+          char line[160];
+          std::snprintf(line, sizeof line, "%llu: slot %u kind %x at %.1f,%.1f cell %04x, in its list %u, %s",
+                        static_cast<unsigned long long>(p.frame), rec.slot, rec.kind, rec.x, rec.y, rec.cell, age,
+                        held_back ? "held back" : "no draw");
+          unmarked_notes.push_back(line);
+        }
+      }
       if (!visible) {
         // Its place past an edge: not a bullet on the screen, but the finder marks its draw (BulletFinder::pair), so a
         // draw of it that reaches the screen is judged as every other.
@@ -91,8 +111,8 @@ void BulletTally::add(const ibara::Machine &m, const BulletFinder &finder) {
           const ibara::Cv1kBlitter::DrawRecord &dr = log[d];
           const int x = dr.dst_x - p.buffer_x, y = dr.dst_y - p.buffer_y;
           if (x + (dr.w & 0x1fff) + 1 > 0 && x < kW && y + (dr.h & 0x0fff) + 1 > 0 && y < kH) {
-            ++edge;
-            take(r, rec, dr, true);
+            if (!held_back) ++edge;
+            take(r, rec, dr, true, !held_back);
           }
         }
         continue;
@@ -119,7 +139,8 @@ void BulletTally::add(const ibara::Machine &m, const BulletFinder &finder) {
         pend.missed.push_back(mk);
         continue;
       }
-      if (rec.framed) take(r, rec, log[d], false);
+      if (held_back) ++held;  // its draw not marked (BulletPairing::held_back): learned from, not judged
+      if (rec.framed) take(r, rec, log[d], false, !held_back);
     }
     bullets += on_screen;
     paired += on_screen - missed_here;
@@ -223,6 +244,7 @@ void BulletTally::finish() {
   std::map<uint16_t, uint64_t> modes, wrong_modes;
   uint64_t last_wrong = ~uint64_t{0};
   for (const Pair &q : pairs_) {
+    if (!q.marked) continue;  // held back: where the pages lie is learned from it, but it marks nothing
     modes[q.attr] += 1;
     if (areas.empty()) {
       ++unknown;
@@ -264,18 +286,21 @@ void BulletTally::finish() {
 }
 
 std::string BulletTally::summary() const {
-  char s[768];
+  char s[1024];
   std::snprintf(s, sizeof s,
                 "%llu frames, %llu lists (%llu with bullets, the most %u at frame %llu): %llu bullets that can hit on "
-                "the screen, %llu paired, %llu MISSED (in %llu lists), %llu new and not drawn yet; of the pairs %llu "
+                "the screen, %llu paired (%llu of them held back, not marked yet), %llu MISSED (in %llu lists), %llu "
+                "unmarked past their first %d lists, %llu new and not drawn yet; of the pairs marked %llu "
                 "(%llu of bullets past an edge, drawn on the screen) %llu checked against the bullets' pictures in "
                 "video RAM (%llu places learned), %llu WRONGLY TAKEN (in %llu lists), %llu unchecked; %llu "
                 "ambiguous, %llu draws of bullets that cannot hit, %zu kinds",
                 static_cast<unsigned long long>(frames), static_cast<unsigned long long>(lists),
                 static_cast<unsigned long long>(lists_with_bullets), most, static_cast<unsigned long long>(most_frame),
                 static_cast<unsigned long long>(bullets), static_cast<unsigned long long>(paired),
-                static_cast<unsigned long long>(missed), static_cast<unsigned long long>(lists_missed),
-                static_cast<unsigned long long>(unseen), static_cast<unsigned long long>(paired + edge),
+                static_cast<unsigned long long>(held), static_cast<unsigned long long>(missed),
+                static_cast<unsigned long long>(lists_missed), static_cast<unsigned long long>(held_long),
+                BulletPairing::kHoldMost, static_cast<unsigned long long>(unseen),
+                static_cast<unsigned long long>(paired - held + edge),
                 static_cast<unsigned long long>(edge), static_cast<unsigned long long>(checked),
                 static_cast<unsigned long long>(learned),
                 static_cast<unsigned long long>(wrong), static_cast<unsigned long long>(lists_wrong),

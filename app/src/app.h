@@ -19,6 +19,7 @@
 #include "achievements.h"
 #include "art.h"
 #include "audio.h"
+#include "bullet_view.h"
 #include "card_art.h"
 #include "data_dir.h"
 #include "displays.h"
@@ -411,6 +412,33 @@ class App {
   SDL_Texture *preview_ = nullptr, *preview_half_ = nullptr;  // the Display page's preview, full size and halved
   std::vector<uint32_t> upright_;
   bool game_drawn_ = false;
+  // Settings > Display, Enemy bullets (bullet_view.h): the marks over the picture shown. upright_ stays the board's own
+  // picture (the native screenshot, the states' and replays' pictures); with marks, game_tex_ gets upright_marked_,
+  // made from marked_board_ (the board's picture with the marks).
+  BulletView bullets_;
+  std::vector<uint32_t> marked_board_, upright_marked_;
+  bool bullet_marks_on() const { return settings_.enemy_bullets != EnemyBullets::kOff && bullets_.offered(); }
+  bool picture_marked_ = false;  // the picture shown now has marks
+  // The picture beside the Enemy bullets row: the game's own (taken in play now and then, or under the pause menu,
+  // and kept in the game's cache), else the program's sample; the look shown in still_tex_.
+  BulletStill still_;
+  uint64_t still_next_frame_ = 0;  // the next frame play may take a still at
+  bool still_unsaved_ = false;     // taken in play, not yet written to the cache
+  bool still_looked_ahead_ = false;  // under this pause menu, the bullets two frames on were looked for
+  // Those bullets and their picture, for the board's frame paused on (paused_ahead_frame_): with the marks off in play
+  // the finder knows none, so the marks turned on under the pause menu are drawn on that picture (update_picture).
+  std::vector<uint32_t> paused_ahead_picture_;
+  std::vector<BulletMark> paused_ahead_marks_;
+  uint64_t paused_ahead_frame_ = ~uint64_t{0};
+  bool draw_paused_ahead();
+  SDL_Texture *still_tex_ = nullptr;
+  int still_tex_look_ = -1;
+  const BulletStill *still_tex_of_ = nullptr;
+  uint64_t still_serial_ = 0, still_tex_serial_ = ~uint64_t{0};  // stills taken; the one in still_tex_
+  BulletStill sample_still_;
+  void take_still(const std::vector<uint32_t> &board, const std::vector<BulletMark> &marks, bool save);
+  void save_still();
+  void update_still_texture();  // for the Display page: the still and the look chosen, into still_tex_
 
   // Screenshots: asked for by the key, taken after the next render; a note on screen says where it went.
   bool shot_wanted_ = false;

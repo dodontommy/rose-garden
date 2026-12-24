@@ -147,8 +147,17 @@ rank-story-sums-pink
 rank-story-causes-pink
 rank-story-replay-pink
 bullets-ibara
+bullets-blk
 bullets-pink
 bullets-marks
+bullets-screen-same-ibara
+bullets-screen-same-blk
+bullets-screen-same-pink
+bullets-screen-looks
+bullets-screen-colours
+bullets-screen-play
+bullets-screen-row-en
+bullets-screen-row-ja
 engine-fallback
 ghost-own-ibara
 ghost-other-ibara

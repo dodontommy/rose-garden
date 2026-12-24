@@ -34,8 +34,8 @@ struct BulletLayout {
   uint32_t sprite = 0x1C;                    // where it points to its sprite's frame (the low 28 bits)
   uint32_t pan = 0;                          // a long (16.16): the playfield's across at the screen's edge
 };
-// The game's layout, or null where its bullets are not known or not told apart well enough to mark: every game as
-// measured so far (findings.md, "Enemy bullets"), so nothing is offered to a player.
+// The game's layout, or null where its bullets are not known or not told apart well enough to mark: what Settings >
+// Display's Enemy bullets offers (bullet_view.h). All three games (the owner, 2026-12-23; findings.md, "Enemy bullets").
 const BulletLayout *bullet_layout(std::string_view game_id);
 // Any game's layout as found, those left out too: for measuring it (bullet-survey, the self-test).
 const BulletLayout *bullet_layout_found(std::string_view game_id);
@@ -83,13 +83,24 @@ struct BulletPairing {
   uint32_t ambiguous = 0;         // ... of which more than one draw was at the place
   uint32_t out_of_order = 0;      // ... of which the draw came before the previous bullet's in the list
   uint32_t unseen = 0;            // ... of which new and no draw found: made after the list (not marked)
+  uint32_t held = 0;              // ... of which a draw found but not marked yet (held_back)
   std::vector<uint32_t> draw_of;  // for each live record (in the pool's order), its draw's index, or ~0u
   std::vector<uint8_t> fresh;     // for each live record, 1 where its slot was not in use the frame before
+  // For each live record, 1 where its draw is not marked: the list is one of the first kHoldMost of its bullet (from
+  // when its slot was given out or it could first hit), and its source (the picture's column of video RAM, and the
+  // sprite cell's page) is none of those its bullet was marked from nor the one taken for it in the list before. A thing
+  // in a new bullet's box for one list (a glow, a digit of the score, an item) is not marked; a bullet is marked from
+  // its second list when its source holds, and in every list from its third.
+  std::vector<uint8_t> held_back;
+  static constexpr int kHoldMost = 2;
 };
 
 class BulletFinder {
  public:
   explicit BulletFinder(const BulletLayout &layout) : layout_(layout) {}
+  // Whether a draw from a source new to its bullet is held back (BulletPairing::held_back; on by default). Off for one
+  // list paired alone (BulletView::look_ahead), where every source is new.
+  void set_hold_back(bool on) { hold_back_ = on; }
 
   // Before each board frame: the draws the frame's list will run go to log() (Machine::set_draw_log(&log())).
   std::vector<ibara::Cv1kBlitter::DrawRecord> &log() { return log_; }
@@ -104,6 +115,9 @@ class BulletFinder {
 
   // The bullets in the picture the board shows now (Machine::screen()), in the pool's order.
   const std::vector<BulletMark> &shown() const;
+  // The bullets of the buffer the last list drew: the picture the board shows at the end of the next frame (what
+  // run-ahead of one frame shows now).
+  const std::vector<BulletMark> &drawn() const;
   // The last list's pairing.
   const BulletPairing &last() const { return pairing_; }
   // The records the last list was paired with (the pool as it stood at the end of the frame before it).
@@ -125,7 +139,15 @@ class BulletFinder {
   bool have_prev_ = false, have_older_ = false;
   std::vector<uint8_t> older_live_;
   Buffer buffers_[2];
-  int shown_ = -1;
+  int shown_ = -1, drawn_ = -1;
+  // Each slot's sources (BulletPairing::held_back): the last kKnownSources it was marked from (a bullet's animation may
+  // take its frames from two or three pages), the one taken for it in the list before (or none), and its bullet's age:
+  // the lists since its slot was given out or it could first hit.
+  static constexpr int kKnownSources = 4;
+  bool hold_back_ = true;
+  std::vector<uint32_t> known_src_, seen_src_;
+  std::vector<uint8_t> known_next_;
+  std::vector<uint16_t> age_;
   BulletPairing pairing_;
   // Scratch, kept between frames: the list's draws in a grid, each record's candidates, and the walk over them.
   std::vector<uint32_t> grid_start_, grid_fill_, grid_;

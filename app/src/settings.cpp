@@ -220,6 +220,9 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
       s.vsync = v.b;
     } else if (key == "display.side_panels" && v.type == T::kString && pick(v.s, {"off", "plain", "art"}) >= 0) {
       s.side_panels = static_cast<SidePanels>(pick(v.s, {"off", "plain", "art"}));
+    } else if (key == "display.enemy_bullets" && v.type == T::kString &&
+               pick(v.s, {"off", "outline", "colour"}) >= 0) {
+      s.enemy_bullets = static_cast<EnemyBullets>(pick(v.s, {"off", "outline", "colour"}));
     } else if (key == "gadgets.layout" && v.type == T::kString && pick(v.s, {"off", "compact", "full"}) >= 0) {
       s.gadget_layout = static_cast<GadgetLayout>(pick(v.s, {"off", "compact", "full"}));
     } else if (key == "gadgets.speed" && v.type == T::kBool) {
@@ -354,7 +357,10 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
       o << "screen_same_name = " << s.screen.same_name << "  # screens of that name then; with fewer, only its place\n";
   }
   o << "vsync = " << (s.vsync ? "true" : "false") << "\n";
-  o << "side_panels = " << quoted(panels[static_cast<int>(s.side_panels)]) << "  # off, plain or art\n\n";
+  o << "side_panels = " << quoted(panels[static_cast<int>(s.side_panels)]) << "  # off, plain or art\n";
+  const char *bullet_marks[] = {"off", "outline", "colour"};
+  o << "enemy_bullets = " << quoted(bullet_marks[static_cast<int>(s.enemy_bullets)])
+    << "  # off, outline or colour: the marks over the enemy bullets\n\n";
   o << "[gadgets]\n";
   const char *layouts[] = {"off", "compact", "full"};
   const char *sides[] = {"left", "right"};

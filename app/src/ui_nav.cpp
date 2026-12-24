@@ -34,6 +34,7 @@ void Ui::adjust(const Item &it, int dir) {
     case kIdSmoothing: set_.smoothing = !set_.smoothing; break;
     case kIdFilter: set_.filter = step3(set_.filter, dir); break;
     case kIdSide: set_.side_panels = step3(set_.side_panels, dir); break;
+    case kIdEnemyBullets: set_.enemy_bullets = step3(set_.enemy_bullets, dir); break;
     case kIdWindow: set_.window = step3(set_.window, dir); break;
     case kIdScreen: {
       // Automatic, then each screen connected from left to right, round; and the one remembered that is not
