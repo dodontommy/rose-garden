@@ -527,11 +527,8 @@ Practice entry, which says "later" today, opens:
 - The credit is Casual and says so once, plainly, before the first start only.
 What was last chosen is remembered for each game.
 Self-test group `practice-screen`: each game, both ways in, by keys and pad: what the board holds after Start is what the
-page showed; start again; pictures wide and upright, both languages.
-On Apple Silicon two boards run by one thread crashed (SIGBUS in generated code: `ExecMemory` left the thread's MAP_JIT pages
-writable after making or emptying a board's memory; found by this task's Black Label group on 2026-12-23): the conductor's
-correction of `runner/recomp/exec_memory.cpp` belongs to this task; the interpreter and the recompiler stay as they were."""
-allowed_paths = ["app/**", "docs/notes/findings.md", "runner/recomp/exec_memory.cpp"]
+page showed; start again; pictures wide and upright, both languages."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
 
 [[task]]
 id = "rank-screen"
@@ -788,3 +785,21 @@ the board's lock, see it fail, put it back, and say so in findings.md.
 Only the self-test changes, unless the holding needs a small hook in the clip's code. Try it ten times with every core
 kept busy. Small and quick: other tasks wait for it."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "exec-memory"
+kind = "app"
+goal = """Two boards run by one thread on Apple Silicon no longer crash.
+
+Found on 2026-12-23 by the practice screen's Black Label group: SIGBUS in generated code, every time. `ExecMemory`
+(runner/recomp/exec_memory.cpp) switches a MAP_JIT mapping between writing and executing with
+`pthread_jit_write_protect_np`, which is the whole thread's, not the mapping's; its constructor and `reset()` left it at
+writing, so the next block of another board that thread ran was not executable. The correction, tried on the Mac (the group
+passes, `engine-same` too): the constructor tries writable first and executable last, so it ends at executable, and
+`reset()` changes nothing under MAP_JIT (`if (!kMapJit) protect(...)`), as `generate()` makes writable what it writes.
+Windows and Linux stay as they are. Say it in findings.md, in runner/recomp/README.md where the W^X rules are, and in the
+code. Add to the self-test's group `engine-same` a step `engine-two-boards`: two boards of one game on one thread with
+the recompiler, both having run, a third made and another emptied (a state loaded) between turns, a few hundred frames
+in turns, each the same as alone. On a Mac it must fail without the correction (try it, if you are on one, and say so).
+Small and quick."""
+allowed_paths = ["app/**", "runner/recomp/exec_memory.cpp", "runner/recomp/README.md", "docs/notes/findings.md"]

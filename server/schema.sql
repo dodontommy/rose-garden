@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS runs (
   taken INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0,  -- the checker's turns at it
   listed INTEGER NOT NULL DEFAULT 0,
   best INTEGER NOT NULL DEFAULT 0, -- this name's best listed run of the game
-  score INTEGER, stage TEXT, continues INTEGER, frames INTEGER, fingerprint TEXT
+  score INTEGER, stage INTEGER, continues INTEGER, frames INTEGER, fingerprint TEXT
 );
 CREATE INDEX IF NOT EXISTS runs_top ON runs (game, best, score DESC, created);
 CREATE INDEX IF NOT EXISTS runs_new ON runs (game, listed, created DESC);

@@ -203,7 +203,7 @@ async function checked(request, code, db) {
   }
   const count = (v) => Number.isSafeInteger(v) && v >= 0;
   if (b.result !== "ok" || !count(b.score) || !count(b.continues) || !count(b.frames) || typeof b.ranked !== "boolean" ||
-      typeof b.stage !== "string" || b.stage.length > 40 || !/^[0-9a-f]{64}$/.test(b.fingerprint))
+      !count(b.stage) || b.stage > 99 || !/^[0-9a-f]{64}$/.test(b.fingerprint))
     throw new Refusal(400, "bad_request");
   // The same run sent again with other spelling: the first one stands.
   const earlier = await db.prepare("SELECT 1 FROM runs WHERE fingerprint = ? AND code <> ? AND created <= ? LIMIT 1")
