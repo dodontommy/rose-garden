@@ -623,6 +623,28 @@ says; the board's frames the same with and without; a damaged file refused in wo
 allowed_paths = ["app/**", "docs/notes/findings.md"]
 
 [[task]]
+id = "file-replace"
+kind = "app"
+goal = """A file saved over an old one is not lost when Windows holds it for a moment.
+
+Settings, scores, states, replays, rank stories and more are written to a new file that is then renamed over the old one
+(`std::filesystem::rename`, in some 18 places in app/src). On Windows that is refused while another program, a virus
+scanner or the indexer, has either file open for a moment, and nothing tries again: the save is lost. Suspected, not
+proven, behind a gate's failure on 2026-12-24: `practice-rank-offer` said "the second update read the replays again" for
+Ibara and Pink Sweets; its check also fails when `RankFile::save` returns an error, which it does not print.
+First show it: hold the old file, then the new one, open from another handle without delete sharing for a tenth of a
+second and see the save fail today; and print the error in that step. If the cause of the gate's failure turns out to be
+something else, mend that and say so.
+Then one function for all of these places: rename, and on Windows, for the errors that mean held for a moment (access
+denied, sharing or lock violation), try again for up to about half a second, then give the error as now. The old file
+stays whole whatever happens; no new file is left behind on failure. Leave alone the renames that do not replace a file
+(a folder moved, a file set aside) unless they have the same fault. Nothing may wait on the loop's thread longer than it
+must: say which callers save there.
+A self-test step holds a file as above and sees the save come through, and sees it fail, the old file whole, when it is
+held for good. Small: one line changed at each place."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
 id = "museum-steady"
 kind = "app"
 goal = """The museum's music check says the same on a full PC as on an idle one.
