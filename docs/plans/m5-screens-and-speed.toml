@@ -623,6 +623,25 @@ says; the board's frames the same with and without; a damaged file refused in wo
 allowed_paths = ["app/**", "docs/notes/findings.md"]
 
 [[task]]
+id = "museum-steady"
+kind = "app"
+goal = """The museum's music check says the same on a full PC as on an idle one.
+
+`museum-screen-player` failed another task's gate: "the music did NOT move on while the pictures were turned (6.8 s of
+it given in 18.0 s)", with nothing wrong in the program that we know of. museum_screen_selftest.cpp asks that at least
+half of the wall clock's time was given to the device. On a crowded PC a loop of that stretch (it reads and compares
+whole pictures) can take longer than the sound queue holds; the device runs dry and that time can never be given.
+Confirm that first: log the loops' times and the queue. If the program itself lets the music starve where a player would
+hear it, fix that instead and say so.
+Judge it by what could have been given: in each loop count as owed no more than the queue can hold, and compare what was
+given with the sum of that. It must still fail when the music stops, or crawls, while pictures are turned: break it on
+purpose, see it fail, put it back, and say so in findings.md. Look over the other steps of the `museum-screen` groups for
+limits in seconds with the same weakness. Try the group ten times with the processor kept busy, without taking every
+core of this PC for long: its other checks run meanwhile.
+Only the self-test changes, unless the program is at fault. Small and quick: other tasks wait for it."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
 id = "challenge-files"
 kind = "app"
 depends_on = ["practice-screen"]
