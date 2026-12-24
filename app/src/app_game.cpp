@@ -111,6 +111,10 @@ void App::stop_game() {
   replay_done_ = false;
   art_job_.cancel();
   museum_reset();
+  ghost_job_.reset();  // a ghost being made of this game's replay: not for the next game
+  ghost_work_ = GhostWork::kNone;
+  ghost_track_.reset();
+  ghost_source_.clear();
   machine_.reset();
   art_.release();
   screen_.set_art(nullptr);
@@ -189,6 +193,11 @@ void App::start_machine(ibara::Roms roms) {
   still_next_frame_ = 0;
   gadgets_.reset(game_id(), opt_.data);
   ach_.board(game_id());
+  // The ghost Settings ask for, followed from power-on; and this credit's own track, made as it is played.
+  ghost_rec_.reset(game_id(), true);
+  ghost_rec_whole_ = true;
+  refresh_ghost(false);
+  restart_ghost();
   saved_eeprom_ = startup_eeprom();
   if (saved_eeprom_) machine_->set_eeprom(*saved_eeprom_);
   eeprom_from_state_ = false;

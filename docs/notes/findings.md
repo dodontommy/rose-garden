@@ -3044,3 +3044,109 @@ frame outside the board, on every system; the step names the part with the most.
   groups needing nothing (134 steps); engine-fallback to blk-ach, 20 groups (58 steps); session-ibara to
   replay-screen-pink, 29 groups (222 steps). Each run printed PASS; no step failed on the Mac, so nothing else was
   mended here. These are smoke runs on this Mac, not the gate's (which runs on Windows and Linux).
+
+## The ghost on the screen (the `ghost-screen` task, 2026-12-23)
+
+- **What the picture shows, and when.** Measured with a watcher on the blitter (`Cv1kBlitter::Watcher`, which only
+  reads) in all three games, the ship flying and moving: the picture after board frame N (`Machine::screen()`) holds
+  the draws the blitter made during frame N − 1, and those draws place the ship where work RAM had it after frame
+  N − 2. So the ghost painted on that picture is the follower's word after frame N − 2, and what it goes under is
+  frame N − 1's draws. With run-ahead of n frames the picture is n frames on, and so are both.
+- **The ship's pictures.** A draw onto the screen has the screen's clip (320 wide and a 32-pixel margin round it); the
+  ship is the one thing drawn from Ibara's and Black Label's video RAM x 1792–2047, y 0–255, and Pink Sweets' x 0–255,
+  y 3584–3839 (the museum's rectangles). Its blended draws from there are its shadow (left out). The ship is one draw
+  or two (the animation splits it differently each frame: 40 x 32 whole, or 8 + 32, or 24 + 16), the straight picture
+  at source x 2016 (224 in Pink Sweets), the column moving as it banks; the box of its draws round its place is the
+  same for every straight frame. The ghost's shape is cut from the present credit's own ship once it has flown
+  straight (its across unchanged) for 8 frames: the game's own art from the player's set, nothing kept in the program.
+  It is painted pale: a light outline (alpha 200) over a faint body (alpha 92) whose light follows the ship's own
+  shading, and a thin dark rim (alpha 120) just outside the outline so it reads on Pink Sweets' light grey ground too;
+  gold-edged while the ghost's bomb goes off; fainter coming back after a hit.
+- **The order of the draws** (Ibara, frame 2689 of a credit; the others alike): work drawn off the screen, the sea's
+  light (lines 324 and 352 wide, blended), the ship's shadow, the ground's layers (tiles 32 x 32 in runs of about a
+  hundred; Pink Sweets: strips 32 wide and 32 to 256 long), then the things on it: enemies, items and effects before
+  the ship, then the ship, then the enemies' bullets (Ibara's pink needles and rings, Pink Sweets' blue ones), the
+  shots and the score. Bullets are drawn after the ship, so "under the ship's own draw" would put the ghost over every
+  enemy and much else: it goes above the ground and under every draw that is not ground, pixel by pixel (a draw's
+  transparent pixels, its pen without the opaque bit, do not hide it).
+- GUESS: **what is ground.** A draw at least 160 wide (the sea's light), or a tile 32 wide and 32 or more long in a run
+  of a dozen or more such tiles one after another (no ship draw among them). Everything else, the many small blended
+  sparks of Pink Sweets included, hides the ghost; Black Label's runs of 32 x 1 blended lines (some effect drawn as
+  lines) are not tiles and hide it too. The rule was read from one frame of stage 1 of each game; another stage may
+  draw its ground otherwise (then the ghost goes under it: never over a bullet, at worst hidden).
+- **Not the board's.** The watcher is set only around the frames the picture comes from (and run-ahead's), reads the
+  draw's parameters and nothing else, and the paint goes into a copy of the picture the program shows: screenshots,
+  states and replays keep the board's own picture.
+- **A pixel off.** A track keeps the ship's place in whole pixels, cut down (the engine's `whole`); the game draws
+  the ship from its 16.16 place, so standing still at one place it is drawn 16 rows above the whole place and at
+  another 15 (Ibara: up 66 at 15, up 118 at 16; Black Label: up 96 at 16), as the dropped fraction lies, and while it
+  flies in at a stage's start the two come about as often (54 and 66 of 120 frames). The ghost's fraction is not in
+  its file, so no one offset puts it on the game's own drawing in every frame: the view counts the offset only in
+  frames where the ship stands still (3 frames unchanged, up to 600 of them) and takes the commonest; the ghost of
+  the very same run then stands on its ship or a pixel from it, never further (the self-test's live credit, 600
+  frames shown, exact and a pixel off: Ibara 147 and 453, Black Label 600 and 0, Pink Sweets 490 and 110; counting
+  every frame after the cut instead gave Ibara 57 and 543, Black Label 0 and 600).
+- **Made behind the menus.** Save as a ghost of a replay with no track beside it makes one on a board of its own
+  (3.5 to 7 s here for a credit of some 2,600 frames); the save dialog opens only while the player is still on the
+  replays page with no other picker, else they are told it is made (the track stays beside its replay, so the next
+  Save as a ghost asks at once). A best run whose track cannot be made is said ("Can't use this ghost: ..."), Settings
+  says "My best run (can't be used)", and it is not tried again at each board start.
+- **Its key.** The replays page's X / Shift+Enter is the rank's story's (merged first), so Save as a ghost is the
+  page's RB / E (left and right, and LB / Q, still go a page at a time). Five keys leave the line's right a lane of
+  some 380 px; a note too long for two lines there takes three (`Ui::draw_keys`), so the longest ("Can't save the
+  ghost: the replay plays differently here, ...") is read whole rather than cut.
+- **Phases 96 to 98.** The rank screen's starts took 84 to 86 at the same time, and practice's later 93 to 95 (this
+  group's first numbers); two groups on the same numbers run each other's steps (the ghost start ended at its own step
+  32 of 94). A practice credit races no ghost (`App::ghost_on`): it starts mid-game from a state of its own.
+- **Slowdown and the two buffers.** The ghost's mask was first the raw draws of the frame before; after a frame in
+  which the game ran no list (slowdown) that was empty and the whole ghost went over bullets. Seen by the
+  `ghost-screen-bullets-*` steps, which hold the paint against the bullets' finder (bullets.h, by work RAM's pool and
+  the buffer shown): with the mask emptied after a frame of no list, Ibara's B replay had the ghost over bullets in 4
+  frames (90 to 161 pixels each). `GhostView` now keeps each list's draws with the buffer it drew (the screen clip's
+  corner), a list of fewer than 32 draws added to its buffer's (as bullets.cpp's `kFullList`), and masks with the
+  buffer the board scrolls to: B's replays hold 13 (Ibara), 5 (Black Label) and 0 (Pink Sweets) frames after a frame
+  of no list with the ghost shown, and the ghost is over no bullet in any frame (965, 1196 and 898 bullets in its box).
+- **Upright gadgets.** Racing a ghost keeps the marks' strip for the whole of play (`App::marks_shown`): otherwise
+  the gadgets above the game are planned again for the five seconds of each line and spring back.
+- **Where it sits in the program.** A watcher around each board frame the picture comes from (`App::run_frame`) and
+  around run-ahead's frames; the follower and the view after each frame; the paint in `update_picture`, into a copy.
+  The line at each mark is a plate among the play marks (gold ahead, violet behind, pale rose level) for five
+  seconds. A ghost chosen in the middle of a credit joins at its next stage's start (the follower starts again), and
+  the player is told so. Each plain credit's own track is made as it is played (`GhostRecorder` from power-on, the
+  board not a replay's nor a state's) and written beside its replay, so "My best run" needs no board run unless the
+  file is missing or not of that replay (then a `GhostJob` makes it behind the menus).
+- **The self-test (`ghost-screen`, `-blk`, `-pink`).** Before each start three boards on worker threads: A (the
+  achievements' presses from a coin 10 frames after the program's hold behind the menus, continued) to 2,400 frames
+  past its first boss's coming, its track written; B (the same 23 frames later) to 900 past its own, as a replay; C,
+  B's replay followed against A's track. In the start: a damaged copy of A's file dropped (refused: "Can't use this
+  ghost: the ghost file is damaged"), A's file chosen on the Ghost row; a live credit that is A again, with its own
+  ghost; B's replay watched with it to its first boss's coming (Ibara: frame 7065, "Stage 1 boss 1 / 0.1 s ahead
+  −530 points"; the two credits reach the boss within a frame of each other: the stage scrolls by time), every frame
+  against C; the CRCs of both against A's and B's boards without a ghost; the replays page's Save as a ghost and My
+  best run. The groups took 78 s (Ibara), 67 s (Black Label) and 51 s (Pink Sweets) on the Mac, three at once.
+- **`light-frame`'s paced stretch on a busy gate.** One Windows gate run of the whole self-test failed `light-frame`
+  only in its 1.5 s paced stretch, for all three games alike: 80 / 93 / 89 board frames of about 90, in 66 / 90 / 77
+  loops, 17 / 21 / 17 waits slept (at least 30 wanted). In the same run `SDL_DelayPrecise` woke more than 1 ms
+  late in 16 waits of 90. The loops came late, behind the board's clock, so they had no wait left to sleep. The ghost
+  is not in that loop when off: its watcher and view return at once, the credit's own track reads a few values a frame,
+  and the picture's upload is the same call as before. On the Mac the same tree slept 84 / 84 / 88 waits in 85 to
+  89 loops. So the stretch is now measured again when the board fell behind the clock by more than a twentieth, three
+  tries at most; the note names the tries before. A loop that spins or never sleeps still fails every try. Two
+  things were tried only on the Mac: the retry, and the claim that the Mac's 31 heap allocations a frame outside the
+  board come from the renderer. Those 31 are in the picture's upload (13), the screen (12) and the present (6): that
+  is Metal's own C++ on the loop's thread, not this change, and Windows counts 0.1 to 0.6 there.
+- **`input-delay` on a busy gate.** After the merge with challenge-files, one Windows gate run of the whole self-test
+  failed `input-delay-measured` on two rows: "refreshes learnt" (p95 47.8 ms against 45.9) and run-ahead (p95 60.6
+  against 50.0). Those rows' "read" was 13.5 and 14.3 ms, against 7.5 to 9.7 in the others of the same run, and the
+  "before" rows (the old path) were as scattered (60 Hz vsync 24.4 ms mean). The section of the `light-frame` task
+  above notes this group's p95 moving from 26.8 to 46.4 ms over four runs of one tree. With the ghost off, nothing of
+  it is on these rows' path: the ghost's calls in `run_ahead_now` are skipped, `ghost_paint` returns at once, and the
+  credit's own track reads a few values a frame. The same tree, `input-delay` alone on the Mac: every row within its
+  limits (refreshes learnt p95 27.1, run-ahead mean 18.8 and p95 38.5). Windows was not run again from here.
+- **Phases 104 to 106.** challenge-files took 99 to 101, so this group moved past them (it had 101 to 103).
+- **`gadget-screen`'s pause on a busy Mac.** One gate run of the whole self-test on the Mac failed "pinkswts paused:
+  drawn 1 times in 30 loops paused". The speed gadget's pace turns to "--.--" 250 ms after the last board frame by
+  the clock (`gadgets.cpp`), and that change is drawn once; the count began 30 loops after the pause menu came, and
+  under the self-test a loop that draws does not rest, so the 30 loops could pass inside the quarter second. The
+  count now also waits until 0.4 s after the pause menu came (`selftest_gadget_screen.cpp`). Afterwards the group
+  passed alone on the Mac (all three games 0 draws paused). Windows and Linux are untried.

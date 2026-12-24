@@ -217,6 +217,11 @@ struct App::SelfTest {
   uint64_t mame_frame_before = 0;
   std::shared_ptr<GadgetProbe> gadget_probe;
   std::shared_ptr<PlayGadgetProbe> play_probe;
+  // The ghost: the words a ghost file was last refused with (cleared by one taken), and where the replays page last
+  // saved one.
+  std::string ghost_refused;
+  std::filesystem::path ghost_saved_to;
+  int ghost_ready_told = 0;  // times a ghost made for saving came after the player left the replays page (no picker)
 
   ~SelfTest() {
     if (pad) SDL_CloseJoystick(pad);

@@ -268,6 +268,8 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
       s.cpu_cache_timing = v.s == "cache";
     } else if (key == "game.run_ahead" && v.type == T::kInt) {
       s.run_ahead = static_cast<int>(std::clamp<long long>(v.i, 0, 2));
+    } else if (key == "game.ghost" && v.type == T::kString && pick(v.s, {"off", "best", "file"}) >= 0) {
+      s.ghost = static_cast<GhostChoice>(pick(v.s, {"off", "best", "file"}));
     } else if (key == "game.cpu_engine" && v.type == T::kString && pick(v.s, {"auto", "interpreter"}) >= 0) {
       s.cpu_engine_auto = v.s == "auto";
     } else if (key == "controls.screenshot_key" && v.type == T::kString) {
@@ -303,6 +305,8 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
       s.skipped_version = v.s;
     } else if (section.rfind("game.", 0) == 0 && key == section + ".rom_set" && v.type == T::kString) {
       if (!v.s.empty()) s.rom_set[section.substr(5)] = v.s;
+    } else if (section.rfind("game.", 0) == 0 && key == section + ".ghost_file" && v.type == T::kString) {
+      if (!v.s.empty()) s.ghost_name[section.substr(5)] = v.s;
     } else if (section.rfind("game.", 0) == 0 && key == section + ".volume" && v.type == T::kInt) {
       s.game_volume[section.substr(5)] = static_cast<int>(std::clamp<long long>((v.i + 2) / 5 * 5, 50, 150));
     } else if (key == "menu.title_index" && v.type == T::kInt) {
@@ -403,7 +407,12 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
     << "  # auto: the recompiler where the system allows it, else the interpreter; interpreter: always it. The same\n"
        "# game either way. From the next credit\n";
   o << "run_ahead = " << s.run_ahead
-    << "  # 0, 1 or 2: frames the board runs ahead of the picture, so a press is seen sooner. The same game\n\n";
+    << "  # 0, 1 or 2: frames the board runs ahead of the picture, so a press is seen sooner. The same game\n";
+  {
+    const char *ghosts[] = {"off", "best", "file"};
+    o << "ghost = " << quoted(ghosts[static_cast<int>(s.ghost)])
+      << "  # off; best: the best straight run kept of the game; file: the ghost file chosen for it\n\n";
+  }
   o << "[sound]\n";
   o << "master_volume = " << s.master_volume << "  # percent\n";
   o << "latency_ms = " << s.latency_ms << "  # 30, 50, 80 or 120\n";
@@ -432,10 +441,14 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   for (const auto &[id, path] : s.rom_set)
     if (!path.empty()) own.insert(id);
   for (const auto &[id, volume] : s.game_volume) own.insert(id);
+  for (const auto &[id, name] : s.ghost_name)
+    if (!name.empty()) own.insert(id);
   for (const std::string &id : own) {
     o << "[game." << id << "]\n";
     if (const auto it = s.rom_set.find(id); it != s.rom_set.end() && !it->second.empty())
       o << "rom_set = " << quoted(it->second) << "  # the ROM set: a zip or a folder\n";
+    if (const auto it = s.ghost_name.find(id); it != s.ghost_name.end() && !it->second.empty())
+      o << "ghost_file = " << quoted(it->second) << "  # the ghost file chosen, as it was named (kept as ghost.ghost)\n";
     if (s.game_volume.count(id)) o << "volume = " << s.volume_of(id) << "  # percent, 50 to 150, over master_volume\n";
     o << "\n";
   }

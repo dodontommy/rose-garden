@@ -20,6 +20,7 @@ board:
 first-starts:
 release:
 blk: base
+ghost-screen: base
 engine-fallback: base
 screen-picker: base
 first-run-screen: base
@@ -49,6 +50,8 @@ session-ibara: blk pink
 session-blk: blk pink
 session-pink: blk pink
 session-none: blk pink
+ghost-screen-pink: pink
+ghost-screen-blk: blk
 drop-pink: pink
 drop-blk: blk
 drop-replays: blk pink

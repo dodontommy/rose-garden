@@ -532,10 +532,15 @@ void App::add_gadget_screen_steps() {
                 (gadgets_.play().in_play ? ", player 1 in play" : ", player 1 not (yet) in play") +
                 "; none beside the game");
   });
-  // Paused: not drawn again.
+  // Paused: not drawn again. The speed gadget's pace turns to "--.--" a quarter second after the last board frame, by
+  // the clock (gadgets.cpp), and that one change is drawn: the count starts once it has passed, and 30 loops on (under
+  // the self-test a loop that draws does not rest, so 30 loops can pass inside the quarter second on a busy computer).
   S_.push_back(key(SDL_SCANCODE_ESCAPE));
   S_.push_back([this] { return (mode_ == Mode::kMenu && ui_->page() == Page::kPause) || st_->stage_frames > 60; });
+  auto pause_seen = std::make_shared<uint64_t>(0);
+  run([pause_seen] { *pause_seen = SDL_GetTicksNS(); });
   S_.push_back(wait(30));
+  S_.push_back([pause_seen] { return SDL_GetTicksNS() - *pause_seen >= 400'000'000ull; });
   run([this, draws, frame0] {
     *draws = gadget_draws_;
     *frame0 = machine_ ? machine_->frame() : 0;

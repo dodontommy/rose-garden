@@ -560,21 +560,39 @@ void App::group_steps<LightFrameSteps>() {
   // the waits ended against the moment asked is told.
   // Its cost outside the board is measured too, per picture, beside the counted stretch's flat out, with the fixed piece
   // of work timed in each (the goal's 1 ms is for play as a player plays it, paced).
+  // A stretch the computer held back (the board behind the clock by more than a twentieth: its loops came late, so they
+  // had no wait left to sleep) is measured again, three tries at most; the note names the tries before. A loop that
+  // spins, or never sleeps, fails each try.
   auto paced_frame0 = std::make_shared<std::pair<uint64_t, uint64_t>>(0, 0);  // the board's frame, the loop's turns
   auto paced_fixed = std::make_shared<FixedWork>();
-  run([this, as_player, paced_frame0, paced_fixed] {
-    as_player(true);
+  auto paced_tries = std::make_shared<std::string>();
+  auto paced_begin = [this, paced_frame0] {
     system_clock_.reset_wakes();
     *paced_frame0 = {machine_ ? machine_->frame() : 0, ui_frames_};
-    paced_fixed->ns.reserve(256);
+    st_->wait_t0 = SDL_GetTicksNS();
     cost_.start();
+  };
+  run([as_player, paced_fixed, paced_begin] {
+    as_player(true);
+    paced_fixed->ns.reserve(256);
+    paced_begin();
   });
-  S_.push_back([this, paced_fixed, play = play_to(~0ull)] {
+  S_.push_back([this, paced_fixed, paced_frame0, paced_tries, paced_begin, play = play_to(~0ull), tries = 1]() mutable {
     paced_fixed->take();
     play();
-    return SDL_GetTicksNS() - st_->wait_t0 >= 1'500'000'000ull;
+    if (SDL_GetTicksNS() - st_->wait_t0 < 1'500'000'000ull) return false;
+    const SystemClock::Wakes w = system_clock_.wakes();
+    const uint64_t frames = (machine_ ? machine_->frame() : 0) - paced_frame0->first;
+    const uint64_t loops = ui_frames_ - paced_frame0->second;
+    const bool held_back = static_cast<double>(frames) < 0.95 * 1.5 * board_rate();
+    if (tries >= 3 || !held_back || (w.waits >= 30 && loops <= 5 * frames + 10)) return true;
+    *paced_tries += "try " + std::to_string(tries) + ": " + std::to_string(frames) + " board frames, " +
+                    std::to_string(loops) + " loops, " + std::to_string(w.waits) + " waits slept, held back; ";
+    ++tries;
+    paced_begin();
+    return false;
   });
-  run([this, &P, id, as_player, paced_frame0, paced_fixed, flat] {
+  run([this, &P, id, as_player, paced_frame0, paced_fixed, paced_tries, flat] {
     cost_.stop();
     const LoopCost::Sum &cs = cost_.sum();
     const double paced_out = outside_ms(cs);
@@ -594,7 +612,7 @@ void App::group_steps<LightFrameSteps>() {
     const double waits = static_cast<double>(std::max<uint64_t>(1, w.waits)), late = static_cast<double>(std::max<uint64_t>(1, w.late));
     const uint64_t early_waits = w.waits - w.late;
     P.check(id + " paced", w.waits >= 30 && frames >= 45 && loops <= 5 * frames + 10,
-            std::to_string(frames) + " board frames in 1.5 s paced by the system's clock, in " + std::to_string(loops) +
+            *paced_tries + std::to_string(frames) + " board frames in 1.5 s paced by the system's clock, in " + std::to_string(loops) +
                 " loops (at most five a frame, and 10), " + std::to_string(w.waits) + " waits slept (at least 30): " +
                 std::to_string(early_waits) + " ended early, by " +
                 num(early_waits ? static_cast<double>(w.early_ns) / 1e3 / static_cast<double>(early_waits) : 0, 0) +

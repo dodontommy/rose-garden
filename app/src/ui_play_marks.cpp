@@ -46,6 +46,8 @@ void Ui::draw_play_marks(const UiState &st, int width, int height, float now) {
     in_strip.emplace(ink_log(), "the marks' strip", place.strip);
   else if (game_left - 24 * u - x >= 320 * u)
     in_strip.emplace(ink_log(), "the marks beside the game", SDL_FRect{0, 0, game_left, static_cast<float>(height)});
+  float fade = 1.0f;  // the plate's opacity (the ghost's line fades out)
+  auto rgb = [&](uint32_t c, float a = 1.0f) { return rg::rgb(c, a * fade); };
   auto plate = [&](std::string title, const std::string &hint, SDL_FColor accent, float progress) {
     float tw = type_width(title, Face::kSmall, 2, Weight::kBold, 18 * u);
     const float hw = hint.empty() ? 0 : text_.width(hint, Weight::kRegular, 17 * u);
@@ -150,6 +152,14 @@ void Ui::draw_play_marks(const UiState &st, int width, int height, float now) {
   // After a game over: the rank's story is a key away. Quiet, and never in the way of the next credit.
   if (st.rank_note && !st.rank_key.empty())
     plate(tr(S::kRankStory), fmt(tr(S::kRankNoteHint), st.rank_key), rgb(kTealLight), -1);
+  if (st.ghost_age >= 0 && !st.ghost_title.empty()) {
+    // The ghost's line at a stage or a boss: how the run stands against it, gold ahead, violet behind; it fades out
+    // over its last second.
+    fade = std::clamp(5.0f - st.ghost_age, 0.0f, 1.0f) * std::clamp(st.ghost_age * 4.0f, 0.0f, 1.0f);
+    const uint32_t accent = st.ghost_tone > 0 ? kGold : st.ghost_tone < 0 ? kViolet : kPaleRose;
+    if (fade > 0) plate(st.ghost_title, st.ghost_detail, rgb(accent), -1);
+    fade = 1.0f;
+  }
   if (practising && pv.prompt > 0) {
     // After a life lost: a moment's choice to start again, in the middle of the screen, going as its bar runs out.
     in_strip.reset();

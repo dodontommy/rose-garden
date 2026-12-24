@@ -289,17 +289,59 @@ void Ui::draw_keys(const std::vector<std::pair<std::string, std::string>> &keys,
     return kx - gap_px * u - left;
   };
   const float room = max_w > 0 ? max_w : static_cast<float>(W_) - left - 120 * u;
-  line(line(3, false) <= room ? 3 : 2, true);
-  // A short note (a locked entry chosen), fading after a few seconds, at the right of the same line.
+  const float keys_end = left + line(line(3, false) <= room ? 3 : 2, true);
+  // A short note (a locked entry chosen), fading after a few seconds, at the right of the same line, in the lane the
+  // keys leave: in two smaller lines where one is too long for it, and above the line only where the keys leave
+  // almost nothing (that lands on the page; a page with a long key line leaves the lane, as the replays page does).
   const float age = now_ - toast_t0_;
   if (!toast_.empty() && age < 3.2f) {
     const float a = clamp01(age / 0.15f) * clamp01((3.2f - age) / 0.5f);
-    const float px = 24 * u, tw = text_.width(toast_, Weight::kRegular, px);
-    const float x = static_cast<float>(W_) - 140 * u - tw;
-    fill_gradient_h(r_, {x - 160 * u, ky - 30 * u, static_cast<float>(W_) - x + 160 * u, 60 * u},
-                    rgb(kDeepNavy, 0), rgb(kDeepNavy, 0.9f * a));
-    padlock(r_, x - 30 * u, ky - 5 * u, u, rgb(kGold, a));
-    text_mid(text_, toast_, x, ky, Weight::kRegular, px, rgb(kCream, 0.92f * a));
+    const float right = static_cast<float>(W_) - 140 * u, lane = right - (keys_end + 84 * u);
+    float px = 24 * u;
+    std::vector<std::string> lines{toast_};
+    float tw = text_.width(toast_, Weight::kRegular, px);
+    float ty = ky;
+    if (tw > lane && lane >= 300 * u) {
+      // Two lines, broken at the space nearest the middle.
+      px = 21 * u;
+      const size_t mid = toast_.size() / 2;
+      auto from_mid = [mid](size_t i) { return i > mid ? i - mid : mid - i; };
+      size_t best = std::string::npos;
+      for (size_t i = toast_.find(' '); i != std::string::npos; i = toast_.find(' ', i + 1))
+        if (best == std::string::npos || from_mid(i) < from_mid(best)) best = i;
+      if (best != std::string::npos) lines = {toast_.substr(0, best), toast_.substr(best + 1)};
+      // Where halves are still too long for a narrow lane (a long key line, as the replays page's), as many lines
+      // as it takes, three at most, so the note is read whole rather than cut.
+      bool wide = false;
+      for (const std::string &l : lines) wide = wide || text_.width(l, Weight::kRegular, px) > lane + 1;
+      if (wide) {
+        std::vector<std::string> w = text_.wrap(toast_, Weight::kRegular, px, lane);
+        if (w.size() > 3) {
+          std::string rest;
+          for (size_t i = 2; i < w.size(); ++i) rest += (i > 2 ? " " : "") + w[i];
+          w.resize(2);
+          w.push_back(rest);
+        }
+        if (!w.empty()) lines = w;
+      }
+      tw = 0;
+      for (std::string &l : lines) {
+        l = elide_end(text_, l, Weight::kRegular, px, lane + 1);
+        tw = std::max(tw, text_.width(l, Weight::kRegular, px));
+      }
+    } else if (tw > lane) {
+      ty = std::round(ky - 60 * u);
+    }
+    const float pitch = std::round((lines.size() > 2 ? 25 : 27) * u), x = right - tw;
+    const float h = lines.size() > 2 ? 100 * u : lines.size() > 1 ? 88 * u : 60 * u;
+    fill_gradient_h(r_, {x - 160 * u, ty - h / 2, static_cast<float>(W_) - x + 160 * u, h}, rgb(kDeepNavy, 0),
+                    rgb(kDeepNavy, 0.9f * a));
+    padlock(r_, x - 30 * u, ty - 5 * u, u, rgb(kGold, a));
+    float ly = ty - pitch * 0.5f * static_cast<float>(lines.size() - 1);
+    for (const std::string &l : lines) {
+      text_mid(text_, l, x, std::round(ly), Weight::kRegular, px, rgb(kCream, 0.92f * a));
+      ly += pitch;
+    }
   }
 }
 
@@ -537,10 +579,16 @@ void Ui::draw_rows(const std::vector<Item> &list, float x, float y, float w, flo
         // (In the program's own face where the game's is too wide for it, and shortened only if that is too.)
         std::string v = row_value(it.label);
         bool plain = false;
-        if (it.id == kIdScreen || it.id == kIdGadgetScreen) {
+        if (it.id == kIdScreen || it.id == kIdGadgetScreen || it.id == kIdGhost) {
+          // A ghost file's name is shortened in its middle, keeping its end.
           const float room = rx - 50 * u - (label_end + 48 * u);
           if (type_width(v, Face::kLarge, 2, Weight::kBold, vpx) > room) {
-            v = it.id == kIdScreen ? screen_value(room) : gadget_screen_value(room);
+            if (it.id == kIdScreen)
+              v = screen_value(room);
+            else if (it.id == kIdGadgetScreen)
+              v = gadget_screen_value(room);
+            else
+              v = elide_mid(text_, v, Weight::kBold, vpx, room);
             plain = true;
           }
         }

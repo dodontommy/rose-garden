@@ -23,6 +23,9 @@ enum class EnemyBullets { kOff, kOutline, kColour };
 enum class GadgetLayout { kOff, kCompact, kFull };
 // Where one of the play gadgets (gadgets.h, kPlayGadgets) sits: not shown, left or right of the game.
 enum class GadgetPlace { kOff, kLeft, kRight };
+// The ghost beside the player's run (ghost.h, ghost_view.h): none, the best straight run kept of the game, or a ghost
+// file the player chose (kept as {data}/<game id>/ghost.ghost).
+enum class GhostChoice { kOff, kBest, kFile };
 
 // The screen the game is on (displays.h): Automatic (where the system puts it), or one screen, remembered by what
 // survives a restart: its name, its size in pixels and its place on the desktop.
@@ -76,6 +79,8 @@ struct Settings {
   // [game] run_ahead: the frames the board runs ahead of what it shows (app/src/pacing.h, runner/run_ahead.h): 0
   // (off), 1 or 2. The game is the same either way; only how soon it is seen and heard changes.
   int run_ahead = 0;
+  // [game] ghost: "off", "best" or "file". One choice for every game; each game's file is its own (ghost_name).
+  GhostChoice ghost = GhostChoice::kOff;
   // [sound]
   int master_volume = 80;  // percent
   int latency_ms = 50;     // the sound kept queued: 30, 50, 80 or 120
@@ -93,6 +98,9 @@ struct Settings {
     const auto it = game_volume.find(id);
     return it == game_volume.end() ? 100 : it->second;
   }
+  // [game.<id>] ghost_file: the name of the ghost file the player chose for the game (UTF-8, its file name as it was;
+  // the file itself is kept as {data}/<game id>/ghost.ghost). No entry: none chosen.
+  std::map<std::string, std::string> ghost_name;
   // [menu]: where the player was
   int title_index = 0;
   int settings_tab = 1;

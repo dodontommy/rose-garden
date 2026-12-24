@@ -81,17 +81,29 @@ void App::pick(PickFor what, int game) {
   };
   // The filters' names in the menus' language; kept until the next picker (one is open at a time, and SDL reads
   // them while its dialog is up).
-  static std::string zip_name, all_name, nvram_name, challenge_name;
+  static std::string zip_name, all_name, nvram_name, challenge_name, ghost_name, ghost_where;
   zip_name = tr(S::kPickFilterZip);
   all_name = tr(S::kPickFilterAll);
   nvram_name = tr(S::kPickFilterNvram);
   challenge_name = tr(S::kPracticeTabChallenges);
-  static SDL_DialogFileFilter kZip[2], kAny[1], kChallengeFiles[2];
+  ghost_name = tr(S::kGhostPickFilter);
+  static SDL_DialogFileFilter kZip[2], kAny[1], kChallengeFiles[2], kGhost[2];
   kZip[0] = {zip_name.c_str(), "zip"};
   kZip[1] = {all_name.c_str(), "*"};
   kAny[0] = {nvram_name.c_str(), "*"};
   kChallengeFiles[0] = {challenge_name.c_str(), kChallengeExt + 1};  // without its dot
   kChallengeFiles[1] = {all_name.c_str(), "*"};
+  kGhost[0] = {ghost_name.c_str(), "ghost"};
+  kGhost[1] = {all_name.c_str(), "*"};
+  // A ghost written out: in the player's documents, named after its replay.
+  ghost_where.clear();
+  if (what == PickFor::kGhostSave) {
+    std::filesystem::path name = ghost_save_from_.filename();
+    if (const char *docs = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS))
+      ghost_where = path_to_utf8(path_from_utf8(docs) / name);
+    else
+      ghost_where = path_to_utf8(name);
+  }
   std::string where;  // the set's folder, when there is one
   if (game >= 0 && settings_.rom_set.count(games()[static_cast<size_t>(game)].id))
     where = path_to_utf8(path_from_utf8(settings_.rom_set[games()[static_cast<size_t>(game)].id]).parent_path());
@@ -106,6 +118,8 @@ void App::pick(PickFor what, int game) {
     case PickFor::kScoresFolder: SDL_ShowOpenFolderDialog(done, hold, window_, nullptr, false); break;
     case PickFor::kExport: SDL_ShowSaveFileDialog(done, hold, window_, kAny, 1, "eeprom"); break;
     case PickFor::kChallenge: SDL_ShowOpenFileDialog(done, hold, window_, kChallengeFiles, 2, nullptr, false); break;
+    case PickFor::kGhostFile: SDL_ShowOpenFileDialog(done, hold, window_, kGhost, 2, nullptr, false); break;
+    case PickFor::kGhostSave: SDL_ShowSaveFileDialog(done, hold, window_, kGhost, 2, ghost_where.c_str()); break;
   }
 }
 
@@ -132,6 +146,8 @@ bool App::collect_pick() {
     case PickFor::kScoresFolder: read_mame_scores(game, *path); break;
     case PickFor::kExport: export_scores(game, *path); break;
     case PickFor::kChallenge: challenge_open_file(*path); break;
+    case PickFor::kGhostFile: take_ghost_file(*path); break;
+    case PickFor::kGhostSave: write_saved_ghost(*path); break;
   }
   return true;
 }

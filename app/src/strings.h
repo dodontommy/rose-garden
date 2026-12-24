@@ -388,12 +388,37 @@ namespace rg {
   X(GdSize) \
   X(GdTitle) \
   X(GdZipKey) \
+  X(Ghost) \
+  X(GhostAhead) \
+  X(GhostBehind) \
+  X(GhostBest) \
+  X(GhostBestNone) \
+  X(GhostBestUnusable) \
   X(GhostCannotKeep) \
   X(GhostDamaged) \
+  X(GhostLevel) \
+  X(GhostMaking) \
+  X(GhostNeverHere) \
+  X(GhostNextStage) \
+  X(GhostNoBest) \
   X(GhostNoCredit) \
   X(GhostNotGhost) \
+  X(GhostNote) \
   X(GhostOtherGame) \
+  X(GhostPickFilter) \
+  X(GhostPoints) \
+  X(GhostRacingBest) \
+  X(GhostRacingFile) \
+  X(GhostReady) \
+  X(GhostRefused) \
   X(GhostReplayDiffers) \
+  X(GhostSaveFailed) \
+  X(GhostSaved) \
+  X(GhostSet) \
+  X(GhostSplitBeaten) \
+  X(GhostSplitBoss) \
+  X(GhostSplitGone) \
+  X(GhostSplitStage) \
   X(GhostStopped) \
   X(GhostTooLong) \
   X(GhostTooNew) \
@@ -791,6 +816,7 @@ namespace rg {
   X(RunAheadSlow) \
   X(RunAheadSlowAll) \
   X(RunAheadTwo) \
+  X(SaveAsGhost) \
   X(SaveKey) \
   X(SaveState) \
   X(SaveStateNote) \

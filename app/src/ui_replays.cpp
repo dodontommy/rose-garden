@@ -40,8 +40,8 @@ void Ui::replays_nav(Nav n) {
   switch (n) {
     case Nav::kUp: to(sel - 1); return;
     case Nav::kDown: to(sel + 1); return;
+    // Q / LB a page up; E / RB is Save as a ghost; left and right choose where it starts.
     case Nav::kPrevTab: to(sel - 6); return;
-    case Nav::kNextTab: to(sel + 6); return;
     case Nav::kLeft: start_step(-1); return;
     case Nav::kRight: start_step(1); return;
     case Nav::kConfirm:
@@ -90,6 +90,17 @@ void Ui::replays_nav(Nav n) {
       armed_index_ = sel;
       armed_t0_ = now_;
       play(UiSound::kAdjust, 0.8f);
+      return;
+    case Nav::kNextTab:
+      // Save as a ghost: the credit's run, as a file to give a friend (the program asks where).
+      if (!r || !r->problem.empty()) {
+        play(UiSound::kLocked);
+        return;
+      }
+      armed_ = Armed::kNone;
+      action_index = sel;
+      actions.push_back(Action::kSaveGhost);
+      play(UiSound::kConfirm);
       return;
     default: return;
   }
@@ -264,8 +275,9 @@ void Ui::draw_replays(const UiState &st) {
   if (iw > 160 * u) {
     // At the foot of the column: plain or casual, or the question asked before a delete.
     const bool asking = armed_ == Armed::kDelete && armed_index_ == sel;
-    const std::string what = asking ? fmt(tr(S::kSlotDeleteConfirm), cap(Nav::kAlt))
-                                    : tr(r.casual ? S::kReplayCasualNote : S::kReplayPlainNote);
+    const std::string what = asking           ? fmt(tr(S::kSlotDeleteConfirm), cap(Nav::kAlt))
+                             : st.ghost_making ? std::string(tr(S::kGhostMaking))
+                                               : tr(r.casual ? S::kReplayCasualNote : S::kReplayPlainNote);
     const std::vector<std::string> lines = text_.wrap(what, Weight::kRegular, 21 * u, iw);
     float fy = top + pic_w * 320.0f / 240.0f - static_cast<float>(lines.size() - 1) * 31 * u - 6 * u;
     // Above it, under the details: where it starts, its beginning or one of its marks with the marks along a line
@@ -363,19 +375,17 @@ void Ui::draw_replays(const UiState &st) {
     }
   }
   in_detail.reset();
-  // A start chosen counts (and the keys offer one) only while the marks to choose from are on screen.
+  // A start chosen counts (and the keys offer one) only while the marks to choose from are on screen. The keys are
+  // kept short enough (the smaller letters, closer together) to leave the line's right for the page's notes
+  // ("Replay deleted", "Ghost saved: ..."), which would otherwise go up onto the panel.
   start_shown_for_ = shown_for;
-  if (shown_for == sel && !st.replay_marks.empty())
-    draw_keys({{cap(Nav::kConfirm), tr(S::kWatch)},
-               {cap(Nav::kLeft), tr(S::kReplayStartAt)},
-               {cap(Nav::kAdd), tr(S::kActRankStory)},
-               {cap(Nav::kAlt), tr(S::kDelete)},
-               {cap(Nav::kBack), tr(S::kBack)}});
-  else
-    draw_keys({{cap(Nav::kConfirm), tr(S::kWatch)},
-               {cap(Nav::kAdd), tr(S::kActRankStory)},
-               {cap(Nav::kAlt), tr(S::kDelete)},
-               {cap(Nav::kBack), tr(S::kBack)}});
+  std::vector<std::pair<std::string, std::string>> keys = {{cap(Nav::kConfirm), tr(S::kWatch)}};
+  if (shown_for == sel && !st.replay_marks.empty()) keys.push_back({cap(Nav::kLeft), tr(S::kReplayStartAt)});
+  keys.push_back({cap(Nav::kAdd), tr(S::kActRankStory)});
+  keys.push_back({cap(Nav::kNextTab), tr(S::kSaveAsGhost)});
+  keys.push_back({cap(Nav::kAlt), tr(S::kDelete)});
+  keys.push_back({cap(Nav::kBack), tr(S::kBack)});
+  draw_keys(keys, 140, tall_ ? 46 : 34, tall_ ? 0.0f : std::max(400 * u, W - 140 * u - 120 * u - 700 * u));
 }
 
 void Ui::draw_replay_end(const UiState &st) {

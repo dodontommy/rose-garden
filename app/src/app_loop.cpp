@@ -116,7 +116,9 @@ int App::run_ahead_wanted() const {
 void App::run_ahead_now() {
   const bool fresh = !machine_->has_quick_state();
   bullets_.before_ahead(*machine_, ahead_now_);
+  if (ghost_on()) ghost_view_.watch_ahead(*machine_);  // the ghost goes under what the frames run ahead draw
   const bool ran = ahead_.run(*machine_, ahead_now_);
+  if (ghost_on()) ghost_view_.unwatch_ahead(*machine_, ahead_now_);
   bullets_.after_ahead(*machine_);
   if (!ran) {
     // No memory for its copies: run-ahead is off for this run, and the sound held back for it is played.
@@ -160,7 +162,7 @@ void App::run_frame(bool live) {
     if (st_) {
       const auto c = cost_.part(LoopCost::kSelftest);
       ach_inputs(), versus_inputs(), games_gadget_inputs(), games_ach_inputs(), session_inputs(), drop_inputs(),
-          input_delay_inputs(), rank_screen_inputs();
+          input_delay_inputs(), rank_screen_inputs(), ghost_screen_inputs();
     }
     {
       const auto c = cost_.part(LoopCost::kInput);
@@ -174,6 +176,7 @@ void App::run_frame(bool live) {
     const auto c = cost_.part(LoopCost::kBoard);
     bullets_.before_frame(*machine_, bullet_marks_on());  // logs the frame's draws for the marks, or nothing
     const uint64_t t0 = SDL_GetTicksNS();
+    ghost_watch();  // the draws the ghost goes under, caught as the board makes them (it reads; it changes nothing)
     machine_->run_frame();
     const uint64_t dt = SDL_GetTicksNS() - t0;
     bullets_.after_frame(*machine_);  // reads; changes nothing
@@ -189,6 +192,8 @@ void App::run_frame(bool live) {
     story_.after_frame(*machine_);  // reads; changes nothing
     marks_.after_frame(*machine_);
   }
+  ghost_after_frame();  // reads too
+  if (st_) ghost_screen_after_frame();
   const bool plain = !player_ && earns(rec_);
   {
     const auto c = cost_.part(LoopCost::kGadgetRead);
@@ -273,10 +278,13 @@ void App::update_picture() {
   uint32_t lit = 0, unused = 0;
   const uint32_t changed = turn(src, upright_, lit);
   game_drawn_ = game_drawn_ || (lit & 0xffffff) != 0;
-  if (picture_marked_) {
-    // The marks move with the bullets: the marked picture is sent each time, and the plain one again after it.
-    turn(marked_board_, upright_marked_, unused);
-    SDL_UpdateTexture(game_tex_, nullptr, upright_marked_.data(), kGameWidth * 4);
+  if (picture_marked_) turn(marked_board_, upright_marked_, unused);
+  // The ghost over the finished picture (the marked one, with marks), in the copy shown (upright_ stays the board's
+  // own: screenshots, states).
+  ghost_paint(picture_marked_ ? upright_marked_ : upright_);
+  if (ghost_painted_ || picture_marked_) {
+    // The marks and the ghost move: their picture is sent each time, and the plain one again after it.
+    SDL_UpdateTexture(game_tex_, nullptr, (ghost_painted_ ? ghost_picture_ : upright_marked_).data(), kGameWidth * 4);
     game_tex_current_ = false;
   } else {
     // The texture holds the last picture uploaded: the same picture again (a still screen, a repeated frame) is not
@@ -408,6 +416,7 @@ int App::run_loop() {
       const bool cards = mode_ == Mode::kMenu && ui_->page() == Page::kGameSelect;
       if (cards_.poll(opt_.data, machine_ ? game_ : nullptr, settings_.rom_set, cards) && cards) poke("a card's art");
     }
+    collect_ghost_job();                           // a ghost made from a replay in the background
     // A replay's seek lasts while it plays and while its list stays open after it; the bar's held keys and the jump
     // asked for (app_replay_bar.cpp), before the loop's frames.
     if (replay_seek_ && !player_ && !(mode_ == Mode::kMenu && ui_->page() == Page::kReplays)) close_seek();

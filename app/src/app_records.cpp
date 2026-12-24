@@ -176,6 +176,8 @@ bool App::load_state(int slot) {
   marks_.state_loaded();
   gadgets_.reset(game_id(), opt_.data, h.gadgets);
   ach_.forget();  // the credit from here is casual: it reports nothing, and is not one followed from its start
+  ghost_rec_whole_ = false;  // no longer a recording from power-on: no track of it is kept
+  restart_ghost();           // the ghost from the state's next stage
   stepping_ = false;
   ahead_shown_ = false;  // the state's own picture, not a run-ahead's from before it
   update_picture();
@@ -208,6 +210,8 @@ void App::finish_credit() {
     if (st_) st_->replay_error = e;
   } else {
     last_replay_ = written;
+    // Its ghost's track beside it, made as it was played (a plain credit's): the next "my best run" is ready at once.
+    keep_credit_ghost(written, r);
     // The rank story beside it, when it has followed the whole recording (a state loaded: it can be told again from
     // the replay, rank_story_of_replay).
     if (story_.known() && story_.whole()) {
@@ -275,6 +279,9 @@ bool App::watch_replay(const std::filesystem::path &file, uint64_t seek_to, uint
   marks_.attach(r.game);
   gadgets_.reset(game_id(), opt_.data);
   ach_.board(game_id());  // a replay's board: watched, never reported
+  ghost_rec_whole_ = false;  // a replay keeps the track it has
+  refresh_ghost(false);
+  restart_ghost();  // the ghost beside the replay too, from its power-on
   machine_->set_eeprom(r.eeprom);
   // Its seek: a worker plays it on a board of its own, so any place it has passed can be gone to at once.
   open_seek(r, file);

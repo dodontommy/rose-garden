@@ -27,6 +27,8 @@
 #include "gadget_screen.h"
 #include "gadgets.h"
 #include "games.h"
+#include "ghost.h"
+#include "ghost_view.h"
 #include "hud.h"
 #include "input.h"
 #include "loop_cost.h"
@@ -687,6 +689,77 @@ class App {
   void add_rank_screen_steps();
   void rank_screen_inputs();
   void rank_screen_after_frame();
+  // The ghost (ghost.h, ghost_view.h; app_ghost.cpp): Settings > Game's choice made a track, the follower that keeps it
+  // in step with the board in play, the view that paints it over the picture, and the line said at each stage and boss.
+  // A credit with a ghost is as plain as one without: they only read the board.
+  std::shared_ptr<const GhostTrack> ghost_track_;
+  std::string ghost_source_;   // the file the track was read from (empty: none)
+  bool ghost_best_ = false;    // the track is the player's best run (else the file chosen)
+  bool ghost_have_best_ = false;  // the game has a best run to race (Settings > Game says "none yet" else)
+  bool ghost_best_unusable_ = false;     // its track could not be made (Settings > Game says so)
+  std::filesystem::path ghost_best_failed_;  // the best run whose track could not be made: not tried again
+  std::string ghost_best_problem_;           // and why
+  GhostChoice ghost_applied_ = GhostChoice::kOff;  // the choice the track was made for
+  GhostFollower ghost_follow_;
+  GhostView ghost_view_;
+  std::vector<uint32_t> ghost_picture_;  // the board's picture with the ghost painted over it, as shown
+  int ghost_painted_ = 0;                // pixels the last picture's ghost took
+  // Every plain credit's own track, made as it is played, kept beside its replay (the next best run is ready at once).
+  GhostRecorder ghost_rec_;
+  bool ghost_rec_whole_ = false;  // it has followed the board from power-on
+  // A track made from a replay on a worker thread: the best run kept before tracks were (kBest), or a replay the
+  // replays page saves as a ghost (kSave, then the save picker).
+  enum class GhostWork { kNone, kBest, kSave };
+  std::unique_ptr<GhostJob> ghost_job_;
+  GhostWork ghost_work_ = GhostWork::kNone;
+  std::filesystem::path ghost_job_replay_;
+  std::filesystem::path ghost_save_from_;  // the track the save picker writes out
+  // The line over play at each stage's start and each boss's coming and end: ahead or behind the ghost.
+  struct GhostLine {
+    std::string title, detail;
+    int tone = 0;  // 1 ahead, -1 behind, 0 level or not known
+    uint64_t at_ns = 0;
+  } ghost_line_;
+  size_t ghost_splits_ = 0;  // the follower's splits said so far
+  uint32_t ghost_credit_ = 0;
+  static constexpr uint64_t kGhostLineNs = 5'000'000'000ull;
+  // A ghost races: one chosen, and the credit not a practice one (practice starts mid-game from a state of its own).
+  bool ghost_on() const { return ghost_track_ != nullptr && !practising(); }
+  bool ghost_line_shown() const;
+  void ghost_ui_state(UiState &s) const;  // Settings > Game's row, the line over play, a ghost being made
+  // The track Settings ask for now (read again when the choice, the best run or the file changed); `told`: say why
+  // there is none, if there is not.
+  void refresh_ghost(bool told);
+  // A new board, or a new track: the follower and the view from nothing. `mid`: a credit under way (it joins at the
+  // next stage, and the player is told).
+  void restart_ghost();
+  // The best run's track could not be made from `replay`: said, kept from being tried again.
+  void best_run_failed(const std::filesystem::path &replay, const std::string &problem);
+  // Around each board frame and run-ahead, and after each picture (app_loop.cpp).
+  void ghost_watch();
+  void ghost_after_frame();
+  void ghost_paint(std::vector<uint32_t> &picture);
+  void collect_ghost_job();
+  void finish_ghost_job();  // the job done: its track taken, or its trouble said
+  // A replay deleted: My best run is the best one left (or none), raced from the next credit.
+  void ghost_replays_changed();
+  // A ghost file the player gave (picked, or dropped on the window): checked, kept as the game's, and chosen. Returns
+  // false (the trouble said) when it cannot be used.
+  bool take_ghost_file(const std::filesystem::path &file);
+  // A file dropped on the window that is meant as a ghost: named .ghost, or a ghost file's first bytes.
+  static bool looks_like_ghost(const std::filesystem::path &file);
+  // The replays page: the replay's ghost written where the player picks (made first when it has none).
+  // `asked_now`: false for one asked for while another ghost was being made (ghost_save_next_), whose save dialog opens
+  // only while the player is still on the replays page.
+  void save_replay_ghost(const std::filesystem::path &replay, bool asked_now = true);
+  std::filesystem::path ghost_save_next_;  // a replay to save as a ghost once the ghost being made is done
+  std::string ghost_save_next_game_;       // of this game
+  void write_saved_ghost(const std::filesystem::path &to);
+  // The finished credit's own track beside its replay, when it was plain and followed from power-on.
+  void keep_credit_ghost(const std::filesystem::path &replay, const Replay &r);
+  // The ghost-screen group's (ghost_screen_selftest.cpp): before and after each board frame.
+  void ghost_screen_inputs();
+  void ghost_screen_after_frame();
   // Achievements and leaderboards (achievements.h): fed after every board frame; a plain credit's count.
   Achievements ach_;
   // Started by the launcher for one game and another game's title menu reached: the player is told, once a run, that
@@ -777,7 +850,7 @@ class App {
 
   // Pickers: the system's file or folder dialog, open while the menus go on; its answer arrives on another thread and
   // is collected once a loop. Under --selftest no dialog opens: the answer is the one the self-test planted.
-  enum class PickFor { kRomZip, kRomFolder, kScoresFile, kScoresFolder, kExport, kChallenge };
+  enum class PickFor { kRomZip, kRomFolder, kScoresFile, kScoresFolder, kExport, kChallenge, kGhostFile, kGhostSave };
   struct Pick;
   std::shared_ptr<Pick> pick_;
   PickFor pick_for_ = PickFor::kRomZip;

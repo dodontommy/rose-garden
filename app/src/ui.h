@@ -83,7 +83,9 @@ enum class Action { kPlay, kResume, kRestartCredit, kQuitToMenu, kQuit, kOperato
                     // (action_index, its place in the list; -1: the proof of the try just ended); the one made saved
                     // (challenge_draft()); at the end, tried again or back to it on the Practice page.
                     kChallengeOpenFile, kChallengeStart, kChallengeCheckProof, kChallengeSave, kChallengeAgain,
-                    kChallengeBack };
+                    kChallengeBack,
+                    // The ghost: a ghost file picked (Settings > Game); a replay saved as a ghost (its index).
+                    kChooseGhost, kSaveGhost };
 
 // The game data panel's facts about one game, from the program.
 struct GameDataView {
@@ -251,6 +253,14 @@ struct UiState {
   bool replay_marks_known = false;
   int replay_marks_for = -1;
   ChallengeView challenge;  // the Challenges tab, the plate in a challenge, its end
+  // The ghost: Settings > Game's row as shown ("Off", "My best run", the file's name); the line over play at the last
+  // stage or boss (its title, ahead or behind, and the seconds since it was said: -1 for none); a replay's ghost being
+  // made for the replays page.
+  std::string ghost_value;
+  std::string ghost_title, ghost_detail;
+  int ghost_tone = 0;  // 1 ahead, -1 behind, 0 level or not known
+  float ghost_age = -1;
+  bool ghost_making = false;
 };
 
 // The title menu's rows, in 1080ths of the screen's height (type-descenders, in the self-test, draws at them): nine

@@ -313,7 +313,9 @@ bool App::pump_events() {
           open_rom_set(path_from_utf8(e.drop.data));
         } else if (machine_ && e.drop.data) {
           const std::filesystem::path f = path_from_utf8(e.drop.data);
-          if (challenge_file_like(f))
+          if (looks_like_ghost(f))  // a ghost file, taken as the ghost
+            take_ghost_file(f);
+          else if (challenge_file_like(f))
             challenge_open_file(f, true);
           else
             runlog::line("a file dropped on the window, not a challenge: left alone");
@@ -459,6 +461,13 @@ bool App::handle_actions() {
     // starts again with the new one, so the next credit has it; a credit under way keeps its own.
     if (machine_ && !player_ && !rec_.credit && !restart_.on && machine_->cpu_timing() != wanted_timing())
       restart_machine();
+    // The ghost chosen: from now, or for a credit under way from its next stage (the player is told).
+    if (machine_ && settings_.ghost != ghost_applied_) {
+      const bool mid = ghost_follow_.present().started() && !ghost_follow_.present().over();
+      refresh_ghost(true);
+      restart_ghost();
+      if (mid && ghost_on()) ui_->toast(tr(S::kGhostNextStage));
+    }
     any = true;
   }
   while (!ui_->actions.empty()) {
@@ -541,6 +550,7 @@ bool App::handle_actions() {
       case Action::kDeleteReplay:
         if (ui_->action_index >= 0 && ui_->action_index < static_cast<int>(replays_.size())) {
           delete_replay(replays_[static_cast<size_t>(ui_->action_index)].file);
+          ghost_replays_changed();  // it may have been the best run raced
           ui_->toast(tr(S::kReplayDeleted));
           refresh_replays();
           ui_->set_selection(Page::kReplays, std::clamp(ui_->selection(Page::kReplays), 0,
@@ -616,6 +626,13 @@ bool App::handle_actions() {
       case Action::kChallengeSave: challenge_save(); break;
       case Action::kChallengeAgain: practice_again(); break;
       case Action::kChallengeBack: practice_change(); break;
+      case Action::kChooseGhost:
+        if (machine_ && !pick_) pick(PickFor::kGhostFile, -1);
+        break;
+      case Action::kSaveGhost:
+        if (ui_->action_index >= 0 && ui_->action_index < static_cast<int>(replays_.size()))
+          save_replay_ghost(replays_[static_cast<size_t>(ui_->action_index)].file);
+        break;
     }
   }
   // A screen moved to and not answered for: back to the one before.

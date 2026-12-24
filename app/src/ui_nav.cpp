@@ -124,6 +124,17 @@ void Ui::adjust(const Item &it, int dir) {
       set_.run_ahead = v;
       break;
     }
+    case kIdGhost: {
+      // Off, my best run, and the file chosen for this game when there is one, round. Confirm picks a file.
+      const std::string id = st_ && st_->game ? st_->game->id : set_.last_game;
+      const auto named = set_.ghost_name.find(id);
+      const bool file = named != set_.ghost_name.end() && !named->second.empty();
+      const int n = file ? 3 : 2;
+      int at = static_cast<int>(set_.ghost);
+      if (at >= n) at = 0;
+      set_.ghost = static_cast<GhostChoice>(((at + dir) % n + n) % n);
+      break;
+    }
     case kIdCpuTiming:
       set_.cpu_cache_timing = !set_.cpu_cache_timing;
       // The board running now keeps its timing; a credit started from here takes the new one (App::start_machine).
@@ -241,6 +252,11 @@ void Ui::activate(const Item &it) {
         return;
       }
       break;
+    case kIdGhost:
+      // The system's picker for a ghost file; Left and Right on the row step through the choices.
+      play(UiSound::kConfirm);
+      actions.push_back(Action::kChooseGhost);
+      return;
     case kIdShotKey:
       play(UiSound::kConfirm);
       capture_ = true;

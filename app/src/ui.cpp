@@ -124,6 +124,7 @@ std::vector<Ui::Item> Ui::items(Page p) const {
           return {{kIdOperator, S::kOperatorMenu, S::kOperatorMenuNote, K::kAction},
                   {kIdCpuTiming, S::kCpuTiming, S::kCpuTimingNote, K::kToggle},
                   {kIdRunAhead, S::kRunAhead, ahead_note, K::kChoice},
+                  {kIdGhost, S::kGhost, S::kGhostNote, K::kChoice},
                   {kIdResetScores, S::kResetScores, S::kResetScoresNote, K::kLocked}};
         }
         case 5: {
@@ -548,6 +549,9 @@ std::string Ui::row_value(S label) const {
       case kIdLatency: return std::to_string(set_.latency_ms) + " " + tr(S::kMs);
       case kIdRunAhead:
         return tr(set_.run_ahead <= 0 ? S::kOff : set_.run_ahead == 1 ? S::kRunAheadOne : S::kRunAheadTwo);
+      case kIdGhost:
+        if (st_ && !st_->ghost_value.empty()) return st_->ghost_value;
+        return tr(set_.ghost == GhostChoice::kBest ? S::kGhostBest : S::kOff);
       case kIdLanguage:
         return set_.language == "auto" ? format(tr(S::kLanguageAuto), {language_name(system_language())})
                                        : language_name(set_.language);
