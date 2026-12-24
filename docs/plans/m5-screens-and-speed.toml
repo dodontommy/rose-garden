@@ -527,8 +527,11 @@ Practice entry, which says "later" today, opens:
 - The credit is Casual and says so once, plainly, before the first start only.
 What was last chosen is remembered for each game.
 Self-test group `practice-screen`: each game, both ways in, by keys and pad: what the board holds after Start is what the
-page showed; start again; pictures wide and upright, both languages."""
-allowed_paths = ["app/**", "docs/notes/findings.md"]
+page showed; start again; pictures wide and upright, both languages.
+On Apple Silicon two boards run by one thread crashed (SIGBUS in generated code: `ExecMemory` left the thread's MAP_JIT pages
+writable after making or emptying a board's memory; found by this task's Black Label group on 2026-12-23): the conductor's
+correction of `runner/recomp/exec_memory.cpp` belongs to this task; the interpreter and the recompiler stay as they were."""
+allowed_paths = ["app/**", "docs/notes/findings.md", "runner/recomp/exec_memory.cpp"]
 
 [[task]]
 id = "rank-screen"
