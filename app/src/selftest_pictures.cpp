@@ -221,10 +221,10 @@ bool App::type_descenders(const std::string &file, std::string &note) {
   SDL_SetRenderDrawColorFloat(renderer_, ground.r, ground.g, ground.b, 1);
   SDL_RenderClear(renderer_);
   // The title menu's geometry (ui_title.cpp, draw_title; ui_draw.cpp, draw_list): three times the letters, its rows' height, the band
-  // 6 px inside its row, the line's whole depth (capitals to tails) centred on the row.
+  // kTitleBandInset inside its row, the line's whole depth (capitals to tails) centred on the row.
   const float u = static_cast<float>(canvas_h_) / 1080.0f;
   const int k = std::max(1, static_cast<int>(std::lround(3 * u)));
-  const float row_h = std::round(kTitleRow * u), inset = std::round(6 * u), x0 = std::round(150 * u);
+  const float row_h = std::round(kTitleRow * u), inset = std::round(kTitleBandInset * u), x0 = std::round(150 * u);
   const std::string line = "Play Replays Settings Display jiggy quay";
   const float mid = static_cast<float>(gt.cap_top(Face::kLarge) + gt.baseline(Face::kLarge) + gt.descent(Face::kLarge)) / 2;
   struct Drawn {
@@ -385,7 +385,7 @@ bool App::title_both_languages(const std::string &file, std::string &note) {
   // What each language's entries are set in: English in the game's own chrome letters, Japanese in the shipped face
   // (which must have every glyph).
   const S labels[] = {S::kPlay, S::kPractice, S::kReplays, S::kSettings, S::kControls, S::kRecords,
-                      S::kGamesKey, S::kQuit};
+                      S::kMuseum, S::kGamesKey, S::kQuit};
   constexpr int kLabels = static_cast<int>(std::size(labels));
   int game_set = 0, shipped_ok = 0;
   set_language("en");

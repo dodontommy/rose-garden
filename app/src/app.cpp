@@ -39,6 +39,7 @@ App::App(Options options) : opt_(std::move(options)) {}
 App::~App() {
   // Everything made from SDL goes before the renderer, and the renderer before SDL itself.
   art_job_.cancel();
+  museum_reset();  // its job stopped, its textures gone before the renderer
   if (save_job_.valid()) save_job_.wait();  // a state being written is finished
   st_.reset();
   ui_.reset();

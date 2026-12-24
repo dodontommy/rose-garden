@@ -16,7 +16,7 @@ namespace rg {
 namespace ui_parts {
 
 enum Id {
-  kIdPlay, kIdPractice, kIdReplays, kIdSettings, kIdControls, kIdRecords, kIdGames, kIdQuit,
+  kIdPlay, kIdPractice, kIdReplays, kIdSettings, kIdControls, kIdRecords, kIdMuseum, kIdGames, kIdQuit,
   kIdResume, kIdSave, kIdLoad, kIdRestart, kIdQuitToMenu, kIdRestartReplay, kIdStopReplay, kIdWatchAgain,
   kIdBackToReplays,
   kIdRotation, kIdWindow, kIdScaling, kIdSmoothing, kIdFilter, kIdStrength, kIdBrightness, kIdVsync, kIdSide,

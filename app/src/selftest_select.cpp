@@ -38,7 +38,7 @@ using namespace selftest;
 constexpr int kSettle = 48;  // loops for a page's motion to settle before its picture
 constexpr const char *kSteps[] = {"title-games-entry", "start-args-open-select", "cards-even", "game-data-covers-cards",
                                   "start-args-bad-set-said"};
-constexpr int kGamesEntry = 6, kQuitEntry = 7;  // the title menu's last two entries
+constexpr int kGamesEntry = 7, kQuitEntry = 8;  // the title menu's last two entries
 // How far Black Label's picture is from Ibara's at the least, as the player sees them: the mean difference of their
 // colours, 0 to 255 a channel, over a grid of blocks. The two framed cards the games keep themselves, which look like
 // one card in two tints, are 16 apart (docs/notes/findings.md, "The game select's cards").

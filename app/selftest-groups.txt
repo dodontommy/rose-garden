@@ -58,3 +58,9 @@ tall-pink: pink
 tall-blk: blk
 select: blk pink first-starts
 gadget-screen: blk pink
+# museum-screen and museum-screen-play make Ibara's museum from nothing, a thread a run flat out: after `clip`, so
+# they do not crowd `clip-pace`, which times a board beside a clip (docs/notes/findings.md, the museum's page).
+museum-screen: base clip
+museum-screen-blk: blk museum-blk
+museum-screen-pink: pink museum-pink
+museum-screen-play: base clip

@@ -186,6 +186,11 @@ void Ui::activate(const Item &it) {
       play(UiSound::kConfirm);
       push(Page::kRecords);
       return;
+    case kIdMuseum:
+      play(UiSound::kConfirm);
+      actions.push_back(Action::kMuseumOpen);
+      push(Page::kMuseum);
+      return;
     case kIdRestartReplay:
     case kIdWatchAgain: play(UiSound::kConfirm); actions.push_back(Action::kRestartReplay); return;
     case kIdStopReplay:
@@ -333,6 +338,10 @@ void Ui::nav(Nav n, Device d) {
     records_nav(n);
     return;
   }
+  if (p == Page::kMuseum) {
+    museum_nav(n);
+    return;
+  }
   if (p == Page::kScreenChoice) {
     screen_choice_nav(n);
     return;
@@ -466,9 +475,14 @@ void Ui::mouse_move(float x, float y) {
       }
     return;
   }
+  if (page() == Page::kMuseum) {
+    museum_wake();  // the mouse brings the interface over the pictures back
+    device_ = Device::kMouse;
+  }
   for (const Hit &h : hits_) {
     if (!inside(h.r, x, y)) continue;
     device_ = Device::kMouse;
+    if (page() == Page::kMuseum) return;  // its targets answer a click, not the pointer passing over
     if (h.kind == 7) {  // a cell of the Controls page
       if (h.index / 3 != selection(Page::kControls) || h.index % 3 != ctl_col_) play(UiSound::kMove);
       sel_[Page::kControls] = h.index / 3;
@@ -546,6 +560,10 @@ void Ui::mouse_down(float x, float y, int button) {
   for (const Hit &h : order) {
     if (!inside(h.r, x, y)) continue;
     const Page p = page();
+    if (p == Page::kMuseum && h.kind != 4) {  // its own targets (the keys along the foot as everywhere)
+      museum_mouse(h.kind, h.index, x, h.r);
+      return;
+    }
     switch (h.kind) {
       case 0:
       case 6:
@@ -616,6 +634,11 @@ void Ui::wheel(float dy) {
   if (page() == Page::kScreenChoice) return;
   if (page() == Page::kAbout) {
     scroll_ = std::clamp(scroll_ - dy * 120 * s_, 0.0f, scroll_max_);
+    return;
+  }
+  if (page() == Page::kMuseum && museum_room_ == 0) {  // the pictures: the wheel turns them
+    if (dy > 0) nav(Nav::kLeft, Device::kMouse);
+    if (dy < 0) nav(Nav::kRight, Device::kMouse);
     return;
   }
   if (dy > 0) nav(Nav::kUp, Device::kMouse);

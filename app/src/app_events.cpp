@@ -439,6 +439,10 @@ bool App::handle_actions() {
         break;
       case Action::kKeepScreen: keep_screen(true); break;
       case Action::kRevertScreen: keep_screen(false); break;
+      case Action::kMuseumOpen: museum_open(); break;
+      case Action::kMuseumPlay: museum_play(ui_->action_index); break;
+      case Action::kMuseumStop: museum_stop(); break;
+      case Action::kMuseumLoop: museum_view_.loop = !museum_view_.loop; break;
     }
   }
   // A screen moved to and not answered for: back to the one before.

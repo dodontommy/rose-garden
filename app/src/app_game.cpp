@@ -100,6 +100,7 @@ void App::stop_game() {
   player_.reset();
   replay_done_ = false;
   art_job_.cancel();
+  museum_reset();
   machine_.reset();
   art_.release();
   screen_.set_art(nullptr);

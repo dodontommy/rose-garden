@@ -382,6 +382,7 @@ int App::run_loop() {
     }
     const uint64_t frames_done = clock_->now();
     if (tell_session()) poke();
+    museum_tick();  // the museum's catalogue collected, its sound fed (app_museum.cpp)
     const bool draw = wants_draw(ran);
     if (draw) {
       render();

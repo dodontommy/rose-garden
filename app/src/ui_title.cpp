@@ -93,10 +93,12 @@ void Ui::draw_title(const UiState &st) {
   }
 
   const std::vector<Item> list = items(Page::kTitle);
-  // Rows deep enough for the chrome letters' tails below the line (p, y, g) to stay on the band, and eight of them
-  // above the keys.
-  const float row_h = kTitleRow * u, list_y = std::max(y + 54 * u, 342 * u);
-  draw_list(list, Page::kTitle, left + 44 * u, list_y, row_h, left + 560 * u, 3, 42 * u, true, 460 * u);
+  // Rows deep enough for the chrome letters' tails below the line (p, y, g) to stay on the band, and all of them
+  // above the keys (shallower where a tall logo leaves less room; draw_list sets the letters to fit the band).
+  const float list_y = std::max(y + 40 * u, 326 * u);
+  const float row_h = std::min(kTitleRow * u, std::floor((H - 96 * u - list_y) / static_cast<float>(list.size())));
+  draw_list(list, Page::kTitle, left + 44 * u, list_y, row_h, left + 560 * u, 3, 42 * u, true, 460 * u,
+            std::round(kTitleBandInset * u));
   draw_session_note(st);
   draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kGamesKey)}});
 }
@@ -180,7 +182,8 @@ void Ui::draw_title_tall(const UiState &st) {
       fill_rect(r_, {cx - dw / 2, foot, dw, std::round(2 * u)}, rgb(kNight, 0.9f));
     }
   }
-  draw_list(list, Page::kTitle, left + 44 * u, list_y, row_h, left + 560 * u, 3, 42 * u, true, 460 * u);
+  draw_list(list, Page::kTitle, left + 44 * u, list_y, row_h, left + 560 * u, 3, 42 * u, true, 460 * u,
+            std::round(kTitleBandInset * u));
   draw_session_note(st);
   draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kGamesKey)}});
 }

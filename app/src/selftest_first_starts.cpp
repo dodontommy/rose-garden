@@ -266,7 +266,7 @@ void App::selftest_begin() {
     S_.push_back(key(SDL_SCANCODE_RETURN));  // into Ibara's menu
     S_.push_back(wait(6));
     // The Games entry with one game's set alone, there and back (title-games-entry, selftest_select.cpp, reports it).
-    select_entry(6);
+    select_entry(7);
     S_.push_back(key(SDL_SCANCODE_RETURN));
     S_.push_back(wait(12));
     S_.push_back([this] {
@@ -448,7 +448,7 @@ void App::selftest_begin() {
       log.casual_replay_marked = !last_replay_.empty() && load_replay(last_replay_, r).empty() && r.casual;
       return true;
     });
-    select_entry(7);  // Quit, from the menu: the program must end by itself from here
+    select_entry(8);  // Quit, from the menu: the program must end by itself from here
     S_.push_back(key(SDL_SCANCODE_RETURN));
   } else if (opt_.selftest_phase == 2) {
     S_.push_back(art_ready);

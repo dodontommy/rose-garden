@@ -3700,3 +3700,59 @@ the next, so read the times below as upper bounds, not as what an idle PC does.
   a start of each game, pictures `gadget-screen-<game>-{menu,wide-en,wide-ja,upright-en,upright-ja,game,back}.png` and
   Ibara's `-row-*` and `-page-*`; each panel's words on the dashboard against the gadgets' beside the game for the same
   paused moment with a boss and a score pace shown (`show_for_test`), the same in all three games.
+
+## The museum's screen (the `museum-screen` task, 2026-12-23)
+
+`app/src/ui_museum.cpp` (the page), `app/src/app_museum.cpp` (the catalogue, the sound), `app/src/museum_view.h` (what
+the page is given), group `museum-screen`. The engine (`museum.*`) is used as it is.
+
+- **The title menu** has nine entries now: Museum sits after Records (Play, Practice, Replays, Settings, Controls,
+  Records, Museum, Games, Quit), so the steps that choose Records by its index (5) did not change; those that choose
+  Games and Quit by index moved to 7 and 8. Nine rows of 80 did not fit above the keys at 1080, so a row is 72 and
+  the list starts a little higher (326 of 1080) and may come to 96 above the foot. The band keeps its depth: it stands
+  2 inside its row instead of 6 (`kTitleBandInset`; only the selected row has one), so the chrome letters stay at
+  three times with 4 px clear above the capitals and below the tails (`type-descenders` measures that geometry; with
+  72 and 6 it found 0 and 0). The entry is locked, with "This game has no museum yet.", for a game with no
+  recipe; whether it has one is known before the first visit (`museum_tick`), not only once the job has run.
+- **The first visit**: the job starts when the page opens. A job reading the cache goes from none of its frames done
+  to all of them at once (Pink Sweets' cache took 0.50 s to read on the Windows gate, 0.02 s on the Mac); a job
+  making counts its frames up. So once some but not all are counted (or 2 s of real time have passed without the
+  cache read) it is making, and the sounds alone are read on a thread of their own (`museum_sounds`, a few seconds), so the music
+  room works long before the pictures are made; the catalogue's sounds, when they come, are the same list in the same
+  order, so a piece playing goes on. The share the job reports goes on the panel as a bar and a figure. Play begun
+  (a credit, a replay) while it is still making stops the job (its runs would take the game's computer, its textures
+  be made mid-play); the museum opened again begins it again from the start (`MuseumJob` cannot take up a run where
+  it stopped), the sounds read before kept. The sounds' read itself has no way to stop and finishes on its own (a few
+  seconds). Self-test group `museum-screen-play`.
+- **Sound**: each piece plays on a `PhrasePlayer` of its own, from power-on, fed to a stream of its own (S16 mono at
+  16,000 a second, SDL converting) about 0.3 s ahead of the device. Its level is the game's own level in play (the
+  master volume squared, the amplifier, the game's volume squared), so a piece sounds as loud here as in a credit.
+  Loop is the chip's loop bit at key-on. Turned to once while it plays, it stops at the end of the pass under way;
+  turned to loop after it was keyed on once, it starts again (a fresh chip) where it ends. It stops when the page is
+  left; it goes on between the two rooms.
+- **Pictures** are drawn at a whole-number scale only: by default the largest that fits the stage, up to 8 times (at
+  1080; scaled with the screen), and Up and Down step it from 1 to the largest the whole screen holds (a picture
+  larger than its stage is centred on the screen). An animation's frame is `floor(t * 60.024 / ticks) mod frames`,
+  the board's own rate. The strip's thumbnails are whole multiples or whole divisions of the picture's size. The
+  interface (header, words, strip, keys) fades after 3.5 s without input; any input brings it back, Confirm puts it
+  away at once and Back brings it back before it leaves the page.
+- **The self-test** (`museum-screen`, Ibara made on its first visit; `museum-screen-blk` and `museum-screen-pink`, a
+  start each, from the caches `museum-blk` and `museum-pink` leave in `museum-selftest/<id>/cache`, so they need
+  those groups; one group of the three starts took 172 s here, so they are apart): every picture opened by keys and again by the pad, each against the catalogue read from the cache by the test
+  itself (its pixels sampled at the middle of each block, at the place and scale the page reports); every sound
+  opened, selected with one of keys and pad and played with the other, the first 4,800 samples given to the device
+  against a fresh `PhrasePlayer` of the same phrase; the mouse (Ibara alone, the page being the same for each game)
+  through `Ui::hit_rect`, the targets where the last draw put them. Each group took 40 to 80 s here, 10 to 36 s on
+  the Windows gate. The self-test's loop goes as fast as it can and its menu time counts loops, but the job, the disk
+  and the sound device go in real time: the checks on those measure real time (the music heard while the pictures are
+  turned against the seconds gone; how far the making is, kept through the whole making, not only until the music
+  comes; the panel's Listen pressed only while the panel is there). Pictures: `museum-screen[-blk|-pink]-pictures.png` (a sheet),
+  `-layout-<room>-<width>-<lang>.png`, `-making.png`, `-zoom.png`, `-alone.png`.
+- **Kept away from `clip-pace`**: `museum-screen` and `museum-screen-play` each make Ibara's catalogue from nothing,
+  on a thread for each of its runs, all flat out (`MuseumJob`, which this task uses as it is and so cannot lower).
+  Started right after `base`, they ran in the gate's first minute next to `clip`. `clip-pace` times a board, four
+  frames a tick, beside a clip and wants at least 85% of the frames a second it kept alone. In one gate run on Windows
+  it kept 190.0 of 224.5 (84.6%) and failed. A run before had passed, and here on the Mac `clip` beside
+  `museum-screen` passes (212 of 215, a load of 9.6). Both groups now need `clip`, so they start once it is done. That
+  costs the gate nothing: `clip` (about 55 s) plus `museum-screen` (about 150 s) stays well inside `rank-story` (about
+  320 s). The cost is that if `clip` fails, these two are not run.

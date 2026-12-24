@@ -50,7 +50,8 @@ void tick(std::vector<float> &out, float freq, float len_s, float level) {
 void Audio::close() {
   if (stream_) SDL_DestroyAudioStream(stream_);
   if (ui_stream_) SDL_DestroyAudioStream(ui_stream_);
-  stream_ = ui_stream_ = nullptr;
+  if (museum_stream_) SDL_DestroyAudioStream(museum_stream_);
+  stream_ = ui_stream_ = museum_stream_ = nullptr;
   if (device_) SDL_CloseAudioDevice(device_);
   device_ = 0;
 }
@@ -78,6 +79,11 @@ bool Audio::open() {
     SDL_DestroyAudioStream(ui_stream_);
     ui_stream_ = nullptr;
   }
+  museum_stream_ = SDL_CreateAudioStream(&game, &device_spec);
+  if (museum_stream_ && !SDL_BindAudioStream(device_, museum_stream_)) {
+    SDL_DestroyAudioStream(museum_stream_);
+    museum_stream_ = nullptr;
+  }
   apply_gains();
   SDL_ResumeAudioDevice(device_);
   return true;
@@ -98,6 +104,25 @@ void Audio::clear() {
   if (stream_) SDL_ClearAudioStream(stream_);
 }
 
+bool Audio::push_museum(const std::vector<int16_t> &samples) {
+  if (!museum_stream_ || samples.empty()) return museum_stream_ != nullptr;
+  return SDL_PutAudioStreamData(museum_stream_, samples.data(), static_cast<int>(samples.size() * sizeof(int16_t)));
+}
+
+int Audio::museum_queued() const {
+  if (!museum_stream_) return 0;
+  const int bytes = SDL_GetAudioStreamQueued(museum_stream_);
+  return bytes < 0 ? 0 : bytes / static_cast<int>(sizeof(int16_t));
+}
+
+void Audio::flush_museum() {
+  if (museum_stream_) SDL_FlushAudioStream(museum_stream_);
+}
+
+void Audio::clear_museum() {
+  if (museum_stream_) SDL_ClearAudioStream(museum_stream_);
+}
+
 void Audio::set_master(float v) {
   master_ = std::clamp(v, 0.0f, 1.0f);
   apply_gains();
@@ -116,12 +141,17 @@ void Audio::set_game(float amplifier, float volume) {
 
 float Audio::game_gain() const { return stream_ ? SDL_GetAudioStreamGain(stream_) * kMixRoom : -1.0f; }
 float Audio::ui_gain() const { return ui_stream_ ? SDL_GetAudioStreamGain(ui_stream_) * kMixRoom : -1.0f; }
+float Audio::museum_gain() const {
+  return museum_stream_ ? SDL_GetAudioStreamGain(museum_stream_) * kMixRoom : -1.0f;
+}
 
 void Audio::apply_gains() {
   // A volume control follows the ear: the setting's square is the gain.
   const float g = master_ * master_ / kMixRoom;
   if (stream_) SDL_SetAudioStreamGain(stream_, g * game_level_ * amplifier_ * game_volume_ * game_volume_);
   if (ui_stream_) SDL_SetAudioStreamGain(ui_stream_, g);
+  // The museum's: the game's level in play, whatever the menus over the game do to the game's own stream.
+  if (museum_stream_) SDL_SetAudioStreamGain(museum_stream_, g * amplifier_ * game_volume_ * game_volume_);
 }
 
 void SDLCALL Audio::last_stage(void *self, const SDL_AudioSpec *spec, float *buffer, int bytes) {
@@ -152,7 +182,7 @@ void Audio::hold(bool on) {
 
 int Audio::finish() {
   int left = 0;
-  for (SDL_AudioStream *s : {stream_, ui_stream_}) {
+  for (SDL_AudioStream *s : {stream_, ui_stream_, museum_stream_}) {
     if (!s) continue;
     SDL_FlushAudioStream(s);
     left += std::max(0, SDL_GetAudioStreamAvailable(s));

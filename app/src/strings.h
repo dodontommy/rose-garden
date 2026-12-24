@@ -304,6 +304,46 @@ namespace rg {
   X(MasterVolumeNote) \
   X(Months) \
   X(Ms) \
+  X(Museum) \
+  X(MuseumBackground) \
+  X(MuseumBoss) \
+  X(MuseumCharacter) \
+  X(MuseumChoose) \
+  X(MuseumCount) \
+  X(MuseumEffect) \
+  X(MuseumEffects) \
+  X(MuseumEnemy) \
+  X(MuseumFailed) \
+  X(MuseumFrames) \
+  X(MuseumHide) \
+  X(MuseumListen) \
+  X(MuseumLoop) \
+  X(MuseumLoopsInGame) \
+  X(MuseumMaking) \
+  X(MuseumMakingNote) \
+  X(MuseumMusic) \
+  X(MuseumMusicReady) \
+  X(MuseumMusicWaiting) \
+  X(MuseumNone) \
+  X(MuseumNote) \
+  X(MuseumNowPlaying) \
+  X(MuseumOnce) \
+  X(MuseumOnceInGame) \
+  X(MuseumPartly) \
+  X(MuseumPhrase) \
+  X(MuseumPictures) \
+  X(MuseumPlay) \
+  X(MuseumPlayMode) \
+  X(MuseumPressPlay) \
+  X(MuseumShip) \
+  X(MuseumSize) \
+  X(MuseumStill) \
+  X(MuseumStop) \
+  X(MuseumStopped) \
+  X(MuseumTurn) \
+  X(MuseumVoice) \
+  X(MuseumVoices) \
+  X(MuseumZoom) \
   X(Next) \
   X(NoPad) \
   X(NoSetHow) \

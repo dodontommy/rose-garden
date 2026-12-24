@@ -28,6 +28,8 @@
 #include "hud.h"
 #include "input.h"
 #include "machine.h"
+#include "museum.h"
+#include "museum_view.h"
 #include "pacing.h"
 #include "rank_story.h"
 #include "replay.h"
@@ -516,6 +518,35 @@ class App {
   CpuEngineUse engine_use_ = CpuEngineUse::kNone;
   // The engine-fallback step's starts (engine_selftest.cpp).
   void add_engine_steps();
+
+  // The museum (app_museum.cpp): the game's catalogue (museum.h), taken from its cache or made by the museum's job on
+  // the first visit (the sounds read first, so the music can be heard while the pictures are made), its pictures as
+  // textures, and the sound playing, fed to its own stream a little ahead of the device.
+  void museum_open();   // the page opened
+  void museum_tick();   // once a loop
+  void museum_reset();  // the game goes, or the program ends: all of it, the textures before the renderer
+  void museum_play(int index);
+  void museum_stop();
+  void museum_feed();
+  void museum_take(MuseumCatalogue cat);  // the job's catalogue, as textures and the view
+  void museum_sounds_shown(const std::vector<MuseumSound> &sounds);
+  const GameDesc *museum_game_ = nullptr;  // the game the museum below is of
+  MuseumJob museum_job_;
+  bool museum_job_on_ = false;
+  uint64_t museum_job_t0_ = 0;  // when it was started (SDL_GetTicksNS: the job's own pace is the computer's)
+  std::future<std::vector<MuseumSound>> museum_early_;
+  std::vector<MuseumSound> museum_sounds_;
+  std::vector<uint8_t> museum_rom_;  // the sound ROM the player reads (outlives a board started again)
+  std::string museum_problem_;
+  bool museum_from_cache_ = false;
+  MuseumView museum_view_;
+  std::unique_ptr<PhrasePlayer> museum_player_;
+  bool museum_chip_loops_ = false;  // the piece was keyed on with the loop bit
+  uint64_t museum_given_ = 0;       // samples given to the stream since it started (its loops counted on)
+  uint64_t museum_pass_ = 0;        // where the pass under way began, in those samples
+  bool museum_ended_ = false;       // nothing more to give: it plays out what is queued
+  std::vector<int16_t> museum_recent_;  // the last second given, for the meter
+  std::vector<int16_t> museum_first_;   // the first samples given of the sound playing (the self-test reads them)
 
   Mode mode_ = Mode::kMessage;
   Message message_;

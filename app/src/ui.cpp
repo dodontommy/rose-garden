@@ -48,6 +48,8 @@ std::vector<Ui::Item> Ui::items(Page p) const {
               {kIdSettings, S::kSettings, S::kSettingsNote, K::kLink},
               {kIdControls, S::kControls, S::kControlsNote, K::kLink},
               {kIdRecords, S::kRecords, S::kRecordsNote, K::kLink},
+              {kIdMuseum, S::kMuseum, st_ && st_->museum && !st_->museum->has ? S::kMuseumNone : S::kMuseumNote,
+               st_ && st_->museum && !st_->museum->has ? K::kLocked : K::kLink},
               {kIdGames, S::kGamesKey, S::kGamesNote, K::kLink},
               {kIdQuit, S::kQuit, S::kQuitNote, K::kAction}};
     case Page::kPause:
@@ -176,6 +178,7 @@ int Ui::count(Page p) const {
     case Page::kStates: return kStateSlots;
     case Page::kReplays: return st_ ? static_cast<int>(st_->replays.size()) : 0;
     case Page::kRecords: return st_ ? static_cast<int>(st_->records.achievements.size()) : 0;
+    case Page::kMuseum: return st_ && st_->museum ? static_cast<int>(st_->museum->pictures.size()) : 0;
     default: return static_cast<int>(items(p).size());
   }
 }
@@ -254,6 +257,11 @@ void Ui::push(Page p) {
   page_t0_ = now_;
   if (p == Page::kAbout) scroll_ = scroll_anim_ = 0;
   if (p == Page::kSettings) sel_[Page::kSettings] = 0;
+  if (p == Page::kMuseum) {
+    museum_hidden_ = false;
+    museum_zoom_ = 0;
+    museum_wake_t_ = now_;
+  }
   if (p == Page::kControls) ctl_col_ = 1;
   armed_ = Armed::kNone;
 }
@@ -301,6 +309,14 @@ void Ui::back() {
       stack_.pop_back();
       page_t0_ = now_ - kSettled;
       return;
+    case Page::kMuseum:
+      if (museum_hidden_ || museum_chrome() < 1) {  // the interface away: Back brings it back first
+        museum_hidden_ = false;
+        museum_wake();
+        play(UiSound::kBack);
+        return;
+      }
+      break;
     default: break;
   }
   if (stack_.size() <= 1) return;
@@ -335,6 +351,19 @@ bool Ui::animating(float now) const {
   if (now - page_t0_ < 1.4f || (ask_ && now - ask_t0_ < 0.8f)) return true;
   if (art_.ok() && now - art_.appeared_at < 2.6f) return true;  // the art fading in, the sky settling
   if (page() == Page::kRestarting) return true;
+  if (page() == Page::kMuseum && st_ && st_->museum) {
+    // Music playing (its meter and clock), the museum being made, a picture that moves, the interface fading.
+    const MuseumView &m = *st_->museum;
+    if (m.playing >= 0 || m.making || (m.sounds_ready && !m.pictures_ready && !m.failed)) return true;
+    if (museum_room_ == 0) {
+      const int i = selection(Page::kMuseum);
+      if (i >= 0 && i < static_cast<int>(m.pictures.size()) && m.pictures[static_cast<size_t>(i)].frames.size() > 1)
+        return true;
+      const float c = museum_chrome();
+      if (c > 0 && c < 1) return true;
+      if (c >= 1 && !museum_hidden_ && m.pictures_ready && !m.pictures.empty()) return true;  // the wait before it goes
+    }
+  }
   if (st_ && (st_->saving || (st_->art_progress >= 0 && page() == Page::kWelcome) || !st_->data.busy.empty() ||
               st_->update_checking))
     return true;
@@ -535,6 +564,7 @@ void Ui::draw_page(const UiState &st) {
     case Page::kGameData: draw_game_data(st); break;
     case Page::kUpdate: draw_update(st); break;
     case Page::kRecords: draw_records(st); break;
+    case Page::kMuseum: draw_museum(st); break;
     case Page::kScreenChoice:
       if (screen_choice_in_settings())
         draw_screen_choice(st);

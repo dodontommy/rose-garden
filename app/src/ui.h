@@ -18,6 +18,7 @@
 #include "displays.h"
 #include "draw.h"
 #include "games.h"
+#include "museum_view.h"
 #include "records_view.h"
 #include "settings.h"
 #include "strings.h"
@@ -31,9 +32,10 @@ struct GadgetPlan;  // gadgets.h
 // the last frame of a replay played to its end. kGameData: a game's ROM set and saves, over the game select;
 // kUpdate: a newer release, offered over the menu it was found in. kRecords: the game's achievements and best scores
 // (records_page.cpp). kScreenChoice: the screens connected drawn as they stand, one chosen (the guide's screen step
-// with two or more screens; Settings > Display > Screen).
+// with two or more screens; Settings > Display > Screen). kMuseum: the game's own pictures and music, two rooms
+// (ui_museum.cpp).
 enum class Page { kWelcome, kRomCheck, kScreenChoice, kOrientation, kControlsIntro, kGameSelect, kTitle, kPause, kSettings, kAbout,
-                  kRestarting, kControls, kStates, kReplays, kReplayEnd, kGameData, kUpdate, kRecords };
+                  kRestarting, kControls, kStates, kReplays, kReplayEnd, kGameData, kUpdate, kRecords, kMuseum };
 
 // kAdd: on the Controls page, bind a further input to a cell, keeping the one it has.
 enum class Nav { kUp, kDown, kLeft, kRight, kConfirm, kBack, kPrevTab, kNextTab, kAlt, kAdd };
@@ -54,7 +56,10 @@ enum class Action { kPlay, kResume, kRestartCredit, kQuitToMenu, kQuit, kOperato
                     // Updates: asked for now; the newer release's page opened; its version skipped.
                     kCheckUpdatesNow, kOpenRelease, kSkipVersion,
                     // The question after the game moved to the screen chosen: kept, or back to the one before.
-                    kKeepScreen, kRevertScreen };
+                    kKeepScreen, kRevertScreen,
+                    // The museum: opened (made on its first visit); a sound played (action_index), stopped; loop or
+                    // once.
+                    kMuseumOpen, kMuseumPlay, kMuseumStop, kMuseumLoop };
 
 // The game data panel's facts about one game, from the program.
 struct GameDataView {
@@ -171,10 +176,13 @@ struct UiState {
   // Each game's set given at start that is not right (games() order), by its file's name, or empty.
   std::vector<std::string> refused_sets;
   RecordsView records;  // on the Records page
+  const MuseumView *museum = nullptr;  // the museum's, kept by the program (null: none)
 };
 
-// The title menu's rows, in 1080ths of the screen's height (type-descenders, in the self-test, draws at them).
-constexpr float kTitleRow = 80;
+// The title menu's rows, in 1080ths of the screen's height (type-descenders, in the self-test, draws at them): nine
+// of them above the keys on a wide screen. Its band stands kTitleBandInset inside its row (other lists' 6): the chrome
+// letters' whole depth, capitals to tails, on the band with 4 to spare above and below.
+constexpr float kTitleRow = 72, kTitleBandInset = 2;
 
 class Ui {
  public:
@@ -299,6 +307,23 @@ class Ui {
   int controls_binding() const;
   int controls_column() const;
 
+  // The museum (ui_museum.cpp): its room (0 the pictures, 1 the music) and the sound selected in the music's list. And
+  // what its last draw showed, for the self-test: the picture (an index), its frame, its whole-number scale and where it
+  // stood; how much of the interface over the pictures was shown (0 none, 1 all) and where the strip of the others was.
+  int museum_room() const { return museum_room_; }
+  void set_museum_room(int room);
+  int museum_sound() const { return museum_sound_; }
+  void set_museum_sound(int i) { museum_sound_ = i; }  // the self-test: a row selected, nothing played
+  struct MuseumShown {
+    int picture = -1, frame = -1, zoom = 0, zoom_max = 1;
+    SDL_FRect rect{}, strip{};
+    float chrome = 1;
+  };
+  const MuseumShown &museum_shown() const { return museum_shown_; }
+  // Where the last draw put a target of the mouse's (its kind and index, as the page's draw gave them), for the
+  // self-test's clicks: false when it was not drawn.
+  bool hit_rect(int kind, int index, SDL_FRect &out) const;
+
  private:
   struct Item;
   struct Hit {
@@ -355,12 +380,36 @@ class Ui {
   void records_nav(Nav n);
   void draw_records(const UiState &st);
   float records_scroll_ = 0;  // the first achievement row shown, eased
+  // The museum (ui_museum.cpp).
+  void museum_nav(Nav n);
+  void museum_mouse(int kind, int index, float x, const SDL_FRect &r);
+  void draw_museum(const UiState &st);
+  void draw_museum_pictures(const MuseumView &v);
+  void draw_museum_music(const MuseumView &v);
+  // The interface over the pictures: shown again by any input, then out of the way after a moment.
+  void museum_wake() { museum_wake_t_ = now_; }
+  float museum_chrome() const;
+  // The sound list's rows: each sound, with a heading before the first of each kind (-1 - kind).
+  std::vector<int> museum_rows(const MuseumView &v) const;
+  void museum_select_sound(int i);
+  int museum_room_ = 0, museum_sound_ = 0;
+  int museum_zoom_ = 0;  // the scale chosen (0: as large as the room allows)
+  int museum_turn_dir_ = 1;  // the way the pictures were turned last (the new one comes in from that side)
+  // The tabs of the two rooms, compact, at the left from x with their middle at cy: they leave the room beside them to
+  // the picture. Returns the x after them.
+  float museum_tabs(float x, float cy, float alpha);
+  bool museum_hidden_ = false;  // the interface put away by its key
+  bool museum_over_ = false;    // the picture shown is larger than its stage (the interface goes sooner)
+  int museum_laid_w_ = 0;       // the width the strip and the list were last laid out at
+  float museum_wake_t_ = 0, museum_scroll_ = 0, museum_strip_ = 0, museum_turned_t_ = -10;
+  MuseumShown museum_shown_;
   // A picture of the game (upright 240 x 320) in a deep mat with a thin rule, `w` wide, its top-left at x, y.
   void draw_picture(SDL_Texture *tex, float x, float y, float w, float alpha, bool smooth);
   void draw_frozen_game(const UiState &st, float dim);
-  // `label_w`: the room for an entry's words (the scale is fitted to it).
+  // `label_w`: the room for an entry's words (the scale is fitted to it). `inset`: the band's inside its row, in pixels
+  // (below 0: 6 of 1080).
   void draw_list(const std::vector<Item> &list, Page p, float x, float y, float row_h, float band_w, int k,
-                 float px, bool emblem, float label_w);
+                 float px, bool emblem, float label_w, float inset = -1);
   void draw_rows(const std::vector<Item> &list, float x, float y, float w, float row_h);
   // The Display page's right side: the screen as it will look, a part of it up close, and the selected row's note.
   // `h` > 0: an upright page's room, `w` x `h`: the screen as high as it allows, the close-up and the note beside it.

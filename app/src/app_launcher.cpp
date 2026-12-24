@@ -541,6 +541,7 @@ void App::wait_idle() {
   int ms = 250;
   if (machine_ && mode_ == Mode::kMenu && !ui_->covers_game() && machine_->frame() < boot_hold_frame()) ms = 4;
   if (held_dir_ >= 0) ms = 10;
+  if (museum_player_ || museum_job_on_ || museum_early_.valid()) ms = 10;  // the museum's sound fed, its job looked at
   SDL_WaitEventTimeout(nullptr, ms);
 }
 

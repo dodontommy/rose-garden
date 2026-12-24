@@ -50,6 +50,14 @@ class Audio {
   float game_gain() const;  // as SDL holds it now (its room in the mix made up)
   float ui_gain() const;
 
+  // The museum's sounds (app_museum.cpp): a stream of their own, 16-bit at the chip's 16,000 a second, as loud as the
+  // game in play (its amplifier, the player's volume for it and the master volume), whatever the menus do to the game's.
+  bool push_museum(const std::vector<int16_t> &samples);
+  int museum_queued() const;  // samples not yet played
+  void clear_museum();
+  void flush_museum();  // nothing more to come: what the converter holds back is let through
+  float museum_gain() const;  // as SDL holds it now (its room in the mix made up)
+
   // Plays a menu sound, unless menu sounds are off.
   void ui(UiSound s, float pitch = 1.0f);
   void set_ui_enabled(bool on) { ui_on_ = on; }
@@ -71,6 +79,7 @@ class Audio {
   SDL_AudioDeviceID device_ = 0;
   SDL_AudioStream *stream_ = nullptr;
   SDL_AudioStream *ui_stream_ = nullptr;
+  SDL_AudioStream *museum_stream_ = nullptr;
   float master_ = 0.8f, game_level_ = 1.0f, amplifier_ = 1.0f, game_volume_ = 1.0f;
   Limiter limiter_;                  // SDL's thread's, once the device is open
   std::vector<float> *heard_ = nullptr;

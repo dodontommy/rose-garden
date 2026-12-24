@@ -366,8 +366,8 @@ void Ui::draw_keys_tall(const std::vector<std::pair<std::string, std::string>> &
 // A vertical list with the grey-teal band carrying the selected entry, the band sliding to it. The entries are set in
 // the game's chrome letters at scale `k` (or the shipped face at `px` where those cannot set them).
 void Ui::draw_list(const std::vector<Item> &list, Page p, float x, float y, float row_h, float band_w, int k, float px,
-                   bool emblem, float label_w) {
-  const float u = s_;
+                   bool emblem, float label_w, float inset) {
+  const float u = s_, in = inset >= 0 ? inset : 6 * u;
   const int sel = selection(p);
   float &anim = sel_anim_.try_emplace(p, static_cast<float>(sel)).first->second;
   const float dt = std::clamp(now_ - last_now_, 0.0f, 0.1f);
@@ -377,9 +377,9 @@ void Ui::draw_list(const std::vector<Item> &list, Page p, float x, float y, floa
   {
     const float by = std::round(y + anim * row_h), e = ease(t() / 0.45f);
     const float bw = band_w * e;
-    fill_gradient_v(r_, {0, by + 6 * u, bw, row_h - 12 * u}, rgb(kTealLight, 0.95f), rgb(kTealDark, 0.95f));
-    fill_rect(r_, {0, by + 6 * u, bw, std::max(1.0f, 1.5f * u)}, rgb(kTealRule, 0.6f));
-    fill_rect(r_, {bw - 4 * u, by + 6 * u, 4 * u, row_h - 12 * u}, rgb(kCrimson, e));
+    fill_gradient_v(r_, {0, by + in, bw, row_h - 2 * in}, rgb(kTealLight, 0.95f), rgb(kTealDark, 0.95f));
+    fill_rect(r_, {0, by + in, bw, std::max(1.0f, 1.5f * u)}, rgb(kTealRule, 0.6f));
+    fill_rect(r_, {bw - 4 * u, by + in, 4 * u, row_h - 2 * in}, rgb(kCrimson, e));
     int ew = 0, eh = 0;
     if (emblem && art_.get("emblem", &ew, &eh)) {
       const int ke = std::max(1, static_cast<int>(std::floor((row_h - 6 * u) / static_cast<float>(eh))));
@@ -395,7 +395,7 @@ void Ui::draw_list(const std::vector<Item> &list, Page p, float x, float y, floa
     std::vector<std::string> labels;
     for (const Item &it : list) labels.push_back(tr(it.label));
     k = fit_scale(labels, Face::kLarge, k, label_w);
-    while (k > 1 && type_depth(Face::kLarge, k) > row_h - 12 * u - 8 * u + 0.5f) --k;
+    while (k > 1 && type_depth(Face::kLarge, k) > row_h - 2 * in - 8 * u + 0.5f) --k;
   }
   for (size_t i = 0; i < list.size(); ++i) {
     const Item &it = list[i];
