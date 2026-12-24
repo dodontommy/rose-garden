@@ -1123,6 +1123,74 @@ version let the board's CPU time a frame fitting four times in a frame pass inst
 as a thread's CPU time does not grow while other threads keep it waiting for a core, so it went.) Linux is measured at
 its gate.
 
+That still failed two tasks on 2026-12-23 with nothing wrong: beside the clip the board made 190.0 frames a second
+four a tick, under 85% of the 224.5 it made alone some seconds before and after, while other builds and self-tests came
+and went on the gate's PC. So `clip-pace` takes the board alone, beside a clip of its own (started for the turn and
+stopped after it, at the program's low priority) and alone again, in turns of half a second, the alone turns' mean
+against the beside turn's; judged by the middle of the turns, three at least, and while that is too slow, more of them,
+up to twelve (the conductor's version, 2026-12-23, taken over whole so the trees that have it merge alike: a board held
+up 20 ms a tick beside the clip was caught there, 55% and 52% kept).
+
+That alone could not catch the fault the step is there for. On a PC of 16 logical processors a clip whose thread runs
+at a normal priority slows the board no more than one at the lowest: each has a processor of its own. The clip's thread
+put at `THREAD_PRIORITY_NORMAL` while still reporting itself lowered (so that only the measure could tell): one frame a
+tick 99.9% kept, four 99.4%, in twelve turns each; neither did it fail with the process on two processors of two cores
+(98-99%), nor four a tick on one processor (85.6 to 93%: this PC's board needs a third of each tick there, and the
+clip runs in the rest). So a third kind of turn: the board as fast as it goes (unpaced: a computer so slow the board
+needs all of it), the process on one logical processor for each of those turns (`OneProcessor`: Windows
+`SetProcessAffinityMask`, the highest processor of a core picked at random for each turn, so two self-tests at once
+seldom meet for long (a process's id would not do: Windows gives multiples of four, two of eight cores); Linux the
+test's thread, which the clip's threads started after it take on; macOS binds no thread and changes
+nothing), turns of a quarter of a second (the board plays through the game's scenes faster, and their work differs:
+230 to 1,400 frames a second alone in one run). There a clip that gives way leaves the board its processor, and the
+PC's other work cannot come between them either, as the gate runs the group above normal priority. At least 65% kept:
+
+| | as fast as it goes, kept |
+|---|---|
+| clip at `THREAD_PRIORITY_NORMAL` (the fault), quiet PC | 40.6% (12 turns, 15 to 56% each) |
+| the same, 10 processes spinning below normal | 44.9, 45.6, 44.1% (12 turns each) |
+| clip at `THREAD_PRIORITY_LOWEST` (as it is), quiet PC | 75.9% |
+| the same, 10 processes spinning below normal, three runs | all passed (the last 76.7%; paced 100.3 and 100.6%) |
+| as it is, beside turns only while the clip writes (below) | passed: 82.5% (paced 99.8 and 103.3%) |
+| the fault, the same | 34.4% (12 turns; paced 98.9 and 98.0%, which would have passed) |
+
+Those first four rows had a fault of their own (found in review): a clip spends its first 0.7 s catching up from its
+state before the encoder is given a frame, so a turn of half a second beside a clip just started never had the encoder
+at work. Each beside turn now waits (up to 20 s) until its clip is writing, and counts only when the clip was still
+writing at its end and the turn ran nine tenths of its length; a turn that does not is reported, not counted (the
+clip's failure, if it failed, said), and each kind needs three counted turns.
+
+A clip that gives way still takes some of that processor (76% kept, not 100%): its encoder's own threads (Media
+Foundation's) keep a normal priority by design, and a clip's start-up runs there too. Half (a processor shared) is
+what the fault gives. On one processor alone the paced turns fail even as it is (one frame a tick, 47 late ticks of
+165 beside the clip against 22 of 177 alone: the encoder's thread takes turns with the board when its tick comes), so
+those stay on every processor.
+
+Tried and dropped on the way: holding the clip's thread between turns (a hook in `ClipJob`; a clip of its own for each
+turn needs none); both turns of a pair from one saved state of the board (a state loaded makes the recompiler's next
+frames many times slower, 17 ms of CPU a frame, and that is what the turns measured); "had a processor" as the
+thread's CPU time over the turns' time (Windows counts a thread's time in 64ths of a second). Under 16 to 32 processes
+spinning at a normal priority (more than the gate's PC has beside its timed groups) an earlier form of these turns
+(the clip held between them, six to twenty-four pairs) kept 67 to 84% as fast as it goes with the clip as it is and
+failed 2 runs of 10; that load is not tried on this form (other tasks' timed checks share this PC).
+The fault (`ClipRequest::background` false, or the thread at a normal priority) is caught by the turns as fast as it
+goes alone, and the step also fails at once when the system reports the clip's thread not lowered. clip-disk-full's
+and clip-cancel's clips run at a normal priority (`background` false: what they check is not it), and clip-cancel
+gives up only after a minute with no progress, not a minute in all.
+
+Seen on the way, not this task's (2026-12-24, the worker's Linux box, 6 cores, GCC 13, libvpx 1.17): `clip-small`
+failed twice in two runs of the group, its VP8 clip still 3,973,846 to 3,974,480 bytes after the second try, at about
+1.48 Mbit/s, against 3,333,333 asked for. That clip is made before `clip-pace` runs, and nothing above changes it.
+`clip-pace` passed both runs: as fast as it goes 65.4 and 69.8% kept, paced 100.0 / 102.5 and 100.0 / 101.1%.
+The gate then failed `gadget-screen`'s frame times (17.51 ms a frame without the dashboard, 25.52 with it, on the
+gate's PC). They failed here too: alone on the box, 16.67 against 23.89; and with the pair measured again (a change
+to `selftest_gadget_screen.cpp` that came into this tree from other work meanwhile, kept as it came), 23.29/115.81,
+33.94/173.13, 35.65/70.97 under a heavy load. Neither `clip` nor anything it changes runs in that group's process.
+The gate's next run passed `gadget-screen` (16.61 against 16.65 ms) and failed `museum-screen-player` instead: "the
+music did NOT move on while the pictures were turned (6.8 s of it given in 18.0 s)", the gate's PC so busy then that
+`museum-screen-blk-sounds` took 51.6 s (1.4 s the run before) and `board` 215 s. That check, too, takes one measure
+against the clock with no second try; `clip` passed in both runs.
+
 Making a ten-second clip on this Mac: from a state five seconds before, 6.0 s (H.264), 14.5 s (VP8, libvpx's plain C
 at about 57 frames a second on arm64: no NEON build); from power-on (2,800 board frames) 12 s. A clip at QoS utility
 on a Mac loaded 7 times over waits: 212 s for the one from a state at a load of 75, and 300 s for one from power-on

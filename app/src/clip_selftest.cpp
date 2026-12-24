@@ -16,11 +16,13 @@
 //
 // `clip-pace` measures play while a clip is made: a board on this thread runs one frame, then four, each 1/60.024 s
 // (four: the work a computer four times slower does for one), alone, beside a clip of Ibara's made at the program's low
-// priority, and alone again, in short turns; what it keeps of its pace is judged by the middle of several turns.
+// priority, and alone again, in short turns; what it keeps of its pace is judged by the middle of several turns. And as
+// fast as it goes on one processor, where a clip that does not give way (a normal priority) takes half of it.
 // `clip-small`: Ibara's clip again, asked to fit in a third of what Discord takes (ClipRequest::max_bytes), checked as
 // the others and against its size; and a clip too long for its size, refused at once.
 // `clip-disk-full` and `clip-cancel`: a disk with too little room, and a clip stopped half-way; nothing is left behind.
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -29,6 +31,8 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -44,6 +48,19 @@
 #include "strings.h"
 #include "utf8.h"
 #include "selftest_groups.h"
+
+// After the program's own headers: windows.h's macros (near, far) would change them.
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__linux__)
+#include <sched.h>
+#endif
 
 namespace rg {
 namespace {
@@ -330,9 +347,11 @@ void check_clip(GameClip &g, GameClip::Made &k) {
   k.verdict = wrong;
 }
 
-// clip-pace: a board run `per` frames to the tick on this thread, for `seconds`, or until `until` says stop.
+// clip-pace: a board run `per` frames to the tick on this thread (0: as fast as it goes), for `seconds`, or until
+// `until` says stop.
 struct Pace {
   double board_fps = 0;
+  double seconds = 0;  // how long it ran
 };
 template <class Until>
 Pace pace(ibara::Machine &m, int per, double seconds, Until &&until) {
@@ -341,7 +360,12 @@ Pace pace(ibara::Machine &m, int per, double seconds, Until &&until) {
   const auto t0 = Clock::now();
   auto deadline = t0 + period;
   uint64_t frames = 0;
-  while (since(t0) < seconds && !until()) {
+  while (per == 0 && since(t0) < seconds && !until()) {
+    m.run_frame();
+    upright_picture(m.screen(), up);
+    ++frames;
+  }
+  while (per > 0 && since(t0) < seconds && !until()) {
     for (int i = 0; i < per; ++i) {
       m.run_frame();
       upright_picture(m.screen(), up);
@@ -355,12 +379,19 @@ Pace pace(ibara::Machine &m, int per, double seconds, Until &&until) {
       deadline += period;
     }
   }
-  return {frames / std::max(1e-9, since(t0))};
+  const double took = since(t0);
+  return {frames / std::max(1e-9, took), took};
 }
 
-// The turns of clip-pace at `per` board frames a tick: what the board kept of its pace beside a clip.
+// The turns of clip-pace at `per` board frames a tick (0: as fast as it goes, on one processor): what the board kept of
+// its pace beside a clip.
 constexpr double kPaceTurn = 0.5;  // seconds
+// As fast as it goes, shorter: the board plays through the game's scenes many times faster, and their work differs.
+constexpr double kFlatTurn = 0.25;
 constexpr int kPaceTurnsMost = 12;
+// The most a turn waits for its clip to write: before that its board catches up from its state (0.7 s on the gate's
+// PC), and the turn is to be beside the encoding too.
+constexpr double kCatchUpMost = 20;
 struct PacePairs {
   int per = 1;
   double least = 0;  // the share of its pace alone the board must keep
@@ -368,20 +399,94 @@ struct PacePairs {
     double alone = 0, beside = 0;  // board frames a second
   };
   std::vector<Turn> turns;
+  // Turns not counted: the clip not writing when the turn was to begin, or not through the whole turn; and what the
+  // last of those clips said, where it failed.
+  int dropped = 0;
+  std::string why;
   double middle() const {
     std::vector<double> kept;
     for (const Turn &t : turns) kept.push_back(t.alone > 0 ? t.beside / t.alone : 0);
     std::sort(kept.begin(), kept.end());
     return kept.empty() ? 0 : kept[(kept.size() - 1) / 2];
   }
-  bool kept() const { return middle() >= least; }
+  bool kept() const { return turns.size() >= 3 && middle() >= least; }
   std::string text() const {
-    std::string s = std::to_string(per) + (per == 1 ? " frame" : " frames") + " a tick: " + fixed(100 * middle(), 1) +
+    std::string s = (per == 0 ? std::string("as fast as it goes")
+                              : std::to_string(per) + (per == 1 ? " frame" : " frames") + " a tick") +
+                    ": " + fixed(100 * middle(), 1) +
                     "% kept in the middle of " + std::to_string(turns.size()) + " turns (at least " +
                     fixed(100 * least, 0) + "%), board frames a second alone/beside:";
     for (const Turn &t : turns) s += " " + fixed(t.alone, 1) + "/" + fixed(t.beside, 1);
+    if (dropped)
+      s += "; " + std::to_string(dropped) + " turn(s) NOT counted, the clip not writing through them" +
+           (why.empty() ? "" : " (" + why + ")");
     return s;
   }
+};
+
+// For as long as it lives, the process runs on one logical processor of those it had (the highest of a core picked at
+// random for each turn, so that two self-tests at once seldom meet, and never for every turn: a process's id would
+// not do, Windows' are multiples of four), as on a computer of one core: with the board as
+// fast as it goes, a clip that gives way takes nothing from it, and one that does not (a normal priority, or above)
+// takes about half however many cores this computer has; the computer's other work, below the self-test's priority
+// (the gate runs it above normal), cannot come between them. Linux: this thread's, which the clip's threads started
+// after it take on. Where the system binds no thread to a processor (macOS), nothing changes.
+class OneProcessor {
+ public:
+  OneProcessor() {
+#ifdef _WIN32
+    DWORD_PTR system = 0;
+    if (!GetProcessAffinityMask(GetCurrentProcess(), &had_, &system) || !had_) return;
+    DWORD len = 0;
+    GetLogicalProcessorInformation(nullptr, &len);
+    std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> info(len / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION) + 1);
+    len = static_cast<DWORD>(info.size() * sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION));
+    if (!GetLogicalProcessorInformation(info.data(), &len)) return;
+    info.resize(len / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION));
+    std::vector<int> cores;  // each core's highest processor the process may use
+    for (const auto &i : info)
+      if (i.Relationship == RelationProcessorCore && (i.ProcessorMask & had_))
+        cores.push_back(static_cast<int>(std::bit_width(static_cast<uint64_t>(i.ProcessorMask & had_))) - 1);
+    if (cores.empty()) return;
+    std::sort(cores.begin(), cores.end());
+    cpu_ = cores[std::random_device{}() % cores.size()];
+    on_ = SetProcessAffinityMask(GetCurrentProcess(), DWORD_PTR{1} << cpu_) != 0;
+#elif defined(__linux__)
+    CPU_ZERO(&had_);
+    if (sched_getaffinity(0, sizeof had_, &had_) != 0) return;
+    std::vector<int> cpus;
+    for (int i = 0; i < CPU_SETSIZE; ++i)
+      if (CPU_ISSET(i, &had_)) cpus.push_back(i);
+    if (cpus.empty()) return;
+    cpu_ = cpus[std::random_device{}() % cpus.size()];
+    cpu_set_t one;
+    CPU_ZERO(&one);
+    CPU_SET(cpu_, &one);
+    on_ = sched_setaffinity(0, sizeof one, &one) == 0;
+#endif
+  }
+  ~OneProcessor() {
+    if (!on_) return;
+#ifdef _WIN32
+    SetProcessAffinityMask(GetCurrentProcess(), had_);
+#elif defined(__linux__)
+    sched_setaffinity(0, sizeof had_, &had_);
+#endif
+  }
+  OneProcessor(const OneProcessor &) = delete;
+  OneProcessor &operator=(const OneProcessor &) = delete;
+  std::string where() const {
+    return on_ ? "logical processor " + std::to_string(cpu_) : "every processor (the system binds no thread to one)";
+  }
+
+ private:
+  bool on_ = false;
+  int cpu_ = -1;
+#ifdef _WIN32
+  DWORD_PTR had_ = 0;
+#elif defined(__linux__)
+  cpu_set_t had_;
+#endif
 };
 
 // How busy the computer was: its load over the last minute, where the system tells it.
@@ -489,7 +594,10 @@ void clip_selftests(SelftestLog &log, const Options &options) {
   for (auto &g : all)
     if (g->problem.empty() && std::string(g->game->id) == "ibara") ibara = g.get();
   std::unique_ptr<ibara::Machine> player;
-  PacePairs at1{1, 0.95, {}}, at4{4, 0.85, {}};
+  // As fast as it goes on one processor, at least 65%: a clip that gives way left the board 76 to 97% there (the
+  // encoder's own threads keep a normal priority), one at a normal priority 41 to 46%: a processor shared.
+  PacePairs at0{0, 0.65, {}}, at1{1, 0.95, {}}, at4{4, 0.85, {}};
+  std::string one_processor = "?";
   std::string paced_priority = "?";
   bool paced_low = false;
   if (ibara) {
@@ -559,12 +667,19 @@ void clip_selftests(SelftestLog &log, const Options &options) {
   // clip-pace: the board alone, beside a clip, and alone again, in turns of half a second, so that whatever else the
   // computer does weighs on both alike (one long turn of each did not: a gate's other groups and builds come and go).
   // Judged by the middle of the turns, three at least; while that is too slow, more of them, up to kPaceTurnsMost.
+  // As fast as it goes, the process on one processor (OneProcessor) for the three turns.
   if (player) {
     const std::filesystem::path d4 = data / "pace";
-    while (static_cast<int>(at4.turns.size()) < kPaceTurnsMost && !(at4.turns.size() >= 3 && at1.kept() && at4.kept())) {
-      for (PacePairs *at : {&at1, &at4}) {
+    for (int round = 0; round < kPaceTurnsMost && !(at0.kept() && at1.kept() && at4.kept()); ++round) {
+      for (PacePairs *at : {&at0, &at1, &at4}) {
+        std::optional<OneProcessor> one;
+        if (at->per == 0) {
+          one.emplace();
+          one_processor = one->where();
+        }
+        const double turn = at->per == 0 ? kFlatTurn : kPaceTurn;
         const auto never = [] { return false; };
-        const Pace before = pace(*player, at->per, kPaceTurn, never);
+        const Pace before = pace(*player, at->per, turn, never);
         ClipRequest r;
         r.game = ibara->game;
         r.roms = ibara->roms;
@@ -577,13 +692,25 @@ void clip_selftests(SelftestLog &log, const Options &options) {
         r.state = ibara->state;
         ClipJob job;
         job.start(std::move(r));
-        const Pace beside = pace(*player, at->per, kPaceTurn, [&] { return !job.running(); });
-        // Every turn's clip made at the low priority, not the last one alone.
-        paced_low = (at4.turns.empty() && at == &at1 ? true : paced_low) && job.lowered();
+        // Beside the clip once it writes: its board catches up from its state first, and the turn is to have the
+        // encoder at work too (its own threads keep a normal priority). The board waits meanwhile.
+        const auto w = Clock::now();
+        while (job.running() && !job.writing() && since(w) < kCatchUpMost)
+          std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const bool writing = job.running() && job.writing();
+        const Pace beside = writing ? pace(*player, at->per, turn, [&] { return !job.running(); }) : Pace{};
+        // Counted only when the clip wrote through the whole turn.
+        const bool whole = writing && job.running() && beside.seconds >= 0.9 * turn;
+        job.cancel();
         paced_priority = job.priority();
-        job.cancel();  // waits for it, so the turn after is the board alone
-        const Pace after = pace(*player, at->per, kPaceTurn, never);
-        at->turns.push_back({(before.board_fps + after.board_fps) / 2, beside.board_fps});
+        // Every turn's clip made at the low priority, not the last one alone.
+        paced_low = (round == 0 && at == &at0 ? true : paced_low) && job.lowered();
+        if (job.state() == ClipJob::State::kFailed) at->why = job.detail();
+        const Pace after = pace(*player, at->per, turn, never);
+        if (whole)
+          at->turns.push_back({(before.board_fps + after.board_fps) / 2, beside.board_fps});
+        else
+          ++at->dropped;
       }
     }
     std::filesystem::remove_all(d4, ec);
@@ -683,10 +810,12 @@ void clip_selftests(SelftestLog &log, const Options &options) {
       // The clip's thread runs below a normal one, as the system reports it, and beside it the board keeps its pace: at
       // its own (one frame a tick), and at the work of a computer four times slower (four), where the clock is the
       // measure: the thread's CPU time does not grow while the clip's threads keep the board waiting for a core.
-      step.ok = paced_low && at1.kept() && at4.kept();
+      // And as fast as it goes on one processor, where only a clip that gives way leaves it its pace.
+      step.ok = paced_low && at0.kept() && at1.kept() && at4.kept();
       step.note = std::string(step.ok ? "" : "SLOWED: ") + "a board on the player's thread, paced at 60.024 Hz, alone and "
                   "beside " + ibara->game->title_en + "'s clip in turns of " + fixed(kPaceTurn, 1) + " s; the clip made at " +
-                  paced_priority + (paced_low ? "" : " (NOT LOWER)") + "; " + at1.text() + "; " + at4.text() +
+                  paced_priority + (paced_low ? "" : " (NOT LOWER)") + "; " + at1.text() + "; " + at4.text() + "; " +
+                  at0.text() + " (" + one_processor + ", turns of " + fixed(kFlatTurn, 2) + " s)" +
                   ". The credits before took " + fixed(credits_s, 1) + " s, all the clips " + fixed(clips_s, 1) + " s; " +
                   std::to_string(std::thread::hardware_concurrency()) + " logical cores" + load_note();
     }
@@ -710,6 +839,7 @@ void clip_selftests(SelftestLog &log, const Options &options) {
         r.last = kLast;
         r.state = ibara->state;
         r.data_dir = d2;
+        r.background = false;  // what these check is not its priority: a busy PC does not starve them
         return r;
       };
       ClipJob::pretend_free_space(uint64_t{3} << 20);
@@ -728,12 +858,19 @@ void clip_selftests(SelftestLog &log, const Options &options) {
                   job.error() + "\" (" + job.detail() + "); " +
                   (none ? "nothing left in clips/" : "LEFT in clips/: " + left);
 
-      // Stopped once it writes, a second into the clip.
+      // Stopped once it writes, a second into the clip. Given up only when it made no progress for a minute (a busy PC
+      // slows it, it does not stop it).
       ClipJob job2;
       job2.start(request());
-      const auto t = Clock::now();
-      while (job2.running() && (!job2.writing() || job2.progress() < 0.45f) && since(t) < 60)
+      auto moved = Clock::now();
+      float last = -1;
+      while (job2.running() && (!job2.writing() || job2.progress() < 0.45f) && since(moved) < 60) {
+        if (job2.progress() != last) {
+          last = job2.progress();
+          moved = Clock::now();
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
       const bool was_writing = job2.writing() && job2.running();
       const float at = job2.progress();
       job2.cancel();
