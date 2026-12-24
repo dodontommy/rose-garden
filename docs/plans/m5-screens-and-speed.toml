@@ -885,3 +885,25 @@ the recompiler, both having run, a third made and another emptied (a state loade
 in turns, each the same as alone. On a Mac it must fail without the correction (try it, if you are on one, and say so).
 Small and quick."""
 allowed_paths = ["app/**", "runner/recomp/exec_memory.cpp", "runner/recomp/README.md", "docs/notes/findings.md"]
+
+[[task]]
+id = "delay-sure"
+kind = "app"
+goal = """The input delay's step for slow presents says the same on a full PC, with the delay it first won.
+
+`input-delay-learnt` (task delay-kept, 167e335; findings.md, "A press as soon as before") failed another task's gate on a
+full Windows PC, with nothing changed in the pacing: its row "slow presents" gave 29.2 ms mean and p95 46.3 (limit 45.9),
+and the refresh was learnt only by loop 141 (30 wanted), a present's usual time there 7.2 ms. On a Mac that did little
+else the same row passes near its limit: p95 38.8, 32.4 and 38.1, a fifth of its loops showing two frames at once.
+It was 23.8 at most, and 6 loops of 234, until delay-kept's last session put `presented_` back to light-frame's rule (any
+present slower than usual taken as a wait, by its whole time). That was done for a failure of `light-frame`'s paced check
+on that PC, whose cause was not found then. It is known now: a full-screen game was running there, and presents with
+vertical sync, and only those, waited for the graphics card. The pacing was not at fault, so the change cured nothing.
+1. Decide `presented_` by the time off the processor again, unless you find a real harm in it for a player; if a driver
+   that spins in its wait is that harm, bound its cost instead of making every slow present pay. Show the row's numbers.
+2. Find why no refresh was learnt for 141 loops, and make it learn soon when most presents are slow by their own work,
+   if a player can meet that; if only a crowded PC can, make the step measure so that it cannot.
+3. The step must hold with the processor kept busy (ten runs) and still fail with light-frame's rule put back (try it).
+The other rows get no later: this tree and yours in turns, five runs each, the numbers in findings.md. No limit is raised.
+Small and quick: other tasks' gates trip over it."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
