@@ -62,7 +62,10 @@ def main() -> int:
         verdict = judge(run["game"], run["replay"])
         if verdict is not None:
             print(f"  {verdict}", flush=True)
-            ask(f"/v1/check/{run['code']}", verdict)
+            try:
+                ask(f"/v1/check/{run['code']}", verdict)
+            except urllib.error.HTTPError as e:  # this run's trouble alone (taken off meanwhile, say): the next one
+                print(f"  the board said {e.code}", flush=True)
     return 0
 
 
