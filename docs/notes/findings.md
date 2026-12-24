@@ -3756,3 +3756,112 @@ the page is given), group `museum-screen`. The engine (`museum.*`) is used as it
   `museum-screen` passes (212 of 215, a load of 9.6). Both groups now need `clip`, so they start once it is done. That
   costs the gate nothing: `clip` (about 55 s) plus `museum-screen` (about 150 s) stays well inside `rank-story` (about
   320 s). The cost is that if `clip` fails, these two are not run.
+## The replay board (the `board-client` task, 2026-12-23)
+
+The program's side of the shared-replay board (`app/src/board.*`, no screen yet) and the windowless check its scores
+rest on (`app/src/replay_check.*`). Found and measured on the Mac (Apple Clang, the recompiler, the cache timing);
+WinHTTP's half of the shared request (`app/src/http.cpp`) is compiled only on Windows and was not run here.
+
+- **One home for the program's requests.** `http.h`: WinHTTP on Windows, libcurl loaded at run time elsewhere, the
+  same libraries, option numbers and system names the update check used. The update check now asks through it with
+  its old terms (redirects followed, 5 s to connect, 8 s a receive on WinHTTP, 15 s in all on libcurl, at most a
+  megabyte). One change: an answer over the megabyte now counts as no answer on WinHTTP too (it used to be cut and
+  read). The board's requests follow no redirect (WinHTTP's redirect policy *never*, libcurl's FOLLOWLOCATION off),
+  send no cookie (WinHTTP's cookies disabled; libcurl's cookie engine is never started), take only http and https
+  (libcurl's PROTOCOLS_STR, or PROTOCOLS on a libcurl older than 7.85), and send `Expect:` empty so a share is one
+  round trip. An answer's size is checked before it is stored, a cancel is seen by libcurl's progress callback and
+  between WinHTTP's reads (a WinHTTP request blocked in its send cannot be stopped; its job is answered *cancelled* at
+  once and the thread ends on its own time limit).
+- **Addresses.** `https://` with a host of letters, digits, dots and dashes, an optional port, a path; no user name or
+  fragment. A query only after the path and only of letters, digits and `= & _ . - ~` (the lists' `?page=N`); the
+  board's own address (board.json's or `ROSEGARDEN_BOARD`) takes none, as the paths go after it. Plain `http://` only to `127.0.0.1` with a port named, and only from `ROSEGARDEN_BOARD`, never
+  from board.json. board.json is read with no redirect followed, at most 8 KiB; `format` above 1 is told as *needs a
+  newer Rose Garden*. Its message: whole code points, control characters, line separators and the bidirectional
+  overrides (U+202A-U+202E, U+2066-U+2069) each made a space, cut to 200 code points.
+- **Limits on what a stranger sends.** Answers: a run's at most its replay's largest base64 (349,528 bytes) and 8 KiB
+  more; a page 64 KiB; anything else 8 KiB. A replay: base64 checked for length before it is decoded, the deflated
+  bytes at most 256 KiB, unpacked by tinfl into a 32 KiB window and refused as soon as the text passes 4 MiB (64 MiB
+  of one letter, 65,200 bytes deflated, is refused in about 20 ms having held 4 MiB), the zlib checksum held, nothing
+  after the stream. Numbers: whole, score 0 to 99,999,999,999, stage 0 to 99, continues 0 to 9,999, frames to six
+  hours; codes exactly as the board writes them; names by the protocol's rule; `shared` a day `YYYY-MM-DD`; state one
+  of three; a page at most 20 runs; a game one of the three ids, and the folder named by the program's own table's id.
+  A delete key: 1 to 128 of letters, digits, `-` and `_` (so it can never break the header it is sent in).
+- **The strict reading** (`strict_replay`): parse_replay, a known game, 1 frame to six hours (1,296,518 at 60.024),
+  no control characters but tab and line ends, at most 80,000 presses (4 MiB of the program's own replay text holds
+  some 89,000), each let go inside the run (no press still held, frame + hold at most frames + 1), no two presses of
+  one button overlapping, at most 4,096 pokes of at most 1,024 bytes, 64 KiB in all, each inside work RAM and inside
+  the run, the stage name at most 40 printable ASCII characters, the practice note at most 200 bytes of plain UTF-8,
+  the score -1 to 99,999,999,999, the clock's year 2000 to 2099 (the clock chip keeps the year modulo 100). A fetched
+  run is written again from what was read (replay_text), never as the board's text.
+- **Kept in the data folder.** `{data}/<game>/board/shared.json` (each shared run's code, delete key, name, own replay
+  file and time); fetched runs in `{data}/<game>/board/runs/run-YYYYMMDD-HHMMSS.toml` with what the board said beside
+  it (`.json`): apart from `replays/`, which is all that list_replays, the records, the best pace and the ghosts read,
+  so a stranger's run never counts as the player's. A shared.json that is there but cannot be read (damaged, over 4
+  MiB) is never written over, as the delete keys in it are the only way to take those runs off the board: a new share
+  first renames it `shared-damaged-<time>.json` beside it and starts a file of its own (and is refused if it cannot
+  rename it); removing a run leaves it as it is and says why.
+- **What a share sends.** Only once a share is asked for, and only the replay file's contents as the program writes
+  them, from what it read of the file, with `recorded` left out: no comment, line or field of the file's that the
+  program does not write itself. A 6,000-frame credit's text, 12 KB, sends some 1.9 KB.
+
+### Each game's settings in the EEPROM
+
+Each game's Test Mode (the test switch from the title) has a settings page, DIP SWITCH SETTING: a row a setting, down
+moves, right changes, the shot on *save* then Start ("press start to save setting") and Start again ("are you sure?")
+writes the EEPROM. Found by changing every row in turn from one machine state on that page and saving, on a fresh chip
+(the board self-test does this every run, `board-settings-<game>`); each row changed one byte of the words below and
+nothing else. The EEPROM's words as Machine::eeprom gives them (16-bit, the high byte first in each pair below).
+
+- **Ibara.** Test Mode's fifth entry. Rows and the byte each writes: chute type word 6 high (0x00 single); coin 1 word
+  0 high, its credits word 0 low; starting coin word 1 high; continue play word 3 high (0x0A *free*); demo sound word 3
+  low (1 on); difficulty1 word 4 high, difficulty2 word 4 low (3 and 3, *normal* and *medium*); extend word 5 high,
+  player counts word 5 low (3 ships); ranking save word 7 low (0 off). GUESS: word 2 is the second chute's coin (no row of
+  a single chute's page writes it); it is kept with the settings all the same. Word 7's high byte reads 1. The factory words 0-7: `0101 0101 0101 0a01 0303 0102 0001 0100`.
+  Words 8-15 (`1003 1f0f 0000 0004 0000 0002 0000 8000` on a fresh chip) are written by no setting; then the
+  programmer's signature from word 16 ("programmed by S.YAGAWA!?"), `GAME` at words 30-31 and the score table.
+- **Ibara Kuro Black Label.** The same page with one difficulty (word 4's high byte; its low byte is written by no
+  row): chute type, coin 1 and its credits, starting coin, continue play, demo sound, difficulty, extend, player
+  counts, ranking save, each in the same byte as Ibara's; the same factory words 0-7. Words 11-15 are 0.
+- **Pink Sweets.** Test Mode's second entry (its menu: game mode, DIP switch setting, screen test, I/O test, sound test,
+  initialize ranking, adjust time); the same page as Ibara's, packed into words 0-2 by bits. Each row changed one
+  step and saved: chute type word 1 0x1433>0x5433 (bit 14); coin 1 word 0 0x1111>0x2111, its credits
+  0x1111>0x1211; starting coin word 1 0x1433>0x2433 (bits 12-13); continue play word 2 0x027a>0x0270 (bits
+  0-3, 0xA free); demo sound 0x027a>0x026a (bit 4); difficulty1 word 1 0x1433>0x1443 (bits 4-7), difficulty2
+  0x1433>0x1434 (bits 0-3); extend word 2 0x027a>0x0a7a (bit 11); player counts 0x027a>0x037a (bits 8-10);
+  ranking save 0x027a>0x02fa (bit 7). The factory words 0-2: `1111 1433 027a`; words 3-7 stay 0xFFFF. Changing
+  a difficulty, extend or player counts also wipes word 32 (`Pi`, the start of the score table's `Pink...` mark:
+  the table is made again).
+- **Factory** (`factory_settings`): a fresh chip (every word 0xFFFF; the game writes its defaults on its first start),
+  or those words exactly as the game writes them. A credit played (coin, continues, a score in the table) leaves them
+  as they were, so a run from a player's own saved EEPROM is ranked like one from a fresh chip (measured each run:
+  `board-check-<game>`, the EEPROM a credit left).
+
+### The check
+
+`RoseGarden --game ZIP --check-replay FILE` (handled in main before anything else: no SDL, no log, no settings, no
+data folder; the self-test points `RECOMPLAUNCHER_DATA` at an empty folder and finds it empty after). The replay is read
+strictly, played on a board of its own on the recompiler with its own recorded CPU timing, and judged:
+
+- **differs** when the work RAM's or the picture's CRC after the last frame is not the file's, or the score the game
+  shows then (find_hud, as the program records it) is not the file's `score`.
+- **score** is player 1's score as the game shows it after the last frame. **stage** is the highest stage reached by
+  the credit that score belongs to: the last credit begun in the replay (a credit begins as the stage counter goes from
+  the ship select to the first stage, as the achievements' tracker counts it); 0 when no credit was played. A run
+  that clears the last stage shows that stage (an all-clear is not told apart from reaching it). **continues** is
+  the continues taken in that same last credit (the tracker's rule: back in play after the game over, or the score
+  starting again lower). So with more than one credit in a replay, the score, stage and continues are all the last
+  credit's; the earlier credits count for nothing, which a player can only lose by.
+- **ranked**: not Casual, no practice, no pokes, player 1 seen in play and player 2 never, the factory settings in
+  the EEPROM it began from, and no press of Test anywhere in the run: Test Mode inside a replay can change and save
+  any setting before the credit, or put it back after (the Operator menu presses Test into a recording), so a run that
+  presses it is not ranked whatever EEPROM it began or ended with (`board-check-ibara`: the credit's first half
+  ranked, the same half with Test pressed in it ok and not).
+- **fingerprint**: SHA-256 (the program's own, FIPS 180-4, also release_check's now) over a canonical text: the game,
+  the power-on clock and day of the week, the CPU timing, the EEPROM, the length, each poke in order, each press as
+  frame, button and hold sorted by frame then button (the strict reading allows no two presses of a button to
+  overlap, so the order is the run's), and the end: both CRCs and the score. The time recorded, the stage's name, the
+  Casual mark and the practice note are left out: the same run marked otherwise has the same fingerprint (the Casual
+  mark is a claim the run itself cannot show). Checked: the file with its head's lines reversed, `=` spaced, hex in
+  capitals, its presses in reverse order and comment lines between gives the same fingerprint.
+- Measured on the Mac with three games' checks side by side: a 6,000-frame credit in about 50 s per check while the
+  other gates ran (the machine shared eight ways).

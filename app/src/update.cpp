@@ -1,23 +1,18 @@
 #include "update.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <mutex>
+#include <utility>
 #include <thread>
 #include <vector>
 
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-#include <winhttp.h>
-#else
-#include <dlfcn.h>
-#endif
 #ifdef __APPLE__
 #include <sys/sysctl.h>
 #include <sys/types.h>
 #endif
 
+#include "http.h"
 #include "json.h"
 
 // The version comes from one place, app/VERSION, through the build (app/CMakeLists.txt).
@@ -30,126 +25,20 @@ namespace {
 
 constexpr const char *kRepo = "dodontommy/rose-garden";
 
-// The body of GET https://api.github.com/repos/<repo>/releases/latest, or null when it could not be had.
+// The body of GET https://api.github.com/repos/<repo>/releases/latest, or null when it could not be had. Asked as
+// it always was (http.h): redirects followed, five seconds to connect, eight for each part of the answer (WinHTTP),
+// fifteen in all (libcurl), at most a megabyte (a release's answer is a few kilobytes).
 std::optional<std::string> fetch_latest() {
-#ifdef _WIN32
-  const std::string agent = std::string("RoseGarden/") + ROSEGARDEN_VERSION;
-  const std::wstring wagent(agent.begin(), agent.end());
-  const std::string path = std::string("/repos/") + kRepo + "/releases/latest";
-  const std::wstring wpath(path.begin(), path.end());
-  std::optional<std::string> out;
-  HINTERNET session = WinHttpOpen(wagent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                                  WINHTTP_NO_PROXY_BYPASS, 0);
-  if (!session) return out;
-  WinHttpSetTimeouts(session, 5000, 5000, 5000, 8000);
-  HINTERNET connect = WinHttpConnect(session, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
-  HINTERNET request = connect ? WinHttpOpenRequest(connect, L"GET", wpath.c_str(), nullptr, WINHTTP_NO_REFERER,
-                                                   WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
-                              : nullptr;
-  // No cookies, no credentials: the request carries the User-Agent and what HTTP itself needs.
-  if (request) {
-    DWORD no_cookies = WINHTTP_DISABLE_COOKIES;
-    WinHttpSetOption(request, WINHTTP_OPTION_DISABLE_FEATURE, &no_cookies, sizeof no_cookies);
-  }
-  if (request && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-      WinHttpReceiveResponse(request, nullptr)) {
-    DWORD status = 0, size = sizeof status;
-    WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
-                        &status, &size, WINHTTP_NO_HEADER_INDEX);
-    if (status == 200) {
-      std::string body;
-      for (;;) {
-        DWORD avail = 0;
-        if (!WinHttpQueryDataAvailable(request, &avail) || avail == 0) break;
-        std::vector<char> buf(avail);
-        DWORD got = 0;
-        if (!WinHttpReadData(request, buf.data(), avail, &got) || got == 0) break;
-        body.append(buf.data(), got);
-        if (body.size() > (1u << 20)) break;  // a release's answer is a few kilobytes
-      }
-      out = body;
-    }
-  }
-  if (request) WinHttpCloseHandle(request);
-  if (connect) WinHttpCloseHandle(connect);
-  WinHttpCloseHandle(session);
-  return out;
-#else
-  // libcurl, loaded at run time from the system (the program links nothing for it): libcurl.so.4 on SteamOS and most
-  // systems, libcurl-gnutls.so.4 on a stock Ubuntu desktop, macOS's own in /usr/lib. The same names, option numbers
-  // and way as the achievements library's (rl_ra_http.c). It does TLS with the system's certificates; without libcurl
-  // nothing is asked, as when offline.
-  struct Curl {
-    void *(*easy_init)() = nullptr;
-    int (*easy_setopt)(void *, int, ...) = nullptr;
-    int (*easy_perform)(void *) = nullptr;
-    int (*easy_getinfo)(void *, int, ...) = nullptr;
-    void (*easy_cleanup)(void *) = nullptr;
-    bool ok = false;
-  };
-  static const Curl curl = [] {
-    Curl c;
-    static const char *const names[] = {
-#ifdef __APPLE__
-        "/usr/lib/libcurl.4.dylib", "libcurl.4.dylib", "libcurl.dylib",
-#else
-        "libcurl.so.4", "libcurl-gnutls.so.4", "libcurl-nss.so.4", "libcurl.so",
-#endif
-    };
-    void *lib = nullptr;
-    for (const char *n : names)
-      if ((lib = dlopen(n, RTLD_NOW | RTLD_LOCAL)) != nullptr) break;
-    if (!lib) return c;
-    int (*global_init)(long) = nullptr;
-    *reinterpret_cast<void **>(&global_init) = dlsym(lib, "curl_global_init");
-    *reinterpret_cast<void **>(&c.easy_init) = dlsym(lib, "curl_easy_init");
-    *reinterpret_cast<void **>(&c.easy_setopt) = dlsym(lib, "curl_easy_setopt");
-    *reinterpret_cast<void **>(&c.easy_perform) = dlsym(lib, "curl_easy_perform");
-    *reinterpret_cast<void **>(&c.easy_getinfo) = dlsym(lib, "curl_easy_getinfo");
-    *reinterpret_cast<void **>(&c.easy_cleanup) = dlsym(lib, "curl_easy_cleanup");
-    c.ok = global_init && c.easy_init && c.easy_setopt && c.easy_perform && c.easy_getinfo && c.easy_cleanup &&
-           global_init(3 /* CURL_GLOBAL_DEFAULT */) == 0;
-    return c;
-  }();
-  if (!curl.ok) return std::nullopt;
-  // curl.h's option numbers, unchanged since they were added.
-  constexpr int kWriteData = 10001, kUrl = 10002, kWriteFunction = 20011, kTimeout = 13, kUserAgent = 10018,
-                kConnectTimeout = 78, kNoSignal = 99, kFollowLocation = 52, kResponseCode = 0x200002;
-  struct Body {
-    std::string text;
-    bool too_big = false;
-  } body;
-  using Write = size_t (*)(char *, size_t, size_t, void *);
-  const Write write = [](char *p, size_t size, size_t n, void *to) -> size_t {
-    Body &b = *static_cast<Body *>(to);
-    if (b.text.size() + size * n > (1u << 20)) {  // a release's answer is a few kilobytes
-      b.too_big = true;
-      return 0;
-    }
-    b.text.append(p, size * n);
-    return size * n;
-  };
-  const std::string agent = std::string("RoseGarden/") + ROSEGARDEN_VERSION;
-  const std::string url = std::string("https://api.github.com/repos/") + kRepo + "/releases/latest";
-  void *h = curl.easy_init();
-  if (!h) return std::nullopt;
-  // No cookies (none is set up), no credentials: the request carries the User-Agent and what HTTP itself needs.
-  curl.easy_setopt(h, kUrl, url.c_str());
-  curl.easy_setopt(h, kUserAgent, agent.c_str());
-  curl.easy_setopt(h, kNoSignal, 1L);
-  curl.easy_setopt(h, kFollowLocation, 1L);  // as WinHTTP does by default
-  curl.easy_setopt(h, kConnectTimeout, 5L);
-  curl.easy_setopt(h, kTimeout, 15L);
-  curl.easy_setopt(h, kWriteFunction, write);
-  curl.easy_setopt(h, kWriteData, static_cast<void *>(&body));
-  std::optional<std::string> out;
-  long status = 0;
-  if (curl.easy_perform(h) == 0 && curl.easy_getinfo(h, kResponseCode, &status) == 0 && status == 200 &&
-      !body.too_big)
-    out = std::move(body.text);
-  curl.easy_cleanup(h);
-  return out;
-#endif
+  http::Request r;
+  r.url = std::string("https://api.github.com/repos/") + kRepo + "/releases/latest";
+  r.follow_redirects = true;
+  r.connect_seconds = 5;
+  r.receive_seconds = 8;
+  r.total_seconds = 15;
+  r.max_answer = 1u << 20;
+  http::Response a = http::fetch(r);
+  if (a.outcome != http::Response::Outcome::kAnswered || a.status != 200) return std::nullopt;
+  return std::move(a.body);
 }
 
 // The JSON string value of the first "key" in `json`, unescaped for the simple cases a tag has.

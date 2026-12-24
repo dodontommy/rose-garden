@@ -67,6 +67,28 @@ namespace rg {
   X(BadgeStepHint) \
   X(Bind) \
   X(BindingsTitle) \
+  X(BoardAlreadyShared) \
+  X(BoardBadAddress) \
+  X(BoardBadCode) \
+  X(BoardBadName) \
+  X(BoardBadReplay) \
+  X(BoardBadRequest) \
+  X(BoardCancelled) \
+  X(BoardClosed) \
+  X(BoardNameBlocked) \
+  X(BoardNewerFormat) \
+  X(BoardNoTransport) \
+  X(BoardNonsense) \
+  X(BoardNotFound) \
+  X(BoardOffline) \
+  X(BoardOtherGame) \
+  X(BoardReplayTooBig) \
+  X(BoardServerError) \
+  X(BoardSwitchedOff) \
+  X(BoardTimedOut) \
+  X(BoardTooBig) \
+  X(BoardTooMany) \
+  X(BoardWrongKey) \
   X(BootingNote) \
   X(Borderless) \
   X(Brightness) \

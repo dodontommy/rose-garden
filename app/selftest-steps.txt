@@ -242,3 +242,17 @@ museum-screen-pink-sounds
 museum-screen-pink-player
 museum-screen-pink-layouts
 museum-screen-play
+board-protocol
+board-session
+board-fuzz
+board-unpack
+board-strict
+board-files
+board-words
+board-settings-ibara
+board-settings-blk
+board-settings-pink
+board-check-ibara
+board-check-blk
+board-check-pink
+board-check-cannot-judge

@@ -1,4 +1,5 @@
 // RoseGarden --game PATH [--data DIR] [--selftest OUT]
+// RoseGarden --game ZIP --check-replay FILE   (the replay board's check, replay_check.h: one line of JSON)
 // Plays Ibara from the player's ROM set in a window with sound, controls and menus (docs/spec/app.md).
 // Exit 0 when the player quits; 2 for a bad command line (or, under --selftest, a ROM set that cannot be played);
 // under --selftest 1 if a step failed, and 3 (or the start's own code) if a start could not open its window, renderer
@@ -16,10 +17,13 @@
 #endif
 
 #include "app.h"
+#include "replay_check.h"
 #include "run_log.h"
 #include "selftest_groups.h"
 
 int main(int argc, char *argv[]) {
+  // The replay check (replay_check.h): no window, sound, settings, data folder or log; one line on stdout.
+  if (const int code = rg::check_replay_main(argc, argv); code >= 0) return code;
 #ifdef __APPLE__
   // The achievements library reaches RecompLauncher over a Unix socket (RL_SESSION); a launcher that goes away while a
   // line is being written must end that line with an error, not the game: macOS signals a write to a closed socket

@@ -16,6 +16,7 @@ bullets:
 replay-seek:
 replay-seek-blk:
 replay-seek-pink:
+board:
 first-starts:
 release:
 blk: base

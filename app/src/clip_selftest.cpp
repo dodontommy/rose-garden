@@ -15,8 +15,8 @@
 //      and the sound against the board's at the start and at the end (in step to a frame).
 //
 // `clip-pace` measures play while a clip is made: a board on this thread runs one frame, then four, each 1/60.024 s
-// (four: the work a computer four times slower does for one), first alone, then while Ibara's clip is made alone at the
-// program's low priority; its late frames and its CPU time are counted. The other clips are made after it, at once.
+// (four: the work a computer four times slower does for one), alone, beside a clip of Ibara's made at the program's low
+// priority, and alone again, in short turns; what it keeps of its pace is judged by the middle of several turns.
 // `clip-small`: Ibara's clip again, asked to fit in a third of what Discord takes (ClipRequest::max_bytes), checked as
 // the others and against its size; and a clip too long for its size, refused at once.
 // `clip-disk-full` and `clip-cancel`: a disk with too little room, and a clip stopped half-way; nothing is left behind.
@@ -330,22 +330,15 @@ void check_clip(GameClip &g, GameClip::Made &k) {
   k.verdict = wrong;
 }
 
-// clip-pace: a board run four frames to the tick on this thread, for `seconds`, or until `until` says stop.
+// clip-pace: a board run `per` frames to the tick on this thread, for `seconds`, or until `until` says stop.
 struct Pace {
-  int per = 1;  // board frames a tick
-  int ticks = 0, late = 0;
-  double board_fps = 0, worst_ms = 0;
-  double cpu_ms = 0;  // the thread's CPU time a board frame
-  double late_share() const { return ticks ? static_cast<double>(late) / ticks : 1; }
+  double board_fps = 0;
 };
 template <class Until>
 Pace pace(ibara::Machine &m, int per, double seconds, Until &&until) {
-  Pace p;
-  p.per = per;
   std::vector<uint32_t> up;
   const auto period = std::chrono::nanoseconds(static_cast<int64_t>(1e9 * clip::kRateDen / clip::kRateNum));
   const auto t0 = Clock::now();
-  const double cpu0 = thread_cpu_seconds();
   auto deadline = t0 + period;
   uint64_t frames = 0;
   while (since(t0) < seconds && !until()) {
@@ -355,28 +348,41 @@ Pace pace(ibara::Machine &m, int per, double seconds, Until &&until) {
       ++frames;
     }
     const auto now = Clock::now();
-    ++p.ticks;
-    const double over = std::chrono::duration<double, std::milli>(now - deadline).count();
-    if (over > 0) {
-      ++p.late;
-      p.worst_ms = std::max(p.worst_ms, over);
+    if (now > deadline) {
       deadline = now + period;  // as the program's loop: a late frame does not make the next ones hurry
     } else {
       std::this_thread::sleep_until(deadline);
       deadline += period;
     }
   }
-  p.board_fps = frames / std::max(1e-9, since(t0));
-  p.cpu_ms = frames ? (thread_cpu_seconds() - cpu0) * 1000 / frames : 0;
-  return p;
+  return {frames / std::max(1e-9, since(t0))};
 }
 
-std::string pace_text(const Pace &p) {
-  return std::to_string(p.late) + " of " + std::to_string(p.ticks) + " ticks late (worst " + fixed(p.worst_ms, 1) +
-         " ms), " + fixed(p.board_fps, 1) + " board frames a second of " +
-         fixed(p.per * static_cast<double>(clip::kRateNum) / clip::kRateDen, 1) + ", " + fixed(p.cpu_ms, 2) +
-         " ms of CPU a frame";
-}
+// The turns of clip-pace at `per` board frames a tick: what the board kept of its pace beside a clip.
+constexpr double kPaceTurn = 0.5;  // seconds
+constexpr int kPaceTurnsMost = 12;
+struct PacePairs {
+  int per = 1;
+  double least = 0;  // the share of its pace alone the board must keep
+  struct Turn {
+    double alone = 0, beside = 0;  // board frames a second
+  };
+  std::vector<Turn> turns;
+  double middle() const {
+    std::vector<double> kept;
+    for (const Turn &t : turns) kept.push_back(t.alone > 0 ? t.beside / t.alone : 0);
+    std::sort(kept.begin(), kept.end());
+    return kept.empty() ? 0 : kept[(kept.size() - 1) / 2];
+  }
+  bool kept() const { return middle() >= least; }
+  std::string text() const {
+    std::string s = std::to_string(per) + (per == 1 ? " frame" : " frames") + " a tick: " + fixed(100 * middle(), 1) +
+                    "% kept in the middle of " + std::to_string(turns.size()) + " turns (at least " +
+                    fixed(100 * least, 0) + "%), board frames a second alone/beside:";
+    for (const Turn &t : turns) s += " " + fixed(t.alone, 1) + "/" + fixed(t.beside, 1);
+    return s;
+  }
+};
 
 // How busy the computer was: its load over the last minute, where the system tells it.
 std::string load_note() {
@@ -478,35 +484,27 @@ void clip_selftests(SelftestLog &log, const Options &options) {
   }
   const double credits_s = since(started);
 
-  // clip-pace, alone first: a board from power-on, run unpaced through its start-up (the recompiler makes its blocks
-  // there), then paced.
+  // clip-pace's board: from power-on, run unpaced through its start-up (the recompiler makes its blocks there).
   GameClip *ibara = nullptr;
   for (auto &g : all)
     if (g->problem.empty() && std::string(g->game->id) == "ibara") ibara = g.get();
   std::unique_ptr<ibara::Machine> player;
-  Pace alone1, alone4, beside1, beside4, after1, after4;
+  PacePairs at1{1, 0.95, {}}, at4{4, 0.85, {}};
+  std::string paced_priority = "?";
+  bool paced_low = false;
   if (ibara) {
     player = std::make_unique<ibara::Machine>(ibara->roms, ibara::RtcTime{2026, 12, 18, 6, 12, 0, 0});
     player->set_cpu_timing(ibara::Machine::CpuTiming::cache);
     ibara::recomp::use_recompiler(*player);
     while (player->frame() < 900) player->run_frame();
-    alone1 = pace(*player, 1, 3.0, [] { return false; });
-    alone4 = pace(*player, 4, 3.0, [] { return false; });
   }
 
-  // 2. The clips: one alone first, as the program makes one at a time and at its low priority, with the player's board
-  // beside it (Ibara's, from its state: the work a clip of a long credit does); then the rest at once, at a normal
-  // priority (ClipRequest::background), so a PC busy with other work does not starve the group.
+  // 2. The clips: one alone first, as the program makes one at a time and at its low priority (Ibara's, from its state:
+  // the work a clip of a long credit does); then the rest at once, at a normal priority (ClipRequest::background), so a
+  // PC busy with other work does not starve the group. The board's pace beside a clip is measured after (clip-pace).
   GameClip *const lead = ibara;
   const bool both = clip::system_encoder_built() && clip::free_encoder_built();
   const auto clips_started = Clock::now();
-  auto any_running = [&] {
-    for (auto &g : all)
-      for (auto &k : g->made)
-        if (k.job->running()) return true;
-    return false;
-  };
-  double paced_s = 0;
   for (int round = 0; round < 2; ++round) {
     std::vector<GameClip::Made *> started;
     for (auto &g : all) {
@@ -554,21 +552,42 @@ void clip_selftests(SelftestLog &log, const Options &options) {
         if (k.job->running()) started.push_back(&k);
     std::vector<std::future<void>> f;
     for (GameClip::Made *k : started) f.push_back(std::async(std::launch::async, [k] { wait_for(*k); }));
-    if (round == 0 && player) {
-      const auto t = Clock::now();
-      beside1 = pace(*player, 1, 3.0, [&] { return !any_running(); });
-      beside4 = pace(*player, 4, 60.0, [&] { return !any_running(); });
-      paced_s = since(t);
-    }
     for (auto &x : f) x.get();
-    // Alone again, at once after the paced clip: on a PC whose load comes and goes (the gate runs the groups side by
-    // side), the board's pace alone is the worse of before and after.
-    if (round == 0 && player) {
-      after1 = pace(*player, 1, 3.0, [] { return false; });
-      after4 = pace(*player, 4, 3.0, [] { return false; });
-    }
   }
   const double clips_s = since(clips_started);
+
+  // clip-pace: the board alone, beside a clip, and alone again, in turns of half a second, so that whatever else the
+  // computer does weighs on both alike (one long turn of each did not: a gate's other groups and builds come and go).
+  // Judged by the middle of the turns, three at least; while that is too slow, more of them, up to kPaceTurnsMost.
+  if (player) {
+    const std::filesystem::path d4 = data / "pace";
+    while (static_cast<int>(at4.turns.size()) < kPaceTurnsMost && !(at4.turns.size() >= 3 && at1.kept() && at4.kept())) {
+      for (PacePairs *at : {&at1, &at4}) {
+        const auto never = [] { return false; };
+        const Pace before = pace(*player, at->per, kPaceTurn, never);
+        ClipRequest r;
+        r.game = ibara->game;
+        r.roms = ibara->roms;
+        r.data_dir = d4;
+        r.encoder = clip::EncoderKind::kSystem;
+        r.background = true;
+        r.replay = ibara->replay;
+        r.first = kFirst;
+        r.last = kLast;
+        r.state = ibara->state;
+        ClipJob job;
+        job.start(std::move(r));
+        const Pace beside = pace(*player, at->per, kPaceTurn, [&] { return !job.running(); });
+        // Every turn's clip made at the low priority, not the last one alone.
+        paced_low = (at4.turns.empty() && at == &at1 ? true : paced_low) && job.lowered();
+        paced_priority = job.priority();
+        job.cancel();  // waits for it, so the turn after is the board alone
+        const Pace after = pace(*player, at->per, kPaceTurn, never);
+        at->turns.push_back({(before.board_fps + after.board_fps) / 2, beside.board_fps});
+      }
+    }
+    std::filesystem::remove_all(d4, ec);
+  }
   player.reset();
 
   // 3. Each read back and checked, side by side.
@@ -661,32 +680,14 @@ void clip_selftests(SelftestLog &log, const Options &options) {
     if (!ibara) {
       step.note = "Ibara's set could not be played";
     } else {
-      // The clip's thread runs below a normal one, as the system reports it. The board's pace alone is the worse of
-      // before the clip and after it (other groups of the self-test, and other programs, run beside this one and come
-      // and go). At the board's own pace, beside the clip: no more late ticks than alone, give or take 1% of them, or
-      // at least 95% of the frames a second it kept alone. At four frames a tick (the work of a computer four times
-      // slower) the board keeps at least 85% of the frames a second it kept alone, by the clock: its thread's CPU time
-      // is no measure here, as it does not grow while the clip's threads keep the board waiting for a core.
-      const double frame_ms = 1000.0 * clip::kRateDen / clip::kRateNum;
-      const ClipJob *paced = lead && !lead->made.empty() ? lead->made[0].job.get() : nullptr;
-      const bool low = paced && paced->lowered();
-      const double late1 = std::max(alone1.late_share(), after1.late_share());
-      const double fps1 = std::min(alone1.board_fps, after1.board_fps);
-      const double fps4 = std::min(alone4.board_fps, after4.board_fps);
-      const bool kept1 = beside1.ticks > 60 && (beside1.late_share() <= late1 + 0.01 || beside1.board_fps >= 0.95 * fps1);
-      const bool kept4 = beside4.ticks > 60 && beside4.board_fps >= 0.85 * fps4;
-      step.ok = low && kept1 && kept4;
-      step.note = std::string(step.ok ? "" : "SLOWED: ") + "a board on the player's thread, paced at 60.024 Hz; " +
-                  "one frame a tick: alone " + pace_text(alone1) + " (after the clip " + pace_text(after1) +
-                  "); beside " + lead->game->title_en +
-                  "'s clip, made at " + (paced ? paced->priority() : std::string("?")) + (low ? "" : " (NOT LOWER)") +
-                  ", " + pace_text(beside1) +
-                  ". Four frames a tick (a computer four times slower): alone " + pace_text(alone4) +
-                  " (after the clip " + pace_text(after4) + "); beside it " +
-                  pace_text(beside4) + ". A computer four times slower than this one needs " +
-                  fixed(400 * beside4.cpu_ms / frame_ms, 0) + "% of a frame's time for the board beside a clip (" +
-                  fixed(400 * alone4.cpu_ms / frame_ms, 0) + "% alone). The clip took " + fixed(paced_s, 1) +
-                  " s; the credits before " + fixed(credits_s, 1) + " s, all the clips " + fixed(clips_s, 1) + " s; " +
+      // The clip's thread runs below a normal one, as the system reports it, and beside it the board keeps its pace: at
+      // its own (one frame a tick), and at the work of a computer four times slower (four), where the clock is the
+      // measure: the thread's CPU time does not grow while the clip's threads keep the board waiting for a core.
+      step.ok = paced_low && at1.kept() && at4.kept();
+      step.note = std::string(step.ok ? "" : "SLOWED: ") + "a board on the player's thread, paced at 60.024 Hz, alone and "
+                  "beside " + ibara->game->title_en + "'s clip in turns of " + fixed(kPaceTurn, 1) + " s; the clip made at " +
+                  paced_priority + (paced_low ? "" : " (NOT LOWER)") + "; " + at1.text() + "; " + at4.text() +
+                  ". The credits before took " + fixed(credits_s, 1) + " s, all the clips " + fixed(clips_s, 1) + " s; " +
                   std::to_string(std::thread::hardware_concurrency()) + " logical cores" + load_note();
     }
     log.steps.push_back(step);
