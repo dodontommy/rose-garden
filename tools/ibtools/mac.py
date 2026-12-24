@@ -110,7 +110,7 @@ def _send(host: str, tree: Path, there: str) -> str:
 
 def fits(tree: Path) -> bool:
     """Whether the tree has the commit since which the whole self-test passes on a Mac: an older one fails there. So
-    does one with the practice screen and without the exec-memory task's correction (two boards on one thread: SIGBUS)."""
+    does one with the practice screen but not the exec-memory task's correction (two boards on a thread: SIGBUS)."""
     memory = tree / "runner" / "recomp" / "exec_memory.cpp"
     practice = (tree / "app" / "src" / "app_practice.cpp").is_file()
     if practice and "if (!kMapJit) protect" not in memory.read_text("utf-8"):
