@@ -784,6 +784,8 @@ setup on such a screen (1280 x 800 or smaller, or `SteamDeck` in the environment
 resume in play (the clock jumps by hours, the sound device goes and comes back, the pad leaves and returns) pauses the
 game and goes on with no fault, burst of speed or lost credit. An idle menu and a paused game draw almost nothing, for
 the battery's sake. Fix what fails, small and in the style that is there.
+One small fault to mend on the way, found by reading: after a jump in a replay (`App::bar_jump`) with the Enemy bullets
+setting on, `update_picture` marks the bullets of the place left, for a frame: forget them there, as `load_state` does.
 Self-test group `handheld`: the walk by pad, a picture of every screen at 1280 x 800 in both languages, the resume."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
 
