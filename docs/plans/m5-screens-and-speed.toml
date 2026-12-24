@@ -632,3 +632,78 @@ checked before use, unknown rules and newer versions are refused in words, text 
 Self-test group `challenges`: each game, each rule kept and broken; a proof that holds and one that was tampered with; a
 thousand damaged files refused; pictures, both languages."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+# Online replays (the owner, 2026-12-23: "we have to include online replay sharing with these features"; design approved
+# the same evening, docs/spec/online-replays.md). The service (server/) and the checker's timer are made by the
+# conductor: no gate here can run them.
+
+[[task]]
+id = "board-client"
+kind = "app"
+depends_on = ["split-files"]
+goal = """Shared replays: the program's side of the board, and the check.
+
+Players will share replays through a small online board (a web service made elsewhere). This task is the engine in
+`app/src/board.*`, with no screen (`board-screen` comes later), and the windowless check the board's scores rest on.
+
+The address: `https://raw.githubusercontent.com/dodontommy/rose-garden/main/board.json`, asked for when the board is
+first used in a session, never at start: `{"format": 1, "url": "https://...", "message": ""}`; an empty url means
+switched off, and message (plain text, cut to 200 characters) says why.
+
+The protocol, version 1: JSON in UTF-8 over HTTPS, no cookies, no redirects followed, User-Agent `RoseGarden/<version>`.
+Games `ibara`, `ibarablk`, `pinkswts`. A code is 8 of `23456789ABCDEFGHJKMNPQRSTUVWXYZ`; accept it in lower case and
+with spaces or dashes. A name is 1 to 12 printable ASCII characters with no space at either end. `replay` is the replay
+file's text, zlib-deflated, in base64: at most 256 KiB deflated and 4 MiB of text. Errors are `{"error": "<word>"}`.
+- `POST /v1/runs` `{"format":1,"game","name","version","replay"}` -> 201 `{"code","delete_key"}`; 400 `bad_request`;
+  403 `name_blocked`; 409 `already_shared` with `"code"`; 413 `too_big`; 429 `too_many`; 503 `closed`.
+- `GET /v1/runs/CODE` -> 200 `{"code","game","name","state","listed","score","stage","continues","frames","shared",
+  "replay"}`; state `waiting`, `checked` or `failed`; until checked, score, stage, continues and frames are null;
+  shared is a day, `2026-12-23`. 404 `not_found`.
+- `GET /v1/games/GAME/top?page=0` and `/new?page=0` -> 200 `{"runs":[the same without "replay"],"more":bool}`, 20 a page.
+- `DELETE /v1/runs/CODE`, header `X-Delete-Key` -> 204; 403 `wrong_key`; 404 `not_found`.
+
+The engine: share, open by code, list, remove, each on a thread of its own, cancellable, with a time limit, its answer
+taken when ready, every failure (offline, switched off, each error word, nonsense) told apart for the screen in words of
+both languages. Give the update check's request (WinHTTP; libcurl loaded at run time) one shared home that both use,
+the update check behaving as before. Nothing is sent before a share is asked for; what is shared is the replay without
+its `recorded` line. Shared runs' codes and delete keys are kept in the data folder; runs fetched are kept apart from
+the player's own replays and never count as theirs (best run, best pace, records).
+All that comes from the board is from strangers: sizes and the unpacked length are limited before memory is taken, every
+number and text is bounded, a replay goes through a strict reading (known game, frames up to six hours, a limit on
+presses, `pokes` into work RAM alone, limited in count and size), and nothing from it becomes a path or a link.
+
+The check: `--game ZIP --check-replay FILE` plays the replay with no window, sound, settings or data folder touched, as
+fast as it can, and prints one line of JSON: `{"result":"ok","score","stage","continues","frames","ranked",
+"fingerprint"}`, or result `differs` (an end checksum or the score is not the file's) or `not_a_replay`; exit code 0 when
+it could judge, 2 when it could not (the ROM set). `ranked`: not Casual, not practice, no pokes, player 1 alone, and the
+game's factory settings in the EEPROM it began from (find where each game keeps them, change each in Test Mode to prove
+it, findings.md). `fingerprint`: a SHA-256 over the game, the presses and the end, the same when only comments, order of
+lines or spelling differ. Say in findings.md what score and continues mean when a replay holds more than one credit.
+
+Self-test group `board`: the requests over a stand-in transport inside the program, no network: every answer above, cut
+and random answers by the thousand, a too-long unpacking, foreign and tampered replays; the check on each game's own
+credit, on one with a changed score, a changed press and a changed setting. The real service is tried by the conductor:
+take its address from the environment variable `ROSEGARDEN_BOARD` when set (`http://127.0.0.1:PORT` is allowed there
+alone)."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "board-screen"
+kind = "app"
+depends_on = ["board-client", "replay-screen", "ghost-screen", "practice-screen"]
+goal = """Shared runs: share a replay, and watch, race or practise from others'.
+
+Uses `app/src/board.*` as it is. The replays page gets Share on a replay: the first time a page says in plain words what
+is sent (the button presses; the board's clock and its memory, with the score table and its initials; the score; the
+name) and that anyone can see it, with yes and no; then the name, by keyboard or pad, remembered; then the code, large,
+copied to the clipboard. A replay already shared shows its code and Remove. One that will not be ranked (Casual,
+practice, changed game settings) says so before it is sent.
+A page Shared runs for the game at hand, from the title menu: Top scores, Newest, Enter a code (keyboard, pad, paste).
+A row: place, name, score, stage, continues, day. A run opens to Watch, Race its ghost, and Save to my replays; while it
+is watched the replay bar works and practice can take over at the moment shown, as in one's own replays. A run not
+checked yet, or one that failed the check, says so. While it loads, offline, empty, switched off (with the board's
+message): each its own quiet line, never a dead end, and leaving the page never waits for the network.
+Names are drawn as plain text and fit their column. Nothing here shows or asks anything until it is opened.
+Self-test group `board-screen`: each of these by keys, pad and mouse over the engine's stand-in transport; a run shared,
+found on the list, watched to its end, raced and practised from; pictures wide and upright, both languages."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
