@@ -40,7 +40,7 @@ printable ASCII characters, no space at either end. `replay` is the replay file'
   503 `closed`.
 - `GET /v1/runs/CODE` -> 200 `{"code","game","name","state","listed","score","stage","continues","frames","shared",
   "replay"}`. `state`: `waiting`, `checked` or `failed`; until `checked`, `score`, `stage`, `continues`, `frames` are
-  null. `shared`: a UTC day, `2026-12-23`. 404 `not_found`.
+  null. `stage`: the highest the credit reached, 0 to 99. `shared`: a UTC day, `2026-12-23`. 404 `not_found`.
 - `GET /v1/games/GAME/top?page=0` and `/new?page=0` -> 200 `{"runs":[as above, without "replay"],"more":true}`, 20 a
   page, listed runs only.
 - `DELETE /v1/runs/CODE` with the header `X-Delete-Key` -> 204; 403 `wrong_key`; 404 `not_found`.

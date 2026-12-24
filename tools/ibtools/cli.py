@@ -105,6 +105,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="only these groups of app/selftest-groups.txt and what they need: a quick look, not the gate")
     mc = sub.add_parser("mac", help="run a check of this tree on the Mac (ibtools/mac.py)")
     mc.add_argument("--or-here", action="store_true", help="when the Mac is away, run it on this PC instead")
+    mc.add_argument("--only-there", action="store_true", help="the self-test on the Mac alone, nothing built or run on "
+                    "this PC (foreman's gaming mode); no room there: infra. A merge still runs it here in full")
     mc.add_argument("what", choices=sorted(mac.COMMANDS))
     mc.add_argument("args", nargs=argparse.REMAINDER, help="the check's own arguments")
     sub.add_parser("nodata", help="refuse game data in the repository")
@@ -139,6 +141,9 @@ def main(argv: list[str] | None = None) -> int:
             return smoke.run(tree, a.only)
         if a.cmd == "mac":
             try:
+                if a.only_there:
+                    mac.must_take(tree)
+                    return mac.run(tree, a.what, a.args)
                 if a.or_here and a.what == "smoke" and os.name == "nt":
                     return mac.shared_smoke(tree, a.args)
                 return mac.run(tree, a.what, a.args)

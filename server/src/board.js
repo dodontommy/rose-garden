@@ -201,9 +201,10 @@ async function checked(request, code, db) {
                     markBest(db, row.game, row.name_key)]);
     return nothing();
   }
+  // A run that ended before a score was shown says -1: it opens by its code, and is on no list.
   const count = (v) => Number.isSafeInteger(v) && v >= 0;
-  if (b.result !== "ok" || !count(b.score) || !count(b.continues) || !count(b.frames) || typeof b.ranked !== "boolean" ||
-      typeof b.stage !== "string" || b.stage.length > 40 || !/^[0-9a-f]{64}$/.test(b.fingerprint))
+  if (b.result !== "ok" || !(count(b.score) || b.score === -1) || !count(b.continues) || !count(b.frames) || typeof b.ranked !== "boolean" ||
+      !count(b.stage) || b.stage > 99 || !/^[0-9a-f]{64}$/.test(b.fingerprint))
     throw new Refusal(400, "bad_request");
   // The same run sent again with other spelling: the first one stands.
   const earlier = await db.prepare("SELECT 1 FROM runs WHERE fingerprint = ? AND code <> ? AND created <= ? LIMIT 1")
@@ -211,7 +212,7 @@ async function checked(request, code, db) {
   await db.batch([
     db.prepare(`UPDATE runs SET state = 'checked', listed = ?, best = 0, score = ?, stage = ?, continues = ?, frames = ?,
                 fingerprint = ? WHERE code = ?`)
-      .bind(b.ranked && !earlier ? 1 : 0, b.score, b.stage, b.continues, b.frames, b.fingerprint, code),
+      .bind(b.ranked && b.score > 0 && !earlier ? 1 : 0, b.score < 0 ? null : b.score, b.stage, b.continues, b.frames, b.fingerprint, code),
     markBest(db, row.game, row.name_key),
   ]);
   return nothing();
