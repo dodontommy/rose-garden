@@ -34,6 +34,9 @@ struct MuseumView {
   };
   std::vector<Sound> sounds;
   static constexpr uint32_t kRate = 16000;
+  // Samples of the playing sound kept queued for the device, topped up once a loop (app_museum.cpp): 0.3 s. A loop
+  // longer than that lets the device run dry.
+  static constexpr uint32_t kAhead = 4800;
   int playing = -1;         // the sound playing (an index into sounds), or -1
   uint64_t played = 0;      // samples of it heard so far (its loops counted on)
   bool loop = true;         // the player's choice: over and over, or once

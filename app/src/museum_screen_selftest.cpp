@@ -14,8 +14,9 @@
 //                are still made); then the pictures; the sounds read early the same, in order, as the catalogue's; the
 //                catalogue kept in the game's cache folder. The making panel's pictures, wide and upright, in both
 //                languages, every line of words measured.
-//   from-cache   (the others) the museum taken from the cache at once: the pictures there within half a second, no
-//                making said, the catalogue the cache's.
+//   from-cache   (the others) the museum taken from the cache at once: the pictures there within two seconds (or four
+//                times the test's own read of the cache just after, on a crowded computer), no making said, the
+//                catalogue the cache's.
 //   entry        the title menu's entry, drawn and chosen by keys and opened; left with Back to the title, the sound
 //                stopped; opened again with the pad, at once (nothing made again).
 //   pictures     every picture opened by keys (Right, from the first round to the first again) and by the pad (Left,
@@ -33,7 +34,9 @@
 //                the end of a pass; played once it ends after its length, every sample its own; keyed on once and
 //                turned to loop (the pad's Y) it goes on. The master volume: Left by keys, Right by the pad, the
 //                setting and the museum's level on the device with it. A piece of music goes on while the pictures are
-//                turned (its note drawn beside the strip), and stops when the page is left.
+//                turned (its note drawn beside the strip): at least three quarters of what the device could have
+//                played given, each loop owing its time up to the 0.3 s the queue holds, over at least 2 s owed. It
+//                stops when the page is left.
 //   layouts      both rooms with a piece playing, at 1920 x 1080 and at 1080 x 1920, in English and in Japanese: every
 //                line of words measured (none off the screen, out of its panel or over another), the picture whole on
 //                the screen with no words over it. A picture of each.
@@ -204,6 +207,12 @@ struct MuseumProbe {
   int count = 0;
   uint64_t given_mark = 0, given_mark_ns = 0;
   int music = -1;  // the piece played while the pictures are turned
+  // While the pictures are turned, loop by loop: the music owed (each loop's time, no more than the queue holds: in a
+  // longer loop the device runs dry, and that time can never be given), the loops, those longer than the queue holds,
+  // the longest, the least found queued.
+  uint64_t tick_ns = 0, longest_ns = 0;
+  double owed = 0;
+  int loops = 0, dry_loops = 0, least_queued = -1;
   int frames_seen = 0, animated = -1;
   std::set<int> anim_frames;
   Sheet pictures;
@@ -318,6 +327,27 @@ void App::group_steps<MuseumScreenSteps>() {
     MuseumProbe &P = *probe;
     const std::string &w = P.wrong[step], &n = P.note[step];
     st_->log->steps.push_back({step, w.empty(), P.shot[step], (w.empty() ? std::string() : "WRONG: " + w + "; ") + n});
+  };
+  // A loop gone while the music plays on: its time owed, no more than the queue holds (MuseumProbe::owed).
+  auto owe = [this, probe] {
+    MuseumProbe &P = *probe;
+    const uint64_t now = SDL_GetTicksNS();
+    const uint64_t dt = now - P.tick_ns;
+    constexpr uint64_t kHolds = 1000000000ull * MuseumView::kAhead / MuseumView::kRate;
+    P.owed += static_cast<double>(std::min(dt, kHolds)) / 1e9;
+    P.loops++;
+    P.dry_loops += dt > kHolds;
+    P.longest_ns = std::max(P.longest_ns, dt);
+    const int q = audio_.museum_queued();
+    if (P.least_queued < 0 || q < P.least_queued) P.least_queued = q;
+    P.tick_ns = now;
+  };
+  // A step of the stretch the music is owed over.
+  auto owing = [owe](std::function<bool()> f) {
+    return [owe, f] {
+      owe();
+      return f();
+    };
   };
   // How far the making is, kept when it changes, until the pictures are ready (a first visit's alone).
   auto track = [this, probe, ibara] {
@@ -645,15 +675,18 @@ void App::group_steps<MuseumScreenSteps>() {
     });
     run([this, probe, wrong, note, read_cat, report, s_visit] {
       MuseumProbe &P = *probe;
+      const uint64_t t1 = SDL_GetTicksNS();
       read_cat();
-      const double s = static_cast<double>(SDL_GetTicksNS() - P.t0) / 1e9;
-      char b[160];
-      std::snprintf(b, sizeof b, "the pictures there in %.2f s (%d loops), %zu pictures and %zu sounds", s,
-                    P.loops_to_pictures, museum_view_.pictures.size(), museum_view_.sounds.size());
+      // The test's own read of the same cache, at once, under the same load: the yardstick on a crowded computer.
+      const double own = static_cast<double>(SDL_GetTicksNS() - t1) / 1e9;
+      const double s = static_cast<double>(t1 - P.t0) / 1e9;
+      char b[200];
+      std::snprintf(b, sizeof b, "the pictures there in %.2f s (%d loops; the test's own read of the cache %.2f s), %zu pictures and %zu sounds",
+                    s, P.loops_to_pictures, own, museum_view_.pictures.size(), museum_view_.sounds.size());
       note(s_visit, b);
       note(s_visit, P.cat_note);
       if (!museum_view_.pictures_ready) wrong(s_visit, "NOT ready in a minute");
-      if (s > 0.5 * 4) wrong(s_visit, "slow from the cache");
+      if (s > std::max(0.5 * 4, 4 * own)) wrong(s_visit, "slow from the cache");
       if (P.making_seen) wrong(s_visit, "said to be being MADE though it is in the cache");
       if (!museum_from_cache_) wrong(s_visit, "NOT taken from the cache");
       if (!P.cat_read || P.shown.size() != museum_view_.pictures.size() || P.cat.sounds.size() != museum_view_.sounds.size())
@@ -942,7 +975,11 @@ void App::group_steps<MuseumScreenSteps>() {
     if (ui_->museum_room() != 0) wrong(s_pictures, "the pad's LB did NOT go to the pictures");
     if (P.music < 0) wrong(s_player, "NO piece of music of eight seconds or more");
     P.given_mark = museum_given_;
-    P.given_mark_ns = SDL_GetTicksNS();
+    P.given_mark_ns = P.tick_ns = SDL_GetTicksNS();
+    P.owed = 0;
+    P.loops = P.dry_loops = 0;
+    P.longest_ns = 0;
+    P.least_queued = -1;
     P.i = 0;
     P.sub = P.t = 0;
     P.count = static_cast<int>(museum_view_.pictures.size());
@@ -950,7 +987,7 @@ void App::group_steps<MuseumScreenSteps>() {
     note(s_pictures, std::to_string(P.count) + " pictures");
   });
   // Each by keys (Right), from the first round to the first again; then by the pad (Left), round back.
-  S_.push_back([probe, wrong, key, pad_set, check_picture, s_pictures] {
+  S_.push_back(owing([probe, wrong, key, pad_set, check_picture, s_pictures] {
     MuseumProbe &P = *probe;
     const int n = P.count;
     if (n == 0) return true;
@@ -978,9 +1015,9 @@ void App::group_steps<MuseumScreenSteps>() {
     P.i++;
     P.sub = 0;
     return P.i > 2 * n;
-  });
+  }));
   // An animated one, seen moving.
-  run([this, probe] {
+  S_.push_back(owing([this, probe] {
     MuseumProbe &P = *probe;
     P.animated = -1;
     for (size_t i = 0; i < museum_view_.pictures.size() && P.animated < 0; ++i)
@@ -988,9 +1025,10 @@ void App::group_steps<MuseumScreenSteps>() {
     if (P.animated >= 0) ui_->set_selection(Page::kMuseum, P.animated);
     P.anim_frames.clear();
     P.t = 0;
-  });
-  S_.push_back(wait(30));
-  S_.push_back([this, probe, wrong, check_picture, s_pictures] {
+    return true;
+  }));
+  S_.push_back(owing(wait(30)));
+  S_.push_back(owing([this, probe, wrong, check_picture, s_pictures] {
     MuseumProbe &P = *probe;
     if (P.animated < 0) return true;
     std::vector<uint8_t> rgb;
@@ -1002,9 +1040,13 @@ void App::group_steps<MuseumScreenSteps>() {
       if (P.wrong[s_pictures].size() != before) return true;
     }
     return ++P.t >= 150;
-  });
-  run([this, probe, wrong, note, report, s_pictures, s_player] {
+  }));
+  // The music on, on the pictures, until 2 s are owed: over a shorter stretch (an idle computer turns them all in under
+  // a second) the queue's 0.3 s would hide music fed slower than its pace.
+  S_.push_back(owing([probe] { return probe->music < 0 || probe->owed >= 2.0; }));
+  run([this, probe, owe, wrong, note, report, s_pictures, s_player] {
     MuseumProbe &P = *probe;
+    owe();
     if (P.animated < 0) {
       note(s_pictures, "none animated");
     } else {
@@ -1019,18 +1061,29 @@ void App::group_steps<MuseumScreenSteps>() {
     report(s_pictures);
     // The music went on meanwhile.
     // The device plays in real time (the dummy one too), the loop goes as fast as it can: what was given since is
-    // measured against the time gone, at least half of it heard (the rest of it slack for a busy computer).
+    // measured against what could have been, each loop's time up to what the queue holds (a loop of this stretch reads
+    // and compares whole pictures; on a crowded computer one can outlast the queue, and the device runs dry for a time
+    // nobody can give it back), at least three quarters of it given (39.4 of 39.5 s owed in a stretch of 79 s here,
+    // loops of up to 9 s among them; the music fed at 0.6 times its pace fails). What was given is short of what was
+    // played by no more than the queue's fall from the stretch's start to its end (0.3 s at most): with at least 2 s
+    // owed that is inside the quarter's slack, 0.1 s more for the rest. Music fed at 0.6 times its pace gives 1.2 of
+    // 2 s, short of the 1.4 asked.
     if (P.music >= 0) {
       const double secs = static_cast<double>(SDL_GetTicksNS() - P.given_mark_ns) / 1e9;
       const double heard = static_cast<double>(museum_given_ - P.given_mark) / MuseumView::kRate;
-      char b[160];
-      std::snprintf(b, sizeof b, " (%.1f s of it given in %.1f s)", heard, secs);
+      char b[260];
+      std::snprintf(b, sizeof b,
+                    " (%.1f s of it given in %.1f s, %.1f s owed: %d of %d loops longer than the %.1f s the queue holds, "
+                    "the longest %.2f s; at least %d samples queued at a loop's start)",
+                    heard, secs, P.owed, P.dry_loops, P.loops, static_cast<double>(MuseumView::kAhead) / MuseumView::kRate,
+                    static_cast<double>(P.longest_ns) / 1e9, P.least_queued);
       if (museum_view_.playing != P.music) wrong(s_player, "the music did NOT go on while the pictures were turned");
-      else if (museum_given_ <= P.given_mark || heard < 0.5 * secs - 0.3)
+      else if (museum_given_ <= P.given_mark || heard < 0.75 * P.owed - 0.1)
         wrong(s_player, std::string("the music did NOT move on while the pictures were turned") + b);
       else note(s_player, "\"" + museum_sounds_[static_cast<size_t>(P.music)].title + "\" went on while the pictures were turned" + b);
     }
     ui_->set_selection(Page::kMuseum, 0);
+    ui_->mouse_move(10, 10);  // the interface, gone in the wait without input, back for the piece's note
   });
   S_.push_back(wait(30));
   run([this, wrong, measured, drawn, s_player] {

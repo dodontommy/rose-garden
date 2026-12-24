@@ -1989,6 +1989,31 @@ the page is given), group `museum-screen`. The engine (`museum.*`) is used as it
   `museum-screen` passes (212 of 215, a load of 9.6). Both groups now need `clip`, so they start once it is done. That
   costs the gate nothing: `clip` (about 55 s) plus `museum-screen` (about 150 s) stays well inside `rank-story` (about
   320 s). The cost is that if `clip` fails, these two are not run.
+- **The music while the pictures are turned, on a full PC** (the `museum-steady` task, 2026-12-24). A gate failed
+  `museum-screen-player` with "6.8 s of it given in 18.0 s": the step wanted half the wall clock's time given to the
+  device. The museum keeps 0.3 s queued (`MuseumView::kAhead`, topped up once a loop), and the stretch's loops read
+  and compare whole pictures. Logged loop by loop: alone here, 708 loops, the longest 0.01 s, the queue never under
+  4,428 samples, 0.9 s given in 0.9 s. Beside 12 busy processes (and other workers' gates), one run took 570 s: 39 of
+  the 708 loops outlasted the queue, the longest 9.26 s, the queue down to 7 samples, and 39.4 s were given in 79.0 s.
+  That passed the old rule by 0.2 s. So the device runs dry inside the test's own long loops. That time can never be
+  given, and the program is not at fault: a player's loop draws one frame, not three plus a read-back. The step now
+  counts as owed each loop's time up to what the queue holds and wants three quarters of that given, less 0.1 s (in
+  that run, 39.4 of 39.5 s owed). Broken on purpose and put back: with `museum_feed` giving nothing in the pictures
+  room it failed (0.0 s given, 0.7 owed); fed at 0.6 times its pace there, it failed (0.5 s given, 0.9 owed). On an
+  idle PC the stretch can be as short as 0.4 s, and over so short a stretch the 0.3 s queue and the 0.1 s hide a
+  crawl (the review found the 0.6x break would pass at 0.5 s owed). So the step stays on the pictures with the music
+  on until 2 s are owed, then brings the faded interface back with the mouse for the piece's note. Broken again that
+  way (0.6 of each loop's owed time fed, up to the queue): it failed, 1.2 s given of 2.0 owed. Ten
+  runs beside 6 busy processes at the test's priority, other gates running: all passed. Two of them ran dry: 5.0 s
+  given in 11.0 s, 5.0 owed (the old rule wanted 5.2), with loops of up to 3.7 s; and 5.5 s given in 10.2 s, 5.5
+  owed. Each group run took 18 to 263 s. (Those runs came before the 2 s minimum, which changes only stretches with
+  less owed.) The other
+  limits in seconds in these groups were looked over. `from-cache` wanted the pictures within 2 s of the wall clock;
+  it now allows four times the test's own read of the same cache (`read_museum_cache`, through the job's own `load_cache`) just
+  after, if that is longer. The player's 10 s waits end a wait early, not the step, except "turned to once, it did NOT
+  end" for a sound of 0.23 s. The 60 s and 150 s waits for the making's thread are guards against a hang. The
+  five-second and two-second waits on the interface count loops, which a busy PC only lengthens. All left as they
+  were.
 ## The replay board (the `board-client` task, 2026-12-23)
 
 The program's side of the shared-replay board (`app/src/board.*`, no screen yet) and the windowless check its scores

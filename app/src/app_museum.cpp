@@ -18,7 +18,7 @@
 namespace rg {
 namespace {
 
-constexpr uint32_t kAhead = 4800;           // samples kept queued: 0.3 s
+constexpr uint32_t kAhead = MuseumView::kAhead;  // samples kept queued: 0.3 s
 constexpr size_t kFirstKept = 16000;        // the first second of a sound, kept for the self-test
 constexpr size_t kRecentKept = 16000;       // the last second given, for the meter
 // A job reading the cache goes from nothing done to all of it at once; one making the catalogue counts its frames up.
