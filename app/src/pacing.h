@@ -11,8 +11,9 @@
 // before.
 //
 // The refreshes come from the display's clock where the system gives one (the desktop compositor's, on Windows), else
-// from the presents that waited for one (each returns at a refresh); with neither, the loop runs as it did before,
-// the present waiting for the refresh.
+// from the presents that waited for one (each returns at a refresh: told from a slow present by the time it slept, and
+// held against the refreshes learnt before); with neither, the loop runs as it did before, the present waiting for the
+// refresh.
 #pragma once
 #include <SDL3/SDL.h>
 
@@ -73,6 +74,8 @@ class SystemClock : public PaceClock {
 // The time the calling thread has run on a processor (nanoseconds): a thread the system sets aside for others (the
 // self-test's groups run side by side) does not see it move meanwhile.
 uint64_t thread_cpu_ns();
+// Whether thread_cpu_ns is the thread's own time (else it is the wall clock: the system gives no thread time).
+bool thread_cpu_known();
 
 // The self-test's: time made up from the time the loop's thread works (thread_cpu_ns: the program's own work, not the
 // other programs the computer runs meanwhile) and the waits it asks for, which take no time; a display refreshing
@@ -126,6 +129,10 @@ class Pacer {
     uint64_t read = 0, frames_done = 0, handed = 0, presented = 0;
     uint64_t first_frame = 0;  // the board frame number of its first frame
     uint64_t shown = 0;        // where the picture is shown, when the clock knows (the self-test's)
+    // The loop thread's own time on a processor from the hand-over to the present's return (thread_cpu_ns), when
+    // the system gives it (thread_cpu_known): the rest of that while the present was off the processor, asleep.
+    uint64_t present_cpu = 0;
+    bool present_cpu_known = false;
   };
 
   // Starts afresh: play begins or comes back (from a pause, fast-forward, a stall).
@@ -138,13 +145,17 @@ class Pacer {
   // How long before its refresh a loop of `frames` frames starts (what is learnt, and the margin).
   uint64_t lead(int frames) const;
   bool learnt_refresh() const { return learnt_ != 0; }
+  uint64_t learnt() const { return learnt_; }  // the refresh learnt last (0: none)
   // The loop as it ran before this pacing, for the self-test's measure of the difference: the frames due by the time
   // the loop comes round at once, the present waiting for the refresh (a millisecond's rest when none was due).
   bool old_style = false;
   // Kept for the self-test while on: every loop with frames.
   bool keep = false;
   std::deque<Loop> kept;
-  static constexpr uint64_t kMargin = 1'000'000;  // for the wake-up's lateness
+  // For the wake-up's lateness, and a loop's work beyond what the lead allows for. (A quarter of a millisecond on the
+  // made-up clock, whose waits are exact, left 2 to 4 pictures in a hundred a refresh late against 0 to 1 with this:
+  // findings.md, "A press as soon as before".)
+  static constexpr uint64_t kMargin = 1'000'000;
 
  private:
   static constexpr size_t kPast = 120;  // loops remembered: two seconds
@@ -175,16 +186,32 @@ class Pacer {
       return n ? s[n / 2] : 0;
     }
   };
-  // A present that took longer than usual by this much waited for a refresh.
-  bool waited(uint64_t present) const { return present > (present_.n >= 10 ? present_.median() : 0) + kWaitedMore; }
+  // A present that spent longer than usual off the processor by this much waited for a refresh: a present that
+  // waits sleeps; one that is slow because it works (a software renderer drawing what was queued, a panel drawn
+  // again) is on the processor all the while, and is no wait (findings.md, "A press as soon as before"). Where the
+  // system gives no thread time, the present's whole time, as before.
+  bool waited(uint64_t off) const { return off > (off_.n >= 10 ? off_.median() : 0) + kWaitedMore; }
   static constexpr uint64_t kWaitedMore = 500'000;
-  Ring work_;     // a loop's work for one frame: from reading the controls to the picture handed over
+  // A refresh learnt from a present that waited: kept when it falls at the refreshes learnt already (within kAgree,
+  // a whole number of periods on), else only when the next that waits falls with it (one present slowed by the system
+  // otherwise moves every refresh after it). The first too: two that fall together (the first presents of a start do
+  // work of their own, some of it asleep).
+  void learn(uint64_t at);
+  static constexpr uint64_t kAgree = 500'000;
+  // A loop's work for one frame, in its two parts: the board's (from reading the controls to its frames run, the
+  // run-ahead too), whose long ones come back with the scene, and the drawing's (from there to the picture handed
+  // over), what the present drew before light-frame (findings.md, "A press as soon as before").
+  Ring board_;
+  Ring draw_;
   Ring frame_;    // one board frame
   Ring present_;  // a present's own time (waiting or not: its middle one is what it takes without waiting)
+  Ring off_;      // a present's time off the processor (its whole time where the system gives no thread time)
   double credit_ = 0;
   uint64_t last_target_ = 0;  // the refresh planned for last (vertical sync on)
   double next_due_ = 0;       // the board's next frame (vertical sync off)
   uint64_t learnt_ = 0;       // a refresh, from a present that waited for it
+  uint64_t doubt_ = 0;        // a present that waited off the refreshes learnt: learnt when the next falls with it
+  uint64_t period_ = 0;       // the display's refresh period, as the last plan had it
   // The last picture is shown at the first refresh after this: its present's return when it waited (at the refresh
   // the picture before is shown at), else when it was handed over.
   uint64_t presented_ = 0;

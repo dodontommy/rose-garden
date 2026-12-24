@@ -370,6 +370,7 @@ int App::run_loop() {
   if (!open_named_game() && selftest_mode() && (opt_.selftest_phase <= 1 || opt_.selftest_phase == kArtSelftestPhase))
     return selftest_bad_set_exit();
 
+  thread_cpu_known();        // the loop thread's time on the processor made ready (on Windows measured once, beside it)
   count_allocations_here();  // the loop's thread: its heap allocations counted (loop_cost.h)
   while (!quit_) {
     cost_.loop_begin();
@@ -525,10 +526,14 @@ int App::run_loop() {
     if (draw) {
       // The picture handed to the renderer, and presented: once a loop, nothing else queued.
       const uint64_t handed = clock_->now();
+      // And the thread's own time meanwhile: the pacer tells a present that waited (asleep) from a slow one (working).
+      const bool cpu_known = paced && ran && thread_cpu_known();
+      const uint64_t handed_cpu = cpu_known ? thread_cpu_ns() : 0;
       clock_->presenting();
       {
         const auto c = cost_.part(LoopCost::kPresent);
         present();
+        if (st_ && paced && ran) input_delay_present();
       }
       clock_->presented();
       if (paced && ran) {
@@ -538,6 +543,8 @@ int App::run_loop() {
         l.frames_done = frames_done;
         l.handed = handed;
         l.presented = clock_->now();
+        l.present_cpu = cpu_known ? thread_cpu_ns() - handed_cpu : 0;
+        l.present_cpu_known = cpu_known;
         l.first_frame = machine_ ? machine_->frame() + 1 - static_cast<uint64_t>(ran) : 0;
         if (clock_ != &system_clock_) l.shown = static_cast<SimClock *>(clock_)->last_shown();
         pacer_.done(l, loop_board_ns_);

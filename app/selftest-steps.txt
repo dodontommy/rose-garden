@@ -235,6 +235,7 @@ clip-cancel
 tall-pink-gadget-sizes
 input-delay-measured
 input-delay-no-drop
+input-delay-learnt
 input-delay-game-frames
 run-ahead-exact
 run-ahead-setting

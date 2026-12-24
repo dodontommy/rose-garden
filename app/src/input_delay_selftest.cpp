@@ -25,6 +25,13 @@
 //       input-delay-no-drop      over each of those: every board frame run once, in order, as many as the board's
 //                                rate gives for the time, each loop's picture at a refresh of its own, at most one in
 //                                twenty late for the refresh planned.
+//       input-delay-learnt       with no display clock, the refreshes learnt from presents that waited: as the
+//                                learnt row runs and again with one present in four 2.5 ms slower and one in
+//                                thirteen 6 ms slower by work alone (the thread kept busy in it, as a software
+//                                renderer or a panel drawn again keeps it): a refresh learnt by the 30th loop, where
+//                                the display's are (findings.md, "A press as soon as before"), at most one picture in
+//                                twenty after the refresh planned; the slow row within the learnt row's limits, its
+//                                frames as input-delay-no-drop holds them.
 //       run-ahead-setting        Settings > Game: the Run-ahead row set to 2 frames from the pause menu (as far as this
 //                                computer offers), shown with its note (the picture), written to settings.toml and
 //                                read back.
@@ -53,8 +60,9 @@ using B = ibara::Button;
 // The group `input-delay`'s one start (selftest_groups.h: a phase not taken elsewhere).
 constexpr int kInputDelaySelftestPhase = 66;
 
-constexpr const char *kSteps[] = {"input-delay-measured", "input-delay-no-drop", "input-delay-game-frames",
-                                  "run-ahead-exact", "run-ahead-setting", "run-ahead-frame-advance"};
+constexpr const char *kSteps[] = {"input-delay-measured", "input-delay-no-drop", "input-delay-learnt",
+                                  "input-delay-game-frames", "run-ahead-exact", "run-ahead-setting",
+                                  "run-ahead-frame-advance"};
 constexpr uint64_t kCoinAfter = 10;        // the coin, frames after Play
 constexpr uint64_t kInPlay = 470;          // frames after the coin: the ship is in play (long-play's presses)
 constexpr uint64_t kConfigFrames = 240;    // board frames each loop measured runs
@@ -73,6 +81,7 @@ struct Config {
   bool vsync;
   int ahead;
   double mean_ms, p95_ms;  // the limits now (none for before)
+  bool busy = false;       // some presents slow by work of their own (input-delay-learnt's)
 };
 constexpr Config kConfigs[] = {
     {"before, 60 Hz, vertical sync", true, 60, false, true, 0, 0, 0},
@@ -88,6 +97,9 @@ constexpr Config kConfigs[] = {
     {"now, 60 Hz, vertical sync, refreshes learnt", false, 60, false, true, 0, 37.5, 45.9},
     {"now, 60 Hz, no vertical sync", false, 60, true, false, 0, 20.9, 29.2},
     {"now, 60 Hz, vertical sync, run-ahead", false, 60, true, true, 2, 33.3, 50.0},
+    // input-delay-learnt's: the refreshes learnt while one present in four takes 2.5 ms more and one in thirteen 6 ms
+    // more by work alone (a software renderer drawing what was queued, a panel drawn again): the learnt row's limits.
+    {"now, 60 Hz, vertical sync, refreshes learnt, slow presents", false, 60, false, true, 0, 37.5, 45.9, true},
 };
 constexpr int kConfigCount = static_cast<int>(std::size(kConfigs));
 
@@ -105,6 +117,11 @@ struct Result {
   double work50 = 0, work90 = 0, work_most = 0;  // a loop's work, read to handed: median, 90th percentile, most
   bool in_order = true, own_refresh = true;
   int ahead = 0;  // the frames run ahead (as this computer offers)
+  // With the refreshes learnt: the loop that first planned for one (-1: none did), where the refresh learnt last falls
+  // after one of the display's (ms), a present's usual time, and the pictures shown after the refresh planned.
+  int learnt_loop = -1;
+  double learnt_after = 0, present50 = 0;
+  int learnt_late = 0;
 };
 
 struct Delay {
@@ -117,6 +134,7 @@ struct Delay {
   bool holding = false, awaiting = false;
   uint64_t next_press = 0, release_frame = 0, press_count = 0;
   std::vector<Press> presses;
+  uint64_t busy_presents = 0;  // the presents of a row with slow ones
   Result results[kConfigCount];
   bool plain_with_ahead = true;  // the credit stayed plain through run-ahead's loops
   int ahead_used = 0;            // the most frames run ahead in a loop measured
@@ -308,6 +326,16 @@ void App::input_delay_tick() {
     const double board = 1e9 / kFrameRate;
     const double part = std::fmod(static_cast<double>(g.press_count) * 0.6180339887, 1.0);
     g.next_press = now + static_cast<uint64_t>(board * (2.0 + part));
+  }
+}
+
+void App::input_delay_present() {
+  // input-delay-learnt's slow presents: the thread kept at work inside the present (on the made-up clock, time passes
+  // as it works), as a software renderer drawing what was queued, or a panel drawn again, keeps it.
+  if (opt_.selftest_phase != kInputDelaySelftestPhase || g.config < 0 || !kConfigs[g.config].busy) return;
+  const uint64_t k = ++g.busy_presents;
+  const uint64_t ns = k % 13 == 6 ? 6'000'000 : k % 4 == 1 ? 2'500'000 : 0;
+  for (const uint64_t t0 = thread_cpu_ns(); ns && thread_cpu_ns() - t0 < ns;) {
   }
 }
 
@@ -546,6 +574,7 @@ void App::add_input_delay_steps() {
       g.config = c;
       g.config_from = machine_->frame();
       g.presses.clear();
+      g.busy_presents = 0;
       g.holding = g.awaiting = false;
       g.next_press = g.clock->now() + 50'000'000;
       return true;
@@ -618,6 +647,30 @@ void App::add_input_delay_steps() {
                      a.plan.frames;
       }
       r.ahead = g.ahead_used;
+      if (!cfg.before && !cfg.clock && cfg.vsync) {
+        // The refreshes learnt: from which loop, where (the made-up display refreshes every period from 0; the pacer
+        // learns a refresh where a present that waited for it returned, less the present's own work), and the
+        // pictures shown after the refresh planned.
+        // (A refresh learnt is a moment the clock read, within a microsecond of the display's: a picture late for it
+        // is a refresh late.)
+        const uint64_t period = g.clock->period();
+        std::vector<uint64_t> presents;
+        int i = 0;
+        for (const Pacer::Loop &l : pacer_.kept) {
+          if (l.plan.target && r.learnt_loop < 0) r.learnt_loop = i;
+          if (l.plan.target && l.shown > l.plan.target + period / 2) ++r.learnt_late;
+          presents.push_back(l.presented - l.handed);
+          ++i;
+        }
+        if (!presents.empty()) {
+          std::nth_element(presents.begin(), presents.begin() + static_cast<std::ptrdiff_t>(presents.size() / 2),
+                           presents.end());
+          r.present50 = ms(presents[presents.size() / 2]);
+        }
+        const uint64_t at = pacer_.learnt() % period;
+        // Just before a refresh counts as at it (a negative distance).
+        r.learnt_after = at > period - period / 8 ? -ms(period - at) : ms(at);
+      }
       g.config = -1;
       clock_ = &system_clock_;
       settings_.run_ahead = 0;
@@ -628,8 +681,8 @@ void App::add_input_delay_steps() {
   S_.push_back([this, step] {
     // The numbers, for docs/notes/findings.md.
     std::string json = "{\"configs\": [\n";
-    std::string note, drop_note;
-    bool ok = true, drop_ok = true;
+    std::string note, drop_note, learnt_note;
+    bool ok = true, drop_ok = true, learnt_ok = true;
     const Result *before60 = nullptr, *now60 = nullptr;
     for (int c = 0; c < kConfigCount; ++c) {
       const Config &cfg = kConfigs[c];
@@ -653,25 +706,52 @@ void App::add_input_delay_steps() {
         sooner = ", " + std::to_string(r.ahead) + " frames (as this computer offers), the game's answer " +
                  fixed(answer) + " ms against " + fixed(now60->mean) + " without";
       }
-      ok = ok && fine;
-      note += std::string(cfg.name) + ": " + std::to_string(r.taken) + "/" + std::to_string(r.presses) +
-              " presses, to the picture " + fixed(r.mean) + " ms mean (" + fixed(r.mean / refresh, 2) +
-              " refreshes), p95 " + fixed(r.p95) + ", " + fixed(r.least) + " to " + fixed(r.most) + " ms" +
-              (cfg.before ? "" : " (limits " + fixed(cfg.mean_ms) + ", " + fixed(cfg.p95_ms) + ")") + sooner +
-              (fine ? "" : " TOO LONG") + "; read " + fixed(r.read) + ", board " + fixed(r.board) + ", drawn " +
-              fixed(r.drawn) + ", presented " + fixed(r.present) + ", shown " + fixed(r.shown) + " ms after" +
-              (cfg.before ? "" : "; lead " + fixed(r.lead)) + ". ";
+      const std::string said =
+          std::string(cfg.name) + ": " + std::to_string(r.taken) + "/" + std::to_string(r.presses) +
+          " presses, to the picture " + fixed(r.mean) + " ms mean (" + fixed(r.mean / refresh, 2) +
+          " refreshes), p95 " + fixed(r.p95) + ", " + fixed(r.least) + " to " + fixed(r.most) + " ms" +
+          (cfg.before ? "" : " (limits " + fixed(cfg.mean_ms) + ", " + fixed(cfg.p95_ms) + ")") + sooner +
+          (fine ? "" : " TOO LONG") + "; read " + fixed(r.read) + ", board " + fixed(r.board) + ", drawn " +
+          fixed(r.drawn) + ", presented " + fixed(r.present) + ", shown " + fixed(r.shown) + " ms after" +
+          (cfg.before ? "" : "; lead " + fixed(r.lead)) + ". ";
       const bool counted = std::abs(r.frames - r.expected) <= 2;
       // Late pictures (a refresh shown twice) a few in a hundred at most: a computer in use stalls the loop now and
       // then; a fault in the plan makes them many.
       const bool drops = r.in_order && r.own_refresh && counted && r.loops > 0 && r.misses * 20 <= r.loops;
-      drop_ok = drop_ok && drops;
-      drop_note += std::string(cfg.name) + ": " + std::to_string(r.frames) + " frames in " + std::to_string(r.loops) +
-                   " loops (" + std::to_string(r.expected) + " by the rate), " + std::to_string(r.two_frame_loops) +
-                   " of two" + (r.in_order ? "" : ", NOT in order") + (r.own_refresh ? "" : ", two on ONE refresh") +
-                   (cfg.before || !cfg.clock ? "" : ", " + std::to_string(r.misses) + " late") +
-                   "; a loop's work " + fixed(r.work50) + " ms, 90% " + fixed(r.work90) + ", most " +
-                   fixed(r.work_most) + (drops ? "" : " WRONG") + ". ";
+      const std::string drop_said =
+          std::string(cfg.name) + ": " + std::to_string(r.frames) + " frames in " + std::to_string(r.loops) +
+          " loops (" + std::to_string(r.expected) + " by the rate), " + std::to_string(r.two_frame_loops) + " of two" +
+          (r.in_order ? "" : ", NOT in order") + (r.own_refresh ? "" : ", two on ONE refresh") +
+          (cfg.before || !cfg.clock ? "" : ", " + std::to_string(r.misses) + " late") + "; a loop's work " +
+          fixed(r.work50) + " ms, 90% " + fixed(r.work90) + ", most " + fixed(r.work_most) + (drops ? "" : " WRONG") +
+          ". ";
+      if (cfg.busy) {
+        // input-delay-learnt's row: told and held there.
+        learnt_ok = learnt_ok && fine && drops;
+        learnt_note += said + drop_said;
+      } else {
+        ok = ok && fine;
+        note += said;
+        drop_ok = drop_ok && drops;
+        drop_note += drop_said;
+      }
+      if (!cfg.before && !cfg.clock && cfg.vsync) {
+        // The refreshes learnt from the presents that waited (input-delay-learnt): by the 30th loop (half a second);
+        // where the display's are (within half a millisecond: a slow present taken for a wait would put it anywhere);
+        // each loop's picture at the refresh planned but one in twenty (a refresh learnt wrong costs one for every
+        // picture until it is put right).
+        const bool place = r.learnt_loop >= 0 && r.learnt_after >= -0.5 && r.learnt_after <= 0.5;
+        const bool good = r.learnt_loop >= 0 && r.learnt_loop <= 30 && place && r.learnt_late * 20 <= r.loops;
+        learnt_ok = learnt_ok && good;
+        const std::string learnt_said =
+            r.learnt_loop < 0
+                ? std::string("NO refresh learnt")
+                : "a refresh learnt by loop " + std::to_string(r.learnt_loop) + ", " + fixed(r.learnt_after, 2) +
+                      " ms after one of the display's (" + (place ? "at it" : "NOT at it") + "; a present " +
+                      fixed(r.present50, 2) + " ms), " + std::to_string(r.learnt_late) + " of " +
+                      std::to_string(r.loops) + " pictures after the refresh planned";
+        learnt_note += std::string(cfg.name) + ": " + learnt_said + (good ? "" : " WRONG") + ". ";
+      }
       json += std::string("  {\"name\": ") + quoted(cfg.name) + ", \"hz\": " + fixed(cfg.hz, 0) +
               ", \"before\": " + (cfg.before ? "true" : "false") + ", \"vsync\": " + (cfg.vsync ? "true" : "false") +
               ", \"display_clock\": " + (cfg.clock ? "true" : "false") + ", \"run_ahead\": " +
@@ -683,7 +763,10 @@ void App::add_input_delay_steps() {
               ", \"lead_ms\": " + fixed(r.lead, 2) + ", \"work_p50_ms\": " + fixed(r.work50, 2) +
               ", \"work_p90_ms\": " + fixed(r.work90, 2) + ", \"work_most_ms\": " + fixed(r.work_most, 2) + ", \"loops\": " + std::to_string(r.loops) + ", \"frames\": " +
               std::to_string(r.frames) + ", \"expected\": " + std::to_string(r.expected) + ", \"late\": " +
-              std::to_string(r.misses) + "}" + (c + 1 < kConfigCount ? ",\n" : "\n");
+              std::to_string(r.misses) + ", \"slow_presents\": " + (cfg.busy ? "true" : "false") +
+              ", \"learnt_loop\": " + std::to_string(r.learnt_loop) + ", \"learnt_after_ms\": " +
+              fixed(r.learnt_after, 2) + ", \"learnt_late\": " + std::to_string(r.learnt_late) + "}" +
+              (c + 1 < kConfigCount ? ",\n" : "\n");
     }
     json += "], \"frame_ms\": " + fixed(frame_ns_avg_ / 1e6, 3) + ", \"quick_ms\": " + fixed(quick_ns_avg_ / 1e6, 3) +
             ", \"ahead_frame_ms\": " + fixed(ahead_frame_ns_avg_ / 1e6, 3) +
@@ -693,6 +776,7 @@ void App::add_input_delay_steps() {
     step("input-delay-measured", ok, "", note + "Sound: " + std::to_string(settings_.latency_ms) +
                                             " ms kept queued (Settings > Sound), the device's own buffer on top.");
     step("input-delay-no-drop", drop_ok, "", drop_note);
+    step("input-delay-learnt", learnt_ok, "", learnt_note);
     return true;
   });
 

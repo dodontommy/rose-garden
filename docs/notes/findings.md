@@ -3150,3 +3150,190 @@ frame outside the board, on every system; the step names the part with the most.
   under the self-test a loop that draws does not rest, so the 30 loops could pass inside the quarter second. The
   count now also waits until 0.4 s after the pause menu came (`selftest_gadget_screen.cpp`). Afterwards the group
   passed alone on the Mac (all three games 0 draws paused). Windows and Linux are untried.
+## A press as soon as before (the `delay-kept` task, 2026-12-24)
+
+The task's numbers came from a small Linux computer (x86-64): after `light-frame` (7bd6174) the group `input-delay`
+was later than before it (0569fac) by about 3 ms at 60 Hz with the refreshes learnt and about 1 ms at 60 Hz with the
+display's clock. This work was done on **the owner's Mac (Apple Silicon, macOS, Apple Clang)**; the Linux computer was
+not reachable from here, so every number below is the Mac's. Linux's own numbers are left to the gate's runs there.
+
+**What the steps go through.** Every row of `input-delay-measured` runs on the made-up clock (`SimClock`), whose
+`wait_until` only moves its time on: none of them calls `SystemClock::wait_until`, so light-frame's new sleeps (long
+sleep, then short ones) do not touch them. Of light-frame's pacing changes they meet only:
+
+- *`Pacer::plan` with no frame due* (the learnt row until a refresh is learnt): it now sleeps once to the frame's
+  moment and runs it there. Before, it looked every millisecond and ran it at the first look past its moment. The read
+  is at the same moment, or earlier by one idle loop's work: that adds no delay.
+- *The loop's work*: with SDL's software renderer (the Linux computer's, under its offscreen driver), the kept screen
+  (`play_canvas.*`) switches render targets (ground, side, canvas) and SDL runs its queue of drawing at every switch
+  (`SDL_SetRenderTarget` calls `FlushRenderCommands`). So the changed panels are drawn in `render()`, before the
+  picture is handed over. Before, all of the drawing ran in the present, after the hand-over. On the Mac, under the
+  offscreen driver and software renderer, in the known-clock row, a present's median went from 4.48 to 1.28 ms and a
+  loop's work (read to hand-over) from 2.13 to 3.85 ms. The lead counts the work at nearly its most (the third longest
+  of two seconds) and the present at its median. So since light-frame the drawing counts at its slowest picture of two
+  seconds, where before it counted at its usual time (inside the present's median). The known-clock row goes through
+  nothing else of light-frame's. GUESS: this is the Linux computer's 1 ms there (a slower computer drawing in software,
+  whose slowest picture is further from its usual one). On the Mac it shows as 0.26 ms of lead: replayed over the same
+  loops of light-frame's known-clock rows (offscreen, software, second round below, 2085 loops), the lead as it was
+  averages 3.48 ms and the lead counted as before (below) 3.22 ms, with no loop overrunning either. NOT VERIFIED on
+  Linux.
+
+**What did it in the learnt row: slow presents taken for waits.** With no display clock, `Pacer::done` learnt a
+refresh from a present that "waited": one whose whole time was 0.5 ms over the median (any over 0.5 ms before ten were
+known). It then took the present's return as a refresh. A software renderer's present is slow by its own drawing, by
+an amount that varies, so the refresh learnt moved to arbitrary moments. In the Mac's runs below (offscreen, software),
+the refresh the learnt row planned for moved 5 to 50 times in its 4 s, 0.6 to 2.8 ms off the display's on average
+(light-frame's tree), and 9 to 45 times, 0.2 to 4.4 ms off (the tree before). A refresh learnt early by x makes every
+loop aim x ms early. One learnt late puts a picture handed between the real refresh and the false one a refresh late.
+Before light-frame, the 4.2 to 8.5 ms present (all the drawing, counted in the lead) started each loop early enough
+that a refresh learnt a little wrong still made it. After it, the present is 0.9 to 2.1 ms and the lead shorter, so the
+same error costs. That is the row "later every time"; its p95 reached 44.1 ms (light-frame) and 55.7 (before) in these
+runs, against a limit of 45.9.
+
+**A player's clock** meets the same or worse. On Linux and macOS (no compositor clock) the refreshes are learnt by the
+same rule from presents timed by the wall clock. A real present is also slowed by the system taking the thread away,
+and Metal's took 2 to 3.5 ms by wall time on the Mac (the input-delay task above). The rule did not change with
+light-frame, so a player there had it before too; what light-frame changed for a player is `wait_until`, which wakes as
+close to the moment as `SDL_DelayPrecise` did (light-frame's turn-about: 3 against 5 us on Linux; in this task's
+last light-frame run on the Mac 2 against 1 us, none over 1 ms late). The 1 ms margin covers both. On Windows the
+refreshes come from DWM. There the rule decided only where the last picture is taken to be shown (`presented_`), and
+since the first gate (below) it no longer decides even that.
+
+**The change** (`pacing.cpp`, `Pacer::done`, `Pacer::learn`):
+
+- A present counts as one that waited by the time it spent *off the processor*: its wall time less the loop thread's
+  own time over it (`thread_cpu_ns`: `CLOCK_THREAD_CPUTIME_ID`, or the thread's cycles on Windows). A present that
+  waits sleeps; one slow because it draws is on the processor all the while. On the made-up clock the difference is
+  exactly the swap chain's wait. Where the system gives no thread time (Windows on ARM; Windows until the thread
+  clock's rate is measured, 30 ms on a thread of its own at the loop's start, so the loop never waits for it) the whole
+  time counts, as before.
+- The refresh is the present's return less its own time on the processor. A swap chain's present waits after its
+  work, the made-up clock's before it, so this is early by the present's work at worst and never late. (Taken at the
+  return, the made-up clock's refresh came late by the present's work, 0.25 ms on Metal, enough to eat a margin.)
+- A refresh learnt must fall where the ones learnt already do (within 0.5 ms of a whole number of periods), or the
+  next present that waits must fall with it. The first refresh also needs two that agree: the first presents of a start
+  do work of their own, some of it asleep (12 ms in one run, off the processor in part).
+- The lead (`Pacer::lead`) counts a loop's work in its two parts: the board's (reading the controls to the frames
+  run, the run-ahead with them) at nearly its most, as before, and the drawing's (from there to the hand-over) at its
+  median, as the present's drawing counted before light-frame. A slow picture of the side panel can then be a refresh
+  late where light-frame's lead would have waited for it on every loop; the 1 ms margin is still on top. Pictures a
+  refresh late, summed over the five runs of the second round: the known-clock row 5 of 1195 (light-frame 5 of 1190),
+  144 Hz 0 and 0, run-ahead 5 and 5, offscreen; on Metal 8 of 1192 (light-frame 8), 3 (4) and 5 (8).
+- Cost: two reads of the thread's clock per paced loop with frames (about a microsecond), and one more ring of 120
+  numbers; nothing spins, nothing new in the menus.
+
+Tried and dropped: (1) a probe, a frame run before its moment so that its present waits behind the last picture. Not
+needed: on the made-up clock the learnt rows learn their refresh at the second loop from the waits a start makes anyway.
+On a real swap chain more than one picture deep it would learn nothing. (2) A margin of 0.25 ms plus the clock's
+measured wake lateness (0 on the made-up clock) in place of 1 ms. It saved 0.75 ms a press, but 2 to 4 pictures in a
+hundred came a refresh late (10 of 239 at 144 Hz, 9 of 230 learnt) against 0 to 2 with 1 ms. The margin also covers a
+loop's work beyond the lead's estimate, so 1 ms stays.
+
+**Measured: before (0569fac), light-frame (7bd6174) and this, in turns**, five runs each, the group `input-delay` alone
+(base, then input-delay, one data folder a run), on the Mac. **Not the task's proof:** the task asks for runs alone on
+the small Linux computer. That computer cannot be reached from here, and the Mac is the owner's and in use (load
+average 1.5 to 8 over these runs). So these numbers show what the change does to the steps. They cannot show that
+Linux's 3 ms and 1 ms are given back; the gate's runs on Linux will, and the turn-about there is still to be done. In
+the tables: the mean from a press to the picture in ms, each run in turn order, then the p95 range. "Limits" is how many
+of the five runs kept every row within the step's limits (unchanged).
+
+On the offscreen driver with the software renderer, as the Linux computer runs the self-test (for measuring only:
+scratch copies of all three trees made the hidden window with an external graphics context, the one property the
+offscreen driver needs on a Mac, where it has no EGL). This is the second round, after the lead was changed. The Mac
+was quiet: a board frame took 1.20 to 1.27 ms in all fifteen runs.
+
+| row | before | light-frame | this |
+| --- | --- | --- | --- |
+| 60 Hz, vsync | 16.9 16.6 16.7 16.7 16.7 (p95 33.3) | 12.8 12.8 12.8 12.8 12.8 (20.3–20.4) | 12.6 12.6 12.6 12.6 12.6 (20.1–20.2) |
+| 144 Hz, vsync | 17.7 18.5 17.7 17.7 17.7 (26.9–27.4) | 13.2 13.2 13.2 13.2 13.2 (18.1) | 12.8 12.6 12.6 12.6 12.6 (18.7) |
+| 60 Hz, vsync, refreshes learnt | 16.7 17.2 16.2 16.5 16.5 (23.8–27.5) | 16.8 16.6 16.5 16.9 16.7 (35.8–36.2) | 13.6 14.1 14.0 14.1 14.0 (21.1–21.6) |
+| 60 Hz, no vsync | 10.4 10.3 10.3 10.3 10.3 (17.9–18.1) | 10.8 10.8 10.8 10.8 10.8 (18.2–18.5) | 10.8 10.8 10.8 10.8 10.8 (18.2–18.4) |
+| 60 Hz, vsync, run-ahead | 18.8 19.1 19.3 19.4 19.1 (26.7–26.8) | 16.5 16.5 16.7 16.7 16.7 (24.0–24.2) | 16.4 16.2 16.4 16.4 16.4 (23.7–23.8) |
+| limits | 5 of 5 | 5 of 5 | 5 of 5 |
+
+The runs repeat to 0.1 to 0.5 ms here, so the differences between the trees are not noise. The learnt row with this
+change is 2.7 ms earlier than light-frame's and 2.6 earlier than before; its p95 is 21.5 against 36 and 25. The
+known-clock row is 0.2 ms earlier than light-frame's (the lead, above) and 4.1 earlier than before. The p95 of the
+144 Hz row is later than light-frame's by 0.6 ms while its mean is 0.6 earlier. Without vsync, light-frame and this
+are 0.5 ms later than before, and the pacing cannot give it back. Without vsync there is no lead: the frame runs at the
+board's moment and the made-up clock shows the picture at the hand-over. The panels light-frame draws before the
+hand-over now count; before, they were drawn in the present, which that clock counts as free (a real display shows
+the picture after the present's work either way).
+
+The first round, before the lead was changed (the Mac busier: a board frame 1.2 to 4.7 ms, the first run of each tree
+the slowest), on the same rows, averages before / light-frame / this: 19.3 / 14.3 / 13.9, 17.0 / 14.9 / 14.1,
+20.0 / 19.2 / 15.5 (p95 up to 55.7 / 44.1 / 25.2), 11.1 / 12.1 / 11.6, 22.2 / 20.0 / 18.0. Limits: 3 / 5 / 5 of 5. In
+this tree the learnt row's refresh never moved, 0.00 ms from the display's in all ten runs of both rounds, with no
+picture a refresh late (dumps of every loop; light-frame's moved 5 to 50 times a run, 0.6 to 2.8 ms off).
+
+On the Mac's own renderer (Metal), second round, a board frame 2.45 to 4.02 ms from run to run (all three trees alike:
+2.45–4.02, 2.59–3.56, 2.54–3.73):
+
+| row | before | light-frame | this |
+| --- | --- | --- | --- |
+| 60 Hz, vsync | 15.1 15.3 15.8 15.2 15.0 (p95 22.7–23.7) | 15.4 15.1 15.8 15.7 14.5 (22.2–23.8) | 15.4 15.4 15.2 15.1 15.1 (22.4–22.8) |
+| 144 Hz, vsync | 15.1 18.8 17.1 16.1 15.1 (23.0–27.3) | 17.5 15.2 17.8 17.1 15.2 (25.6–27.2) | 16.5 17.1 17.5 16.7 15.6 (24.7–26.9) |
+| 60 Hz, vsync, refreshes learnt | 23.4 18.6 16.6 22.0 17.7 (24.2–36.2) | 16.5 17.1 17.1 17.8 16.9 (24.2–32.0) | 17.4 16.6 16.2 17.1 16.7 (23.9–29.8) |
+| 60 Hz, no vsync | 13.2 13.1 12.6 13.8 13.1 | 13.2 12.9 13.4 13.1 13.1 | 12.9 13.1 13.2 13.2 13.2 |
+| 60 Hz, vsync, run-ahead | 26.3 17.6 22.2 27.1 26.0 | 19.0 22.9 20.7 25.0 24.7 | 16.7 24.6 23.7 17.3 21.4 |
+| limits | 5 of 5 | 5 of 5 | 5 of 5 |
+
+Averages, before / light-frame / this. Second round: 15.3 / 15.3 / 15.2 (60 Hz), 16.4 / 16.5 / 16.7 (144 Hz),
+19.7 / 17.1 / 16.8 (learnt), 13.2 / 13.1 / 13.1 (no vsync), 23.8 / 22.4 / 20.7 (run-ahead). First round: 15.4 / 15.2 /
+15.6, 17.3 / 15.8 / 16.8, 16.8 / 17.7 / 17.6, 13.0 / 13.2 / 13.4, 20.2 / 23.9 / 22.6. On Metal the trees' averages
+cross from round to round and no row separates them. The 144 Hz row is the widest. There a refresh is 6.9 ms and the
+lead (6.8 to 7.0 ms) is about one, so a run's mean falls near 15.2 or between 15.6 and 18.8. One tree spans 15.1 to
+18.8 from run to run (before's, second round), and the trees' averages differ by 0.3 ms in the second round and 1.4 in
+the first. This tree was later than light-frame's at 144 Hz in both rounds, by 1.0 and 0.2 ms. I found no path by which
+the change makes that row later. On the same loops its lead is no longer than light-frame's. With a display clock the
+rule of waits decided only `presented_` in these runs (light-frame's rule since the first gate, below), and on the
+made-up clock it tells a wait exactly. The Mac's runs cannot settle
+it either way: NOT VERIFIED. Metal's presents take 0.2 ms on the made-up clock and hardly vary, so few are taken for
+waits. In this tree the learnt row learnt its refresh at the second loop, 0.0 ms from the display's, in every run.
+
+**The step** `input-delay-learnt` (group `input-delay`): the learnt row, and one more row where one present in four
+takes 2.5 ms more and one in thirteen 6 ms more by work alone (the self-test keeps the thread busy inside the
+present). Each must learn a refresh by the 30th loop, within 0.5 ms of the display's, and show no more than one picture
+in twenty a refresh after the one planned; the slow row is also held to the learnt row's limits and to
+`input-delay-no-drop`'s count of frames. With light-frame's rule put back (a scratch build) it fails: the slow row's
+refresh learnt 12.11 ms off the display's, 26.9 ms mean and p95 48.0 against 37.5 and 45.9. This tree passed it in all
+twenty runs of both rounds: the slow row 12.7 to 16.1 ms mean, p95 at most 23.8.
+
+**After the first gate** (Windows): `light-frame`'s paced check failed in all three games, 13 to 22 board frames in
+the 1.5 s paced by the system's clock (at least 45 wanted), 9 to 14 loops, 6 to 9 waits slept. Its counts and the
+cost outside the board (0.46 ms a picture) were as at light-frame on that PC, so the presents did not block. The pacer
+cannot plan a wait longer than a refresh and a board frame, at most about 67 ms (a display mode under 20 Hz gives no
+period). So the time went to the loop's other waits (a rest, as when play is paused) or to the self-test's own part,
+neither of which this change touches. The same run's `gadget-screen` with vsync on took 289 ms a board frame (99%
+under 791 ms), where its vsync-off cases took 16.7. NOT VERIFIED: the cause was not found from here. The one place
+where this change acts on Windows, which has the compositor's clock, is where the last picture is taken to be shown
+(`presented_`). There a wait the driver spends on the processor would count as no wait. So `presented_` is back to
+light-frame's rule: after the return of any present slower than its median by 0.5 ms, by its whole time. Time off the
+processor still decides which presents a refresh is learnt from. Cost on the made-up clock: a slow present is taken as
+a picture shown a refresh later. One run on the Mac, the slow row: 15.7 ms mean, p95 33.2 (was 12.7 to 16.1 and at
+most 23.8), 57 loops of two frames in 183 (was 6 in 234); every other row as before (the learnt row 14.5, p95 21.8),
+every step within its limits. `light-frame` passed on the Mac in that run (91 board frames paced in 83 loops).
+
+**Left as they are** (the reviewer's points, with what each would cost):
+
+- *A driver that spins in its wait* (one that keeps the thread on the processor until the refresh rather than
+  sleeping) shows no time off the processor, so with this change it learns no refresh. It stays on the loop as it ran
+  before the pacing (the frames due at once, the present waiting): for a player there it is as late as before this
+  pacing was made, where the wall-time rule of the trees before learnt a refresh. A spinning wait and a present slow by
+  its own drawing look alike to the thread's clock. Taking either for a wait is the rule that moved the learnt refresh
+  (above), and no small rule told them apart on the made-up clock. NOT VERIFIED on such a driver: none here.
+- *The present's own work counted twice on a real swap chain.* A refresh is learnt at the present's return less its
+  time on the processor. Where the present works first and then waits, that is early by the present's work, and the
+  lead also counts the present's median, so each press there comes later by the present's work (on the made-up clock
+  here, a present's median was 0.2 ms with Metal and 0.9 ms with the software renderer). Where it waits first and
+  works after, as the made-up clock does and as Metal does when the drawable it waits for comes before the drawing,
+  the return is late by that work. A refresh learnt late makes pictures a whole refresh late (17 of about 237 in one
+  run before the subtraction). The thread's clock gives only the sum, not which came first, so the early side stays.
+  GUESS: the order of Linux's GL and Vulkan presents and of Metal's was not measured.
+
+**light-frame's own step on the Mac** fails at 7bd6174 as with this change, on one count: heap allocations outside
+the board, 31.06 a frame against 2, in all three games (the counts on Linux were 0.08 to 0.22). Nothing here changes
+it. Outside the board paced, Ibara: 1.24 ms a picture at 7bd6174, 0.79 with this change (Black Label 1.49, Pink
+Sweets 1.10), one run each, the Mac's speed moving from run to run (its fixed piece of work 28 to 39 us here). The
+other checks pass as before: waits slept (82 of 83 loops), nothing drawn minimised, the pause menu at rest drawing 0
+pictures in 8 loops in 2 s.

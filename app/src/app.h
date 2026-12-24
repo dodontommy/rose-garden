@@ -191,6 +191,7 @@ class App {
   void input_delay_inputs();
   void input_delay_after_frame();
   void input_delay_tick();
+  void input_delay_present();  // in the present: work of its own, for a present slow by its work (input-delay-learnt)
   void render();   // into the canvas, which stays the render target
   void present();  // the canvas onto the window, and the screenshot's note over it
   bool ensure_canvas();

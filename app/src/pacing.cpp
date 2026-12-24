@@ -1,7 +1,9 @@
 #include "pacing.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <thread>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -28,8 +30,9 @@ constexpr int kMostFrames = 4;            // board frames one loop runs at most 
 #if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
 // The thread's cycles (QueryThreadCycleTime counts the processor's time-stamp counter while the thread runs), in
 // nanoseconds by the counter's rate, measured once against the performance counter.
-uint64_t thread_cpu_ns() {
-  static const double ns_per_cycle = [] {
+namespace {
+double ns_per_cycle() {
+  static const double ns = [] {
     LARGE_INTEGER f, q0, q1;
     QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&q0);
@@ -40,17 +43,45 @@ uint64_t thread_cpu_ns() {
     const double seconds = static_cast<double>(q1.QuadPart - q0.QuadPart) / static_cast<double>(f.QuadPart);
     return t1 > t0 && seconds > 0 ? seconds * 1e9 / static_cast<double>(t1 - t0) : 0.0;
   }();
+  return ns;
+}
+}  // namespace
+uint64_t thread_cpu_ns() {
   ULONG64 cycles = 0;
-  if (ns_per_cycle <= 0 || !QueryThreadCycleTime(GetCurrentThread(), &cycles)) return SDL_GetTicksNS();
-  return static_cast<uint64_t>(static_cast<double>(cycles) * ns_per_cycle);
+  if (ns_per_cycle() <= 0 || !QueryThreadCycleTime(GetCurrentThread(), &cycles)) return SDL_GetTicksNS();
+  return static_cast<uint64_t>(static_cast<double>(cycles) * ns_per_cycle());
+}
+bool thread_cpu_known() {
+  // The rate is measured once, sleeping 30 ms: on a thread of its own, started at the first ask, so the loop never
+  // waits for it (false until it is done).
+  static std::atomic<int> state{0};  // 0: not started, 1: measuring, 2: measured
+  int s = state.load(std::memory_order_acquire);
+  if (s == 0 && state.compare_exchange_strong(s, 1)) {
+    std::thread([] {
+      ns_per_cycle();
+      state.store(2, std::memory_order_release);
+    }).detach();
+    return false;
+  }
+  if (s != 2) return false;
+  ULONG64 cycles = 0;
+  return ns_per_cycle() > 0 && QueryThreadCycleTime(GetCurrentThread(), &cycles);
 }
 #elif defined(_WIN32)
 uint64_t thread_cpu_ns() { return SDL_GetTicksNS(); }  // no time-stamp counter to read: the wall clock
+bool thread_cpu_known() { return false; }
 #else
 uint64_t thread_cpu_ns() {
   timespec ts{};
   if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0) return SDL_GetTicksNS();
   return static_cast<uint64_t>(ts.tv_sec) * 1'000'000'000ull + static_cast<uint64_t>(ts.tv_nsec);
+}
+bool thread_cpu_known() {
+  static const bool known = [] {
+    timespec ts{};
+    return clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0;
+  }();
+  return known;
 }
 #endif
 
@@ -168,7 +199,10 @@ uint64_t Pacer::lead(int frames) const {
   // Before anything is learnt: a few milliseconds, as a board frame and a picture take on a slow computer.
   // The present's own usual time on top: a picture is handed early enough for its present to be done by the refresh
   // (a present still going at the refresh looks like one that waited behind the picture before).
-  const uint64_t work = work_.n ? work_.high() : 4'000'000;
+  // The board's part at nearly its longest, the drawing's at its usual time, as when the present did the drawing (the
+  // canvas drawn inside render() since light-frame: counted at its longest, every press waited for the slowest
+  // picture of two seconds; findings.md, "A press as soon as before").
+  const uint64_t work = board_.n ? board_.high() + draw_.median() : 4'000'000;
   const uint64_t frame = frame_.n ? frame_.high() : 2'000'000;
   const uint64_t present = present_.n >= 10 ? present_.median() : 0;
   return work + static_cast<uint64_t>(std::max(0, frames - 1)) * frame + present + kMargin;
@@ -202,6 +236,7 @@ Pacer::Plan Pacer::plan(PaceClock &clock, double rate, bool vsync) {
     return p;
   }
   const uint64_t period = clock.period();
+  period_ = period;
   uint64_t next = 0;
   bool known = !old_style && clock.refresh_after(now, next);
   if (!known && !old_style && learnt_ && period && now >= learnt_) {
@@ -269,21 +304,49 @@ void Pacer::done(const Loop &l, uint64_t board_ns) {
   const int n = l.plan.frames;
   if (n <= 0 || l.presented < l.read) return;
   const uint64_t present = l.presented - l.handed;
-  // A present that waited returned at a refresh: the display's clock, where the system gives none.
-  const bool wait = waited(present);
-  if (wait && !old_style) learnt_ = l.presented;
-  presented_ = wait ? l.presented : l.handed;
+  // A present that waited returned at a refresh: the display's clock, where the system gives none. Told by the time
+  // it spent off the processor.
+  const uint64_t off =
+      l.present_cpu_known ? (present > l.present_cpu ? present - l.present_cpu : 0) : present;
+  const bool wait = waited(off);
+  // The refresh: no later than its return less its own work (the work may come before the wait, as a swap chain's
+  // present does it, or after it, as the made-up clock's: early by it at worst, never late).
+  if (wait && !old_style) learn(l.presented - (l.present_cpu_known ? std::min(l.present_cpu, present) : 0));
+  // Where the picture is taken to be shown: after the return of any present slower than usual, by its whole time, as
+  // light-frame had it. A present slow by its work is then taken as late: the next picture aims a refresh further on
+  // at worst, never at one a picture still waits for (a wait the driver spends on the processor, which the rule above
+  // does not count, would put it behind that picture, and the one after behind it, a refresh late for good).
+  const bool slow = present > (present_.n >= 10 ? present_.median() : 0) + kWaitedMore;
+  presented_ = slow ? l.presented : l.handed;
   present_.add(present);
+  off_.add(off);
   const uint64_t per = board_ns / static_cast<uint64_t>(n);
   frame_.add(per);
-  // A loop's work for one frame: up to the picture handed over.
-  uint64_t work = l.handed - l.read;
+  // A loop's work for one frame: its board's part (less the frames beyond one), then the drawing up to the hand-over.
+  const uint64_t done_at = std::clamp(l.frames_done, l.read, l.handed);
+  uint64_t board = done_at - l.read;
   const uint64_t more = static_cast<uint64_t>(n - 1) * per;
-  work = work > more ? work - more : 0;
-  work_.add(work);
+  board = board > more ? board - more : 0;
+  board_.add(board);
+  draw_.add(l.handed - done_at);
   if (keep) {
     kept.push_back(l);
     if (kept.size() > 20000) kept.pop_front();
+  }
+}
+
+void Pacer::learn(uint64_t at) {
+  // Whether two moments are a whole number of refreshes apart (within kAgree).
+  const auto agree = [this](uint64_t a, uint64_t b) {
+    if (period_ == 0) return true;
+    const uint64_t d = (a > b ? a - b : b - a) % period_;
+    return std::min(d, period_ - d) <= kAgree;
+  };
+  if ((learnt_ && agree(at, learnt_)) || (doubt_ && agree(at, doubt_))) {
+    learnt_ = at;  // the latest: the period known only as the display's mode gives it, a refresh long past drifts
+    doubt_ = 0;
+  } else {
+    doubt_ = at;
   }
 }
 
