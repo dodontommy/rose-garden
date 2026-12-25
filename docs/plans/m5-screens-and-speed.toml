@@ -930,3 +930,46 @@ never stood still; the cause in OpenGL is not known.
    packaging/linux/README or the player's README says how to choose OpenGL by hand.
 You may not have that computer: the conductor runs your tree on it. Small and quick."""
 allowed_paths = ["app/**", "packaging/linux/**", "README.md", "docs/notes/findings.md"]
+
+[[task]]
+id = "release-0-5-0"
+kind = "app"
+depends_on = ["handheld", "board-screen", "launcher-page", "delay-sure", "clip-button", "ghost-screen", "museum-screen", "challenge-files", "bullets-screen", "rank-screen", "whole-games"]
+goal = """Version 0.5.0: everything new since 0.2.0, said right.
+
+Set app/VERSION to 0.5.0, with everything that states the version following from it as it does today, on all three
+systems. Replays, save states, settings and saves written by 0.2.0 must still be read as before: check it with the
+readers' own version rules, and say in findings.md what you checked.
+
+README.md, in its present voice and about its present length (its sections and pictures stay; "What it does" may be
+regrouped): bring it up to date with what is merged. New since 0.2.0, each in a line or two, from the code and
+findings.md, nothing invented:
+- Practice (from a stage or boss, or from a replay at any frame; always Casual), challenges as small files, racing a ghost.
+- Replays: any moment at a press, the story of a credit's rank, clips of the last thirty seconds as a video.
+- Shared runs, the online replay board: opt-in, what is sent and what is not, codes, that runs are checked by replaying
+  them, how to remove one's own.
+- The museum. Enemy bullets easier to see. Run-ahead, and the time from a press to the picture as findings.md
+  measured it, said to be one PC's.
+- Choosing the screen, gadgets on a screen of their own, upright screens, handhelds of 1280 x 800 with a pad alone,
+  pausing on a sleep.
+- In RecompLauncher: the page's settings and the mark for a known good set.
+- The checks table: whole games from the first stage to the ending compared with MAME (what the whole-games task
+  measured, in its words and its limits); the self-test on a Mac with the real games.
+**"nothing is ever sent anywhere" is no longer true** (README, packaging/README.txt files, the program's own texts and
+the log's description, wherever it stands): say exactly what goes over the network and when: the update check, and the
+replay board only when the player opens it or shares a run. The log itself is still never sent.
+"Not tried yet" must match what is still untried (findings.md): do not claim a real Steam Deck.
+
+docs/images: up to three new pictures the self-test makes, as the present ones were made (Practice, a ghost beside the
+player or the replay bar, Shared runs with made-up names), each under 400,000 bytes, only if they add something.
+
+THIRD_PARTY.md and the packages' licences/: go through what the program links or ships now on each system (the clip
+encoders among it) and check that each is named with its licence text in the packages; the self-test's package step
+looks for every one.
+
+docs/release-notes/0.5.0.md: the text for the GitHub release, for players, in the manner of 0.2.0.md: what is new,
+fixes a player would notice (from the commits since the v0.2.0 tag: a crash on Apple Silicon, a file saved over an old
+one lost when Windows held it, and others), the table of files, that no game data is included, and what is not tried yet.
+
+Nothing about how the games run changes in this task."""
+allowed_paths = ["app/**", "packaging/**", "README.md", "THIRD_PARTY.md", "docs/release-notes/**", "docs/images/**", "docs/notes/findings.md"]
