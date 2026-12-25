@@ -907,3 +907,26 @@ vertical sync, and only those, waited for the graphics card. The pacing was not 
 The other rows get no later: this tree and yours in turns, five runs each, the numbers in findings.md. No limit is raised.
 Small and quick: other tasks' gates trip over it."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "linux-vulkan"
+kind = "app"
+goal = """On Linux the game is drawn with Vulkan first, OpenGL the fallback.
+
+Found on a small Linux computer (Intel UHD 630, Mesa 25.2.8, kernel 7.0, SDL's offscreen driver, vertical sync off), in
+0.2.0 (released) and in today's tree alike: after some ten seconds of play paced by the clock, the renderer's calls stand
+still for about a second at a time (the loop's thread in a futex, Mesa's driver thread in i915_request_wait_timeout).
+Forty seconds of `pace-by-clock` gave, of some 2400 frames: SDL's `opengl` 943, `opengles2` 925, `vulkan` 2405. SDL takes
+OpenGL first on Linux, so that is what players have. A small GL program of our own, drawing 60 pictures a second there,
+never stood still; the cause in OpenGL is not known.
+1. On Linux ask SDL for `vulkan`, then for what SDL would take by itself (SDL_CreateRenderer takes a list of names, or
+   try them in turn). A Vulkan that is only a processor's (lavapipe) must not be taken where OpenGL runs on a graphics
+   chip. SDL_RENDER_DRIVER, when a person sets it, decides as before. The log says which was taken and why another was
+   not. Windows and macOS stay as they are.
+2. When Vulkan's device is lost, or a start with it ended badly, the next start must not be stuck with it: fall back to
+   OpenGL and say so in the log.
+3. The gadgets' own screen (app_gadget_screen.cpp) has a renderer too: the same rule in one place for both.
+4. A self-test step for the choice (its rule on made-up lists of what is there, so it runs on every system), and
+   packaging/linux/README or the player's README says how to choose OpenGL by hand.
+You may not have that computer: the conductor runs your tree on it. Small and quick."""
+allowed_paths = ["app/**", "packaging/linux/**", "README.md", "docs/notes/findings.md"]
