@@ -623,6 +623,86 @@ says; the board's frames the same with and without; a damaged file refused in wo
 allowed_paths = ["app/**", "docs/notes/findings.md"]
 
 [[task]]
+id = "file-replace"
+kind = "app"
+goal = """A file saved over an old one is not lost when Windows holds it for a moment.
+
+Settings, scores, states, replays, rank stories and more are written to a new file that is then renamed over the old one
+(`std::filesystem::rename`, in some 18 places in app/src). On Windows that is refused while another program, a virus
+scanner or the indexer, has either file open for a moment, and nothing tries again: the save is lost. Suspected, not
+proven, behind a gate's failure on 2026-12-24: `practice-rank-offer` said "the second update read the replays again" for
+Ibara and Pink Sweets; its check also fails when `RankFile::save` returns an error, which it does not print.
+First show it: hold the old file, then the new one, open from another handle without delete sharing for a tenth of a
+second and see the save fail today; and print the error in that step. If the cause of the gate's failure turns out to be
+something else, mend that and say so.
+Then one function for all of these places: rename, and on Windows, for the errors that mean held for a moment (access
+denied, sharing or lock violation), try again for up to about half a second, then give the error as now. The old file
+stays whole whatever happens; no new file is left behind on failure. Leave alone the renames that do not replace a file
+(a folder moved, a file set aside) unless they have the same fault. Nothing may wait on the loop's thread longer than it
+must: say which callers save there.
+A self-test step holds a file as above and sees the save come through, and sees it fail, the old file whole, when it is
+held for good. Small: one line changed at each place."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "light-on-mac"
+kind = "app"
+goal = """The light-frame step holds on a Mac.
+
+On the owner's Mac the step `light-frame` fails on `integration` itself (7bd6174), in all three games: "heap allocations
+outside the board 31.12 a frame (limit 2)" (31.05 and 31.08 in the others). The program is right: the counting `operator
+new` also sees the C++ of the Mac's renderer (SDL's Metal driver and the system's), which the task's own notes put at about
+13 a frame in the upload and 6 in present. Until this is in, no self-test can run on the Mac, and the PC carries them all.
+Tell the renderer's apart from the program's: count by part and leave out, on Apple only, what is made inside the
+renderer's calls (render_count.h already wraps each of them), so that an allocation of the program's own in any part is
+still caught at the same limit of 2 on every system. Name the constant or helper that does it `kRendererAllocs`: the
+tool that sends self-tests to the Mac (tools/ibtools/mac.py, not yours to change) looks for that name.
+Show it: the group light-frame passing on the Mac, and failing there with one `std::string` made on the heap each frame
+in the screen's part, put in on purpose and taken out again. Run `uv run ibara mac smoke --only light-frame` if you are
+not on the Mac (that one refuses a tree without the name). Look whether any other step of the self-test fails on the Mac
+with the current code, and mend it here if it is as small. Only the self-test changes. Small and quick."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "delay-kept"
+kind = "app"
+goal = """A press reaches the picture as soon as it did before the program was made lighter.
+
+`light-frame` (7bd6174) changed how the loop waits (`SystemClock::wait_until`, pacing.cpp: short sleeps for
+SDL_DelayPrecise) and what `Pacer::plan` does with no frame due. The group `input-delay` was then run five times on the
+code before (0569fac) and five on the code after, in turns, alone on a small Linux computer (x86-64). Mean from a press to
+the picture, in ms, before / after:
+- 60 Hz, vertical sync, refreshes learnt: 26.5 24.6 26.0 26.3 24.8 / 29.2 27.7 28.4 29.3 29.4: later every time, by 3;
+- 60 Hz, vertical sync: 24.4 20.4 20.5 20.5 23.4 / 22.7 22.6 22.8 22.8 23.2: about 1 later;
+- 144 Hz, and 60 Hz without vertical sync: no difference to tell.
+Two of five runs passed before, none after. Find what does it (these steps run on SimClock: see which of the changes they
+pass through, and whether a player's own clock meets the same or worse), and give the delay back without giving up what
+light-frame won: nothing spinning, a menu at rest asleep, under a millisecond outside the board. Where the two cannot
+both be had in play, the delay comes first.
+Show it the same way: the code before, the code now and yours in turns, five runs each, alone on the machine, the
+numbers in findings.md. The step's limits stay as they are."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "museum-steady"
+kind = "app"
+goal = """The museum's music check says the same on a full PC as on an idle one.
+
+`museum-screen-player` failed another task's gate: "the music did NOT move on while the pictures were turned (6.8 s of
+it given in 18.0 s)", with nothing wrong in the program that we know of. museum_screen_selftest.cpp asks that at least
+half of the wall clock's time was given to the device. On a crowded PC a loop of that stretch (it reads and compares
+whole pictures) can take longer than the sound queue holds; the device runs dry and that time can never be given.
+Confirm that first: log the loops' times and the queue. If the program itself lets the music starve where a player would
+hear it, fix that instead and say so.
+Judge it by what could have been given: in each loop count as owed no more than the queue can hold, and compare what was
+given with the sum of that. It must still fail when the music stops, or crawls, while pictures are turned: break it on
+purpose, see it fail, put it back, and say so in findings.md. Look over the other steps of the `museum-screen` groups for
+limits in seconds with the same weakness. Try the group ten times with the processor kept busy, without taking every
+core of this PC for long: its other checks run meanwhile.
+Only the self-test changes, unless the program is at fault. Small and quick: other tasks wait for it."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
 id = "challenge-files"
 kind = "app"
 depends_on = ["practice-screen"]
@@ -765,6 +845,8 @@ setup on such a screen (1280 x 800 or smaller, or `SteamDeck` in the environment
 resume in play (the clock jumps by hours, the sound device goes and comes back, the pad leaves and returns) pauses the
 game and goes on with no fault, burst of speed or lost credit. An idle menu and a paused game draw almost nothing, for
 the battery's sake. Fix what fails, small and in the style that is there.
+One small fault to mend on the way, found by reading: after a jump in a replay (`App::bar_jump`) with the Enemy bullets
+setting on, `update_picture` marks the bullets of the place left, for a frame: forget them there, as `load_state` does.
 Self-test group `handheld`: the walk by pad, a picture of every screen at 1280 x 800 in both languages, the resume."""
 allowed_paths = ["app/**", "docs/notes/findings.md"]
 
@@ -803,3 +885,91 @@ the recompiler, both having run, a third made and another emptied (a state loade
 in turns, each the same as alone. On a Mac it must fail without the correction (try it, if you are on one, and say so).
 Small and quick."""
 allowed_paths = ["app/**", "runner/recomp/exec_memory.cpp", "runner/recomp/README.md", "docs/notes/findings.md"]
+
+[[task]]
+id = "delay-sure"
+kind = "app"
+goal = """The input delay's step for slow presents says the same on a full PC, with the delay it first won.
+
+`input-delay-learnt` (task delay-kept, 167e335; findings.md, "A press as soon as before") failed another task's gate on a
+full Windows PC, with nothing changed in the pacing: its row "slow presents" gave 29.2 ms mean and p95 46.3 (limit 45.9),
+and the refresh was learnt only by loop 141 (30 wanted), a present's usual time there 7.2 ms. On a Mac that did little
+else the same row passes near its limit: p95 38.8, 32.4 and 38.1, a fifth of its loops showing two frames at once.
+It was 23.8 at most, and 6 loops of 234, until delay-kept's last session put `presented_` back to light-frame's rule (any
+present slower than usual taken as a wait, by its whole time). That was done for a failure of `light-frame`'s paced check
+on that PC, whose cause was not found then. It is known now: a full-screen game was running there, and presents with
+vertical sync, and only those, waited for the graphics card. The pacing was not at fault, so the change cured nothing.
+1. Decide `presented_` by the time off the processor again, unless you find a real harm in it for a player; if a driver
+   that spins in its wait is that harm, bound its cost instead of making every slow present pay. Show the row's numbers.
+2. Find why no refresh was learnt for 141 loops, and make it learn soon when most presents are slow by their own work,
+   if a player can meet that; if only a crowded PC can, make the step measure so that it cannot.
+3. The step must hold with the processor kept busy (ten runs) and still fail with light-frame's rule put back (try it).
+The other rows get no later: this tree and yours in turns, five runs each, the numbers in findings.md. No limit is raised.
+Small and quick: other tasks' gates trip over it."""
+allowed_paths = ["app/**", "docs/notes/findings.md"]
+
+[[task]]
+id = "linux-vulkan"
+kind = "app"
+goal = """On Linux the game is drawn with Vulkan first, OpenGL the fallback.
+
+Found on a small Linux computer (Intel UHD 630, Mesa 25.2.8, kernel 7.0, SDL's offscreen driver, vertical sync off), in
+0.2.0 (released) and in today's tree alike: after some ten seconds of play paced by the clock, the renderer's calls stand
+still for about a second at a time (the loop's thread in a futex, Mesa's driver thread in i915_request_wait_timeout).
+Forty seconds of `pace-by-clock` gave, of some 2400 frames: SDL's `opengl` 943, `opengles2` 925, `vulkan` 2405. SDL takes
+OpenGL first on Linux, so that is what players have. A small GL program of our own, drawing 60 pictures a second there,
+never stood still; the cause in OpenGL is not known.
+1. On Linux ask SDL for `vulkan`, then for what SDL would take by itself (SDL_CreateRenderer takes a list of names, or
+   try them in turn). A Vulkan that is only a processor's (lavapipe) must not be taken where OpenGL runs on a graphics
+   chip. SDL_RENDER_DRIVER, when a person sets it, decides as before. The log says which was taken and why another was
+   not. Windows and macOS stay as they are.
+2. When Vulkan's device is lost, or a start with it ended badly, the next start must not be stuck with it: fall back to
+   OpenGL and say so in the log.
+3. The gadgets' own screen (app_gadget_screen.cpp) has a renderer too: the same rule in one place for both.
+4. A self-test step for the choice (its rule on made-up lists of what is there, so it runs on every system), and
+   packaging/linux/README or the player's README says how to choose OpenGL by hand.
+You may not have that computer: the conductor runs your tree on it. Small and quick."""
+allowed_paths = ["app/**", "packaging/linux/**", "README.md", "docs/notes/findings.md"]
+
+[[task]]
+id = "release-0-5-0"
+kind = "app"
+depends_on = ["handheld", "board-screen", "launcher-page", "delay-sure", "clip-button", "ghost-screen", "museum-screen", "challenge-files", "bullets-screen", "rank-screen", "whole-games"]
+goal = """Version 0.5.0: everything new since 0.2.0, said right.
+
+Set app/VERSION to 0.5.0, with everything that states the version following from it as it does today, on all three
+systems. Replays, save states, settings and saves written by 0.2.0 must still be read as before: check it with the
+readers' own version rules, and say in findings.md what you checked.
+
+README.md, in its present voice and about its present length (its sections and pictures stay; "What it does" may be
+regrouped): bring it up to date with what is merged. New since 0.2.0, each in a line or two, from the code and
+findings.md, nothing invented:
+- Practice (from a stage or boss, or from a replay at any frame; always Casual), challenges as small files, racing a ghost.
+- Replays: any moment at a press, the story of a credit's rank, clips of the last thirty seconds as a video.
+- Shared runs, the online replay board: opt-in, what is sent and what is not, codes, that runs are checked by replaying
+  them, how to remove one's own.
+- The museum. Enemy bullets easier to see. Run-ahead, and the time from a press to the picture as findings.md
+  measured it, said to be one PC's.
+- Choosing the screen, gadgets on a screen of their own, upright screens, handhelds of 1280 x 800 with a pad alone,
+  pausing on a sleep.
+- In RecompLauncher: the page's settings and the mark for a known good set.
+- The checks table: whole games from the first stage to the ending compared with MAME (what the whole-games task
+  measured, in its words and its limits); the self-test on a Mac with the real games.
+**"nothing is ever sent anywhere" is no longer true** (README, packaging/README.txt files, the program's own texts and
+the log's description, wherever it stands): say exactly what goes over the network and when: the update check, and the
+replay board only when the player opens it or shares a run. The log itself is still never sent.
+"Not tried yet" must match what is still untried (findings.md): do not claim a real Steam Deck.
+
+docs/images: up to three new pictures the self-test makes, as the present ones were made (Practice, a ghost beside the
+player or the replay bar, Shared runs with made-up names), each under 400,000 bytes, only if they add something.
+
+THIRD_PARTY.md and the packages' licences/: go through what the program links or ships now on each system (the clip
+encoders among it) and check that each is named with its licence text in the packages; the self-test's package step
+looks for every one.
+
+docs/release-notes/0.5.0.md: the text for the GitHub release, for players, in the manner of 0.2.0.md: what is new,
+fixes a player would notice (from the commits since the v0.2.0 tag: a crash on Apple Silicon, a file saved over an old
+one lost when Windows held it, and others), the table of files, that no game data is included, and what is not tried yet.
+
+Nothing about how the games run changes in this task."""
+allowed_paths = ["app/**", "packaging/**", "README.md", "THIRD_PARTY.md", "docs/release-notes/**", "docs/images/**", "docs/notes/findings.md"]
