@@ -581,10 +581,14 @@ std::string Ui::row_value(S label) const {
 
 Ui::Slider Ui::slider(int id) const {
   switch (id) {
-    case kIdStrength: return {set_.filter_strength, 10, 100, 10};
-    case kIdBrightness: return {set_.brightness, 50, 150, 5};
-    case kIdGameVolume: return {set_.volume_of(st_ && st_->game ? st_->game->id : set_.last_game), 50, 150, 5};
-    default: return {set_.master_volume, 0, 100, 5};
+    // The limits settings.toml is read with (settings.h), which RecompLauncher's page offers too.
+    case kIdStrength:
+      return {set_.filter_strength, kFilterStrengthRange.lo, kFilterStrengthRange.hi, kFilterStrengthRange.step};
+    case kIdBrightness: return {set_.brightness, kBrightnessRange.lo, kBrightnessRange.hi, kBrightnessRange.step};
+    case kIdGameVolume:
+      return {set_.volume_of(st_ && st_->game ? st_->game->id : set_.last_game), kGameVolumeRange.lo,
+              kGameVolumeRange.hi, kGameVolumeRange.step};
+    default: return {set_.master_volume, kMasterVolumeRange.lo, kMasterVolumeRange.hi, kMasterVolumeRange.step};
   }
 }
 

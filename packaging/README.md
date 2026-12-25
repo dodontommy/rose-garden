@@ -10,7 +10,10 @@ The release zip and what checks it (docs/spec/launcher.md, "The release").
   github.com/elripalda/RecompLauncher and its SHA-256. The schema itself is not kept here: that repository is under
   GPL-3.0, and this one holds nothing under the GPL. The build fetches the pinned file into
   `build/release/package/` (as it fetches SDL), and the self-test's `manifest-valid` step checks the zip's
-  manifest against it; the release workflow checks it again with Python's `jsonschema`.
+  manifest against it; the release workflow checks it again with Python's `jsonschema`. The manifest's page for the
+  launcher (`config`, `settings`, each ROM set's `dumps`) is held against the program as well, by `manifest-valid` and
+  the self-test's group `launcher-settings` (`app/src/launcher_page.h`): a setting changed in `app/src/settings.*`
+  is changed in `recomplauncher.json` too, or they fail.
 
 - `linux/build.py`: the Linux x86_64 build, in a Docker container of Ubuntu 22.04 (`linux/Dockerfile`, its base
   image pinned by digest), so it needs no glibc newer than 2.35: `uv run python packaging/linux/build.py [--compiler

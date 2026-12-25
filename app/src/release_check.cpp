@@ -7,6 +7,7 @@
 #include <iterator>
 
 #include "app.h"
+#include "launcher_page.h"
 #include "miniz.h"
 #include "replay.h"
 #include "settings.h"
@@ -1017,6 +1018,8 @@ std::vector<std::string> manifest_problems(const json::Value &m) {
   }
   for (const auto &[id, in] : inputs)
     if (listed[id] != 1) out.push_back("the input " + id + " is not one game's own (Easy Setup would ask for it on every game)");
+  // The game's page: its settings, the program's own, and each set's known good copy (launcher_page.h).
+  for (std::string &p : launcher_page_problems(m)) out.push_back("the launcher's page: " + p);
   return out;
 }
 

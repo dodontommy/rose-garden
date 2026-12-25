@@ -408,3 +408,8 @@ clip-button-blk-same
 clip-button-pink-play
 clip-button-pink-replay
 clip-button-pink-same
+launcher-settings-manifest
+launcher-settings-own-file
+launcher-settings-empty-file
+launcher-settings-start
+launcher-dumps

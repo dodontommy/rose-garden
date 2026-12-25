@@ -214,6 +214,10 @@ if(NOT rg_schema_hash STREQUAL RG_SCHEMA_SHA256)
 endif()
 string(REPLACE ";" "\n" rg_pin_text "${RG_SCHEMA_PIN}")
 file(WRITE ${RG_PACKAGE_DIR}/recomplauncher.schema.source "${rg_pin_text}\n")
+# The launcher's manifest beside the schema on every system (the Windows zip carries it too, but the self-test's group
+# `launcher-settings` reads it here). configure_file runs CMake again whenever the manifest changes, so the copy is
+# current with no release zip made as well (a Windows build without the Visual C++ runtime makes none).
+configure_file(${PROJECT_SOURCE_DIR}/recomplauncher.json ${RG_PACKAGE_DIR}/recomplauncher.json COPYONLY)
 
 # SLJIT's source, as runner/recomp fetched it: its licence goes into the release's licences/.
 FetchContent_GetProperties(sljit SOURCE_DIR rg_sljit_src)

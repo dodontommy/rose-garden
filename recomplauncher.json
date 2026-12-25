@@ -19,6 +19,13 @@
         {
           "type": "folder"
         }
+      ],
+      "dumps": [
+        {
+          "name": "MAME 0.289 Ibara set",
+          "size": 33869820,
+          "crc32": "0e95d335"
+        }
       ]
     },
     {
@@ -36,6 +43,13 @@
         {
           "type": "folder"
         }
+      ],
+      "dumps": [
+        {
+          "name": "MAME 0.289 Ibara Kuro Black Label set",
+          "size": 41953375,
+          "crc32": "385aa1cf"
+        }
       ]
     },
     {
@@ -52,6 +66,13 @@
         },
         {
           "type": "folder"
+        }
+      ],
+      "dumps": [
+        {
+          "name": "MAME 0.289 Pink Sweets set",
+          "size": 43155581,
+          "crc32": "ea5c10a0"
         }
       ]
     }
@@ -71,6 +92,511 @@
       "--rom=pinkswts={input:rom-pinkswts}"
     ]
   },
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [
+        {
+          "path": "{data}/settings.toml"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "orientation",
+      "label": "Screen orientation",
+      "help": "For a monitor on its side.",
+      "group": "Display",
+      "advanced": false,
+      "choices": [
+        {
+          "label": "Upright",
+          "set": {
+            "display/rotation": "0"
+          }
+        },
+        {
+          "label": "Rotated, top left",
+          "set": {
+            "display/rotation": "90"
+          }
+        },
+        {
+          "label": "Upside down",
+          "set": {
+            "display/rotation": "180"
+          }
+        },
+        {
+          "label": "Rotated, top right",
+          "set": {
+            "display/rotation": "270"
+          }
+        }
+      ],
+      "defaults": {
+        "display/rotation": "0"
+      }
+    },
+    {
+      "id": "scaling",
+      "label": "Scaling",
+      "help": "Fit fills the height, Whole number keeps pixels even and Stretch fills the screen.",
+      "group": "Display",
+      "advanced": false,
+      "choices": [
+        {
+          "label": "Fit",
+          "set": {
+            "display/scaling": "\"fit\""
+          }
+        },
+        {
+          "label": "Whole number",
+          "set": {
+            "display/scaling": "\"integer\""
+          }
+        },
+        {
+          "label": "Stretch",
+          "set": {
+            "display/scaling": "\"stretch\""
+          }
+        }
+      ],
+      "defaults": {
+        "display/scaling": "\"fit\""
+      }
+    },
+    {
+      "id": "smoothing",
+      "label": "Smoothing",
+      "help": "Softens the pixels.",
+      "group": "Display",
+      "advanced": false,
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "display/smoothing": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "display/smoothing": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "display/smoothing": "false"
+      }
+    },
+    {
+      "id": "filter",
+      "label": "Filter",
+      "help": "Scanlines or the look of an arcade monitor.",
+      "group": "Display",
+      "advanced": false,
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "display/filter": "\"off\""
+          }
+        },
+        {
+          "label": "Scanlines",
+          "set": {
+            "display/filter": "\"scanlines\""
+          }
+        },
+        {
+          "label": "Arcade monitor",
+          "set": {
+            "display/filter": "\"crt\""
+          }
+        }
+      ],
+      "defaults": {
+        "display/filter": "\"off\""
+      }
+    },
+    {
+      "id": "filter_strength",
+      "label": "Filter strength",
+      "help": "Higher makes the lines stronger.",
+      "group": "Display",
+      "advanced": false,
+      "slider": {
+        "key": "display/filter_strength",
+        "min": 10,
+        "max": 100,
+        "step": 10,
+        "format": "%d"
+      },
+      "defaults": {
+        "display/filter_strength": "60"
+      }
+    },
+    {
+      "id": "brightness",
+      "label": "Brightness",
+      "help": "From 50% up to 150%, where 100% is the board's own picture.",
+      "group": "Display",
+      "advanced": false,
+      "slider": {
+        "key": "display/brightness",
+        "min": 50,
+        "max": 150,
+        "step": 5,
+        "format": "%d"
+      },
+      "defaults": {
+        "display/brightness": "100"
+      }
+    },
+    {
+      "id": "side_panels",
+      "label": "Side panels",
+      "help": "Fills the sides of a wide screen.",
+      "group": "Display",
+      "advanced": false,
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "display/side_panels": "\"off\""
+          }
+        },
+        {
+          "label": "Plain",
+          "set": {
+            "display/side_panels": "\"plain\""
+          }
+        },
+        {
+          "label": "Art",
+          "set": {
+            "display/side_panels": "\"art\""
+          }
+        }
+      ],
+      "defaults": {
+        "display/side_panels": "\"art\""
+      }
+    },
+    {
+      "id": "window",
+      "label": "Display mode",
+      "help": "A window, the whole screen without borders, or the screen to the game alone.",
+      "group": "Display",
+      "advanced": false,
+      "choices": [
+        {
+          "label": "Window",
+          "set": {
+            "display/window": "\"window\""
+          }
+        },
+        {
+          "label": "Borderless",
+          "set": {
+            "display/window": "\"borderless\""
+          }
+        },
+        {
+          "label": "Exclusive",
+          "set": {
+            "display/window": "\"exclusive\""
+          }
+        }
+      ],
+      "defaults": {
+        "display/window": "\"borderless\""
+      }
+    },
+    {
+      "id": "vsync",
+      "label": "Vertical sync",
+      "help": "Stops tearing, and the game's speed is not affected.",
+      "group": "Display",
+      "advanced": false,
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "display/vsync": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "display/vsync": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "display/vsync": "true"
+      }
+    },
+    {
+      "id": "enemy_bullets",
+      "label": "Enemy bullets",
+      "help": "Outline rings every enemy bullet in lime green and Colour turns each one violet, while play, scores and replays stay the same.",
+      "group": "Display",
+      "advanced": false,
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "display/enemy_bullets": "\"off\""
+          }
+        },
+        {
+          "label": "Outline",
+          "set": {
+            "display/enemy_bullets": "\"outline\""
+          }
+        },
+        {
+          "label": "Colour",
+          "set": {
+            "display/enemy_bullets": "\"colour\""
+          }
+        }
+      ],
+      "defaults": {
+        "display/enemy_bullets": "\"off\""
+      }
+    },
+    {
+      "id": "master_volume",
+      "label": "Master volume",
+      "help": "Game and menu sound.",
+      "group": "Sound",
+      "advanced": false,
+      "slider": {
+        "key": "sound/master_volume",
+        "min": 0,
+        "max": 100,
+        "step": 5,
+        "format": "%d"
+      },
+      "defaults": {
+        "sound/master_volume": "80"
+      }
+    },
+    {
+      "id": "volume_ibara",
+      "label": "Game volume (Ibara)",
+      "help": "For Ibara only, where at 100% every game is equally loud.",
+      "group": "Sound",
+      "advanced": false,
+      "slider": {
+        "key": "game.ibara/volume",
+        "min": 50,
+        "max": 150,
+        "step": 5,
+        "format": "%d"
+      },
+      "defaults": {
+        "game.ibara/volume": "100"
+      }
+    },
+    {
+      "id": "volume_ibarablk",
+      "label": "Game volume (Ibara Kuro Black Label)",
+      "help": "For Ibara Kuro Black Label only, where at 100% every game is equally loud.",
+      "group": "Sound",
+      "advanced": false,
+      "slider": {
+        "key": "game.ibarablk/volume",
+        "min": 50,
+        "max": 150,
+        "step": 5,
+        "format": "%d"
+      },
+      "defaults": {
+        "game.ibarablk/volume": "100"
+      }
+    },
+    {
+      "id": "volume_pinkswts",
+      "label": "Game volume (Pink Sweets: Ibara Sorekara)",
+      "help": "For Pink Sweets: Ibara Sorekara only, where at 100% every game is equally loud.",
+      "group": "Sound",
+      "advanced": false,
+      "slider": {
+        "key": "game.pinkswts/volume",
+        "min": 50,
+        "max": 150,
+        "step": 5,
+        "format": "%d"
+      },
+      "defaults": {
+        "game.pinkswts/volume": "100"
+      }
+    },
+    {
+      "id": "free_play",
+      "label": "Free play",
+      "help": "Start adds a coin for you.",
+      "group": "Controls",
+      "advanced": false,
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "controls/free_play": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "controls/free_play": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "controls/free_play": "false"
+      }
+    },
+    {
+      "id": "cpu_timing",
+      "label": "CPU timing",
+      "help": "Busy scenes slow down as on the arcade board, and Off is MAME's interpreter timing.",
+      "group": "Game",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "game/cpu_timing": "\"interpreter\""
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "game/cpu_timing": "\"cache\""
+          }
+        }
+      ],
+      "defaults": {
+        "game/cpu_timing": "\"cache\""
+      }
+    },
+    {
+      "id": "cpu_engine",
+      "label": "CPU engine",
+      "help": "The recompiler where the system allows it, or the interpreter always, and the game is the same either way.",
+      "group": "Game",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "Recompiler",
+          "set": {
+            "game/cpu_engine": "\"auto\""
+          }
+        },
+        {
+          "label": "Interpreter",
+          "set": {
+            "game/cpu_engine": "\"interpreter\""
+          }
+        }
+      ],
+      "defaults": {
+        "game/cpu_engine": "\"auto\""
+      }
+    },
+    {
+      "id": "run_ahead",
+      "label": "Run-ahead",
+      "help": "Shows a press 1 or 2 frames sooner with the same game, on a fast computer.",
+      "group": "Game",
+      "advanced": false,
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "game/run_ahead": "0"
+          }
+        },
+        {
+          "label": "1 frame",
+          "set": {
+            "game/run_ahead": "1"
+          }
+        },
+        {
+          "label": "2 frames",
+          "set": {
+            "game/run_ahead": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "game/run_ahead": "0"
+      }
+    },
+    {
+      "id": "ghost",
+      "label": "Ghost",
+      "help": "Your best straight run, shown faint beside yours and in step with it.",
+      "group": "Game",
+      "advanced": false,
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "game/ghost": "\"off\""
+          }
+        },
+        {
+          "label": "My best run",
+          "set": {
+            "game/ghost": "\"best\""
+          }
+        }
+      ],
+      "defaults": {
+        "game/ghost": "\"off\""
+      }
+    },
+    {
+      "id": "gadget_layout",
+      "label": "Layout",
+      "help": "Small panels beside the game, in play and in replays.",
+      "group": "Gadgets",
+      "advanced": false,
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "gadgets/layout": "\"off\""
+          }
+        },
+        {
+          "label": "Compact",
+          "set": {
+            "gadgets/layout": "\"compact\""
+          }
+        },
+        {
+          "label": "Full",
+          "set": {
+            "gadgets/layout": "\"full\""
+          }
+        }
+      ],
+      "defaults": {
+        "gadgets/layout": "\"full\""
+      }
+    }
+  ],
   "saves": [
     "{data}/settings.toml"
   ],

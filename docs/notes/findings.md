@@ -3453,3 +3453,51 @@ The program's side of the clip engine (`app_clips.cpp`; the engine, `clip.*`, as
   (`shadow_in_test_`), `clip_inputs` and `collect_clips` return at once with no clip asked for. GUESS: other groups'
   load beside it; the clip-button groups' encoders take every core, so they now also wait for `input-delay`
   (`app/selftest-groups.txt`), which on the gate ends before `gadgets` anyway. NOT VERIFIED on Windows from here.
+
+## The launcher's page (the `launcher-page` task, 2026-12-24)
+
+`recomplauncher.json` now has `config`, `settings` and `dumps` on each ROM set's input (`app/src/launcher_page.h`). What
+the page offers, its words, groups and order are the program's own Settings: Display (orientation, scaling, smoothing,
+filter, filter strength, brightness, side panels, display mode, vertical sync, enemy bullets), Sound (master volume, and
+each game's volume), Controls (free play), Game (CPU timing and CPU engine, both advanced; run-ahead; the ghost, off or
+the best run), Gadgets (layout). Not offered: the screen and the gadgets' screen (found by name and place), bindings and
+the screenshot key (pressed), the ghost file (picked), each gadget's place, latency, menu sounds, clips, language.
+
+- **The pinned schema against the task's text.** RecompLauncher's schema at the commit `packaging/schema.pin` names
+  (39e0b4fd6829) takes `config[].file` as a list of places, `[{"path": "{data}/settings.toml"}]`, not a string; the
+  manifest follows the schema, which `manifest-valid` checks. A value in `set`, `defaults` and `when` is a string written
+  as given, so a TOML string keeps its quotes (`"\"borderless\""`) and a number or a switch is `"60"`, `"true"`.
+- **A slider's `format` is how the value is written**, not only shown (the schema's words): every slider is `"%d"`, as
+  the program reads whole numbers; `"%d%%"` would write `60%`. The program reads a number with a fraction (`100.0`) to
+  the nearest whole one as well.
+- **`when` takes one value a key**, so the program's greying of filter strength while the filter is off ("any but off")
+  cannot be said: no row has a `when`.
+- **`dumps`' name.** The task's guide shows it as "Matches the verified NAME"; the pinned schema's description says
+  "Matches the verified <name> disc". The names, "MAME 0.289 Ibara set", "... Ibara Kuro Black Label set", "... Pink
+  Sweets set", read well in the first. NOT VERIFIED which the launcher shows now. The sizes and CRC-32s are of the whole
+  zips (TorrentZips of the sets as MAME 0.289 names their files); on the Mac the self-test's three sets are such
+  TorrentZips (their comment's CRC-32 of the central directory checked) and match all three.
+- **Each game's volume** is in `[game.<id>]` (`volume`), so its key is `game.ibara/volume`. GUESS: the launcher takes
+  what is before the last `/` as the table's name and writes `[game.ibara]` when the file lacks it; NOT VERIFIED with the
+  launcher. The program reads the table's name in quotes too (`["game.ibara"]`), and a key with its table outside any
+  table (`game.ibara.volume = 120`).
+- **What the program copes with** (`settings_from_text`): CRLF, a UTF-8 byte order mark, quoted table names and keys,
+  literal strings, a key the file lacks (its default: a file the launcher made alone leaves the first-start guide to
+  come), a number out of range (to the nearest end or step, as before), a word it does not know (its default, as
+  before). The program writes the whole file again whenever a setting changes in its menus: what the launcher wrote is
+  kept as values, but a comment or an unknown key the launcher (or a person) added is not. The launcher edits the file
+  while the program is not running; an edit while it runs is overwritten by the program's next save.
+- **One source for the numbers**: the choices' words (`kWindowValues`...) and the sliders' limits
+  (`kBrightnessRange`...) are in `settings.h`, used by the file's reading and writing and by the Settings page; the
+  self-test finds the program's whole-number choices (orientation, run-ahead) by writing every number from -1000 to 1000
+  into a file and reading back what the program keeps, and the defaults from the file the program writes for
+  `Settings{}`. The help lines are one sentence each, as the guide asks: where the program's note has two, joined.
+- **The steps** (group `launcher-settings`): `launcher-settings-manifest`, `-own-file`, `-empty-file`, `-start`,
+  `launcher-dumps`; `manifest-valid` checks the page as well. With the manifest broken on purpose (brightness up to 160,
+  a choice's word changed, a choice left out) the first three failed, naming each; put back, they pass. Tried on the
+  Mac (Apple Clang) only; Windows and Linux are the gate's.
+- **The gate's Windows run (2026-12-24)** failed the group's four manifest steps: `recomplauncher.json` was not in
+  `build/release/package/` there, as only the Mac and Linux build rules copied it there (the Windows rule packs it into
+  the zip alone). `app/CMakeLists.txt` now copies it there on every system at configure time (`configure_file`, so a
+  changed manifest runs CMake again), and the step says so plainly when the file is missing. NOT VERIFIED on Windows
+  from here (the Mac had the copy all along).

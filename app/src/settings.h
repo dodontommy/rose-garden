@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "controls.h"
 #include "strings.h"
@@ -117,12 +118,43 @@ struct Settings {
   static constexpr int kLatencies[4] = {30, 50, 80, 120};
 };
 
+// The words settings.toml keeps for each choice, in the order of its enum (or false, true). The file is read and
+// written with these, and RecompLauncher's page for the game (recomplauncher.json `settings`, launcher_page.h) offers
+// the same, which its self-test holds against these.
+inline constexpr const char *kWindowValues[3] = {"window", "borderless", "exclusive"};
+inline constexpr const char *kScalingValues[3] = {"fit", "integer", "stretch"};
+inline constexpr const char *kFilterValues[3] = {"off", "scanlines", "crt"};
+inline constexpr const char *kPanelValues[3] = {"off", "plain", "art"};
+inline constexpr const char *kBulletValues[3] = {"off", "outline", "colour"};
+inline constexpr const char *kLayoutValues[3] = {"off", "compact", "full"};
+inline constexpr const char *kGhostValues[3] = {"off", "best", "file"};
+inline constexpr const char *kCpuTimingValues[2] = {"interpreter", "cache"};  // Settings::cpu_cache_timing false, true
+inline constexpr const char *kCpuEngineValues[2] = {"interpreter", "auto"};   // Settings::cpu_engine_auto false, true
+
+// A number set on a slider: its least and greatest value and the step the Settings page moves it by.
+struct SettingRange {
+  int lo, hi, step;
+};
+inline constexpr SettingRange kFilterStrengthRange{10, 100, 10};
+inline constexpr SettingRange kBrightnessRange{50, 150, 5};
+inline constexpr SettingRange kMasterVolumeRange{0, 100, 5};
+inline constexpr SettingRange kGameVolumeRange{50, 150, 5};
+
 std::filesystem::path settings_path(const std::filesystem::path &data_dir);
 
 // Reads settings.toml. A missing file gives the defaults; an unreadable line is skipped and named in `warning`.
+// What another program (RecompLauncher's page, a person) wrote there is read as well: CRLF line ends, a UTF-8 byte
+// order mark, a table's name in quotes, a key given with its table (display.window = ...) outside any table, a literal
+// string ('...'), a whole number written with a fraction (100.0); a number out of range is brought to the nearest the
+// program offers, an unknown word leaves the default.
 Settings load_settings(const std::filesystem::path &data_dir, std::string &warning);
 
 // Writes it whole, through a temporary file. Returns an error text, or an empty string.
 std::string save_settings(const std::filesystem::path &data_dir, const Settings &s);
+
+// The same two without the file: settings.toml's text read (`bad_lines`: the numbers of the lines that could not be
+// read), and the text written.
+Settings settings_from_text(const std::string &text, std::vector<int> &bad_lines);
+std::string settings_text(const Settings &s);
 
 }  // namespace rg

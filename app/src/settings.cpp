@@ -4,6 +4,7 @@
 #include <charconv>
 #include <fstream>
 #include <initializer_list>
+#include <iterator>
 #include <set>
 #include <sstream>
 #include <vector>
@@ -72,6 +73,14 @@ Value parse_value(const std::string &raw) {
     if (parse_string(t, 0, v.s) != std::string::npos) v.type = Value::Type::kString;  // else unterminated
     return v;
   }
+  if (t[0] == '\'') {  // a literal string: everything up to the next ', no escapes
+    const size_t close = t.find('\'', 1);
+    if (close != std::string::npos) {
+      v.s = t.substr(1, close - 1);
+      v.type = Value::Type::kString;
+    }
+    return v;
+  }
   const size_t hash = t.find('#');
   if (hash != std::string::npos) t = trim(t.substr(0, hash));
   if (t == "true" || t == "false") {
@@ -79,11 +88,22 @@ Value parse_value(const std::string &raw) {
     v.b = t == "true";
     return v;
   }
+  if (!t.empty() && t[0] == '+') t.erase(0, 1);
   long long n = 0;
   const auto [end, ec] = std::from_chars(t.data(), t.data() + t.size(), n);
   if (ec == std::errc() && end == t.data() + t.size()) {
     v.type = Value::Type::kInt;
     v.i = n;
+    return v;
+  }
+  // A number with a fraction (100.0, 52.5), as a slider elsewhere may write one: to the nearest whole number, a half
+  // away from zero. Read by hand, as the system's locale must not decide what the decimal point is.
+  if (ec == std::errc() && end < t.data() + t.size() && *end == '.') {
+    const char *f = end + 1, *stop = t.data() + t.size();
+    if (f == stop || std::any_of(f, stop, [](char c) { return c < '0' || c > '9'; })) return v;
+    const bool negative = t[0] == '-';
+    v.type = Value::Type::kInt;
+    v.i = n + (*f >= '5' ? (negative ? -1 : 1) : 0);
   }
   return v;
 }
@@ -150,32 +170,73 @@ int pick(const std::string &s, std::initializer_list<const char *> names) {
   }
   return -1;
 }
+template <size_t N>
+int pick_of(const std::string &s, const char *const (&names)[N]) {
+  for (size_t i = 0; i < N; ++i)
+    if (s == names[i]) return static_cast<int>(i);
+  return -1;
+}
+
+// A number to the nearest `step` of `r`'s, within it.
+int in_range(long long v, const SettingRange &r) {
+  const long long half = r.step / 2;
+  const long long stepped = (v >= 0 ? (v + half) / r.step : -((-v + half) / r.step)) * r.step;
+  return static_cast<int>(std::clamp<long long>(stepped, r.lo, r.hi));
+}
+
+// A table's name or a key as written: without the spaces round it and the quotes TOML allows about each part.
+std::string bare(const std::string &s) {
+  std::string out;
+  for (const char c : trim(s))
+    if (c != '"' && c != '\'') out += c;
+  return out;
+}
 
 }  // namespace
 
 std::filesystem::path settings_path(const std::filesystem::path &data_dir) { return data_dir / "settings.toml"; }
 
 Settings load_settings(const std::filesystem::path &data_dir, std::string &warning) {
-  Settings s;
   std::ifstream in(settings_path(data_dir), std::ios::binary);
-  if (!in) return s;
-  std::string section, line;
-  std::vector<std::string> bad;
+  if (!in) return Settings{};
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  std::vector<int> bad;
+  Settings s = settings_from_text(text, bad);
+  if (!bad.empty()) {
+    warning = path_to_utf8(settings_path(data_dir)) + ": line";
+    if (bad.size() > 1) warning += "s";
+    for (size_t i = 0; i < bad.size(); ++i) warning += (i ? ", " : " ") + std::to_string(bad[i]);
+    warning += " could not be read; the default is used there";
+  }
+  return s;
+}
+
+Settings settings_from_text(const std::string &text, std::vector<int> &bad) {
+  Settings s;
+  std::istringstream in(text);
+  std::string table, line;
   bool window_given = false;
   for (int n = 1; std::getline(in, line); ++n) {
+    if (n == 1 && line.rfind("\xEF\xBB\xBF", 0) == 0) line.erase(0, 3);  // a UTF-8 byte order mark
     line = trim(line);
     if (line.empty() || line[0] == '#') continue;
     if (line[0] == '[') {
       const size_t close = line.find(']');
-      section = close == std::string::npos ? "" : trim(line.substr(1, close - 1));
+      table = close == std::string::npos ? "" : bare(line.substr(1, close - 1));
       continue;
     }
     const size_t eq = line.find('=');
     if (eq == std::string::npos) {
-      bad.push_back(std::to_string(n));
+      bad.push_back(n);
       continue;
     }
-    const std::string key = section + "." + trim(line.substr(0, eq));
+    // A key outside every table may name its table itself (display.window = "window"), as TOML allows.
+    std::string section = table, name = bare(line.substr(0, eq));
+    if (section.empty() && name.find('.') != std::string::npos) {
+      section = name.substr(0, name.rfind('.'));
+      name = name.substr(name.rfind('.') + 1);
+    }
+    const std::string key = section + "." + name;
     const Value v = parse_value(line.substr(eq + 1));
     using T = Value::Type;
     bool used = true;
@@ -192,19 +253,19 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
     } else if (key == "display.fullscreen" && v.type == T::kBool) {
       // The first versions' switch: kept for a file they wrote, unless the file says `window` as well.
       if (!window_given) s.window = v.b ? WindowMode::kBorderless : WindowMode::kWindowed;
-    } else if (key == "display.window" && v.type == T::kString && pick(v.s, {"window", "borderless", "exclusive"}) >= 0) {
-      s.window = static_cast<WindowMode>(pick(v.s, {"window", "borderless", "exclusive"}));
+    } else if (key == "display.window" && v.type == T::kString && pick_of(v.s, kWindowValues) >= 0) {
+      s.window = static_cast<WindowMode>(pick_of(v.s, kWindowValues));
       window_given = true;
-    } else if (key == "display.scaling" && v.type == T::kString && pick(v.s, {"fit", "integer", "stretch"}) >= 0) {
-      s.scaling = static_cast<Scaling>(pick(v.s, {"fit", "integer", "stretch"}));
+    } else if (key == "display.scaling" && v.type == T::kString && pick_of(v.s, kScalingValues) >= 0) {
+      s.scaling = static_cast<Scaling>(pick_of(v.s, kScalingValues));
     } else if (key == "display.smoothing" && v.type == T::kBool) {
       s.smoothing = v.b;
-    } else if (key == "display.filter" && v.type == T::kString && pick(v.s, {"off", "scanlines", "crt"}) >= 0) {
-      s.filter = static_cast<Filter>(pick(v.s, {"off", "scanlines", "crt"}));
+    } else if (key == "display.filter" && v.type == T::kString && pick_of(v.s, kFilterValues) >= 0) {
+      s.filter = static_cast<Filter>(pick_of(v.s, kFilterValues));
     } else if (key == "display.filter_strength" && v.type == T::kInt) {
-      s.filter_strength = static_cast<int>(std::clamp<long long>((v.i + 5) / 10 * 10, 10, 100));
+      s.filter_strength = in_range(v.i, kFilterStrengthRange);
     } else if (key == "display.brightness" && v.type == T::kInt) {
-      s.brightness = static_cast<int>(std::clamp<long long>((v.i + 2) / 5 * 5, 50, 150));
+      s.brightness = in_range(v.i, kBrightnessRange);
     } else if (key == "display.screen" && v.type == T::kString && pick(v.s, {"auto", "chosen"}) >= 0) {
       s.screen.automatic = v.s == "auto";
     } else if (key == "display.screen_name" && v.type == T::kString) {
@@ -221,13 +282,12 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
       s.screen.same_name = static_cast<int>(std::clamp<long long>(v.i, 0, 64));
     } else if (key == "display.vsync" && v.type == T::kBool) {
       s.vsync = v.b;
-    } else if (key == "display.side_panels" && v.type == T::kString && pick(v.s, {"off", "plain", "art"}) >= 0) {
-      s.side_panels = static_cast<SidePanels>(pick(v.s, {"off", "plain", "art"}));
-    } else if (key == "display.enemy_bullets" && v.type == T::kString &&
-               pick(v.s, {"off", "outline", "colour"}) >= 0) {
-      s.enemy_bullets = static_cast<EnemyBullets>(pick(v.s, {"off", "outline", "colour"}));
-    } else if (key == "gadgets.layout" && v.type == T::kString && pick(v.s, {"off", "compact", "full"}) >= 0) {
-      s.gadget_layout = static_cast<GadgetLayout>(pick(v.s, {"off", "compact", "full"}));
+    } else if (key == "display.side_panels" && v.type == T::kString && pick_of(v.s, kPanelValues) >= 0) {
+      s.side_panels = static_cast<SidePanels>(pick_of(v.s, kPanelValues));
+    } else if (key == "display.enemy_bullets" && v.type == T::kString && pick_of(v.s, kBulletValues) >= 0) {
+      s.enemy_bullets = static_cast<EnemyBullets>(pick_of(v.s, kBulletValues));
+    } else if (key == "gadgets.layout" && v.type == T::kString && pick_of(v.s, kLayoutValues) >= 0) {
+      s.gadget_layout = static_cast<GadgetLayout>(pick_of(v.s, kLayoutValues));
     } else if (key == "gadgets.speed" && v.type == T::kBool) {
       s.gadget_speed = v.b;
     } else if (key == "gadgets.inputs" && v.type == T::kBool) {
@@ -264,14 +324,14 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
                                         : s.gadget_screen.y) = n;
     } else if (key == "gadgets.screen_same_name" && v.type == T::kInt) {
       s.gadget_screen.same_name = static_cast<int>(std::clamp<long long>(v.i, 0, 64));
-    } else if (key == "game.cpu_timing" && v.type == T::kString && pick(v.s, {"interpreter", "cache"}) >= 0) {
-      s.cpu_cache_timing = v.s == "cache";
+    } else if (key == "game.cpu_timing" && v.type == T::kString && pick_of(v.s, kCpuTimingValues) >= 0) {
+      s.cpu_cache_timing = pick_of(v.s, kCpuTimingValues) == 1;
     } else if (key == "game.run_ahead" && v.type == T::kInt) {
       s.run_ahead = static_cast<int>(std::clamp<long long>(v.i, 0, 2));
-    } else if (key == "game.ghost" && v.type == T::kString && pick(v.s, {"off", "best", "file"}) >= 0) {
-      s.ghost = static_cast<GhostChoice>(pick(v.s, {"off", "best", "file"}));
-    } else if (key == "game.cpu_engine" && v.type == T::kString && pick(v.s, {"auto", "interpreter"}) >= 0) {
-      s.cpu_engine_auto = v.s == "auto";
+    } else if (key == "game.ghost" && v.type == T::kString && pick_of(v.s, kGhostValues) >= 0) {
+      s.ghost = static_cast<GhostChoice>(pick_of(v.s, kGhostValues));
+    } else if (key == "game.cpu_engine" && v.type == T::kString && pick_of(v.s, kCpuEngineValues) >= 0) {
+      s.cpu_engine_auto = pick_of(v.s, kCpuEngineValues) == 1;
     } else if (key == "controls.screenshot_key" && v.type == T::kString) {
       // The first versions' one screenshot key (and pad button, below): kept for a file they wrote.
       s.controls.bind[bind_index(Sys::kScreenshot)].keys = inputs_of({v.s});
@@ -291,7 +351,7 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
       if (part == 1) b.pad = inputs_of(v.list);
       if (part == 2) b.rate = nearest_rate(v.i);
     } else if (key == "sound.master_volume" && v.type == T::kInt) {
-      s.master_volume = static_cast<int>(std::clamp<long long>(v.i, 0, 100));
+      s.master_volume = static_cast<int>(std::clamp<long long>(v.i, kMasterVolumeRange.lo, kMasterVolumeRange.hi));
     } else if (key == "sound.latency_ms" && v.type == T::kInt) {
       int best = Settings::kLatencies[0];
       for (const int l : Settings::kLatencies)
@@ -308,7 +368,7 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
     } else if (section.rfind("game.", 0) == 0 && key == section + ".ghost_file" && v.type == T::kString) {
       if (!v.s.empty()) s.ghost_name[section.substr(5)] = v.s;
     } else if (section.rfind("game.", 0) == 0 && key == section + ".volume" && v.type == T::kInt) {
-      s.game_volume[section.substr(5)] = static_cast<int>(std::clamp<long long>((v.i + 2) / 5 * 5, 50, 150));
+      s.game_volume[section.substr(5)] = in_range(v.i, kGameVolumeRange);
     } else if (key == "clips.length" && v.type == T::kInt) {
       // The nearest of the lengths offered.
       int best = Settings::kClipLengths[0];
@@ -324,7 +384,7 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
     } else {
       used = v.type != T::kNone;  // a key of a later version: kept quiet
     }
-    if (!used) bad.push_back(std::to_string(n));
+    if (!used) bad.push_back(n);
   }
   // A screen chosen with nothing to know it by again is Automatic.
   if (!s.screen.automatic && s.screen.name.empty() && (s.screen.w <= 0 || s.screen.h <= 0)) s.screen = ScreenChoice{};
@@ -332,16 +392,10 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
   if (!s.gadget_screen.automatic && s.gadget_screen.name.empty() && (s.gadget_screen.w <= 0 || s.gadget_screen.h <= 0))
     s.gadget_screen = ScreenChoice{};
   if (s.gadget_screen.automatic) s.gadget_screen = ScreenChoice{};
-  if (!bad.empty()) {
-    warning = path_to_utf8(settings_path(data_dir)) + ": line";
-    if (bad.size() > 1) warning += "s";
-    for (size_t i = 0; i < bad.size(); ++i) warning += (i ? ", " : " ") + bad[i];
-    warning += " could not be read; the default is used there";
-  }
   return s;
 }
 
-std::string save_settings(const std::filesystem::path &data_dir, const Settings &s) {
+std::string settings_text(const Settings &s) {
   std::ostringstream o;
   o << "# Rose Garden's settings. The program writes this file whenever a setting changes in its menus.\n\n";
   o << "[general]\n";
@@ -351,10 +405,10 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   o << "practice_told = " << (s.practice_told ? "true" : "false")
     << "  # the Practice page has said that a practice credit is Casual\n\n";
   o << "[display]\n";
-  const char *windows[] = {"window", "borderless", "exclusive"};
-  const char *scalings[] = {"fit", "integer", "stretch"};
-  const char *filters[] = {"off", "scanlines", "crt"};
-  const char *panels[] = {"off", "plain", "art"};
+  const auto &windows = kWindowValues;
+  const auto &scalings = kScalingValues;
+  const auto &filters = kFilterValues;
+  const auto &panels = kPanelValues;
   o << "rotation = " << s.rotation << "  # degrees clockwise: 0, 90, 180 or 270\n";
   o << "scaling = " << quoted(scalings[static_cast<int>(s.scaling)]) << "  # fit, integer or stretch\n";
   o << "smoothing = " << (s.smoothing ? "true" : "false") << "\n";
@@ -375,11 +429,11 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   }
   o << "vsync = " << (s.vsync ? "true" : "false") << "\n";
   o << "side_panels = " << quoted(panels[static_cast<int>(s.side_panels)]) << "  # off, plain or art\n";
-  const char *bullet_marks[] = {"off", "outline", "colour"};
+  const auto &bullet_marks = kBulletValues;
   o << "enemy_bullets = " << quoted(bullet_marks[static_cast<int>(s.enemy_bullets)])
     << "  # off, outline or colour: the marks over the enemy bullets\n\n";
   o << "[gadgets]\n";
-  const char *layouts[] = {"off", "compact", "full"};
+  const auto &layouts = kLayoutValues;
   const char *sides[] = {"left", "right"};
   o << "layout = " << quoted(layouts[static_cast<int>(s.gadget_layout)]) << "  # off, compact or full\n";
   o << "speed = " << (s.gadget_speed ? "true" : "false") << "\n";
@@ -409,15 +463,15 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   }
   o << "\n";
   o << "[game]\n";
-  o << "cpu_timing = " << quoted(s.cpu_cache_timing ? "cache" : "interpreter")
+  o << "cpu_timing = " << quoted(kCpuTimingValues[s.cpu_cache_timing ? 1 : 0])
     << "  # cache: the CPU's cache timing; interpreter: MAME's interpreter's. From the next credit\n";
-  o << "cpu_engine = " << quoted(s.cpu_engine_auto ? "auto" : "interpreter")
+  o << "cpu_engine = " << quoted(kCpuEngineValues[s.cpu_engine_auto ? 1 : 0])
     << "  # auto: the recompiler where the system allows it, else the interpreter; interpreter: always it. The same\n"
        "# game either way. From the next credit\n";
   o << "run_ahead = " << s.run_ahead
     << "  # 0, 1 or 2: frames the board runs ahead of the picture, so a press is seen sooner. The same game\n";
   {
-    const char *ghosts[] = {"off", "best", "file"};
+    const auto &ghosts = kGhostValues;
     o << "ghost = " << quoted(ghosts[static_cast<int>(s.ghost)])
       << "  # off; best: the best straight run kept of the game; file: the ghost file chosen for it\n\n";
   }
@@ -468,6 +522,10 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   o << "[menu]\n";
   o << "title_index = " << s.title_index << "\n";
   o << "settings_tab = " << s.settings_tab << "\n";
+  return o.str();
+}
+
+std::string save_settings(const std::filesystem::path &data_dir, const Settings &s) {
   const std::filesystem::path path = settings_path(data_dir);
   std::error_code ec;
   std::filesystem::create_directories(data_dir, ec);
@@ -475,7 +533,7 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   temp += ".new";
   {
     std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-    const std::string text = o.str();
+    const std::string text = settings_text(s);
     out.write(text.data(), static_cast<std::streamsize>(text.size()));
     out.close();
     if (!out) return format(tr(S::kIoCannotWrite), {path_to_utf8(temp)});

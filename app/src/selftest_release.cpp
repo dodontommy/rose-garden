@@ -264,7 +264,10 @@ std::string manifest_note(const std::optional<json::Value> &manifest, const std:
                 "required ROM set input (a zip or a folder, labelled with the game and the file) and its "
                 "saves and replays folders where the program keeps them; Play on a game's tile is read by "
                 "the program as --play <id> with the set as that game's (and no set when none is chosen), "
-                "Play on the release as no game named and exactly the sets chosen (all three, any two, none)"
+                "Play on the release as no game named and exactly the sets chosen (all three, any two, none); "
+                "the launcher's page edits settings.toml and offers the program's own settings, in its words, "
+                "groups and order, each value read and written back by the program as offered, each slider's "
+                "ends and each default the program's; each set's input names one known good zip"
               : std::to_string(by_program.size()) + " PROBLEMS: " + listed(by_program));
 }
 
