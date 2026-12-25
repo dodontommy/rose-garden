@@ -56,6 +56,9 @@ struct App::SelfTest {
   }
   bool waiting_for_art = true;
   bool hold_machine() const { return waiting_for_art; }
+  // Events from the system that have the gadgets' screen drawn again: its own window's (shown, exposed, uncovered) and
+  // the screens' (App::screens_changed). gadget-screen tells a redraw they explain from one nothing explains.
+  uint64_t gadget_outside = 0;
   // Board frames a loop runs fast-forwarded where a start draws nothing it looks at (0: kFastForward, as the player's).
   int fast_frames = 0;
   // A start wants a picture of the frame just run: the loop runs no more frames (cleared each loop, drop_tick).
@@ -222,6 +225,10 @@ struct App::SelfTest {
   std::string ghost_refused;
   std::filesystem::path ghost_saved_to;
   int ghost_ready_told = 0;  // times a ghost made for saving came after the player left the replays page (no picker)
+  // The replay board (board_screen_selftest.cpp): the stand-in the program's Board asks instead of the network (none:
+  // every request answers offline), and the clipboard the program writes and reads instead of the system's.
+  http::Transport board_transport;
+  std::string clipboard;
 
   ~SelfTest() {
     if (pad) SDL_CloseJoystick(pad);

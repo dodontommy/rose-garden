@@ -438,6 +438,7 @@ int App::run_loop() {
     if (collect_pick() | collect_check() | collect_update()) poke("a picker, a check or the update");
     if (practice_tick()) poke("practice");
     if (challenge_tick()) poke("a challenge");
+    if (board_tick()) poke("the replay board");  // an answer of the board's, or a ghost made of a shared run
     offer_update_if_calm();
     int ran = 0;
     if (machine_) {

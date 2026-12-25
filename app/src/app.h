@@ -19,6 +19,7 @@
 #include "achievements.h"
 #include "art.h"
 #include "audio.h"
+#include "board.h"
 #include "bullet_view.h"
 #include "card_art.h"
 #include "clip.h"
@@ -704,6 +705,35 @@ class App {
   void clip_states_from_board(const std::vector<uint8_t> *board_state, bool keep_marks);
   std::shared_ptr<const std::vector<uint8_t>> clip_state_before(uint64_t frame) const;
   void open_media_folder();
+
+  // The replay board (app_board.cpp; board.h, board_view.h): made when the Shared runs page opens or a replay is shared,
+  // never before. Each request is a job of its own; leaving a page lets its jobs go at once (they end on their own).
+  std::unique_ptr<Board> board_;
+  Board &board();
+  BoardView board_view_;
+  BoardJob board_list_job_, board_more_job_, board_run_job_, board_share_job_, board_remove_job_;
+  int board_page_ = 0;           // the last page of the list asked for
+  BoardRun board_run_;           // the run open (its replay read strictly)
+  std::filesystem::path board_run_file_;  // its replay written for watching and racing (board/open/)
+  std::unique_ptr<GhostJob> board_race_job_;  // its ghost being made, to race
+  std::string board_race_name_;               // whose
+  bool board_watching_ = false;  // the replay playing is the run open: its end and Stop go back to it
+  std::filesystem::path board_share_file_;  // the replay being shared
+  std::string board_share_name_;
+  std::string board_remove_code_;       // the run being taken off the board
+  std::vector<SharedRun> shared_runs_;  // this game's, as shared.json says
+  std::map<std::filesystem::path, std::string> kept_runs_;  // the runs kept from the board on the replays page: the name
+  void board_action(Action a);
+  bool board_tick();            // once a loop: the answers come in
+  void board_ask_list(bool more);
+  void board_read_shared();     // shared_runs_ read again
+  void board_paste();           // the clipboard's text into the name or code typed
+  void board_copy(const std::string &code);
+  void board_race_ready();      // the ghost made: chosen, and the game played
+  // The replays page's row of a replay: its code if shared, the name of a run kept from the board, and why it would
+  // not be ranked.
+  void board_replay_view(const ReplayEntry &e, ReplayView &v) const;
+  void forget_kept_run(const std::filesystem::path &replay);  // a run kept from the board deleted: its note too
 
   // Save states: the slots' heads and pictures, and the state being written.
   std::array<StateHead, kStateSlots> slot_heads_{};

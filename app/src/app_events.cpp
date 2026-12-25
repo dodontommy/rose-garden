@@ -160,10 +160,22 @@ void App::menu_event(const SDL_Event &e) {
     }
     if (e.type == SDL_EVENT_KEY_DOWN) {
       const SDL_Scancode sc = e.key.scancode;
-      if (sc == SDL_SCANCODE_BACKSPACE || (!e.key.repeat && (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER ||
-                                                             sc == SDL_SCANCODE_ESCAPE)))
-        ui_->type_key(sc);
-      return;
+      // The replay board's name and code: Ctrl+V (Cmd+V on a Mac) pastes; the arrows move the caret, Page Up and Page
+      // Down change the tab and Tab pastes, as they do without typing (the menus' key, below).
+      const bool keeps = ui_->typing_keeps_arrows();
+      if (keeps && sc == SDL_SCANCODE_V && (e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) && !e.key.repeat) {
+        board_paste();
+        return;
+      }
+      const bool menu_key = sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_DOWN || sc == SDL_SCANCODE_LEFT ||
+                            sc == SDL_SCANCODE_RIGHT || sc == SDL_SCANCODE_PAGEUP || sc == SDL_SCANCODE_PAGEDOWN ||
+                            sc == SDL_SCANCODE_TAB;
+      if (!(keeps && menu_key)) {
+        if (sc == SDL_SCANCODE_BACKSPACE || (!e.key.repeat && (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER ||
+                                                               sc == SDL_SCANCODE_ESCAPE)))
+          ui_->type_key(sc);
+        return;
+      }
     }
   }
   if (ui_->page() == Page::kPause && practising() && input_.presses(e, Sys::kPracticeAgain)) {
@@ -306,7 +318,10 @@ bool App::pump_events() {
     if (gadget_window_.is_open()) {
       if (SDL_Window *w = SDL_GetWindowFromEvent(&e); w && SDL_GetWindowID(w) == gadget_window_.id()) {
         // Its own window's changes (shown again, resized, uncovered): drawn again.
-        if (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST) gadget_dirty_ = true;
+        if (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST) {
+          gadget_dirty_ = true;
+          if (st_) ++st_->gadget_outside;
+        }
         continue;
       }
     }
@@ -413,6 +428,7 @@ bool App::pump_events() {
   }
   if (screens_dirty_) {
     screens_dirty_ = false;
+    if (st_) ++st_->gadget_outside;  // it marks the gadgets' screen to be drawn again
     if (screens_changed()) any = true;
   }
   const uint64_t pokes = redraw_until_ns_;
@@ -559,6 +575,7 @@ bool App::handle_actions() {
       case Action::kDeleteReplay:
         if (ui_->action_index >= 0 && ui_->action_index < static_cast<int>(replays_.size())) {
           delete_replay(replays_[static_cast<size_t>(ui_->action_index)].file);
+          forget_kept_run(replays_[static_cast<size_t>(ui_->action_index)].file);  // a run kept from the board: its note
           ghost_replays_changed();  // it may have been the best run raced
           ui_->toast(tr(S::kReplayDeleted));
           refresh_replays();
@@ -569,7 +586,8 @@ bool App::handle_actions() {
       case Action::kRestartReplay:
         if (player_) {
           const std::filesystem::path file = playing_file_;
-          watch_replay(file);  // if it cannot be read now, the replay shown goes on and the trouble is said
+          const bool shared = board_watching_;  // a shared run watched again is still the run open
+          if (watch_replay(file)) board_watching_ = shared;  // if it cannot be read now, the replay goes on (said)
         }
         break;
       case Action::kStopReplay: stop_replay(); break;
@@ -645,6 +663,21 @@ bool App::handle_actions() {
         if (ui_->action_index >= 0 && ui_->action_index < static_cast<int>(replays_.size()))
           save_replay_ghost(replays_[static_cast<size_t>(ui_->action_index)].file);
         break;
+      case Action::kBoardOpen:
+      case Action::kBoardLeave:
+      case Action::kBoardList:
+      case Action::kBoardMore:
+      case Action::kBoardRefresh:
+      case Action::kBoardOpenRun:
+      case Action::kBoardRunClose:
+      case Action::kBoardWatch:
+      case Action::kBoardRace:
+      case Action::kBoardSaveRun:
+      case Action::kShareStart:
+      case Action::kShareRemove:
+      case Action::kShareCopy:
+      case Action::kShareClose:
+      case Action::kBoardPaste: board_action(a); break;
     }
   }
   // A screen moved to and not answered for: back to the one before.

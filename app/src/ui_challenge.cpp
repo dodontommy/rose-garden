@@ -206,6 +206,10 @@ void Ui::open_challenge_make() {
 
 void Ui::type_text(const std::string &utf8) {
   if (!typing_) return;
+  if (typing_ >= 3) {  // the replay board's name or code (ui_board.cpp)
+    board_type_text(utf8);
+    return;
+  }
   std::string &into = typing_ == 1 ? draft_.name : draft_.text;
   const size_t most = typing_ == 1 ? kNameMost : kTextMost;
   // Plain characters only: what the system hands over, its control characters and line breaks left out.
@@ -222,6 +226,10 @@ void Ui::type_text(const std::string &utf8) {
 
 void Ui::type_key(SDL_Scancode sc) {
   if (!typing_) return;
+  if (typing_ >= 3) {
+    board_type_key(sc);
+    return;
+  }
   std::string &into = typing_ == 1 ? draft_.name : draft_.text;
   switch (sc) {
     case SDL_SCANCODE_BACKSPACE:

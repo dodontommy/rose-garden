@@ -11,6 +11,7 @@
 
 #include "controls.h"
 #include "gadgets.h"
+#include "board.h"
 #include "ink_log.h"
 #include "replay.h"
 #include "states.h"
@@ -40,8 +41,15 @@ void Ui::replays_nav(Nav n) {
   switch (n) {
     case Nav::kUp: to(sel - 1); return;
     case Nav::kDown: to(sel + 1); return;
-    // Q / LB a page up; E / RB is Save as a ghost; left and right choose where it starts.
-    case Nav::kPrevTab: to(sel - 6); return;
+    // Q / LB shares it on the board; E / RB is Save as a ghost; left and right choose where it starts.
+    case Nav::kPrevTab:
+      if (!r) {
+        play(UiSound::kLocked);
+        return;
+      }
+      armed_ = Armed::kNone;
+      open_share(sel);
+      return;
     case Nav::kLeft: start_step(-1); return;
     case Nav::kRight: start_step(1); return;
     case Nav::kConfirm:
@@ -174,6 +182,17 @@ void Ui::draw_replays(const UiState &st) {
   const float lx = left, ly = std::round(312 * u), row_h = std::round(80 * u);
   const float lw = std::round(tall_ ? W - 2 * left : std::min(780 * u, W * 0.42f));
   const float list_pad = std::round(16 * u);
+  if (!tall_ && !under_) {
+    // Share, at the right of the count over the list: the key line beneath is full, and its right is the lane the
+    // page's notes are read in (draw_keys). Upright, the keys wrap, and Share is among them.
+    const std::string key = cap(Nav::kPrevTab), what = tr(S::kShareKey);
+    const float kw = type_width(key, Face::kSmall, 2, Weight::kBold, 22 * u);
+    const float ww = type_width(what, Face::kSmall, 2, Weight::kRegular, 24 * u);
+    const float x0 = std::round(lx + lw - ww - 14 * u - kw);
+    type_mid(key, x0, ty, Face::kSmall, 2, Weight::kBold, 22 * u, rgb(kGold, e));
+    type_mid(what, x0 + kw + 14 * u, ty, Face::kSmall, 2, Weight::kRegular, 24 * u, rgb(kCream, 0.9f * e));
+    hits_.push_back({{x0 - 8 * u, ty - 22 * u, kw + 14 * u + ww + 16 * u, 44 * u}, 4, static_cast<int>(Nav::kPrevTab)});
+  }
   const int tall_k = std::max(1, static_cast<int>(std::floor(640 * u / 320.0f)));
   const float tall_panel = tall_ ? static_cast<float>(320 * tall_k) + 2 * std::round(28 * u) + std::round(40 * u) : 0;
   const int visible = std::max(1, static_cast<int>((H - (tall_ ? 132 : 150) * u - tall_panel - ly - 2 * list_pad) / row_h));
@@ -224,12 +243,27 @@ void Ui::draw_replays(const UiState &st) {
     std::string sub = r.stage;
     if (r.score >= 0) sub += (sub.empty() ? "" : "   ") + shown_score(r.score);
     xe = text_mid(text_, sub, x, ry + 58 * u, Weight::kRegular, 19 * u, dim);
-    if (r.casual) {
-      fill_circle(r_, xe + 22 * u, ry + 57 * u, 5 * u, rgb(kCrimson, er));
-      text_mid(text_, tr(S::kBadgeCasual), xe + 34 * u, ry + 58 * u, Weight::kRegular, 19 * u, dim);
-    }
-    // The length at the right, in the game's letters.
+    // The length at the right, in the game's letters; the badges between, cut short of it.
     const float w = type_width(r.length, Face::kSmall, 3, Weight::kBold, 28 * u);
+    const float badge_room = lx + lw - 40 * u - w - 24 * u;
+    if (!r.from_board.empty()) {
+      // A stranger's run kept from the board: theirs, by the name they gave (plain text).
+      fill_rect(r_, {std::round(xe + 17 * u), std::round(ry + 52 * u), std::round(10 * u), std::round(10 * u)},
+                rgb(kGold, er));
+      text_mid(text_, elide_end(text_, r.from_board, Weight::kRegular, 19 * u, std::max(0.0f, badge_room - xe - 34 * u)),
+               xe + 34 * u, ry + 58 * u, Weight::kRegular, 19 * u, dim);
+    } else if (r.casual) {
+      fill_circle(r_, xe + 22 * u, ry + 57 * u, 5 * u, rgb(kCrimson, er));
+      xe = text_mid(text_, tr(S::kBadgeCasual), xe + 34 * u, ry + 58 * u, Weight::kRegular, 19 * u, dim);
+    }
+    if (!r.shared_code.empty() && r.from_board.empty()) {
+      // Shared: its code, small, in gold.
+      const std::string c = board_code_shown(r.shared_code);
+      const float cw = type_width(c, Face::kSmall, 2, Weight::kBold, 17 * u);
+      if (xe + 24 * u + cw <= badge_room)
+        type_mid(c, xe + 24 * u, ry + 58 * u, Face::kSmall, 2, Weight::kBold, 17 * u,
+                 on ? SDL_FColor{1, 1, 1, er} : rgb(kGold, 0.9f * er));
+    }
     type_mid(r.length, lx + lw - 40 * u - w, ry + row_h / 2, Face::kSmall, 3, Weight::kBold, 28 * u, ink);
   }
   SDL_SetRenderClipRect(r_, nullptr);
@@ -275,15 +309,18 @@ void Ui::draw_replays(const UiState &st) {
   if (iw > 160 * u) {
     // At the foot of the column: plain or casual, or the question asked before a delete.
     const bool asking = armed_ == Armed::kDelete && armed_index_ == sel;
-    const std::string what = asking           ? fmt(tr(S::kSlotDeleteConfirm), cap(Nav::kAlt))
-                             : st.ghost_making ? std::string(tr(S::kGhostMaking))
-                                               : tr(r.casual ? S::kReplayCasualNote : S::kReplayPlainNote);
+    const std::string what = asking                    ? fmt(tr(S::kSlotDeleteConfirm), cap(Nav::kAlt))
+                             : st.ghost_making          ? std::string(tr(S::kGhostMaking))
+                             : !r.from_board.empty()    ? format(tr(S::kShareFromBoard), {r.from_board})
+                             : !r.shared_code.empty()   ? format(tr(S::kShareSharedLater), {board_code_shown(r.shared_code)})
+                                                        : tr(r.casual ? S::kReplayCasualNote : S::kReplayPlainNote);
+    const bool casual_badge = r.casual && r.from_board.empty();
     const std::vector<std::string> lines = text_.wrap(what, Weight::kRegular, 21 * u, iw);
     float fy = top + pic_w * 320.0f / 240.0f - static_cast<float>(lines.size() - 1) * 31 * u - 6 * u;
     // Above it, under the details: where it starts, its beginning or one of its marks with the marks along a line
     // beneath (104 high). Where the details would leave it too little room (a casual replay with a stage and a score,
     // its badge above the note), their gaps close up a little, never below 78% of their own.
-    const float foot = fy - (r.casual && !asking ? 70 : 34) * u;
+    const float foot = fy - (casual_badge && !asking ? 70 : 34) * u;
     const float gaps = (130 + 130 + (r.stage.empty() ? 0 : 104) + (r.score >= 0 ? 104 : 0)) * u;
     const float k = std::clamp((foot - y - 104 * u) / gaps, 0.78f, 1.0f);
     label(tr(S::kReplayRecorded));
@@ -363,7 +400,7 @@ void Ui::draw_replays(const UiState &st) {
         }
       }
     }
-    if (r.casual && !asking) {
+    if (casual_badge && !asking) {
       fill_circle(r_, ix + 6 * u, fy - 44 * u, 6 * u, rgb(kCrimson, ex));
       type_mid(tr(S::kBadgeCasual), ix + 22 * u, fy - 44 * u, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kCream, ex));
     }
@@ -382,6 +419,7 @@ void Ui::draw_replays(const UiState &st) {
   std::vector<std::pair<std::string, std::string>> keys = {{cap(Nav::kConfirm), tr(S::kWatch)}};
   if (shown_for == sel && !st.replay_marks.empty()) keys.push_back({cap(Nav::kLeft), tr(S::kReplayStartAt)});
   keys.push_back({cap(Nav::kAdd), tr(S::kActRankStory)});
+  if (tall_) keys.push_back({cap(Nav::kPrevTab), tr(S::kShareKey)});
   keys.push_back({cap(Nav::kNextTab), tr(S::kSaveAsGhost)});
   keys.push_back({cap(Nav::kAlt), tr(S::kDelete)});
   keys.push_back({cap(Nav::kBack), tr(S::kBack)});
@@ -432,7 +470,8 @@ void Ui::draw_replay_end(const UiState &st) {
     hits_.push_back({{x, ly + static_cast<float>(i) * row_h, cw, row_h}, 0, static_cast<int>(i)});
   }
   in_box.reset();
-  draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kBackToReplays)}});
+  draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)},
+             {cap(Nav::kBack), tr(st.replay_from_board ? S::kSharedBackToRuns : S::kBackToReplays)}});
 }
 
 }  // namespace rg

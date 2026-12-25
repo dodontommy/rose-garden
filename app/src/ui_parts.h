@@ -34,6 +34,8 @@ enum Id {
   // Clips (app_clips.cpp): their length and size on the Game page; the pause menu's folder of screenshots and clips; a
   // replay's marks (one entry: start, end, then save) and their clearing.
   kIdClipLength, kIdClipSize, kIdMedia, kIdClipMark, kIdClipClear,
+  // The title menu's Shared runs (ui_board.cpp).
+  kIdBoard,
 };
 const S kClipSizeNames[3] = {S::kClipSizeBest, S::kClipSizeMid, S::kClipSizeShare};
 

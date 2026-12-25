@@ -1080,7 +1080,10 @@ void App::group_steps<ReplayScreenSteps>() {
 }
 
 bool App::seek_in_selftest() const {
-  return seek_in_test_ || (opt_.selftest_phase >= kReplayScreenPhase && opt_.selftest_phase <= kReplayScreenPinkPhase);
+  // And board-screen's (phase 108, board_screen_selftest.cpp), which goes about a shared run with the bar.
+  return seek_in_test_ ||
+         (opt_.selftest_phase >= kReplayScreenPhase && opt_.selftest_phase <= kReplayScreenPinkPhase) ||
+         opt_.selftest_phase == 108;
 }
 
 namespace {

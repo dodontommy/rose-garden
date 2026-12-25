@@ -87,6 +87,7 @@ museum-screen-blk: blk museum-blk
 museum-screen-pink: pink museum-pink
 museum-screen-play: base clip
 replay-screen: base
+board-screen: base
 replay-screen-blk: blk
 replay-screen-pink: pink
 # The launcher's page (launcher_settings_selftest.cpp): its manifest and settings.toml as the launcher edits it, and

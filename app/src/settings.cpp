@@ -248,6 +248,13 @@ Settings settings_from_text(const std::string &text, std::vector<int> &bad) {
       s.last_game = v.s;
     } else if (key == "general.practice_told" && v.type == T::kBool) {
       s.practice_told = v.b;
+    } else if (key == "general.share_told" && v.type == T::kBool) {
+      s.share_told = v.b;
+    } else if (key == "general.share_name" && v.type == T::kString) {
+      // Only a name the board takes (printable ASCII, 1 to 12, no space at either end); anything else is forgotten.
+      bool ok = !v.s.empty() && v.s.size() <= 12 && v.s.front() != ' ' && v.s.back() != ' ';
+      for (const char c : v.s) ok = ok && c >= 0x20 && c <= 0x7e;
+      if (ok) s.share_name = v.s;
     } else if (key == "display.rotation" && v.type == T::kInt) {
       s.rotation = static_cast<int>(((v.i % 360 + 360) % 360) / 90 * 90);
     } else if (key == "display.fullscreen" && v.type == T::kBool) {
@@ -403,7 +410,10 @@ std::string settings_text(const Settings &s) {
   o << "first_run_done = " << (s.first_run_done ? "true" : "false") << "\n";
   o << "last_game = " << quoted(s.last_game) << "\n";
   o << "practice_told = " << (s.practice_told ? "true" : "false")
-    << "  # the Practice page has said that a practice credit is Casual\n\n";
+    << "  # the Practice page has said that a practice credit is Casual\n";
+  o << "share_told = " << (s.share_told ? "true" : "false")
+    << "  # the first Share said what goes to the replay board, and the player said yes\n";
+  o << "share_name = " << quoted(s.share_name) << "  # the name shared runs go to the board as\n\n";
   o << "[display]\n";
   const auto &windows = kWindowValues;
   const auto &scalings = kScalingValues;

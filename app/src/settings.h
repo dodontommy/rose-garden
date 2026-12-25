@@ -46,6 +46,10 @@ struct Settings {
   bool first_run_done = false;  // the first-start guide is shown once
   std::string last_game = "ibara";
   bool practice_told = false;  // the Practice page has said, once, that a practice credit is Casual
+  // The replay board: the first Share has said what is sent and that it is public, and the player said yes; the name
+  // their runs went to the board as (printable ASCII, board_name_ok), offered again at the next share.
+  bool share_told = false;
+  std::string share_name;
   // [display]
   int rotation = 0;  // 0, 90, 180, 270: how far the picture is turned clockwise for a turned monitor
   Scaling scaling = Scaling::kFit;

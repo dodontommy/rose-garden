@@ -16,6 +16,7 @@
 
 #include "art.h"
 #include "audio.h"
+#include "board_view.h"
 #include "challenge_view.h"
 #include "displays.h"
 #include "draw.h"
@@ -42,9 +43,11 @@ struct RankView;    // rank_view.h
 // or over the replays, the end of a replay or the Records page.
 // kChallengeMake: a challenge made from the start the Practice page shows, over it (ui_challenge.cpp);
 // kChallengeEnd: over the frozen game, a challenge done or failed.
+// kBoard: the runs players shared for the game at hand (ui_board.cpp), from the title menu; kBoardRun: one of them
+// opened, over it; kShare: a replay shared, over the replays page.
 enum class Page { kWelcome, kRomCheck, kScreenChoice, kOrientation, kControlsIntro, kGameSelect, kTitle, kPause, kSettings, kAbout,
                   kRestarting, kControls, kStates, kReplays, kReplayEnd, kGameData, kUpdate, kRecords, kMuseum,
-                  kRankStory, kPractice, kChallengeMake, kChallengeEnd };
+                  kRankStory, kPractice, kChallengeMake, kChallengeEnd, kBoard, kBoardRun, kShare };
 
 // kAdd: on the Controls page, bind a further input to a cell, keeping the one it has.
 enum class Nav { kUp, kDown, kLeft, kRight, kConfirm, kBack, kPrevTab, kNextTab, kAlt, kAdd };
@@ -88,7 +91,15 @@ enum class Action { kPlay, kResume, kRestartCredit, kQuitToMenu, kQuit, kOperato
                     kChooseGhost, kSaveGhost,
                     // Clips (app_clips.cpp): the folder of screenshots and clips opened; a replay's next mark (its
                     // start, its end, then the stretch saved); both marks forgotten.
-                    kOpenMedia, kClipMark, kClipClearMarks };
+                    kOpenMedia, kClipMark, kClipClearMarks,
+                    // The replay board (ui_board.cpp, app_board.cpp): the Shared runs page opened or left; a list
+                    // asked for (Ui::board_list()), its next page, asked again; a run opened by its code
+                    // (Ui::board_open_code()), let go; watched, raced, saved to the player's replays. A replay shared
+                    // (action_index, with Ui::share_name()), taken off the board, its code copied; the dialog closed;
+                    // the clipboard asked for, for a code (Ui::type_paste answers).
+                    kBoardOpen, kBoardLeave, kBoardList, kBoardMore, kBoardRefresh, kBoardOpenRun, kBoardRunClose,
+                    kBoardWatch, kBoardRace, kBoardSaveRun, kShareStart, kShareRemove, kShareCopy, kShareClose,
+                    kBoardPaste };
 
 // The game data panel's facts about one game, from the program.
 struct GameDataView {
@@ -135,6 +146,13 @@ struct ReplayView {
   uint64_t frames = 0;
   bool casual = false;
   std::string problem;   // the file cannot be read
+  // On the replay board: its code (shared from here), the name it went as and the day; whether its key to take it
+  // off is kept. A run saved from the board: the name of the player who shared it. Why it would not be ranked if
+  // shared ("" as far as can be known before the board's check).
+  std::string shared_code, shared_name, shared_day;
+  bool shared_removable = false;
+  std::string from_board;
+  std::string unranked;
 };
 
 enum class Device { kKeyboard, kPad, kMouse };
@@ -266,6 +284,9 @@ struct UiState {
   int ghost_tone = 0;  // 1 ahead, -1 behind, 0 level or not known
   float ghost_age = -1;
   bool ghost_making = false;
+  // The replay board: the Shared runs page, a run opened, a share (board_view.h). A replay playing came from it.
+  BoardView board;
+  bool replay_from_board = false;
 };
 
 // The title menu's rows, in 1080ths of the screen's height (type-descenders, in the self-test, draws at them): nine
@@ -467,6 +488,37 @@ class Ui {
   void type_key(SDL_Scancode sc);  // Backspace, Enter, Esc while typing
   // The page that makes a challenge, opened over the Practice page on the start it shows.
   void open_challenge_make();
+
+  // The replay board (ui_board.cpp). The Shared runs page's tab (0 top scores, 1 newest, 2 enter a code) and its row;
+  // the list a kBoardList asks for; the code typed, and the one a kBoardOpenRun opens; the run panel's entry. The
+  // replays page's Share: the dialog's step, the name typed (Settings::share_name to begin with). typing() is 3 while
+  // the name is typed and 4 while the code is; then the arrows, Page Up and Page Down stay the page's.
+  int board_tab() const { return board_tab_; }
+  void set_board_tab(int t);
+  int board_list() const { return board_tab_ == 1 ? 1 : 0; }
+  int board_row() const { return board_row_; }
+  void set_board_row(int r) { board_row_ = std::max(0, r); }
+  const std::string &board_typed_code() const { return board_code_; }
+  void set_board_typed_code(const std::string &c) {
+    board_code_ = c;
+    code_caret_ = static_cast<int>(c.size());
+  }
+  const std::string &board_open_code() const { return board_open_; }
+  int board_run_entry() const { return run_sel_; }
+  enum class ShareStep { kTell, kName, kSending, kDone, kFailed, kShared, kAskRemove, kRemoving };
+  ShareStep share_step() const { return share_step_; }
+  const std::string &share_name() const { return share_name_; }
+  void set_share_name(const std::string &n) {
+    share_name_ = n;
+    name_caret_ = static_cast<int>(n.size());
+  }
+  int share_entry() const { return share_sel_; }
+  // The program's answer to kBoardPaste: the clipboard's text, put into the code (and the run opened when it is one).
+  void type_paste(const std::string &text);
+  // While a name or code is typed, the keyboard's arrows, Page Up and Page Down still move about the page.
+  bool typing_keeps_arrows() const { return typing_ == 3 || typing_ == 4; }
+  // A share's outcome came: the dialog for the replay `index` goes to the step it calls for.
+  void share_answered(ShareStep step);
 
  private:
   struct Item;
@@ -806,6 +858,42 @@ class Ui {
   bool practice_ask_ = false;
   int practice_ask_sel_ = 0;
   float practice_ask_t0_ = 0;
+  // The replay board (ui_board.cpp).
+  void board_nav(Nav n);
+  void board_run_nav(Nav n);
+  void share_nav(Nav n);
+  void board_mouse_move(const Hit &h);
+  void board_mouse_down(const Hit &h);
+  void draw_board(const UiState &st);
+  void draw_board_list(const UiState &st, float top);
+  void draw_board_code(const UiState &st, float top);
+  void draw_board_run(const UiState &st);
+  void draw_share(const UiState &st);
+  // A quiet line in `r`: what a request came to (asking, failed, switched off, nothing there) and what can be done.
+  void draw_board_line(const BoardAsk &a, const std::string &empty, const SDL_FRect &r, float alpha);
+  // A field typed by keys or by the pad: its text in cells (`cells` > 0, the code) or plain, the caret, and the pad's
+  // letter wheel at the caret.
+  void draw_field(const std::string &text, int caret, int cells, const SDL_FRect &r, bool typing_here, float alpha);
+  void open_share(int index);
+  void board_open_typed();  // the code typed opened, when it is a code
+  void share_send();        // the name typed sent, when it is a name
+  std::vector<std::pair<int, S>> run_entries() const;    // the run panel's: an id and its words
+  std::vector<std::pair<int, S>> share_entries() const;  // the share dialog's, for its step
+  void share_activate(int id);
+  void board_run_activate(int id);
+  void board_type_text(const std::string &utf8);  // typing() 3 or 4: the name or the code
+  void board_type_key(SDL_Scancode sc);
+  float board_shake_t0_ = -10;  // a letter the field would not take
+  int board_tab_ = 0, board_row_ = 0;
+  float board_scroll_ = 0;
+  std::string board_code_, board_open_;
+  int code_caret_ = 0;
+  int run_sel_ = 0;
+  ShareStep share_step_ = ShareStep::kTell;
+  int share_index_ = -1, share_sel_ = 0;
+  std::string share_name_;
+  int name_caret_ = 0;
+  float share_t0_ = 0;
 };
 
 }  // namespace rg

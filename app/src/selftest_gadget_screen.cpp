@@ -455,25 +455,36 @@ void App::add_gadget_screen_steps() {
   auto key0 = std::make_shared<std::string>();
   auto first = std::make_shared<uint64_t>(0);
   auto why = std::make_shared<std::string>();
+  // The system's events that have it drawn again (its own window shown or uncovered, a screen's change: a busy
+  // computer's window server sends them at any time), in each stretch: a redraw they explain is not counted against it.
+  auto outside0 = std::make_shared<uint64_t>(0);
+  auto first_outside = std::make_shared<uint64_t>(0);
   run([this] { ui_->open(Page::kTitle); });
   S_.push_back(wait(kSettle));
-  run([this, draws, key0] {
+  run([this, draws, key0, outside0] {
     *draws = gadget_draws_;
     *key0 = gadget_key_;
+    *outside0 = st_->gadget_outside;
   });
   S_.push_back(wait(40));
-  run([this, draws, key0, first, why] {
+  run([this, draws, key0, first, why, outside0, first_outside] {
     *first = gadget_draws_ - *draws;
+    *first_outside = st_->gadget_outside - *outside0;
     if (*first) {
       *why = gadget_key_ == *key0 ? "nothing it shows changed (a change outside it: an event, a setting)"
                                   : "what it shows changed, from \"" + *key0 + "\" to \"" + gadget_key_ + "\"";
       *key0 = gadget_key_;
     }
     *draws = gadget_draws_;
+    *outside0 = st_->gadget_outside;
   });
   S_.push_back(wait(40));
-  run([this, &P, draws, first, why, measure_dash, save, pre] {
+  run([this, &P, draws, first, why, measure_dash, save, pre, outside0, first_outside] {
     const uint64_t more = gadget_draws_ - *draws;
+    const uint64_t outside = st_->gadget_outside - *outside0;
+    // What no event of the system's explains: at most one redraw an event.
+    const uint64_t first_own = *first - std::min(*first, *first_outside);
+    const uint64_t more_own = more - std::min(more, outside);
     std::vector<uint8_t> rgb;
     int w = 0, h = 0;
     const std::vector<InkBox> boxes = measure_dash(rgb, w, h);
@@ -490,11 +501,16 @@ void App::add_gadget_screen_steps() {
     const bool wrote = save(rgb, w, h, pre + "menu.png");
     P.check(std::string(game_id()) + " menu picture",
             gadget_on_ == kSide && gadget_scene() == DashScene::kMenu && boxes.empty() && art_set_ && sd > 6 &&
-                *first <= 1 && more == 0 && wrote && w == 1920 && h == 1080,
+                first_own <= 1 && more_own == 0 && wrote && w == 1920 && h == 1080,
             std::to_string(w) + " x " + std::to_string(h) + ", " + std::to_string(boxes.size()) +
                 " words, the art's light spread " + num(sd) + ", drawn " + std::to_string(more) +
                 " more times in 40 loops with nothing changing" +
-                (*first ? " (in the 40 before, " + std::to_string(*first) + " times: " + *why + ")" : ""));
+                (outside ? " (" + std::to_string(outside) + " events of the system's: its window's or a screen's, " +
+                               std::to_string(more_own) + " redraws not explained by them)"
+                         : "") +
+                (*first ? " (in the 40 before, " + std::to_string(*first) + " times: " + *why + "; " +
+                              std::to_string(*first_outside) + " events of the system's)"
+                        : ""));
   });
 
   // A credit: drawn at most once a board frame in play.

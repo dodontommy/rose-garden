@@ -38,7 +38,7 @@ using namespace selftest;
 constexpr int kSettle = 48;  // loops for a page's motion to settle before its picture
 constexpr const char *kSteps[] = {"title-games-entry", "start-args-open-select", "cards-even", "game-data-covers-cards",
                                   "start-args-bad-set-said"};
-constexpr int kGamesEntry = 7, kQuitEntry = 8;  // the title menu's last two entries
+constexpr int kGamesEntry = 8, kQuitEntry = 9;  // the title menu's last two entries
 // How far Black Label's picture is from Ibara's at the least, as the player sees them: the mean difference of their
 // colours, 0 to 255 a channel, over a grid of blocks. The two framed cards the games keep themselves, which look like
 // one card in two tints, are 16 apart (docs/notes/findings.md, "The game select's cards").
@@ -517,19 +517,30 @@ void App::add_select_steps() {
       const Sized s = sized(1920, 1080, file);
       seen->title = mode_ == Mode::kMenu && ui_->page() == Page::kTitle && game_ == &g && s.wrote;
       seen->forgotten = ui_->selection(Page::kTitle) == kGamesEntry && settings_.title_index == 0;
-      // Games directly above Quit, and nothing of the list below it or over the keys.
+      // Games directly above Quit, and nothing of the list below it or over the keys. The column under the logo holds
+      // the menu's entries and nothing else; each entry after Play is in it (Play is at its top edge, in or out).
+      const S entries[] = {S::kPractice, S::kReplays, S::kSettings,    S::kControls, S::kRecords,
+                           S::kMuseum,   S::kSharedRuns, S::kGamesKey, S::kQuit};
       std::vector<const InkBox *> column;
       const InkBox *games_box = nullptr, *quit_box = nullptr;
+      bool only_entries = true;
+      size_t found = 0;
       for (const InkBox &b : s.boxes) {
         if (b.ink.x > 800 || b.ink.y < 340 || b.ink.y > 985) continue;
         column.push_back(&b);
         if (b.text == tr(S::kGamesKey)) games_box = &b;
         if (b.text == tr(S::kQuit)) quit_box = &b;
+        bool entry = b.text == tr(S::kPlay);
+        for (const S e : entries) entry = entry || b.text == tr(e);
+        only_entries = only_entries && entry;
       }
+      for (const S e : entries)
+        found += std::any_of(column.begin(), column.end(), [&](const InkBox *b) { return b->text == tr(e); });
       bool between = false;
       for (const InkBox *b : column)
         between = between || (games_box && quit_box && b->ink.y > games_box->ink.y && b->ink.y < quit_box->ink.y);
-      seen->placed = games_box && quit_box && games_box->ink.y < quit_box->ink.y && !between && column.size() == 8 &&
+      seen->placed = games_box && quit_box && games_box->ink.y < quit_box->ink.y && !between && only_entries &&
+                     found == std::size(entries) && column.size() <= std::size(entries) + 1 &&
                      quit_box->ink.y + quit_box->ink.h < 985;
       return true;
     });

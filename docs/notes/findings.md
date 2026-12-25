@@ -3610,3 +3610,87 @@ rows (above), so I read their differences as noise.
 
 Cost: a few comparisons, one refresh worked out and one more ring of 120 numbers (its median taken once) per paced
 loop; nothing spins, nothing new in the menus.
+## Shared runs on the screen (the `board-screen` task, 2026-12-24)
+
+- **What is where.** `board.*` is as the `board-client` task left it. The program has one `Board`, made the first
+  time a board page asks something (`App::board`, `app_board.cpp`); until then nothing is made and nothing is asked,
+  and the `board-screen-closed` step counts that: no `Board` and no request with the title menu and the replays page
+  shown. Its five jobs (list, more, run, share, remove) are kept by `App` and taken in the loop (`board_tick`).
+  Leaving a page drops them: `BoardJob` cancels its request when dropped and does not wait, so leaving takes one frame
+  (15 to 16 ms in the step against a board that never answers). The pages draw only what `UiState::board`
+  (`board_view.h`) says. `ui_board.cpp` asks nothing itself.
+- **The files.** An opened run's replay is written to `<data>/board/<game>/open/open.toml`, the same file each time.
+  Watch and practice use it as they use a replay of one's own, and Race makes its track beside it with a `GhostJob`.
+  The track is then saved as the game's ghost file and chosen (name "<name>'s run"). Save to my replays copies the run
+  into the board's own folder (`keep_fetched_run`), not into the player's replays folder. The replays page lists that
+  folder too: those runs show the name with a gold square, never "Casual", and the folder of one's own runs is left as
+  it was. A run of one's own that was shared keeps its code in `shared.json` (`remember_shared_run`), and the replays
+  page shows that code in gold. Remove asks the board and then forgets it. A run of another game opened by its code
+  is refused with a line naming that game.
+- **Not ranked.** A replay is said to be not ranked before it is sent when it is Casual, a practice start, or its
+  settings are not the factory ones (`factory_settings` of `replay_check.h`). The line only warns in advance: the
+  board's own check decides whether a run is ranked.
+- **Settings.** `[general]` gains `share_told` (the page saying what is sent has been answered Yes once) and
+  `share_name` (the last name sent). A No on that page leaves both as they were.
+- **Under the self-test** the board's transport is `SelftestState::board_transport` (a stand-in board in
+  `board_screen_selftest.cpp`: config, share, open, remove, the two lists; switched to offline, empty, switched off,
+  slow or never answering), and the clipboard is `SelftestState::clipboard`. The network and the system's clipboard
+  are never touched. Outside the self-test the clipboard is SDL's (`SDL_SetClipboardText`, `SDL_GetClipboardText`,
+  a paste cut at 256 bytes).
+- **The self-test's mouse.** A click pushed as an SDL event lands in render-output coordinates. Under the hidden
+  window those differ from the canvas, so the first run's clicks missed everything. The group calls `Ui::mouse_move`,
+  `mouse_down` and `wheel` with canvas coordinates, as the other screen groups do.
+- **The group (`board-screen`, phase 108).** It covers:
+  - a casual and a plain replay shared by keys, pad and mouse;
+  - the code drawn and copied;
+  - the shared run found among Top scores and Newest;
+  - a code typed by the pad's letter wheel, a bad paste refused, and a pasted code opened;
+  - the three check states;
+  - the run watched to its end with the bar used, practice taken over from it, its ghost made and raced, and the run
+    saved;
+  - the quiet lines (loading, offline, empty, switched off with the board's message);
+  - leaving while the board hangs;
+  - 24 pictures of the title menu and the pages, wide and upright, English and Japanese, with no ink problem.
+
+  The widest name (twelve W) fits its column. In the narrow upright list a day that does not fit is shown without
+  its year (`shared_day_short`); the run's panel shows it whole. The group took 39 to 41 s on the Mac.
+- **The title menu has ten entries.** Shared runs sits after Museum, so Games and Quit moved to 8 and 9. The
+  self-tests that choose those entries by their place were changed to match (`selftest_select.cpp`,
+  `selftest_first_starts.cpp`), and `type-title-menu` counts the new entry (`selftest_pictures.cpp`). Phase 1 had
+  stood still at its last stage when it chose entry 8 to quit and opened Games instead.
+- **Share on the replays page.** Q / LB (and PageUp, the same key there) is now Share. It used to jump six rows up,
+  with no jump down to match (E / RB is Save as a ghost). The list still moves by up and down, the wheel and the
+  mouse. In the wide layout Share is drawn over the list, at the right of the count, not on the key line. With it on
+  the key line, the lane left at the line's right for the page's notes fell from about 366 px to 221 at 1920 wide.
+  That is under the 300 that `draw_keys` wants, so "Can't save the ghost: …" went up over the panel's note, and
+  `ghost-screen-kept` failed. Upright, the keys wrap and Share is among them.
+- **After review.**
+  - Opening a run now deletes everything the run before left beside `open.toml` (`delete_replay`: rank story,
+    marks, places, ghost). It also closes the bar's places kept in memory under that name, so another run's rank story
+    or places can't come back.
+  - Leaving a run's panel or the page stops a ghost still being made.
+  - While a code or a name is typed, Q and E are letters, so the tab keys shown on the keyboard are PgUp and PgDn
+    (`Ui::cap`). The tabs move right only when that wider name would not fit the margin.
+  - The day column is whole or year-less for the whole list.
+  - Newest shows no place.
+- **Tried only on the Mac** (Apple Clang): the build, and these groups passing alone on the final tree:
+  `board-screen`, `select` (with `first-starts`, `blk`, `pink`) and `ghost-screen`. `replay-screen`,
+  `practice-screen` and `challenges` passed before Share moved over the list. Windows (MSVC) and Linux (GCC) are
+  untried.
+- **Merged with clip-button (2026-12-24).** The clip work put "Screenshots and clips" in the pause menus, so Quit to
+  menu went down one row. `board-screen` chose it by its place and missed it, so the steps after it (race, quiet,
+  leave) failed. It now goes to the last entry. On the gate's Windows PC `board-screen-watch` then got no jump. Its
+  Right came 30 loops into the shared run, and the replay's seek, slower there than the replay itself, had not
+  reached the place asked for. The replay played on to its end and the jump never came, as clip-button had found.
+  The step now holds the board until the seek has passed that place plus 120 frames (two minutes at most), then lets
+  it go and presses Right.
+- **`gadget-screen`'s menu picture on the busy Mac gate (2026-12-24).** One run of the whole self-test on the Mac
+  failed "ibara menu picture: drawn 2 more times in 40 loops with nothing changing", after 2 in the 40 loops before,
+  "nothing it shows changed". Alone it passed on the same tree (0 and 0). This group puts the dashboard on made-up
+  screens (`opt_.screens`), and the event filter then lets the computer's own display events through. Each of them
+  runs `screens_changed()`, which marks the gadgets' screen to be drawn again even when the made-up list stays the
+  same. Its own window's events mark it too. GUESS: the gate's load (some eighty programs, each with its windows)
+  made the window server send such events then. Nothing of `board-screen` is on that path. Under the self-test the
+  program now counts those events from the system (`SelfTest::gadget_outside`). The step allows a redraw only where
+  one came in the same stretch, at most one redraw an event, and says how many came. A redraw that no event explains
+  still fails it. Not confirmed on the gate yet.

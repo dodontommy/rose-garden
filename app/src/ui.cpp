@@ -51,6 +51,7 @@ std::vector<Ui::Item> Ui::items(Page p) const {
               {kIdRecords, S::kRecords, S::kRecordsNote, K::kLink},
               {kIdMuseum, S::kMuseum, st_ && st_->museum && !st_->museum->has ? S::kMuseumNone : S::kMuseumNote,
                st_ && st_->museum && !st_->museum->has ? K::kLocked : K::kLink},
+              {kIdBoard, S::kSharedRuns, S::kSharedRunsNote, K::kLink},
               {kIdGames, S::kGamesKey, S::kGamesNote, K::kLink},
               {kIdQuit, S::kQuit, S::kQuitNote, K::kAction}};
     case Page::kPause:
@@ -99,7 +100,9 @@ std::vector<Ui::Item> Ui::items(Page p) const {
     case Page::kReplayEnd:
       return {{kIdWatchAgain, S::kWatchAgain, S::kWatchAgainNote, K::kAction},
               {kIdRankOfReplay, S::kRankStory, S::kRankStoryNote, K::kAction},
-              {kIdBackToReplays, S::kBackToReplays, S::kBackToReplaysNote, K::kAction}};
+              st_ && st_->replay_from_board  // a shared run watched: back to the run on the board
+                  ? Item{kIdBackToReplays, S::kSharedBackToRuns, S::kSharedBackToRunsNote, K::kAction}
+                  : Item{kIdBackToReplays, S::kBackToReplays, S::kBackToReplaysNote, K::kAction}};
     case Page::kSettings:
       switch (tab_) {
         case 0: {
@@ -432,6 +435,33 @@ void Ui::back() {
       if (stack_.size() > 1) stack_.pop_back();
       page_t0_ = now_;
       return;
+    case Page::kBoard:  // the page left at once: what it was asking is let go, never waited for
+      play(UiSound::kBack);
+      typing_ = 0;
+      actions.push_back(Action::kBoardLeave);
+      if (stack_.size() > 1) stack_.pop_back();
+      page_t0_ = now_;
+      return;
+    case Page::kBoardRun:
+      play(UiSound::kBack);
+      actions.push_back(Action::kBoardRunClose);
+      if (stack_.size() > 1) stack_.pop_back();
+      page_t0_ = now_ - kSettled;
+      // Back on the code's tab: the keyboard types again.
+      typing_ = board_tab_ == 2 && device_ != Device::kPad ? 4 : 0;
+      return;
+    case Page::kShare:
+      play(UiSound::kBack);
+      if (share_step_ == ShareStep::kAskRemove) {  // the question let be
+        share_step_ = ShareStep::kShared;
+        share_sel_ = 0;
+        return;
+      }
+      typing_ = 0;
+      actions.push_back(Action::kShareClose);
+      if (stack_.size() > 1) stack_.pop_back();
+      page_t0_ = now_ - kSettled;
+      return;
     default: break;
   }
   if (stack_.size() <= 1) return;
@@ -489,6 +519,13 @@ bool Ui::animating(float now) const {
       return true;
   }
   if (page() == Page::kChallengeEnd && st_ && st_->challenge.checking) return true;  // the proof's check, as it goes
+  if ((page() == Page::kBoard || page() == Page::kBoardRun || page() == Page::kShare) && st_) {
+    // A request under way turns its mark; a share or removal answered changes the dialog's step.
+    const BoardView &b = st_->board;
+    if (b.ask.asking || b.asking_more || b.run_ask.asking || b.sharing || b.removing || b.race_making) return true;
+    if (page() == Page::kBoardRun && !b.run_in && !b.run_ask.failed) return true;
+    if (now - share_t0_ < 0.8f || now - board_shake_t0_ < 0.35f) return true;
+  }
   if (typing_) return true;  // the caret
   if (st_ && (st_->saving || (st_->art_progress >= 0 && page() == Page::kWelcome) || !st_->data.busy.empty() ||
               st_->update_checking))
@@ -714,6 +751,9 @@ void Ui::draw_page(const UiState &st) {
     case Page::kPractice: draw_practice(st); break;
     case Page::kChallengeMake: draw_challenge_make(st); break;
     case Page::kChallengeEnd: draw_challenge_end(st); break;
+    case Page::kBoard: draw_board(st); break;
+    case Page::kBoardRun: draw_board_run(st); break;
+    case Page::kShare: draw_share(st); break;
     case Page::kScreenChoice:
       if (screen_choice_in_settings())
         draw_screen_choice(st);

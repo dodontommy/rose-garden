@@ -385,7 +385,7 @@ bool App::title_both_languages(const std::string &file, std::string &note) {
   // What each language's entries are set in: English in the game's own chrome letters, Japanese in the shipped face
   // (which must have every glyph).
   const S labels[] = {S::kPlay, S::kPractice, S::kReplays, S::kSettings, S::kControls, S::kRecords,
-                      S::kMuseum, S::kGamesKey, S::kQuit};
+                      S::kMuseum, S::kSharedRuns, S::kGamesKey, S::kQuit};
   constexpr int kLabels = static_cast<int>(std::size(labels));
   int game_set = 0, shipped_ok = 0;
   set_language("en");

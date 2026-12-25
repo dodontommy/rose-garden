@@ -242,8 +242,10 @@ std::string Ui::cap(Nav n) const {
   switch (n) {
     case Nav::kConfirm: return pad ? "A" : "Enter";
     case Nav::kBack: return pad ? "B" : "Esc";
-    case Nav::kPrevTab: return pad ? "LB" : "Q";
-    case Nav::kNextTab: return pad ? "RB" : "E";
+    // While the replay board's name or code is typed, Q and E are letters typed: Page Up and Page Down change the tab
+    // there (app_events.cpp), and are the keys shown.
+    case Nav::kPrevTab: return pad ? "LB" : typing_keeps_arrows() ? "PgUp" : "Q";
+    case Nav::kNextTab: return pad ? "RB" : typing_keeps_arrows() ? "PgDn" : "E";
     case Nav::kAlt: return pad ? "Y" : "Tab";
     case Nav::kAdd: return pad ? "X" : "Shift+Enter";
     case Nav::kUp:
@@ -706,6 +708,9 @@ void Ui::draw_tabs(const std::vector<std::string> &names, int current, float ty,
   // Which keys change the page: one before the tabs, one after, in gold.
   {
     const float kw = type_width(lb, Face::kSmall, 3, Weight::kBold, 20 * u);
+    // A key name wider than the margin holds (PgUp, while the board's code is typed) moves the tabs right, so it
+    // stays on the screen; Q and LB fit, and the tabs keep their place.
+    if (tx - 36 * u - kw < 40 * u) tx = std::round(40 * u + kw + 36 * u);
     type_mid(lb, tx - 36 * u - kw, ty, Face::kSmall, 3, Weight::kBold, 20 * u, rgb(kGold, 0.9f));
     hits_.push_back({{tx - 44 * u - kw, ty - 20 * u, kw + 16 * u, 40 * u}, 4, static_cast<int>(Nav::kPrevTab)});
   }

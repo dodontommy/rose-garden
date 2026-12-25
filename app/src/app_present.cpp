@@ -157,6 +157,7 @@ UiState App::ui_state() const {
       v.frames = e.head.frames;
       v.casual = e.head.casual;
       v.problem = e.problem;
+      board_replay_view(e, v);  // shared, or kept from the board, or why it would not be ranked
       s.replays.push_back(std::move(v));
     }
     s.replay_picture = replay_tex_for_ >= 0 ? replay_tex_ : nullptr;
@@ -169,6 +170,8 @@ UiState App::ui_state() const {
   s.replay = player_.has_value();
   s.clip_mark_in = player_ ? mark_in_ : -1;
   s.clip_mark_out = player_ ? mark_out_ : -1;
+  s.replay_from_board = player_.has_value() && board_watching_;
+  if (mode_ == Mode::kMenu) s.board = board_view_;
   s.replay_exact = replay_exact_;
   if (player_) {
     s.replay_when = shown_time(playing_.recorded);

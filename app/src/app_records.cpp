@@ -241,6 +241,27 @@ void App::finish_credit() {
 
 void App::refresh_replays() {
   replays_ = game_ ? list_replays(replays_dir(opt_.data, game_id())) : std::vector<ReplayEntry>{};
+  // With them the runs kept from the replay board (their own folder: never the player's best run or records), each by
+  // the time it was kept and the name its player gave.
+  kept_runs_.clear();
+  if (game_) {
+    std::map<std::filesystem::path, std::string> names;
+    for (const FetchedRun &f : list_fetched_runs(opt_.data, game_id()))
+      names[f.file] = f.problem.empty() && !f.run.name.empty() ? f.run.name : std::string("?");
+    for (ReplayEntry &e : list_replays(fetched_runs_dir(opt_.data, game_id()))) {
+      const std::string stem = path_to_utf8(e.file.stem());
+      if (e.head.recorded.empty() && stem.size() >= 19 && stem.compare(0, 4, "run-") == 0)
+        e.head.recorded = stem.substr(4, 4) + "-" + stem.substr(8, 2) + "-" + stem.substr(10, 2) + "T" +
+                          stem.substr(13, 2) + ":" + stem.substr(15, 2) + ":" + stem.substr(17, 2);
+      const auto n = names.find(e.file);
+      kept_runs_[e.file] = n != names.end() ? n->second : std::string("?");
+      replays_.push_back(std::move(e));
+    }
+    std::stable_sort(replays_.begin(), replays_.end(), [](const ReplayEntry &a, const ReplayEntry &b) {
+      return a.head.recorded > b.head.recorded;
+    });
+  }
+  board_read_shared();
   replay_tex_for_ = -1;
   sel_marks_for_ = -1;
 }
@@ -269,6 +290,7 @@ bool App::watch_replay(const std::filesystem::path &file, uint64_t seek_to, uint
     audio_.ui(UiSound::kLocked);
     return false;
   }
+  board_watching_ = false;  // a shared run watched says so after this (App::board_action)
   // The board the player had goes (its credit kept, if it was one); the replay gets a board of its own, powered on
   // from the replay's clock and EEPROM, and writes nothing back.
   collect_save_job(true);
@@ -355,8 +377,15 @@ void App::stop_replay() {
   start_machine(std::move(roms));
   mode_ = Mode::kMenu;
   ui_->open(Page::kTitle);
-  ui_->push(Page::kReplays);
-  refresh_replays();
+  if (board_watching_) {
+    // A shared run watched: back to it on the Shared runs page, as it was left (the list as it stood).
+    board_watching_ = false;
+    ui_->push(Page::kBoard);
+    ui_->push(Page::kBoardRun);
+  } else {
+    ui_->push(Page::kReplays);
+    refresh_replays();
+  }
   SDL_ShowCursor();
 }
 

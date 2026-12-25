@@ -211,6 +211,15 @@ void Ui::activate(const Item &it) {
       actions.push_back(Action::kMuseumOpen);
       push(Page::kMuseum);
       return;
+    case kIdBoard:  // the board is asked from here on, not before
+      play(UiSound::kConfirm);
+      board_row_ = 0;
+      board_scroll_ = 0;
+      sel_anim_.erase(Page::kBoard);
+      typing_ = board_tab_ == 2 && device_ != Device::kPad ? 4 : 0;
+      actions.push_back(Action::kBoardOpen);
+      push(Page::kBoard);
+      return;
     case kIdPractice:
       play(UiSound::kConfirm);
       practice_level_ = 0;
@@ -415,6 +424,18 @@ void Ui::nav(Nav n, Device d) {
     screen_choice_nav(n);
     return;
   }
+  if (p == Page::kBoard) {
+    board_nav(n);
+    return;
+  }
+  if (p == Page::kBoardRun) {
+    board_run_nav(n);
+    return;
+  }
+  if (p == Page::kShare) {
+    share_nav(n);
+    return;
+  }
   switch (p) {
     case Page::kWelcome:
     case Page::kRomCheck:
@@ -552,6 +573,10 @@ void Ui::mouse_move(float x, float y) {
     if (!inside(h.r, x, y)) continue;
     device_ = Device::kMouse;
     if (page() == Page::kMuseum) return;  // its targets answer a click, not the pointer passing over
+    if (page() == Page::kBoard || page() == Page::kBoardRun || page() == Page::kShare) {
+      board_mouse_move(h);
+      return;
+    }
     if (h.kind == 15) return;  // the strip's pictures change nothing until clicked
     if (h.kind == 16 || h.kind == 17) {  // a challenge of the list, a row of the page that makes one
       int &at = h.kind == 16 ? challenge_sel_ : make_row_;
@@ -660,6 +685,13 @@ void Ui::mouse_down(float x, float y, int button) {
     const Page p = page();
     if (p == Page::kMuseum && h.kind != 4) {  // its own targets (the keys along the foot as everywhere)
       museum_mouse(h.kind, h.index, x, h.r);
+      return;
+    }
+    if (p == Page::kBoard || p == Page::kBoardRun || p == Page::kShare) {
+      if (h.kind == 4)
+        nav(static_cast<Nav>(h.index), Device::kMouse);
+      else
+        board_mouse_down(h);
       return;
     }
     if (p == Page::kChallengeMake) {
@@ -792,6 +824,8 @@ void Ui::wheel(float dy) {
   if (screen_ask_) return;
   // Nothing scrolls on the page of screens, and a notch is no choice of a screen: the wheel does nothing there.
   if (page() == Page::kScreenChoice) return;
+  // A field's letters are not turned by the wheel; the run panel and the share dialog have no list to scroll.
+  if ((page() == Page::kBoard && board_tab_ == 2) || page() == Page::kShare) return;
   if (page() == Page::kAbout) {
     scroll_ = std::clamp(scroll_ - dy * 120 * s_, 0.0f, scroll_max_);
     return;
