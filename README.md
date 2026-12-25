@@ -39,7 +39,7 @@ the sets for the games you own.
    both work.
 2. Either install Rose Garden through [RecompLauncher](https://recomplauncher.com), or download it from
    [Releases](https://github.com/dodontommy/rose-garden/releases/latest): on Windows unzip the `-windows-x64.zip`
-   anywhere and start `RoseGarden.exe`; on Linux (glibc 2.35 or newer, a Steam Deck included) unpack the
+   anywhere and start `RoseGarden.exe`; on Linux (glibc 2.35 or newer, as on SteamOS 3) unpack the
    `-linux-x86_64.tar.gz` into a folder and start `./RoseGarden`, or keep the `-linux-x86_64.AppImage` and start it.
    On a Mac (macOS 13 or newer) unzip the `-macos-arm64.zip` (Apple Silicon) or `-macos-x64.zip` (Intel) and move
    `RoseGarden.app` where you like. The app is not notarized by Apple, so the first time you open it yourself,
@@ -55,7 +55,8 @@ the sets for the games you own.
 | <img src="docs/images/games.jpg" alt="Game select" width="420"><br><sub>One card per game</sub> | <img src="docs/images/play-gadgets.jpg" alt="Ibara in play with gadgets" width="420"><br><sub>Ibara, with gadgets beside the playfield</sub> |
 | <img src="docs/images/play.jpg" alt="Ibara in play" width="420"><br><sub>Or with nothing but the game's side art</sub> | <img src="docs/images/black-label.jpg" alt="Ibara Kuro Black Label in play" width="420"><br><sub>Ibara Kuro Black Label</sub> |
 | <img src="docs/images/pink-title.jpg" alt="Pink Sweets title menu" width="420"><br><sub>Each game has its own menus</sub> | <img src="docs/images/pink-sweets.jpg" alt="Pink Sweets in play" width="420"><br><sub>Pink Sweets: Ibara Sorekara</sub> |
-| <img src="docs/images/records.jpg" alt="Records" width="420"><br><sub>Achievements and leaderboards</sub> | |
+| <img src="docs/images/practice.jpg" alt="The Practice page" width="420"><br><sub>Practice: take over one of your own runs</sub> | <img src="docs/images/replay-bar.jpg" alt="A replay with its bar of moments" width="420"><br><sub>Any moment of a replay at a press; enemy bullets outlined</sub> |
+| <img src="docs/images/shared-runs.jpg" alt="Shared runs" width="420"><br><sub>Shared runs (made-up names)</sub> | <img src="docs/images/records.jpg" alt="Records" width="420"><br><sub>Achievements and leaderboards</sub> |
 
 The menus are set in the games' own lettering and built from art taken from your ROM set when the program runs.
 None of it is stored in this repository beyond these screenshots. The play pictures were taken by the program's
@@ -67,22 +68,40 @@ fast-forwarded self-test, so their speed readout is above 60.
 - Picture and sound match MAME 0.289's, frame for frame and sample for sample.
 - Slowdown follows MAME's standard timing, including the CPU's cache, so busy scenes drag as they do there.
 - The game's program runs as machine code made on your computer as it plays (see below).
-- Upright or rotated screens, whole-number scaling, scanline and arcade-monitor filters.
 - The operator menu, with scores and settings kept between sessions.
 
 **Around the game**
-- Gadgets beside the playfield, read from the game's own memory: speed, inputs, rank, medal chain, bombs, Drop
-  Order (the item the next carrier or count of kills gives, and the ones after it), boss health and time, score
-  pace. Each game shows the ones that make sense for it; Black Label has shot power in place of rank, and Pink
-  Sweets has ships in stock, shield and ship speed.
-- Save states with ten slots, each with a thumbnail.
-- A replay of every credit, played back exactly.
-- Fast-forward, slow motion and frame advance. Credits that use them, or a loaded state, are marked *Casual*.
-- Full rebinding for keyboard and two pads, with rapid fire at a chosen rate.
-- Import and export of MAME's score file.
-- English and Japanese, with translations as plain files anyone can add.
-- In RecompLauncher: one-step setup, and achievements and leaderboards for each game. Casual credits and replays
-  never count.
+- Choose the screen the game is on, and give the gadgets a screen of their own. Upright screens get layouts of
+  their own; handhelds of 1280 x 800 work with a pad alone, and a sleep pauses play. Turned pictures, whole-number
+  scaling, scanline and arcade-monitor filters.
+- Gadgets read from the game's own memory: speed, inputs, rank, medal chain, bombs, Drop Order, boss health and
+  time, score pace (Black Label has shot power, Pink Sweets ships in stock, shield and ship speed).
+- Enemy bullets can be outlined or recoloured (off by default). Only the picture changes.
+- Run-ahead (off by default) shows the game's answer to a press 1 or 2 frames sooner, as far as the computer keeps
+  full speed. The credit is the same, frame for frame.
+- The museum: each game's pictures and music, made from your ROM set.
+- Save states with ten slots. Fast-forward, slow motion and frame advance. Credits that use them, or a loaded
+  state, are marked *Casual*.
+- Full rebinding for keyboard and two pads, with rapid fire; import and export of MAME's score file; English and
+  Japanese, with translations as plain files anyone can add.
+- In RecompLauncher: one-step setup, the game's settings on its page there, a mark for a known good ROM set, and
+  achievements and leaderboards. Casual credits and replays never count.
+
+**Practice and replays**
+- Practice from any stage or boss, with the ship, lives, bombs, power and rank you choose, or take over one of your
+  replays at any moment. Always *Casual*. A challenge is a practice start with rules the program checks as you
+  play, shared as a small file.
+- Race a ghost: your best run or a friend's, a pale copy of the game's own ship beside yours.
+- A replay of every credit, played back exactly; a bar of its stages, bosses and lives lost reaches any moment at a
+  press. After a credit, the story of its rank: what raised it, what lowered it, and when.
+- One button saves the last 15, 30 or 60 seconds as a video while play goes on.
+
+**Shared runs**
+- An online board of replays for each game: top scores and newest, to watch, race or practise from. Share one of
+  yours from the replays page and it gets a code of eight letters and digits; the first share says what is sent
+  (below). A run is listed once the board has played it through on Rose Garden to the same end and score, as a plain
+  credit on the game's own settings; the check proves the score, not the hands. Remove your own from the replays
+  page.
 
 ## How it works
 
@@ -97,7 +116,10 @@ there, only slower. System > About says which one runs.
 
 On one PC (16 logical cores, Windows 11), the emulated board alone, with no window or sound, ran each game's
 five-minute session at 674-753 frames a second on the recompiler and 304-360 on the interpreter, in the timing
-players use (with the CPU's cache), against the arcade's 60. Those figures are that PC's, not a promise for yours.
+players use (with the CPU's cache), against the arcade's 60. On one Windows 11 PC, with a 60 Hz display made up by
+the self-test, a press reached the refresh that shows its frame in 12.1 ms on average (41.6 ms before this
+release); the game answers two frames later, as the board does, so about 45 ms in all, or 22 ms with run-ahead at 2,
+before the screen's own delay. Each of those figures is one PC's, not a promise for yours.
 
 ### How it is checked
 
@@ -111,18 +133,27 @@ MAME's, for all three games:
 | Sound | MAME's recorded output | Identical, every sample |
 | Slowdown (pace) | MAME's recompiler | Every picture within 4 frames |
 | The recompiler: work memory, picture and sound | The interpreter, given the same inputs | Identical, every frame of every scenario |
+| Whole games, from power-on through the ending | MAME's interpreter | Identical work memory, picture and sound, every frame |
 
-The longest case for each game is a five-minute played session of 18,000 frames. The recompiler has been compared
-with the interpreter over the games themselves on Windows, Linux and a Mac (Apple Silicon), and on that Mac all three
-games' cases give the same work memory, picture and sound as on the PC, every frame. The program around the machine has
-its own hidden self-test, which drives every screen and plays scripted credits of all three games, saving a picture of
-each screen; it runs with the real games on the PC and on the Mac and passes on both. The credits compared between the
-two press the same, frame by frame; some end a few frames apart, where the script waits on a file written in the
-background.
+The longest case for each game is a five-minute played session of 18,000 frames. The whole games are one credit of
+each, played to its ending by a bot and kept as fixed inputs, 371,715 frames in all, in MAME's interpreter timing;
+the bot's ships in stock are written back once a second, and a credit lost, player 2 and the second loop are not
+covered. In the cache timing the same inputs follow MAME's recompiler frame for frame for 16,000 frames of Ibara and
+28,000 of Black Label, until one frame of slowdown lands differently and the credit goes another way; Pink Sweets
+shows only about half of its pictures there.
 
-Not tried yet: a person playing on a Mac (sound, a pad, full screen); the Intel Mac app on an Intel Mac (it has run
-only through Rosetta 2); Linux on a desktop or a Steam Deck (it has run only in a container, with no display or sound
-device).
+The recompiler has been compared with the interpreter over the games themselves on Windows, Linux and a Mac (Apple
+Silicon), and on that Mac all three games' cases give the same work memory, picture and sound as on the PC, every
+frame. The program around the machine has its own hidden self-test, which drives every screen and plays scripted
+credits of all three games, saving a picture of each screen; it runs with the real games on the PC and on the Mac
+and passes on both. The credits compared between the two press the same, frame by frame; some end a few frames apart,
+where the script waits on a file written in the background.
+
+Not tried yet: a person playing on a Mac (sound, a pad, full screen); the Intel Mac app on an Intel Mac (only
+through Rosetta 2); Linux with a display and sound, on a desktop or a Steam Deck (it has run in a container and on a
+Linux computer with neither); a real handheld's sleep, which the self-test makes up; the time from a press to the
+light, which needs a camera; clips on Discord or a phone; the shared runs pages against the live board (the self-test
+uses a stand-in); the launcher's page inside RecompLauncher itself.
 
 ### How it is made
 
@@ -157,8 +188,22 @@ BSD 3-Clause ([LICENSE](LICENSE)). Third-party code is listed in [THIRD_PARTY.md
 
 Rose Garden is not affiliated with or endorsed by Cave. Ibara and Pink Sweets are trademarks of their owners.
 
+## What goes over the network
+
+- **The update check**: one request to GitHub for the newest release, at each start and when you choose Check for
+  updates now. Settings > System turns it off; under RecompLauncher it is not made.
+- **The replay board**, only when you open Shared runs, share a run or remove one of yours. Each time it first reads
+  the board's address (`board.json` here). Opening asks the board for its lists or a run, carrying only the program's
+  name and version. Sharing sends what the Share page lists: every button press of the run from power-on; the board's
+  clock at power-on, which is the date and time, to the second, that the game was started on your computer; the
+  board's memory at power-on (the game's settings and its score table, initials and all); the score and stage; the
+  name you choose and the program's version. No file name, folder or name of your computer. Removing sends the run's
+  code and the key kept for it in your data folder.
+
+Nothing else is sent. Achievements and scores go only to RecompLauncher, when it started the game.
+
 ## The log file
 
 Each start writes `rose-garden.log` in the data folder (`%APPDATA%\RoseGarden` on Windows,
 `~/.local/share/RoseGarden` on Linux, `~/Library/Application Support/RoseGarden` on a Mac, or the launcher's data folder for the game), keeping the start before's as
-`rose-garden.old.log`. Attach it to a problem report: it holds no names, and nothing is ever sent anywhere.
+`rose-garden.old.log`. Attach it to a problem report: it holds no names, and Rose Garden never sends it anywhere.

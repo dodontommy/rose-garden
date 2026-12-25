@@ -68,9 +68,42 @@ bool runtime_dll(const std::string &name) {
   return l.rfind("msvcp140", 0) == 0 || l.rfind("vcruntime140", 0) == 0 || l.rfind("concrt140", 0) == 0;
 }
 
-// The release's licences/ as unpacked in `dir`: each text `want` names there holds something (200 bytes at least), and
-// SLJIT's, which the recompiler links into the program, is SLJIT's own licence (its name and its author's). What is
-// wrong goes into `bad`, each line led by `at`; the count of texts for the step's note.
+// What each licence text in a release's licences/ must say to be that licence and no other: words of the text itself
+// as its project ships it (its name or its copyright holders, and a clause of its licence), not of a file name.
+struct LicenceText {
+  const char *file;
+  std::vector<const char *> words;
+};
+const std::vector<LicenceText> &licence_texts() {
+  static const std::vector<LicenceText> texts = {
+      {"licences/RoseGarden.txt", {"BSD 3-Clause License", "the Rose Garden authors"}},
+      {"licences/MAME.txt", {"MAME 0.289", "BSD-3-Clause", "copyright"}},
+      {"licences/SDL3.txt", {"Sam Lantinga", "This software is provided 'as-is'"}},
+      {"licences/miniz.txt", {"Rich Geldreich", "Permission is hereby granted"}},
+      {"licences/stb_truetype.txt", {"Sean Barrett", "Permission is hereby granted"}},
+      {"licences/Noto-fonts-OFL.txt", {"SIL Open Font License", "Version 1.1"}},
+      {"licences/RecompAchievements.txt", {"Recomp Achievements License", "Ripalda"}},
+      {"licences/rcheevos.txt", {"RetroAchievements", "Permission is hereby granted"}},
+      {"licences/cJSON.txt", {"Dave Gamble", "Permission is hereby granted"}},
+      {"licences/SLJIT.txt", {"Stack-less Just-In-Time compiler", "Zoltan Herczeg", "Redistributions in binary form"}},
+      // The free clip encoder's, where the program links it (Linux, a Mac program for one processor).
+      {"licences/libvpx.txt",
+       {"The WebM Project authors", "Redistributions in binary form", "Additional IP Rights Grant (Patents)"}},
+      {"licences/libopus.txt", {"Xiph.Org", "Redistributions in binary form", "royalty-free patent licenses"}},
+      // The AppImage's runtime and what it links (packaging/linux/package.py).
+      {"licences/AppImage-runtime.txt", {"AppImage type-2 runtime", "musl", "libfuse", "squashfuse", "Zstandard", "zlib"}},
+      // GCC's runtimes, linked statically into the Linux program (make_release.cmake): the exception's own words where
+      // the build's system had GCC's copyright file, else at least its name and address.
+      {"licences/GCC-runtime.txt", {"libstdc++", "libgcc", "GCC Runtime Library Exception", "gcc-exception-3.1"}},
+  };
+  return texts;
+}
+
+// The release's licences/ as unpacked in `dir`: each text `want` names there holds something (200 bytes at least) and
+// is the licence its name says (licence_texts: SLJIT's, which the recompiler links into the program, its name and its
+// author's; libvpx's with Google's patent grant; and so on), and no text of licences/ is one that table does not know;
+// THIRD_PARTY.md there names every library this build links or ships. What is wrong goes into `bad`, each line led by
+// `at`; the count of texts for the step's note.
 size_t check_licences(const std::filesystem::path &dir, const std::set<std::string> &want, const std::string &at,
                       std::vector<std::string> &bad) {
   std::error_code ec;
@@ -79,11 +112,37 @@ size_t check_licences(const std::filesystem::path &dir, const std::set<std::stri
     if (n.rfind("licences/", 0) != 0) continue;
     ++texts;
     if (std::filesystem::file_size(dir / path_from_utf8(n), ec) < 200 || ec) bad.push_back(at + n + " is next to empty");
+    if (n == "licences/THIRD_PARTY.md") continue;
+    const auto known = std::find_if(licence_texts().begin(), licence_texts().end(),
+                                    [&](const LicenceText &t) { return n == t.file; });
+    if (known == licence_texts().end()) {
+      bad.push_back(at + n + " is a licence the self-test does not know: add its words to licence_texts");
+      continue;
+    }
+    const std::string text = read_text(dir / path_from_utf8(n));
+    std::vector<std::string> lacking;
+    for (const char *w : known->words)
+      if (text.find(w) == std::string::npos) lacking.push_back(std::string("\"") + w + "\"");
+    if (!lacking.empty()) bad.push_back(at + n + " is NOT the licence it is named for: no " + listed(lacking) + " in it");
   }
-  const std::string sljit = read_text(dir / "licences" / "SLJIT.txt");
-  if (sljit.find("Stack-less Just-In-Time compiler") == std::string::npos ||
-      sljit.find("Zoltan Herczeg") == std::string::npos || sljit.find("Redistributions in binary form") == std::string::npos)
-    bad.push_back(at + "licences/SLJIT.txt is NOT SLJIT's licence");
+  if (!want.count("licences/SLJIT.txt")) bad.push_back(at + "licences/SLJIT.txt is not asked for");
+  // Every library the program links or the release ships, by the name THIRD_PARTY.md gives it.
+  std::vector<const char *> named = {"MAME",  "SDL 3",   "miniz",  "stb_truetype", "Noto Sans JP", "Noto Serif JP",
+                                     "Recomp Achievements", "rcheevos", "cJSON", "SLJIT"};
+#ifdef _WIN32
+  named.insert(named.end(), {"WinHTTP", "Media Foundation", "Visual C++ runtime"});
+#elif defined(__APPLE__)
+  named.insert(named.end(), {"libcurl", "VideoToolbox", "AudioToolbox"});
+#else
+  named.insert(named.end(), {"libcurl", "AppImage type-2 runtime", "musl", "libfuse", "squashfuse", "Zstandard",
+                             "libstdc++", "GCC Runtime Library Exception"});
+#endif
+  if (clip::free_encoder_built()) named.insert(named.end(), {"libvpx", "libopus"});
+  const std::string third = read_text(dir / "licences" / "THIRD_PARTY.md");
+  std::vector<std::string> unnamed;
+  for (const char *w : named)
+    if (third.find(w) == std::string::npos) unnamed.push_back(w);
+  if (!unnamed.empty()) bad.push_back(at + "licences/THIRD_PARTY.md does NOT name " + listed(unnamed));
   return texts;
 }
 
@@ -396,7 +455,7 @@ std::string manifest_note(const std::optional<json::Value> &manifest, const std:
   contents.note = zip.filename().string() + ": " + std::to_string(names.size()) + " files; RoseGarden.exe (the " +
                   "build's own), recomplauncher.json and README.txt at its top, assets/ (with the achievement lists of all "
                   "three games) and lang/ as the build has them, licences/ (" + std::to_string(licence_texts) +
-                  " texts, SLJIT's among them), the Visual C++ runtime (" + listed(runtime) + "); the program imports " +
+                  " texts, each the licence it is named for, THIRD_PARTY.md naming every library), the Visual C++ runtime (" + listed(runtime) + "); the program imports " +
                   std::to_string(imports.size()) + " DLLs, each Windows' own or beside it; the launcher runs " +
                   (runs.empty() ? "NOTHING" : runs) + " of start.program " +
                   (manifest ? programs_listed(*manifest) : std::string("?")) + " from it" + sum_note +
@@ -503,6 +562,7 @@ std::string manifest_note(const std::optional<json::Value> &manifest, const std:
                                       "licences/SDL3.txt", "licences/miniz.txt", "licences/stb_truetype.txt",
                                       "licences/Noto-fonts-OFL.txt", "licences/RecompAchievements.txt",
                                       "licences/rcheevos.txt", "licences/cJSON.txt", "licences/AppImage-runtime.txt",
+                                      "licences/GCC-runtime.txt",
                                       "licences/SLJIT.txt", "assets/achievements/ibara.json", "assets/achievements/ibarablk.json",
                                       "assets/achievements/pinkswts.json"};
   if (clip::free_encoder_built()) want.insert({"licences/libvpx.txt", "licences/libopus.txt"});
@@ -620,7 +680,7 @@ std::string manifest_note(const std::optional<json::Value> &manifest, const std:
       tgz.filename().string() + " (" + std::to_string(std::filesystem::file_size(tgz, ec)) + " bytes): " +
       std::to_string(names.size()) + " files; RoseGarden (the build's own, mode 755), recomplauncher.json and " +
       "README.txt (the Linux words) at its top, assets/ (with the achievement lists of all three games) and lang/ as " +
-      "the build has them, licences/ (" + std::to_string(licence_texts) + " texts, SLJIT's among them); the program needs " + listed(needs.libraries) + " (each glibc's own" +
+      "the build has them, licences/ (" + std::to_string(licence_texts) + " texts, each the licence it is named for, THIRD_PARTY.md naming every library); the program needs " + listed(needs.libraries) + " (each glibc's own" +
       (unmet.empty() ? "" : ", NOT all") + "), loader " + needs.interpreter + ", glibc symbols up to " +
       needs.newest_glibc + "; " + app.filename().string() + " (" + std::to_string(std::filesystem::file_size(app, ec)) +
       " bytes, " + (type2 ? "type 2" : "NOT type 2") + "): the same " + std::to_string(names.size()) +
@@ -850,7 +910,7 @@ bool mac_system_library(const std::string &path) {
              std::to_string(std::size(plist)) + " values right, linking " + std::to_string(linked.size()) +
              " libraries, each macOS's own" + (foreign.empty() ? "" : " (NOT all)") + ") with recomplauncher.json, " +
              "README.txt (the Mac words) and licences/ (" + std::to_string(licence_texts) +
-             " texts, SLJIT's among them) beside it; the launcher runs " +
+             " texts, each the licence it is named for, THIRD_PARTY.md naming every library) beside it; the launcher runs " +
              (runs.empty() ? "NOTHING" : runs) + " from it" + sum;
   }
 

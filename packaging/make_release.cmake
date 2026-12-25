@@ -245,6 +245,31 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ")
 
 if(SYSTEM STREQUAL "linux")
+  # The Linux program links GCC's C++ and support runtimes statically (app/CMakeLists.txt: -static-libstdc++
+  # -static-libgcc): GPL-3.0 with the GCC Runtime Library Exception 3.1, which lets a program compiled with GCC and
+  # linked with them be shipped under its own terms. Their licence text, as the build's system has it: Debian and
+  # Ubuntu keep each GCC package's copyright file (which holds the exception's whole text) even in minimal images.
+  set(_gcc_text "")
+  file(GLOB _gcc_docs "/usr/share/doc/libstdc++6/copyright" "/usr/share/doc/libgcc-s1/copyright"
+       "/usr/share/doc/gcc-*-base/copyright")
+  foreach(_f IN LISTS _gcc_docs)
+    file(READ "${_f}" _t)
+    string(FIND "${_t}" "RUNTIME LIBRARY EXCEPTION" _at)
+    if(_at GREATER_EQUAL 0)
+      set(_gcc_text "\n\nThe build system's own copy of GCC's licence terms (${_f}), which holds the exception's text:\n\n${_t}")
+      break()
+    endif()
+  endforeach()
+  if(_gcc_text STREQUAL "")
+    message(WARNING "no copyright file of GCC's with the runtime exception found: licences/GCC-runtime.txt names it by address only")
+  endif()
+  file(WRITE "${STAGE}/licences/GCC-runtime.txt"
+"The Linux program RoseGarden contains, linked statically, GCC's C++ standard library (libstdc++) and its support
+library (libgcc), from the compiler that built it (https://gcc.gnu.org). They are under the GNU General Public
+License version 3 with the GCC Runtime Library Exception, version 3.1 (https://www.gnu.org/licenses/gcc-exception-3.1.html,
+https://www.gnu.org/licenses/gpl-3.0.html). The exception lets a program compiled with GCC and combined with these
+libraries be distributed under terms of its own choice: Rose Garden's are the BSD 3-Clause licence.${_gcc_text}
+")
   message(STATUS "${STAGE}: the Linux release's folder (packaging/linux/package.py packs it)")
   return()
 endif()

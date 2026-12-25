@@ -3725,3 +3725,100 @@ Worked on the owner's Mac (Apple Silicon, Apple Clang); Windows and Linux are le
   The Museum's own header got `draw_header`'s lift. The Museum, the rank's story and the bar are now pictured at
   1280 x 800 by their own groups, since they need a catalogue, a told credit or a replay. That found the rank page's
   moments too low for their grown letters at that size: each row now grows with them (`ui_rank.cpp`).
+
+## Version 0.5.0 (the `release-0-5-0` task, 2026-12-25)
+
+Done on the owner's Mac (Apple Silicon, Apple Clang). `app/VERSION` is 0.5.0; everything that states the version
+reads that file as before (the program's `ROSEGARDEN_VERSION`, About, the log's first line, the update check's
+comparison and the User-Agent `RoseGarden/0.5.0` of the update check and the replay board, the board's `version` on
+a share, Recomp Achievements' `rl_ach_set_info`, the release files' names through `make_release.cmake`,
+`packaging/linux/build.py` and `packaging/macos/build.py`, the README.txt files' `@VERSION@`, Info.plist). On this
+Mac `ibara smoke --only release packaging practice-screen ghost-screen board-screen replay-screen` made and checked
+`RoseGarden-0.5.0-macos-arm64.zip` and `-macos-x64.zip` (`release-zip-contents`, `manifest-valid`): 49 steps passed.
+
+**Files written by 0.2.0, read by their readers' own rules** (read in the code at d863161, the 0.2.0 task's commit, and
+now; nothing here was written by a real 0.2.0 build):
+
+- *Save states.* `app/src/states.cpp`: magic `RGSTATE`, format 1, at 0.2.0 and now; a file of another format says
+  "another version" and is not loaded. Inside it the machine's state, `runner/machine_state.cpp`: magic `IBSTATE`,
+  `kVersion` 2 at 0.2.0 and now, with the ROM set's program CRC after it. Since 0.2.0 every device's `save`/`load`
+  writes and reads the same fields in the same order when the state is not a run-ahead quick state (`StateWriter::quick`
+  false: the `if (!w.quick)` and `if (r.quick)` branches leave the full form as it was; the code model's `save`/`load`
+  layout is unchanged, its new members are not saved). So a 0.2.0 state of the same ROM set loads as before, and the
+  version was rightly not raised. The state's own recording is a replay's text (below).
+- *Replays.* `parse_replay` (`app/src/replay.cpp`) has no format number: it reads the keys it knows and skips any
+  other. Every key 0.2.0 wrote (`game`, `frames`, `clock`, `clock_day_of_week`, `casual`, `credit`, `cpu_timing`,
+  `recorded`, `stage`, `score`, `end_ram_crc`, `end_picture_crc`, `eeprom`, and `[[input]]` with `frame`, `button`,
+  `hold`) is read the same; the button names are unchanged. The two new keys, `practice` and `pokes`, are absent from
+  a 0.2.0 replay, which so reads as a plain credit with no writes, as it was. The board is held to MAME's frames
+  by the gate's reference cases as at 0.2.0, so a replay plays to the same end. What 0.5.0 keeps beside a replay
+  (`.moments`, `.rank`, `.marks`, `.ghost`) is made when first asked for (the bar's moments on its first playing, the
+  rank story told on a worker when its page is opened), so an old replay lacks nothing.
+- *Settings.* `settings_from_text` (`app/src/settings.cpp`) reads a key it does not know quietly and a missing key as
+  its default. All 42 keys 0.2.0's reader took are still taken (compared by script, `local/`), with the same words for
+  each choice (`kWindowValues` ... `kCpuEngineValues` are 0.2.0's lists) and the same rounding and limits for the
+  numbers (filter strength 10-100 by 10, brightness 50-150 by 5, master volume clamped to 0-100, each game's volume
+  50-150 by 5, latency the nearest of 30/50/80/120). The 22 new keys take their defaults, so the new settings are off
+  (enemy bullets, ghost, run-ahead) or automatic (the screen and the gadgets' screen) as for a new player. One thing
+  reads the same but means another place: `menu.title_index` remembers the title menu's row by number, and the menu
+  has more rows now (Museum, Shared runs), so a 0.2.0 file may open the menu on another row.
+- *Saves.* The EEPROM (`{data}/<game>/saves/eeprom.nv`, 0x200 bytes as MAME's NVRAM) is read and written by the same
+  code (only the rename became `replace_file`); achievement records and the score pace's best likewise
+  (`ach_records.cpp` keeps its own format check, unchanged).
+
+**Licences.** What each release links or ships, against `THIRD_PARTY.md` and `licences/`:
+- All: MAME's BSD-3-Clause files, SDL 3, miniz (now also the shared replays' zlib streams), stb_truetype, the Noto
+  fonts, Recomp Achievements with rcheevos and cJSON, SLJIT. Each has its text in `licences/` as before.
+- Windows: the clips' Media Foundation and the board's WinHTTP requests are Windows' own (loaded or linked from the
+  system); `mfuuid.lib` is the Windows SDK's static GUID library. No new file in the zip.
+- Linux: libvpx 1.17.0 and libopus 1.5.2 (clips) linked statically: `licences/libvpx.txt` (LICENSE then PATENTS) and
+  `licences/libopus.txt` (COPYING), as `make_release.cmake` already made them; libcurl is the system's, loaded at run
+  time (the board's requests now as well as the update check's).
+- macOS: the release is one universal app thinned into two zips, which does not link libvpx or libopus (CMake builds
+  the free encoder only for one processor), so the Mac zips carry no such text; checked: `release-zip-contents` on
+  this Mac found 11 texts in each zip. The earlier "Licence texts in the releases" paragraph of THIRD_PARTY.md read as
+  if the Mac zips carried libvpx's, libopus's and the AppImage runtime's: rewritten system by system.
+- The self-test's package step (`check_licences`, `selftest_release.cpp`) now holds every text it requires to words
+  of that licence (`licence_texts`: its project's name or copyright holders and a clause; libvpx's must hold Google's
+  "Additional IP Rights Grant (Patents)", libopus's the royalty-free patent licences), refuses a text in `licences/`
+  it does not know, and checks that the release's THIRD_PARTY.md names every library linked or shipped on that system
+  (libvpx and libopus where `clip::free_encoder_built()`). The words were read from the fetched sources in this
+  build (`_deps/opus-src/COPYING`, `libvpx/src/rg-libvpx-build/LICENSE` and `PATENTS`, SDL's `LICENSE.txt`, Recomp
+  Achievements' three) and from an earlier stage of a one-processor build, which held `libvpx.txt` and `libopus.txt`.
+  NOT VERIFIED here: the Windows zip and the Linux tarball and AppImage, which the gates check.
+
+**"Nothing is ever sent anywhere"** stood in README.md, the Windows and Mac README.txt and `run_log.h`. The program's
+own texts never said it (Settings' update rows say they ask GitHub). Each place now says the log is never sent, and
+README.md and the three README.txt say what goes over the network and when: the update check (once a start unless
+off, or when asked; not under RecompLauncher, `App` starts it only when `!launcher_`) and the replay board (only once
+Shared runs is opened or a run shared: `board-screen-closed` counts no `Board` and no request before), with what a
+share sends taken from the Share page's own lines and `board.cpp`'s request body.
+
+**Pictures** for README.md (`docs/images/practice.jpg`, `replay-bar.jpg`, `shared-runs.jpg`): the self-test's
+`practice-screen-change-run.png`, `replay-screen-bar.png` and `board-screen-list-readme.png`, 1920 x 1080 scaled to
+1280 x 720 (Lanczos) and saved as JPEG at quality 88, as the present ones are 1280 x 720 JPEGs: 110,790, 209,684 and
+111,745 bytes. The ghost's pictures (`ghost-screen-beside-*`) show it too faint at that size to add anything, so none
+was taken.
+- The first practice picture, `practice-screen-chosen.png` ("From a stage"), showed eight of its twelve tiles empty:
+  the tiles are made by the picture worker, which plays the whole game, and the self-test reaches only the first few
+  stages in its time. The "From your run" page (a replay chosen, its preview playing) is whole, so it is the picture
+  now, captioned for what it shows.
+- The first Shared runs picture, `board-screen-top.png`, showed the self-test's own leftovers: the `WWWW...` row that
+  tests the widest name and a toast of an earlier step. `board-screen-pictures` now also makes
+  `board-screen-list-readme.png` (wide, English): the list without that row, the first row chosen, after the toast has
+  gone, held to the same rule (every line inside its box) as the step's 24 others.
+
+**Review fixes.**
+- What a share sends: the replay's `clock` line is the board's clock at power-on, which is the computer's local date
+  and time to the second when the game was started (`App` sets it from the local time), not a day. README.md, the three
+  README.txt, the release notes and the program's own Share page (`share_tell_board`, en and ja) now say the date and
+  time; the long line still fits (`board-screen-share-tell-*`, `copy-fits`).
+- Removing one's own run is a third request to the board (a DELETE with the run's code and the key kept for it in the
+  data folder): the network sections now say the board is reached when Shared runs is opened, a run is shared or one of
+  one's own is removed.
+- The Linux program links libstdc++ and libgcc statically (`-static-libstdc++ -static-libgcc`): GPL-3 with the GCC
+  Runtime Library Exception 3.1, which allows that in a program under any licence. THIRD_PARTY.md now names them,
+  `make_release.cmake` writes `licences/GCC-runtime.txt` into the Linux tarball and AppImage (a header naming the two
+  libraries and the exception's address, then the build system's GCC copyright file that holds the exception's text,
+  with a warning if none is found), and `check_licences` requires that text and the names on Linux. NOT VERIFIED here
+  (no Linux build on the Mac): the gate's Linux package step checks it.

@@ -10,7 +10,8 @@
 // and the file stops growing at 1 MB with a line that says so. Nothing per frame: a game playing never waits on it.
 //
 // Private things stay out of it: the player's home folder is written as ~ wherever a path is, and their user and
-// computer names nowhere. Nothing is ever sent anywhere.
+// computer names nowhere. The program never sends it anywhere: the player attaches it to a report if they choose. (What
+// the program does send, and when, is README.md's "What goes over the network": the update check and the replay board.)
 //
 // Without a data folder, or with one that cannot be written, the program goes on without a log and says so on stderr.
 #pragma once

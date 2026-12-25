@@ -1168,6 +1168,24 @@ void App::group_steps<BoardScreenSteps>() {
         ui_->set_board_row(1);
         settle();
         measure("list");
+        if (!tall && lang == std::string("en")) {
+          // The list as README.md shows it (docs/images/shared-runs.jpg): the same made-up runs without the width
+          // test's name (the toast of the steps before is long gone by settle's clock), the first row chosen. Held to
+          // the same rule as the others, every line inside its box; not one of the 24.
+          const BoardView keep_rows = board_view_;
+          board_view_.rows.clear();
+          for (const BoardRowView &r : g.top_rows)
+            if (r.name.find("WWWW") == std::string::npos) board_view_.rows.push_back(r);
+          ui_->set_board_row(0);
+          settle();
+          std::vector<InkBox> boxes;
+          int w = 0, h = 0;
+          if (!ink_now("board-screen-list-readme.png", boxes, w, h)) wrong.push_back("the README's list: NO picture");
+          for (const std::string &p : selftest::ink_problems(boxes, w, h)) wrong.push_back("the README's list: " + p);
+          board_view_ = keep_rows;
+          ui_->set_board_row(1);
+          settle();
+        }
         // A run opened over it.
         board_view_.run_in = true;
         if (!g.top_rows.empty()) board_view_.run = g.top_rows[1 % g.top_rows.size()];

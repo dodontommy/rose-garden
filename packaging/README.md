@@ -19,7 +19,8 @@ The release zip and what checks it (docs/spec/launcher.md, "The release").
   image pinned by digest), so it needs no glibc newer than 2.35: `uv run python packaging/linux/build.py [--compiler
   gcc|clang]` builds into `build/linux/<compiler>/`. With `--package` it makes the Linux release in its `package/`:
   `make_release.cmake -DSYSTEM=linux` stages the one folder (the program `RoseGarden`, `recomplauncher.json`,
-  `linux/README.txt` as `README.txt`, assets, lang, licences, SLJIT's among them) and `linux/package.py` packs it as
+  `linux/README.txt` as `README.txt`, assets, lang, licences, SLJIT's and the clip encoder's, libvpx and libopus,
+  among them) and `linux/package.py` packs it as
   `RoseGarden-<version>-linux-x86_64.tar.gz` (the folder at its top) and `RoseGarden-<version>-linux-x86_64.AppImage`
   (type 2: the same folder with `AppRun`, a link to the program, a `.desktop` file and an icon at its root), each with
   its `.sha256`. appimagetool and the AppImage runtime are fetched at pinned versions, their SHA-256 checked
@@ -38,7 +39,8 @@ The release zip and what checks it (docs/spec/launcher.md, "The release").
   The build then runs `make_release.cmake -DSYSTEM=macos`: it stages the app, `recomplauncher.json`,
   `macos/README.txt` as `README.txt` and `licences/`, then for each architecture thins the app to it (`lipo -thin`),
   signs it ad hoc (`codesign --force --sign -`), verifies the signature and packs the folder with `ditto -c -k` (links,
-  modes and the signature kept; the app and the manifest at the zip's top) as `RoseGarden-<version>-macos-arm64.zip`
+  modes and the signature kept; the app and the manifest at the zip's top; no libvpx or libopus, which a universal
+  app does not link: its clips use VideoToolbox) as `RoseGarden-<version>-macos-arm64.zip`
   and `RoseGarden-<version>-macos-x64.zip`, each with its `.sha256`, in `build/macos/package/`. Two zips, not one
   universal app in both: the launcher picks a release file by the words in its name (`arm64`, `x64`), so one app
   per zip is all it needs, and each zip is half the size. With `--selftest OUT` it runs the steps that need no ROM set

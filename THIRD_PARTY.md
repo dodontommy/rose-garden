@@ -13,7 +13,8 @@ Rose Garden contains no game data and no code from the game.
   the repository: CMake fetches the release archive `SDL3-3.4.22.tar.gz` (SHA-256 pinned in `app/CMakeLists.txt`)
   and links it statically into RoseGarden.exe.
 - **miniz 3.1.2** (https://github.com/richgel999/miniz), MIT licence. Reads the zipped ROM set, writes the
-  PNG pictures (screenshots, replays' last pictures, the self-test's) and compresses save states. Vendored in `app/third_party/miniz/` (`miniz.c`, `miniz.h` from the release's
+  PNG pictures (screenshots, replays' last pictures, the self-test's), compresses save states, and packs and unpacks
+  the replays of shared runs (zlib streams). Vendored in `app/third_party/miniz/` (`miniz.c`, `miniz.h` from the release's
   amalgamation), with its `LICENSE`.
 - **stb_truetype.h** (https://github.com/nothings/stb, commit 9f755b604db3492df2cbeb39bf84b81e3e3932e3) by Sean
   Barrett, MIT licence or public domain (the choice is the user's; the text is at the end of the file). Draws the
@@ -33,14 +34,24 @@ Rose Garden contains no game data and no code from the game.
   program so contains:
   - **rcheevos** (https://github.com/RetroAchievements/rcheevos, in its `sdk/third_party/rcheevos`), MIT licence;
   - **cJSON** (https://github.com/DaveGamble/cJSON, in its `sdk/third_party/cjson`), MIT licence.
-- **WinHTTP** (part of Windows; nothing of it is in the repository or the program). The update check's one request.
+- **WinHTTP** (part of Windows; nothing of it is in the repository or the program). The program's requests on
+  Windows: the update check's, and the replay board's when the player opens Shared runs or shares a run.
 - **Microsoft Visual C++ runtime** (`msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll`), Microsoft's
   redistributable files, which Visual Studio's licence allows a program to ship beside it. Not in the repository:
   `packaging/make_release.cmake` copies them from the compiler's redistributable folder into the release zip, so the
   program starts on a Windows that has never had the runtime installed.
 
 - **libcurl** (part of the player's Linux system, and of macOS as `/usr/lib/libcurl.4.dylib`; nothing of it is in
-  the repository or the program). The update check's one request on Linux and macOS, loaded at run time.
+  the repository or the program). The same requests on Linux and macOS, loaded at run time.
+- **GCC's runtime libraries** on Linux: the C++ standard library **libstdc++** and the support library **libgcc**, from
+  the GCC that builds the program (GCC 12 of Ubuntu 22.04, `packaging/linux/Dockerfile`), linked statically into the
+  Linux program (`-static-libstdc++ -static-libgcc`, `app/CMakeLists.txt`) so it needs nothing but glibc. They are
+  under the GNU GPL version 3 with the **GCC Runtime Library Exception** 3.1
+  (https://www.gnu.org/licenses/gcc-exception-3.1.html), which lets a program compiled with GCC and combined with them
+  be distributed under terms of its own choice; nothing of the GPL's terms then reaches Rose Garden. The Linux release
+  carries `licences/GCC-runtime.txt`: that, and the build system's own copy of GCC's licence terms (Ubuntu's copyright
+  file for GCC, which holds the exception's text). The Windows program links Microsoft's runtime instead (above) and the
+  Mac program macOS's own.
 - On macOS the program links only the system's own libraries and frameworks (`/usr/lib/`, `/System/Library/`: the C
   and C++ libraries, and the frameworks SDL draws, plays sound and reads pads with, such as Metal, CoreAudio,
   AppKit and GameController); the Mac zips' self-test step checks this with `otool -L`. Nothing of them is in the
@@ -151,10 +162,22 @@ Broadcom Corporation: https://datatracker.ietf.org/ipr/1526/
 
 ### Licence texts in the releases
 
-The release zip carries each licence text in `licences/`: Rose Garden's, MAME's BSD-3-Clause with the copyright
-holders of each adapted file, SDL's, miniz's, stb_truetype's, the fonts' OFL, and Recomp Achievements', rcheevos'
-and cJSON's. The Linux tarball and AppImage carry the same, libvpx's and libopus's, and
-`licences/AppImage-runtime.txt` (below); so do the two Mac zips, beside `RoseGarden.app`.
+Every release carries each licence text of what its program is built from in `licences/`, beside this file
+(`THIRD_PARTY.md`): Rose Garden's (`RoseGarden.txt`), MAME's BSD-3-Clause with the copyright holders of each adapted
+file (`MAME.txt`), `SDL3.txt`, `miniz.txt`, `stb_truetype.txt`, the fonts' OFL (`Noto-fonts-OFL.txt`),
+`RecompAchievements.txt`, `rcheevos.txt`, `cJSON.txt` and `SLJIT.txt`:
+
+- the Windows zip: those alone (its clips use Media Foundation, part of Windows; the Visual C++ runtime beside the
+  program is Microsoft's, above);
+- the Linux tarball and AppImage: those, `libvpx.txt` and `libopus.txt` (the clips' encoders, linked into the
+  program), `GCC-runtime.txt` (GCC's libstdc++ and libgcc, above) and `licences/AppImage-runtime.txt` (below);
+- the two Mac zips, beside `RoseGarden.app`: those alone. They are cut from one universal app, which does not link
+  libvpx or libopus (its clips use VideoToolbox and AudioToolbox); a Mac release built for one processor alone links
+  both and carries their two texts as well.
+
+The self-test's `release-zip-contents` step looks for every one of these files in each release it unpacks, holds
+each to words of its own text (its project's name or copyright holders and a clause of its licence), and checks that
+this file names every library the program links or the release ships on that system.
 
 ## The Mac app's icon
 
@@ -171,8 +194,9 @@ and cJSON's. The Linux tarball and AppImage carry the same, libvpx's and libopus
   checks its SHA-256, and appimagetool puts it in front of the AppImage's SquashFS. The tarball and the program do not
   contain it. As its licence says, it contains, linked statically:
   - **musl libc** 1.2.5 (https://musl.libc.org), MIT licence;
-  - **libfuse** 3.15.0 (https://github.com/libfuse/libfuse), **GNU LGPL 2.1**: the only part of any release under
-    the GPL family, and only inside the AppImage file's runtime. Its source, and the runtime's (whose build scripts
+  - **libfuse** 3.15.0 (https://github.com/libfuse/libfuse), **GNU LGPL 2.1**: with GCC's runtime libraries in the Linux
+    program (GPL-3.0 with the GCC Runtime Library Exception, above), the only part of any release under the GPL
+    family, and only inside the AppImage file's runtime. Its source, and the runtime's (whose build scripts
     at that release fetch libfuse 3.15.0 and apply one patch, `patches/libfuse/mount.c.diff`), are at those
     addresses; its licence text is in `licences/AppImage-runtime.txt`;
   - **squashfuse** 0.5.2 (https://github.com/vasi/squashfuse), BSD-2-Clause;
