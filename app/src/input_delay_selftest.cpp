@@ -31,7 +31,11 @@
 //                                renderer or a panel drawn again keeps it): a refresh learnt by the 30th loop, where
 //                                the display's are (findings.md, "A press as soon as before"), at most one picture in
 //                                twenty after the refresh planned; the slow row within the learnt row's limits, its
-//                                frames as input-delay-no-drop holds them.
+//                                frames as input-delay-no-drop holds them, at most one loop in ten of two frames (a
+//                                slow present is no late picture: findings.md, "The delay it first won").
+//       input-delay-spin         with the display's clock, a swap chain that waits on the processor (a driver that
+//                                spins) and one picture a refresh late (the 60th): within the 60 Hz row's limits, at
+//                                most one picture in twenty after the refresh planned, not a refresh late for good.
 //       run-ahead-setting        Settings > Game: the Run-ahead row set to 2 frames from the pause menu (as far as this
 //                                computer offers), shown with its note (the picture), written to settings.toml and
 //                                read back.
@@ -60,7 +64,7 @@ using B = ibara::Button;
 // The group `input-delay`'s one start (selftest_groups.h: a phase not taken elsewhere).
 constexpr int kInputDelaySelftestPhase = 66;
 
-constexpr const char *kSteps[] = {"input-delay-measured", "input-delay-no-drop", "input-delay-learnt",
+constexpr const char *kSteps[] = {"input-delay-measured", "input-delay-no-drop", "input-delay-learnt", "input-delay-spin",
                                   "input-delay-game-frames", "run-ahead-exact", "run-ahead-setting",
                                   "run-ahead-frame-advance"};
 constexpr uint64_t kCoinAfter = 10;        // the coin, frames after Play
@@ -82,6 +86,7 @@ struct Config {
   int ahead;
   double mean_ms, p95_ms;  // the limits now (none for before)
   bool busy = false;       // some presents slow by work of their own (input-delay-learnt's)
+  bool spin = false;       // the swap chain's waits spent on the processor (input-delay-spin's)
 };
 constexpr Config kConfigs[] = {
     {"before, 60 Hz, vertical sync", true, 60, false, true, 0, 0, 0},
@@ -100,6 +105,9 @@ constexpr Config kConfigs[] = {
     // input-delay-learnt's: the refreshes learnt while one present in four takes 2.5 ms more and one in thirteen 6 ms
     // more by work alone (a software renderer drawing what was queued, a panel drawn again): the learnt row's limits.
     {"now, 60 Hz, vertical sync, refreshes learnt, slow presents", false, 60, false, true, 0, 37.5, 45.9, true},
+    // input-delay-spin's: the display's clock known, the swap chain's waits spent on the processor (a driver that
+    // spins), one picture shown a refresh late: the 60 Hz row's limits.
+    {"now, 60 Hz, vertical sync, a present that spins in its wait", false, 60, true, true, 0, 29.2, 37.5, false, true},
 };
 constexpr int kConfigCount = static_cast<int>(std::size(kConfigs));
 
@@ -122,6 +130,8 @@ struct Result {
   int learnt_loop = -1;
   double learnt_after = 0, present50 = 0;
   int learnt_late = 0;
+  uint64_t waits = 0;  // the presents that waited for a picture before (the made-up swap chain's)
+  uint64_t slow_work = 0, taken_spun = 0;  // the pacer's counts (Pacer::slow_work, Pacer::taken_spun)
 };
 
 struct Delay {
@@ -563,7 +573,16 @@ void App::add_input_delay_steps() {
     S_.push_back([this, c, release_all] {
       const Config &cfg = kConfigs[c];
       release_all();
-      g.clock = std::make_unique<SimClock>(static_cast<uint64_t>(std::llround(1e9 / cfg.hz)), cfg.clock, cfg.vsync);
+      // With the refreshes learnt, the swap chain starts full (a picture waiting for the next refresh): the first
+      // waits the pacer learns from come from the start, not by chance from how long the loop that made this clock and
+      // the first one took (a computer whose presents took 7 ms learnt none for 141 loops: findings.md, "The delay it
+      // first won").
+      const bool full = !cfg.before && !cfg.clock && cfg.vsync;
+      g.clock = std::make_unique<SimClock>(static_cast<uint64_t>(std::llround(1e9 / cfg.hz)), cfg.clock, cfg.vsync,
+                                           full, cfg.spin);
+      // A present that spins: the 60th picture (a second in) late, as when the graphics card is late with it once.
+      // Every one after it waits behind the one before unless the pacer tells the wait.
+      if (cfg.spin) g.clock->hold(60);
       clock_ = g.clock.get();
       clock_vsync_ = cfg.vsync;
       pacer_ = Pacer{};
@@ -576,7 +595,8 @@ void App::add_input_delay_steps() {
       g.presses.clear();
       g.busy_presents = 0;
       g.holding = g.awaiting = false;
-      g.next_press = g.clock->now() + 50'000'000;
+      // (Starting full, the pictures drain a refresh behind for the first few loops: the presses after them.)
+      g.next_press = g.clock->now() + (full ? 100'000'000 : 50'000'000);
       return true;
     });
     S_.push_back([this] { return mode_ != Mode::kGame || machine_->frame() >= g.config_from + kConfigFrames; });
@@ -647,6 +667,9 @@ void App::add_input_delay_steps() {
                      a.plan.frames;
       }
       r.ahead = g.ahead_used;
+      r.waits = g.clock->waits();
+      r.slow_work = pacer_.slow_work;
+      r.taken_spun = pacer_.taken_spun;
       if (!cfg.before && !cfg.clock && cfg.vsync) {
         // The refreshes learnt: from which loop, where (the made-up display refreshes every period from 0; the pacer
         // learns a refresh where a present that waited for it returned, less the present's own work), and the
@@ -681,8 +704,8 @@ void App::add_input_delay_steps() {
   S_.push_back([this, step] {
     // The numbers, for docs/notes/findings.md.
     std::string json = "{\"configs\": [\n";
-    std::string note, drop_note, learnt_note;
-    bool ok = true, drop_ok = true, learnt_ok = true;
+    std::string note, drop_note, learnt_note, spin_note;
+    bool ok = true, drop_ok = true, learnt_ok = true, spin_ok = true;
     const Result *before60 = nullptr, *now60 = nullptr;
     for (int c = 0; c < kConfigCount; ++c) {
       const Config &cfg = kConfigs[c];
@@ -726,9 +749,25 @@ void App::add_input_delay_steps() {
           fixed(r.work50) + " ms, 90% " + fixed(r.work90) + ", most " + fixed(r.work_most) + (drops ? "" : " WRONG") +
           ". ";
       if (cfg.busy) {
-        // input-delay-learnt's row: told and held there.
-        learnt_ok = learnt_ok && fine && drops;
-        learnt_note += said + drop_said;
+        // input-delay-learnt's row: told and held there. A present slow by its own work taken for a picture shown a
+        // refresh late puts the next loop a refresh further on, with two frames: one loop in ten at most (light-frame's
+        // rule, any slow present taken as a wait, made a third of them two; findings.md, "The delay it first won").
+        const bool few_two = r.loops > 0 && r.two_frame_loops * 10 <= r.loops;
+        learnt_ok = learnt_ok && fine && drops && few_two;
+        learnt_note += said + drop_said + std::to_string(r.slow_work) +
+                       " presents slower than usual by their own work, taken as shown where handed over" +
+                       (few_two ? "" : "; TOO MANY loops of two frames (a slow present taken for a late picture)") +
+                       ". ";
+      } else if (cfg.spin) {
+        // input-delay-spin's row: after the picture held late, the next waits behind it in the swap chain, on the
+        // processor, so the present shows no time asleep; within the 60 Hz row's limits, its pictures at the refresh
+        // planned but one in twenty (taken as shown where it was handed over, each picture would wait behind the one
+        // before, a refresh late for good: findings.md, "The delay it first won").
+        const bool spun = r.waits > 0;
+        spin_ok = spin_ok && fine && drops && spun;
+        spin_note += said + drop_said + std::to_string(r.waits) + " presents waited on the processor" +
+                     (spun ? "" : " (NONE: nothing measured)") + ", " + std::to_string(r.taken_spun) +
+                     " taken for waits. ";
       } else {
         ok = ok && fine;
         note += said;
@@ -764,6 +803,9 @@ void App::add_input_delay_steps() {
               ", \"work_p90_ms\": " + fixed(r.work90, 2) + ", \"work_most_ms\": " + fixed(r.work_most, 2) + ", \"loops\": " + std::to_string(r.loops) + ", \"frames\": " +
               std::to_string(r.frames) + ", \"expected\": " + std::to_string(r.expected) + ", \"late\": " +
               std::to_string(r.misses) + ", \"slow_presents\": " + (cfg.busy ? "true" : "false") +
+              ", \"spins\": " + (cfg.spin ? "true" : "false") + ", \"waits\": " + std::to_string(r.waits) +
+              ", \"slow_work\": " + std::to_string(r.slow_work) + ", \"taken_spun\": " +
+              std::to_string(r.taken_spun) +
               ", \"learnt_loop\": " + std::to_string(r.learnt_loop) + ", \"learnt_after_ms\": " +
               fixed(r.learnt_after, 2) + ", \"learnt_late\": " + std::to_string(r.learnt_late) + "}" +
               (c + 1 < kConfigCount ? ",\n" : "\n");
@@ -777,6 +819,7 @@ void App::add_input_delay_steps() {
                                             " ms kept queued (Settings > Sound), the device's own buffer on top.");
     step("input-delay-no-drop", drop_ok, "", drop_note);
     step("input-delay-learnt", learnt_ok, "", learnt_note);
+    step("input-delay-spin", spin_ok, "", spin_note);
     return true;
   });
 

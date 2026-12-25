@@ -180,9 +180,15 @@ void SimClock::presenting() {
     shown_ = t;
     return;
   }
-  // One picture deep: the one before still waiting is shown first.
-  if (pending_ > t) offset_ += pending_ - t;
-  pending_ = (now() / period_ + 1) * period_;
+  // One picture deep: the one before still waiting is shown first (at the start, when it starts full, one there).
+  if (full_ && pending_ == 0) pending_ = (t / period_ + 1) * period_;
+  if (pending_ > t) {
+    ++waits_;
+    if (!spin_) offset_ += pending_ - t;
+    while (spin_ && now() < pending_) {
+    }
+  }
+  pending_ = (now() / period_ + 1) * period_ + (presents_ == hold_ ? period_ : 0);
   shown_ = pending_;
 }
 
@@ -193,6 +199,14 @@ void Pacer::reset() {
   last_target_ = 0;
   next_due_ = 0;
   presented_ = 0;
+  spun_ = 0;
+}
+
+bool Pacer::refresh_from(PaceClock &clock, uint64_t t, uint64_t &at) const {
+  if (clock.refresh_after(t, at)) return true;
+  if (!learnt_ || !period_ || t < learnt_) return false;
+  at = learnt_ + ((t - learnt_) / period_ + 1) * period_;
+  return true;
 }
 
 uint64_t Pacer::lead(int frames) const {
@@ -279,12 +293,7 @@ Pacer::Plan Pacer::plan(PaceClock &clock, double rate, bool vsync) {
   uint64_t early = next;
   while (early < now + kMargin) early += period;
   uint64_t last = 0;
-  bool shown_at = presented_ && clock.refresh_after(presented_, last);
-  if (!shown_at && presented_ && learnt_ && presented_ >= learnt_) {
-    last = learnt_ + ((presented_ - learnt_) / period + 1) * period;
-    shown_at = true;
-  }
-  if (shown_at)
+  if (presented_ && refresh_from(clock, presented_, last))
     while (early <= last) early += period;
   // Then the first with room for the work the loops just past took, but less than a board frame past that one: a
   // refresh further on would go without a new picture (at 60 Hz, every one gets one: a slow loop is not given a
@@ -312,13 +321,33 @@ void Pacer::done(const Loop &l, uint64_t board_ns) {
   // The refresh: no later than its return less its own work (the work may come before the wait, as a swap chain's
   // present does it, or after it, as the made-up clock's: early by it at worst, never late).
   if (wait && !old_style) learn(l.presented - (l.present_cpu_known ? std::min(l.present_cpu, present) : 0));
-  // Where the picture is taken to be shown: after the return of any present slower than usual, by its whole time, as
-  // light-frame had it. A present slow by its work is then taken as late: the next picture aims a refresh further on
-  // at worst, never at one a picture still waits for (a wait the driver spends on the processor, which the rule above
-  // does not count, would put it behind that picture, and the one after behind it, a refresh late for good).
-  const bool slow = present > (present_.n >= 10 ? present_.median() : 0) + kWaitedMore;
-  presented_ = slow ? l.presented : l.handed;
+  // Where the picture is taken to be shown: after the return of a present that waited, by the same rule; else after
+  // the hand-over, however slow the present was by its own work (light-frame's rule, any present slower than usual
+  // taken as a wait by its whole time, put every slow present's next picture a refresh further on: findings.md, "The
+  // delay it first won").
+  presented_ = wait ? l.presented : l.handed;
+  if (!wait && present > (present_.n >= 10 ? present_.median() : 0) + kWaitedMore) ++slow_work;
   present_.add(present);
+  // A wait spent on the processor (a driver that spins in its wait) shows no time asleep. Once a picture is late so,
+  // every one after it waits behind the one before, a refresh late for good. Such a present was handed over before the
+  // refresh its loop planned for and returned after it: at it (its own work done before the wait) or its usual time
+  // after it (the work after), within kSpunAfter. A present that does not wait is done by that refresh (the lead counts
+  // its usual time), however long it takes, or a little after it when its work runs long. Two such in a row are taken
+  // as waits. One alone is not: a present slow by its own work about the margin returns there often (findings.md,
+  // "The delay it first won").
+  // (The usual time is that of the presents done by their refresh: in a run of spinning ones the spin is in all of
+  // them. With none yet, as when the run starts with the loop, any return after the refresh counts.)
+  const uint64_t t = l.plan.target, usual = on_time_.median();
+  const uint64_t after = l.presented >= t ? l.presented - t : 0;
+  const bool late = !wait && !old_style && t && l.handed < t && t <= l.presented;
+  const bool spanned = late && (on_time_.n == 0 || after <= kSpunAfter ||
+                                (after + kSpunAfter >= usual && after <= usual + kSpunAfter));
+  if (!wait && !late) on_time_.add(present);
+  spun_ = spanned ? spun_ + 1 : 0;
+  if (spun_ >= 2) {
+    presented_ = l.presented;
+    ++taken_spun;
+  }
   off_.add(off);
   const uint64_t per = board_ns / static_cast<uint64_t>(n);
   frame_.add(per);

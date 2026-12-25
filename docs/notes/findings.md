@@ -3323,7 +3323,8 @@ light-frame's rule: after the return of any present slower than its median by 0.
 processor still decides which presents a refresh is learnt from. Cost on the made-up clock: a slow present is taken as
 a picture shown a refresh later. One run on the Mac, the slow row: 15.7 ms mean, p95 33.2 (was 12.7 to 16.1 and at
 most 23.8), 57 loops of two frames in 183 (was 6 in 234); every other row as before (the learnt row 14.5, p95 21.8),
-every step within its limits. `light-frame` passed on the Mac in that run (91 board frames paced in 83 loops).
+every step within its limits. `light-frame` passed on the Mac in that run (91 board frames paced in 83 loops). (Put
+back to the time off the processor by `delay-sure`, below: the cause was a full-screen game on that PC.)
 
 **Left as they are** (the reviewer's points, with what each would cost):
 
@@ -3501,3 +3502,111 @@ the screenshot key (pressed), the ghost file (picked), each gadget's place, late
   the zip alone). `app/CMakeLists.txt` now copies it there on every system at configure time (`configure_file`, so a
   changed manifest runs CMake again), and the step says so plainly when the file is missing. NOT VERIFIED on Windows
   from here (the Mac had the copy all along).
+## The delay it first won (the `delay-sure` task, 2026-12-24)
+
+`input-delay-learnt` (delay-kept, above) failed another task's gate on a full Windows PC. Its row "slow presents" gave
+29.2 ms mean and p95 46.3 (limit 45.9), and no refresh was learnt until loop 141 (30 wanted); a present's usual time
+there was 7.2 ms. A full-screen game was running on that PC, and presents with vertical sync waited for the graphics
+card with the thread on the processor (7.2 ms of thread time, which the made-up clock counts). This work was done on
+**the owner's Mac (Apple Silicon, macOS, Apple Clang)**. That PC cannot be reached from here, so every number below is
+the Mac's: NOT VERIFIED on Windows or Linux.
+
+**1. Where the picture is taken to be shown (`presented_`) is decided by the time off the processor again.** It is
+after the return of a present that waited (off the processor, `Pacer::waited`), else after the hand-over, however slow
+the present was by its own work. Light-frame's rule (any present slower than its median by 0.5 ms, by its whole time)
+was put back by delay-kept's last session. It took every slow present for a picture shown a refresh late, so the next
+loop aimed a refresh further on, with two frames. In the slow row that was a quarter to a third of the loops (45 to 58
+of about 185), with a p95 of up to 43.3 here.
+
+*The harm in it for a player, and its bound.* A driver that spins in its wait keeps the thread on the processor until
+the refresh, so it shows no time asleep. Once one picture is late (the graphics card late with it once), the next is
+handed over while that one still waits. It waits behind it, but is taken as shown at the refresh it was planned for, so
+the one after it waits too: every picture a refresh late for good, each present spinning. The made-up clock now has
+such a swap chain (`SimClock`'s `spin`, with one picture held a refresh late by `hold`). Without a bound, its row gave
+40.5 ms mean, 239 of 239 pictures late. The bound is in `Pacer::done`. A present that did not sleep, but was handed
+over before the refresh its loop planned for and returned after it, may have waited for it on the processor: if it
+returned at that refresh (its own work done before the wait) or its usual time after it (the work after, as on the
+made-up clock), within 1 ms either way. **Two such in a row** are taken as waits. The next picture then aims past the
+one still waiting, and the chain breaks. A present that does not wait is done by its refresh, because the lead counts
+its usual time; it runs a little past the refresh only when its work runs long. Its "usual time" comes from the
+presents that were done by their refresh (in a chain every present spins, so their median holds the spin). With none
+yet (a chain from the very start), any return after the refresh counts. One such present alone is not enough to go by.
+The pacer hands a picture over about its margin (1 ms) before the refresh, so a present slow by 1 to 3 ms of its own
+work often returns just after it. Taken alone (in the first form of the bound, below), in one run, it gave the slow row
+17 loops of two frames and p95 36.2, against 2 and 21.7 with no bound. GUESS: a real driver that spins returns within
+1 ms of the refresh, its own work aside; no such driver here.
+
+*After review: presents that take long.* The first form of the bound counted a present that returned within 1 ms after
+any refresh it spanned. On a computer whose presents take 7 ms (the full PC's), a spinning present returns 7 ms after
+the refresh, so that form took none and the spinning row stayed late. In a scratch build that gave every present of
+every row 7 ms more work in every loop, `input-delay-spin` failed with 14 pictures late. The window could not simply be
+widened to the usual time: a 7 ms present at 144 Hz spans a refresh every time, and 230 presents of that row were taken
+for waits. Hence the form above, against the loop's own target. With it, the same scratch build passed
+`input-delay-spin` in three runs of three, with 2 to 10 presents taken for waits there, 4 to 5 pictures late, 19.1 to
+21.8 ms mean. The rows with no spinning waits had 0 to 9 presents taken for waits there and their limits held,
+except the run-ahead row in one run of three (a board frame 3.6 ms that run: 12 ms of work and a 7 ms present
+overrun a refresh, 34 pictures late, 3 presents taken). The tree before failed the same way under the same 7 ms
+presents in one run of three. That build of the tree before also reproduced the full PC's failure: the slow row
+learnt its refresh at loop 132, 29.0 ms mean, p95 44.5 (on the PC 141, 29.2 and 46.3).
+
+With normal presents, eight runs of the final form (three in turns with the tree before, five with every core kept
+busy) all passed every step. Outside the spinning row the bound took no present in seven of them and 2 in the
+eighth (busy). The spinning row had 1 to 2 presents taken for waits, 4 to 8 pictures late, 14.4 to 16.7 ms mean,
+p95 at most 31.9. The slow row had 13.6 to 16.2 ms mean, p95 21.7 to 23.8, 2 to 6 loops of two frames, and learnt
+its refresh by loop 2. In the three turns, against the tree before's: 60 Hz 15.81 / 15.09, 144 Hz 16.85 / 16.25,
+learnt 16.42 / 17.40, no vsync 13.36 / 13.17, run-ahead 18.85 / 21.16, slow 13.84 / 18.18. The rows the pacer does not
+touch moved by as much in the same runs ("before", 60 Hz 40.16 / 39.50), and neither rule decided any present of the
+other rows differently, so these are noise. Light-frame's rule put back still fails (51 loops of two frames in 188),
+and so does the bound taken out (239 of 239 late).
+
+**2. Why no refresh was learnt for 141 loops.** Until a refresh is learnt, the loop runs on the board's clock (60.024
+frames a second), and its presents fall at the same place in the made-up display's refresh, moving 7 us a loop. The
+made-up swap chain is one picture deep, so a present waits (and a refresh is learnt from it) only when two fall within
+one refresh. That happened only at a row's start. The loop that makes the made-up clock presents on it; if the first
+loop's present comes before the first refresh (16.7 ms), it waits, the next waits behind it, and the two agree (in
+dumps of every loop here, the first loop handed over at 7.9 ms and waited to 16.67). With 7 ms more in every present,
+the made-up clock also counts the 7 ms spent in the present of the loop that made the clock, so the first loop presents
+after the first refresh. Then nothing waits until the place drifts or a stall moves it. A scratch build gave the slow
+row's presents 7 ms more in every loop, that loop's included: it learnt **no refresh in all 240 loops**, in both of two
+runs (28 ms mean). The same build with the start below learnt its refresh by loop 2 and passed.
+
+This is the made-up clock's start, not a player's: a player's refreshes are learnt from their own swap chain, which
+the made-up one does not model either way. So the step now measures in a way a crowded PC cannot fail. In the rows
+with the refreshes learnt, the made-up swap chain **starts full** (`SimClock`'s `full`: the first present waits for the
+refresh after it), so the first waits come from the start whatever the loops around it took. The pictures then drain
+a refresh behind for the first loops (one loop of two frames catches up), so those rows' presses begin at 100 ms
+rather than 50. Left at 50, the first press fell on that loop: 33.3 ms for that press, 0.4 ms on the row's mean.
+
+**3. The step.** `input-delay-learnt` also allows the slow row at most one loop in ten of two frames (a slow present
+taken for a late picture puts the next loop a refresh further on). A new step, `input-delay-spin` (same group), holds
+the spinning row to the 60 Hz row's limits and to one late picture in twenty. With every core of the Mac kept busy (10
+spinning processes beside the group), **ten runs of ten passed**: the slow row 14.5 to 15.5 ms mean, p95 21.8 to 25.0,
+2 loops of two frames and the refresh learnt by loop 2 in every run; the spinning row 14.3 to 15.5, p95 at most 31.3.
+With light-frame's rule put back (a scratch build) the step fails: 54 loops of two frames in 186, 19.8 ms mean, p95
+38.9. With the bound taken out, `input-delay-spin` fails as above. (These ten runs and the table below were made with
+the first form of the bound; the final form's runs are in "After review", above.)
+
+**Measured: the tree before (167e335) and this change, in turns** (the first form of the bound), five runs each, the
+groups `base` and `input-delay` alone, on the Mac in use (a board frame 2.1 to 4.6 ms from run to run). Each cell is the mean from a press to the
+picture in ms, each run in turn order, then the p95 range. Every run of both kept every step within its limits (each
+tree's own steps).
+
+| row | 167e335 | this |
+| --- | --- | --- |
+| 60 Hz, vsync | 15.1 15.4 16.3 17.4 15.7 (p95 22.6–31.8) | 15.5 14.9 15.7 14.8 16.6 (22.4–24.3) |
+| 144 Hz, vsync | 18.0 17.2 18.1 14.9 14.6 (19.4–28.1) | 16.1 15.2 18.6 15.4 17.4 (25.6–28.1) |
+| 60 Hz, vsync, refreshes learnt | 18.3 16.5 17.1 16.7 16.7 (24.3–27.3) | 15.9 16.1 17.6 17.4 19.7 (23.6–27.7) |
+| 60 Hz, no vsync | 13.5 13.6 13.1 13.2 13.4 (20.5–21.4) | 13.4 13.0 13.2 13.1 14.1 (20.6–22.4) |
+| 60 Hz, vsync, run-ahead | 18.6 19.5 18.0 24.4 22.1 (32.1–43.7) | 17.3 23.1 17.9 24.2 26.4 (33.3–43.6) |
+| slow presents | 18.2 19.5 17.9 21.4 18.2 (31.6–43.3), 48–57 loops of two | 14.0 14.2 14.7 15.0 15.3 (21.4–26.4), 2–6 |
+
+Averages over all three rounds run, the tree before / this (fifteen runs each; the first two rounds used earlier forms
+of the step, which measured the first five rows the same way): 15.53 / 15.31 (60 Hz), 16.13 / 16.43 (144 Hz),
+17.05 / 17.18 (learnt; in the first round its presses began at 50 ms, above, and without that round it is
+17.02 / 16.98), 13.30 / 13.26 (no vsync), 22.40 / 21.76 (run-ahead), 19.26 / 14.59 (slow presents). The rows vary more
+from run to run than the trees differ. One run of this change at 144 Hz gave 20.9; its other fourteen gave 14.7 to 18.6,
+and the tree before's gave 14.6 to 18.3. The run-ahead row spans 16.9 to 28.1 over both trees. Neither rule acts in those
+rows (above), so I read their differences as noise.
+
+Cost: a few comparisons, one refresh worked out and one more ring of 120 numbers (its median taken once) per paced
+loop; nothing spins, nothing new in the menus.

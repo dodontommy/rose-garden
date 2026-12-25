@@ -81,10 +81,14 @@ bool thread_cpu_known();
 // other programs the computer runs meanwhile) and the waits it asks for, which take no time; a display refreshing
 // every `period` from 0, with a swap chain one picture deep: a picture presented while the one before still waits
 // for its refresh waits for it, and is shown at the next. With vertical sync off a picture is shown when presented.
-// Used from the thread that made it.
+// `full`: the swap chain starts with a picture waiting for the refresh after the first present, as after a loop that
+// presented at every refresh (else the first waits come by chance, from how long the loops around the start took:
+// findings.md, "The delay it first won"). `spin`: a present waits on the processor, as a driver that spins does
+// (the thread kept at work until the refresh), not asleep. Used from the thread that made it.
 class SimClock : public PaceClock {
  public:
-  SimClock(uint64_t period, bool known, bool vsync) : period_(period), known_(known), vsync_(vsync) {
+  SimClock(uint64_t period, bool known, bool vsync, bool full = false, bool spin = false)
+      : period_(period), known_(known), vsync_(vsync), full_(full), spin_(spin) {
     base_ = thread_cpu_ns();
   }
   uint64_t now() override { return thread_cpu_ns() - base_ + offset_; }
@@ -104,13 +108,16 @@ class SimClock : public PaceClock {
   // was presented).
   uint64_t last_shown() const { return shown_; }
   uint64_t presents() const { return presents_; }
+  uint64_t waits() const { return waits_; }  // the presents that waited for a picture before
   bool vsync() const { return vsync_; }
+  // The `n`th present's picture shown a refresh later than it would be, as when the graphics card is late with it once.
+  void hold(uint64_t n) { hold_ = n; }
 
  private:
   uint64_t base_ = 0, offset_ = 0, period_;
-  bool known_, vsync_;
+  bool known_, vsync_, full_, spin_;
   uint64_t pending_ = 0;  // the refresh the picture waiting in the swap chain is shown at (0: none)
-  uint64_t shown_ = 0, presents_ = 0;
+  uint64_t shown_ = 0, presents_ = 0, waits_ = 0, hold_ = 0;
 };
 
 class Pacer {
@@ -152,6 +159,9 @@ class Pacer {
   // Kept for the self-test while on: every loop with frames.
   bool keep = false;
   std::deque<Loop> kept;
+  // Counted for the self-test: presents slower than usual by their whole time that did not wait (light-frame's rule
+  // took each for a wait), and presents taken for waits on the processor (done(): late for their refresh, in a row).
+  uint64_t slow_work = 0, taken_spun = 0;
   // For the wake-up's lateness, and a loop's work beyond what the lead allows for. (A quarter of a millisecond on the
   // made-up clock, whose waits are exact, left 2 to 4 pictures in a hundred a refresh late against 0 to 1 with this:
   // findings.md, "A press as soon as before".)
@@ -206,15 +216,23 @@ class Pacer {
   Ring frame_;    // one board frame
   Ring present_;  // a present's own time (waiting or not: its middle one is what it takes without waiting)
   Ring off_;      // a present's time off the processor (its whole time where the system gives no thread time)
+  Ring on_time_;  // the time of a present that did not wait and was done by the refresh its loop planned for
   double credit_ = 0;
   uint64_t last_target_ = 0;  // the refresh planned for last (vertical sync on)
   double next_due_ = 0;       // the board's next frame (vertical sync off)
   uint64_t learnt_ = 0;       // a refresh, from a present that waited for it
   uint64_t doubt_ = 0;        // a present that waited off the refreshes learnt: learnt when the next falls with it
   uint64_t period_ = 0;       // the display's refresh period, as the last plan had it
-  // The last picture is shown at the first refresh after this: its present's return when it waited (at the refresh
-  // the picture before is shown at), else when it was handed over.
+  // The last picture is shown at the first refresh after this: its present's return when it waited (off the processor,
+  // waited(): at the refresh the picture before is shown at), else when it was handed over.
   uint64_t presented_ = 0;
+  // Presents in a row that did not wait so but returned after the refresh their loop planned for, at it or their usual
+  // time after it (within kSpunAfter): from two on taken as waits on the processor (done()). GUESS: a driver that
+  // spins returns within a millisecond of the refresh, its present's own work aside; not measured on such a driver.
+  int spun_ = 0;
+  static constexpr uint64_t kSpunAfter = 1'000'000;
+  // The display's first refresh after `t`: from its clock, else from the refreshes learnt.
+  bool refresh_from(PaceClock &clock, uint64_t t, uint64_t &at) const;
 };
 
 }  // namespace rg
