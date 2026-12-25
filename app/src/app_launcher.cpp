@@ -554,7 +554,7 @@ bool App::wants_draw(int ran) {
   // Play paced: a picture for each loop that ran the board (or for a screenshot, or a note over it); else nothing is
   // handed to the renderer, and the pacer waits.
   if (paced_ && !pacer_.old_style && mode_ == Mode::kGame && !ran && !shot_wanted_ &&
-      (note_.empty() || SDL_GetTicksNS() - note_ns_ >= 2'900'000'000ull))
+      (note_.empty() || SDL_GetTicksNS() - note_ns_ >= static_cast<uint64_t>((note_for_ + 0.1) * 1e9)))
     return false;
   if (!idle_waits() || legacy_loop_) return draw_for(0);
   // What the picture is drawn for: in words for the idle self-test (wake_counts_), by number for light-frame's.
@@ -565,7 +565,7 @@ bool App::wants_draw(int ran) {
     why = "play", code = 1;
   else if (now < redraw_until_ns_)
     why = poke_why_, code = 2;  // something changed lately (poke)
-  else if (!note_.empty() && now - note_ns_ < 2'900'000'000ull)
+  else if (!note_.empty() && now - note_ns_ < static_cast<uint64_t>((note_for_ + 0.1) * 1e9))
     why = "a note", code = 3;  // fading over the menu
   else if (mode_ == Mode::kMessage)
     why = nullptr;  // nothing on it moves

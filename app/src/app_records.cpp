@@ -164,6 +164,11 @@ bool App::load_state(int slot) {
   bullets_.forget();  // the bullets of the play before the load are not this board's
   paused_ahead_marks_.clear();
   paused_ahead_frame_ = ~uint64_t{0};
+  // The credit goes on from the state: the states kept for clips were of what came after it, the state itself is not;
+  // the board in the background starts from it.
+  forget_clip_states();
+  shadow_from_frame_ = machine_->frame();
+  shadow_from_ = std::make_shared<const std::vector<uint8_t>>(std::move(state));
   eeprom_from_state_ = true;
   // The credit's recording goes on from the moment saved; it now holds a load, so it is casual.
   rec_ = std::move(rec);
@@ -286,6 +291,8 @@ bool App::watch_replay(const std::filesystem::path &file, uint64_t seek_to, uint
   // Its seek: a worker plays it on a board of its own, so any place it has passed can be gone to at once.
   open_seek(r, file);
   player_.emplace(r);
+  playing_full_ = r;  // for a clip of it
+  forget_clip_states();
   playing_ = std::move(r);
   playing_.inputs.clear();
   playing_file_ = file;

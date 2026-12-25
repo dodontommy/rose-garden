@@ -167,6 +167,8 @@ UiState App::ui_state() const {
   s.saving = save_job_.valid();
   s.casual = rec_.casual && !player_;
   s.replay = player_.has_value();
+  s.clip_mark_in = player_ ? mark_in_ : -1;
+  s.clip_mark_out = player_ ? mark_out_ : -1;
   s.replay_exact = replay_exact_;
   if (player_) {
     s.replay_when = shown_time(playing_.recorded);
@@ -200,7 +202,7 @@ UiState App::ui_state() const {
 }
 
 bool App::marks_shown() const {
-  const bool note = !note_.empty() && SDL_GetTicksNS() - note_ns_ < 2'800'000'000ull;
+  const bool note = !note_.empty() && SDL_GetTicksNS() - note_ns_ < static_cast<uint64_t>(note_for_ * 1e9);
   // Racing a ghost, the marks' strip is kept for the whole of play, not only for the five seconds of each line: the
   // gadgets (planned round it upright) stay where they are at every stage and boss.
   return player_ || fast_ || slow_ || stepping_ || rec_.casual || practising() || note || marks_held_ ||
@@ -328,53 +330,76 @@ void App::present() {
       SDL_RenderTexture(renderer_, canvas_, nullptr, &dst);
     }
   }
-  // A note (a screenshot taken, a pad come or gone) for a moment over the window, never in a picture taken: at the
-  // foot of the screen in play, at the top right over the menus (whose keys are at the foot).
-  const float age = static_cast<float>(static_cast<double>(SDL_GetTicksNS() - note_ns_) / 1e9);
   int w = 0, h = 0;
   SDL_GetCurrentRenderOutputSize(renderer_, &w, &h);
-  if (!note_.empty() && age < 2.8f && mode_ == Mode::kMessage) {
-    draw_board_note(renderer_, text_, w, h, message_, pick_ != nullptr, note_);  // before a ROM set: in that screen's own type
-  } else if (!note_.empty() && age < 2.8f && text_.ok()) {
-    using namespace palette;
-    const bool play = mode_ == Mode::kGame;
-    const MarksPlace place = marks_place(settings_, w, h, game_ ? gadget_set(game_->id) : 0);
-    const float a = std::clamp(age / 0.12f, 0.0f, 1.0f) * std::clamp((2.8f - age) / 0.5f, 0.0f, 1.0f);
-    if (play && place.bands) {
-      // An upright screen in play: at the foot of the marks' strip above the game, clear of the game and the gadgets,
-      // over as many lines as it needs.
-      const float u = place.u, px = 22 * u, lh = std::round(30 * u);
-      const std::vector<std::string> lines = text_.wrap(note_, Weight::kRegular, px, place.strip.w - 72 * u);
-      float tw = 0;
-      for (const std::string &l : lines) tw = std::max(tw, text_.width(l, Weight::kRegular, px));
-      const float pw = std::round(std::min(place.strip.w, tw + 72 * u));
-      const float ph = std::round(26 * u + lh * static_cast<float>(lines.size()));
-      const SDL_FRect plate{std::round(place.strip.x + place.strip.w - pw), std::round(place.strip.y + place.strip.h - ph),
-                            pw, ph};
-      SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-      fill_rect(renderer_, plate, rgb(kDeepNavy, 0.9f * a));
-      fill_rect(renderer_, {plate.x, plate.y, std::round(4 * u), plate.h}, rgb(kGold, a));
-      float ly = plate.y + 13 * u + lh / 2 + 8 * u;
-      for (const std::string &l : lines) {
-        text_.draw(l, plate.x + 36 * u, ly, Weight::kRegular, px, rgb(kCream, a));
-        ly += lh;
-      }
-      SDL_RenderPresent(renderer_);
-      return;
-    }
-    // Over the menus on an upright screen, at the scale the menus have there.
-    const float u = h > w ? std::min(static_cast<float>(w) / 1080.0f, static_cast<float>(h) / 1920.0f)
-                          : static_cast<float>(h) / 1080.0f;
-    const float px = 22 * u, tw = text_.width(note_, Weight::kRegular, px);
-    const float pw = std::round(tw + 72 * u);
-    const SDL_FRect plate{std::round(play ? 36 * u : static_cast<float>(w) - pw - 36 * u),
-                          std::round(play ? static_cast<float>(h) - 92 * u : 36 * u), pw, std::round(56 * u)};
-    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-    fill_rect(renderer_, plate, rgb(kDeepNavy, 0.9f * a));
-    fill_rect(renderer_, {plate.x, plate.y, std::round(4 * u), plate.h}, rgb(kGold, a));
-    text_.draw(note_, plate.x + 36 * u, plate.y + plate.h / 2 + 8 * u, Weight::kRegular, px, rgb(kCream, a));
-  }
+  draw_note(w, h);
   SDL_RenderPresent(renderer_);
+}
+
+void App::draw_note(int w, int h) {
+  // A note (a screenshot taken, a pad come or gone, a clip) for a moment over the window, never in a picture taken: at
+  // the foot of the screen in play, at the top right over the menus (whose keys are at the foot); over as many lines as
+  // it needs.
+  const float age = static_cast<float>(static_cast<double>(SDL_GetTicksNS() - note_ns_) / 1e9);
+  if (note_.empty() || age >= note_for_) return;
+  if (mode_ == Mode::kMessage) {
+    draw_board_note(renderer_, text_, w, h, message_, pick_ != nullptr, note_);  // before a ROM set: in that screen's own type
+    return;
+  }
+  if (!text_.ok()) return;
+  using namespace palette;
+  const bool play = mode_ == Mode::kGame;
+  const MarksPlace place = marks_place(settings_, w, h, game_ ? gadget_set(game_->id) : 0);
+  const bool band = play && place.bands;
+  const float a = std::clamp(age / 0.12f, 0.0f, 1.0f) * std::clamp((note_for_ - age) / 0.5f, 0.0f, 1.0f);
+  // An upright screen in play: at the foot of the marks' strip above the game, clear of the game and the gadgets. Over
+  // the menus on an upright screen, at the scale the menus have there.
+  const float u = band ? place.u
+                : h > w ? std::min(static_cast<float>(w) / 1080.0f, static_cast<float>(h) / 1920.0f)
+                        : static_cast<float>(h) / 1080.0f;
+  float room = band ? place.strip.w : std::min(static_cast<float>(w) - 72 * u, 1100 * u);
+  // In play beside the game: within the room left of it (the canvas fitted into the window as present() shows it), the
+  // words over more lines rather than over the playfield, where the ship is. Only where that room takes a few words a
+  // line; a narrower one (a 4:3 window, the picture on its side) keeps the note at the foot as wide as it needs.
+  if (play && !band && canvas_w_ > 0 && canvas_h_ > 0) {
+    const float s = std::min(static_cast<float>(w) / static_cast<float>(canvas_w_),
+                             static_cast<float>(h) / static_cast<float>(canvas_h_));
+    const float left = (static_cast<float>(w) - static_cast<float>(canvas_w_) * s) / 2 + layout_.footprint.x * s;
+    const float beside = left - 36 * u - 16 * u;  // the plate's margin at the screen's edge, a gap before the game
+    if (beside >= 300 * u) room = std::min(room, beside);
+  }
+  const float px = 22 * u, lh = std::round(30 * u);
+  // A clip being made: a small crimson dot before the words, as a recording's, and a line along the foot for how far.
+  const float dot = note_clip_ ? 22 * u : 0;
+  const std::vector<std::string> lines = text_.wrap(note_, Weight::kRegular, px, room - 72 * u - dot);
+  float tw = 0;
+  for (const std::string &l : lines) tw = std::max(tw, text_.width(l, Weight::kRegular, px));
+  const float pw = std::round(std::min(room, tw + 72 * u + dot));
+  const float ph = std::round(26 * u + lh * static_cast<float>(lines.size()));
+  SDL_FRect plate{std::round(static_cast<float>(w) - pw - 36 * u), std::round(36 * u), pw, ph};
+  if (band)
+    plate = {std::round(place.strip.x + place.strip.w - pw), std::round(place.strip.y + place.strip.h - ph), pw, ph};
+  else if (play)
+    plate = {std::round(36 * u), std::round(static_cast<float>(h) - 36 * u - ph), pw, ph};
+  if (play && !band) plate.y = note_clear_of_gadgets(plate, w, h, u);
+  note_plate_ = plate;
+  SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+  fill_rect(renderer_, plate, rgb(kDeepNavy, 0.9f * a));
+  fill_rect(renderer_, {plate.x, plate.y, std::round(4 * u), plate.h}, rgb(kGold, a));
+  if (note_clip_) {
+    const bool making = clip_job_.running() || clip_prep_.valid();
+    const float pulse = making ? 0.65f + 0.35f * std::cos(age * 6.0f) : 1.0f;
+    fill_circle(renderer_, plate.x + 36 * u + 6 * u, plate.y + 13 * u + lh / 2, 6 * u, rgb(kCrimson, pulse * a));
+    const float done = clip_job_.running() ? clip_job_.progress() : making ? 0.0f : 1.0f;
+    const float lw = plate.w - std::round(4 * u), ly = plate.y + plate.h - std::round(3 * u);
+    fill_rect(renderer_, {plate.x + std::round(4 * u), ly, lw, std::round(3 * u)}, rgb(kCream, 0.12f * a));
+    fill_rect(renderer_, {plate.x + std::round(4 * u), ly, std::round(lw * done), std::round(3 * u)}, rgb(kGold, a));
+  }
+  float y = plate.y + 13 * u + lh / 2 + 8 * u;
+  for (const std::string &l : lines) {
+    text_.draw(l, plate.x + 36 * u + dot, y, Weight::kRegular, px, rgb(kCream, a));
+    y += lh;
+  }
 }
 
 void App::take_screenshot() {

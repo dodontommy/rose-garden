@@ -10,6 +10,7 @@
 #include <iterator>
 #include <optional>
 
+#include "clip_codec.h"
 #include "controls.h"
 #include "gadgets.h"
 #include "ink_log.h"
@@ -58,6 +59,20 @@ float Ui::draw_row_note(float x, float y, float w) {
   std::string note = tr(list[static_cast<size_t>(sel)].note);
   if (list[static_cast<size_t>(sel)].id == kIdGameVolume && st_ && st_->game)
     note = format(note.c_str(), {japanese() ? st_->game->title_ja : st_->game->title_en});
+  if (list[static_cast<size_t>(sel)].id == kIdClipLength || list[static_cast<size_t>(sel)].id == kIdClipSize) {
+    // What a clip of the length chosen weighs at the size chosen, or that it cannot be made that small.
+    const double secs = set_.clip_seconds;
+    const uint64_t most = Settings::kClipSizes[std::clamp(set_.clip_size, 0, 2)];
+    const std::string length = std::to_string(set_.clip_seconds);
+    const std::string gap = japanese() ? "" : " ";
+    if (clip::video_bitrate_for(most, secs) == 0) {
+      note += gap + format(tr(S::kClipSizeNoFit), {length, std::to_string(most / 1'000'000)});
+    } else {
+      const double best = secs * (clip::kVideoBitrate + clip::kAudioBitrate);
+      const double bits = most ? std::min(best, static_cast<double>(most) * 8 * 0.85) : best;
+      note += gap + format(tr(S::kClipSizeAbout), {std::to_string(static_cast<int>(std::lround(bits / 8 / 1e6))), length});
+    }
+  }
   for (const std::string &l : text_.wrap(note, Weight::kRegular, 22 * u, w)) {
     text_.draw(l, x, ty, Weight::kRegular, 22 * u, rgb(kCream, 0.8f * e));
     ty += 33 * u;

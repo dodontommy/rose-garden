@@ -661,7 +661,7 @@ void App::add_versus_steps() {
     fast(false);
     S_.push_back(key(SDL_SCANCODE_ESCAPE));
     S_.push_back(wait(6));
-    select_entry(6);  // Quit to menu
+    select_entry(7);  // Quit to menu
     S_.push_back([this, credit] {
       g.driving = false;
       g.credits[credit].top_score = g.credits[credit].score;

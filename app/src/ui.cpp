@@ -54,20 +54,33 @@ std::vector<Ui::Item> Ui::items(Page p) const {
               {kIdGames, S::kGamesKey, S::kGamesNote, K::kLink},
               {kIdQuit, S::kQuit, S::kQuitNote, K::kAction}};
     case Page::kPause:
-      if (st_ && st_->replay)  // a replay playing: watched, not played; practice takes it over where it is
-        return {{kIdResume, S::kResume, S::kResumeNote, K::kAction},
-                {kIdTakeOverHere, S::kPracticeTakeOver, S::kPracticeTakeOverNote,
-                 st_->practice.known ? K::kAction : K::kLocked},
-                {kIdRestartReplay, S::kRestartReplay, S::kRestartReplayNote, K::kAction},
-                {kIdSettings, S::kSettings, S::kSettingsNote, K::kLink},
-                {kIdControls, S::kControls, S::kControlsNote, K::kLink},
-                {kIdStopReplay, S::kStopReplay, S::kStopReplayNote, K::kAction}};
+      if (st_ && st_->replay) {  // a replay playing: watched, not played; practice takes it over where it is
+        // A clip of a stretch of it: one entry marks its start, then its end, then saves it; a second forgets the
+        // marks once there is one.
+        std::vector<Item> list = {{kIdResume, S::kResume, S::kResumeNote, K::kAction},
+                                  {kIdTakeOverHere, S::kPracticeTakeOver, S::kPracticeTakeOverNote,
+                                   st_->practice.known ? K::kAction : K::kLocked},
+                                  {kIdRestartReplay, S::kRestartReplay, S::kRestartReplayNote, K::kAction}};
+        if (st_->clip_mark_in < 0)
+          list.push_back({kIdClipMark, S::kClipMarkStart, S::kClipMarkStartNote, K::kAction});
+        else if (st_->clip_mark_out < 0)
+          list.push_back({kIdClipMark, S::kClipMarkEnd, S::kClipMarkEndNote, K::kAction});
+        else
+          list.push_back({kIdClipMark, S::kClipSaveMarked, S::kClipSaveMarkedNote, K::kAction});
+        if (st_->clip_mark_in >= 0) list.push_back({kIdClipClear, S::kClipClearMarks, S::kClipClearMarksNote, K::kAction});
+        list.insert(list.end(), {{kIdSettings, S::kSettings, S::kSettingsNote, K::kLink},
+                                 {kIdControls, S::kControls, S::kControlsNote, K::kLink},
+                                 {kIdMedia, S::kMedia, S::kMediaNote, K::kAction},
+                                 {kIdStopReplay, S::kStopReplay, S::kStopReplayNote, K::kAction}});
+        return list;
+      }
       if (st_ && st_->practice.active)  // a practice credit: its start again, or another start
         return {{kIdResume, S::kResume, S::kResumeNote, K::kAction},
                 {kIdPracticeAgain, S::kPracticeAgain, S::kPracticeAgainNote, K::kAction},
                 {kIdPracticeChange, S::kPracticeChange, S::kPracticeChangeNote, K::kAction},
                 {kIdSettings, S::kSettings, S::kSettingsNote, K::kLink},
                 {kIdControls, S::kControls, S::kControlsNote, K::kLink},
+                {kIdMedia, S::kMedia, S::kMediaNote, K::kAction},
                 {kIdQuitToMenu, S::kQuitToMenu, S::kQuitToMenuNote, K::kAction}};
       return {{kIdResume, S::kResume, S::kResumeNote, K::kAction},
               {kIdSave, S::kSaveState, S::kSaveStateNote, K::kLink},
@@ -75,6 +88,7 @@ std::vector<Ui::Item> Ui::items(Page p) const {
               {kIdRestart, S::kRestartCredit, S::kRestartCreditNote, K::kAction},
               {kIdSettings, S::kSettings, S::kSettingsNote, K::kLink},
               {kIdControls, S::kControls, S::kControlsNote, K::kLink},
+              {kIdMedia, S::kMedia, S::kMediaNote, K::kAction},
               {kIdQuitToMenu, S::kQuitToMenu, S::kQuitToMenuNote, K::kAction}};
     case Page::kChallengeEnd:  // a challenge done or failed: again, its proof, back to it, or out
       return {{kIdChallengeAgain, S::kChallengeTryAgain, S::kChallengeTryAgainNote, K::kAction},
@@ -125,6 +139,8 @@ std::vector<Ui::Item> Ui::items(Page p) const {
                   {kIdCpuTiming, S::kCpuTiming, S::kCpuTimingNote, K::kToggle},
                   {kIdRunAhead, S::kRunAhead, ahead_note, K::kChoice},
                   {kIdGhost, S::kGhost, S::kGhostNote, K::kChoice},
+                  {kIdClipLength, S::kClipLength, S::kClipLengthNote, K::kChoice},
+                  {kIdClipSize, S::kClipSize, S::kClipSizeNote, K::kChoice},
                   {kIdResetScores, S::kResetScores, S::kResetScoresNote, K::kLocked}};
         }
         case 5: {
@@ -552,6 +568,8 @@ std::string Ui::row_value(S label) const {
       case kIdGhost:
         if (st_ && !st_->ghost_value.empty()) return st_->ghost_value;
         return tr(set_.ghost == GhostChoice::kBest ? S::kGhostBest : S::kOff);
+      case kIdClipLength: return format(tr(S::kClipSeconds), {std::to_string(set_.clip_seconds)});
+      case kIdClipSize: return tr(kClipSizeNames[std::clamp(set_.clip_size, 0, 2)]);
       case kIdLanguage:
         return set_.language == "auto" ? format(tr(S::kLanguageAuto), {language_name(system_language())})
                                        : language_name(set_.language);

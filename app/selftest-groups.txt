@@ -19,6 +19,10 @@ replay-seek-pink:
 board:
 first-starts:
 release:
+# The clip-button groups play three boards each and make videos (the encoders take every core they get): after
+# `gadgets`, so they do not crowd its `pace-by-clock`, ten seconds of play by the clock; and after `input-delay`,
+# whose rows time presses to the picture to a few milliseconds (docs/notes/findings.md, the clip button's page).
+clip-button: base gadgets input-delay
 blk: base
 ghost-screen: base
 engine-fallback: base
@@ -64,6 +68,8 @@ blk-gadgets: blk
 tall: base
 tall-pink: pink
 tall-blk: blk
+clip-button-pink: pink gadgets input-delay
+clip-button-blk: blk gadgets input-delay
 bullets-screen: base
 practice-screen: base
 practice-screen-blk: blk

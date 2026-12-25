@@ -26,6 +26,7 @@ namespace rg {
   X(AboutVersion) \
   X(ActBomb) \
   X(ActC) \
+  X(ActClip) \
   X(ActCoin) \
   X(ActD) \
   X(ActDown) \
@@ -241,10 +242,41 @@ namespace rg {
   X(Clear) \
   X(ClipBadRange) \
   X(ClipBadState) \
+  X(ClipClearMarks) \
+  X(ClipClearMarksNote) \
   X(ClipDiskFull) \
+  X(ClipDone) \
   X(ClipFailed) \
+  X(ClipFull) \
+  X(ClipLength) \
+  X(ClipLengthNote) \
+  X(ClipMarkEnd) \
+  X(ClipMarkEndNote) \
+  X(ClipMarkStart) \
+  X(ClipMarkStartNote) \
+  X(ClipMarkedEnd) \
+  X(ClipMarkedStart) \
+  X(ClipMarksFrom) \
+  X(ClipMarksSpan) \
   X(ClipNoEncoder) \
   X(ClipNoMediaFoundation) \
+  X(ClipNotSaved) \
+  X(ClipNothing) \
+  X(ClipQueued) \
+  X(ClipQuitWait) \
+  X(ClipSaveMarked) \
+  X(ClipSaveMarkedNote) \
+  X(ClipSaving) \
+  X(ClipSavingMarked) \
+  X(ClipSeconds) \
+  X(ClipShort) \
+  X(ClipSize) \
+  X(ClipSizeAbout) \
+  X(ClipSizeBest) \
+  X(ClipSizeMid) \
+  X(ClipSizeNoFit) \
+  X(ClipSizeNote) \
+  X(ClipSizeShare) \
   X(ClipTooBig) \
   X(Column) \
   X(Confirm) \
@@ -458,6 +490,9 @@ namespace rg {
   X(MarkUnread) \
   X(MasterVolume) \
   X(MasterVolumeNote) \
+  X(Media) \
+  X(MediaFailed) \
+  X(MediaNote) \
   X(Months) \
   X(Ms) \
   X(Museum) \
@@ -508,6 +543,7 @@ namespace rg {
   X(NoSlots) \
   X(NoteBomb) \
   X(NoteC) \
+  X(NoteClip) \
   X(NoteCoin) \
   X(NoteD) \
   X(NoteFastForward) \

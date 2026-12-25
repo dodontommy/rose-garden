@@ -629,7 +629,7 @@ void App::add_games_ach_steps() {
     // Back to the title menu (the credit's replay kept), and the credit watched as a replay.
     S_.push_back(key(SDL_SCANCODE_ESCAPE));
     S_.push_back(wait(6));
-    select_entry(6);  // Quit to menu
+    select_entry(7);  // Quit to menu
     S_.push_back(key(SDL_SCANCODE_RETURN));
     S_.push_back(wait(20));
     struct Watch {
@@ -795,7 +795,7 @@ void App::add_games_ach_steps() {
   // The Records page: this game's own list, what the two credits earned, and its foot.
   S_.push_back(key(SDL_SCANCODE_ESCAPE));
   S_.push_back(wait(6));
-  select_entry(6);  // Quit to menu
+  select_entry(7);  // Quit to menu
   S_.push_back(key(SDL_SCANCODE_RETURN));
   S_.push_back(wait(20));
   select_entry(5);  // Records

@@ -459,7 +459,7 @@ void App::add_blk_steps() {
     // blk-replay-exact: Quit to menu keeps the credit as a replay; played back from Replays, fast-forwarded.
     press(SDL_SCANCODE_ESCAPE);
     S_.push_back(wait(16));
-    select_entry(6);  // Quit to menu
+    select_entry(7);  // Quit to menu
     press(SDL_SCANCODE_RETURN);
     S_.push_back(wait(kSettle));
     select_entry(2);  // Replays
@@ -612,7 +612,7 @@ void App::add_blk_steps() {
     });
     press(SDL_SCANCODE_ESCAPE);
     S_.push_back(wait(16));
-    select_entry(6);  // Quit to menu: Ibara's credit kept as its replay, its scores saved
+    select_entry(7);  // Quit to menu: Ibara's credit kept as its replay, its scores saved
     press(SDL_SCANCODE_RETURN);
     S_.push_back(wait(kSettle));
     S_.push_back([=, this, &blk] {

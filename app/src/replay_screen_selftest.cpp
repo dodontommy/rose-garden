@@ -985,7 +985,7 @@ void App::group_steps<ReplayScreenSteps>() {
 
   // replay-screen-start: back to the page, its marks offered, one chosen, the replay started there.
   press(SDL_SCANCODE_ESCAPE);
-  select_entry(5);  // Stop the replay (after Resume, Take over here, Restart, Settings, Controls)
+  select_entry(7);  // Stop the replay (after Resume, Take over here, Restart, Mark start, Settings, Controls, Folder)
   press(SDL_SCANCODE_RETURN);
   S_.push_back(wait(20));
   S_.push_back([=, this] {
@@ -1080,7 +1080,7 @@ void App::group_steps<ReplayScreenSteps>() {
 }
 
 bool App::seek_in_selftest() const {
-  return opt_.selftest_phase >= kReplayScreenPhase && opt_.selftest_phase <= kReplayScreenPinkPhase;
+  return seek_in_test_ || (opt_.selftest_phase >= kReplayScreenPhase && opt_.selftest_phase <= kReplayScreenPinkPhase);
 }
 
 namespace {

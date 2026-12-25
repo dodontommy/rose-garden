@@ -309,6 +309,14 @@ Settings load_settings(const std::filesystem::path &data_dir, std::string &warni
       if (!v.s.empty()) s.ghost_name[section.substr(5)] = v.s;
     } else if (section.rfind("game.", 0) == 0 && key == section + ".volume" && v.type == T::kInt) {
       s.game_volume[section.substr(5)] = static_cast<int>(std::clamp<long long>((v.i + 2) / 5 * 5, 50, 150));
+    } else if (key == "clips.length" && v.type == T::kInt) {
+      // The nearest of the lengths offered.
+      int best = Settings::kClipLengths[0];
+      for (const int l : Settings::kClipLengths)
+        if (std::llabs(l - v.i) < std::llabs(best - v.i)) best = l;
+      s.clip_seconds = best;
+    } else if (key == "clips.size" && v.type == T::kString && pick(v.s, {"best", "25mb", "10mb"}) >= 0) {
+      s.clip_size = pick(v.s, {"best", "25mb", "10mb"});
     } else if (key == "menu.title_index" && v.type == T::kInt) {
       s.title_index = static_cast<int>(std::clamp<long long>(v.i, 0, 31));
     } else if (key == "menu.settings_tab" && v.type == T::kInt) {
@@ -417,6 +425,11 @@ std::string save_settings(const std::filesystem::path &data_dir, const Settings 
   o << "master_volume = " << s.master_volume << "  # percent\n";
   o << "latency_ms = " << s.latency_ms << "  # 30, 50, 80 or 120\n";
   o << "interface_sounds = " << (s.interface_sounds ? "true" : "false") << "\n\n";
+  o << "[clips]\n";
+  const char *sizes[] = {"best", "25mb", "10mb"};
+  o << "length = " << s.clip_seconds << "  # seconds the clip button saves: 15, 30 or 60\n";
+  o << "size = " << quoted(sizes[std::clamp(s.clip_size, 0, 2)])
+    << "  # best: the sharpest picture; 25mb or 10mb: made to fit in that much\n\n";
   o << "[controls]\n";
   o << "# Each action's keys (SDL's key names) and pad inputs (SDL's button names; a stick's axis with + or -, as\n"
        "# \"lefty-\" for the left stick up; \"lefttrigger\"), two at most; [] for none. Rapid-fire buttons have a rate\n"

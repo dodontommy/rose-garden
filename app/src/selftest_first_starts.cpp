@@ -400,7 +400,7 @@ void App::selftest_begin() {
     S_.push_back(wait(4));
     S_.push_back(key(SDL_SCANCODE_ESCAPE));  // the pause menu
     S_.push_back(wait(4));
-    select_entry(6);  // Quit to menu
+    select_entry(7);  // Quit to menu
     S_.push_back(key(SDL_SCANCODE_RETURN));
     S_.push_back(wait(70));
     S_.push_back([=, this] {

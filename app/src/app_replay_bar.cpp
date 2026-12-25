@@ -313,6 +313,7 @@ bool App::bar_jump() {
   story_.state_loaded();
   gadgets_.reset(game_id(), opt_.data);
   ach_.forget();
+  clip_states_from_board(nullptr, true);  // the clips' board in the background goes on from here (app_clips.cpp)
   ahead_shown_ = false;
   update_picture();
   if (st_) {

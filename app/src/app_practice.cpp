@@ -634,6 +634,8 @@ void App::begin_practice(std::unique_ptr<PracticeCredit> c, const std::string &w
   machine_ = std::move(c->machine);
   rec_ = c->recording;
   p.credit = std::move(c);
+  // Another timeline (the replay watched before, its states kept for clips, is not this one): app_clips.cpp.
+  clip_states_from_board(machine_->frame() == p.credit->start_frame ? &p.credit->start_state() : nullptr, false);
   p.active = true;
   p.what = what;
   p.tries = 1;
@@ -686,6 +688,8 @@ void App::practice_again() {
     return;
   }
   rec_ = p.credit->recording;
+  // The try before is another timeline: its states kept for clips go (app_clips.cpp).
+  clip_states_from_board(machine_->frame() == p.credit->start_frame ? &p.credit->start_state() : nullptr, false);
   ++p.tries;
   p.prompt_until = 0;
   p.watch.reset(game_id());

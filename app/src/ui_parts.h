@@ -31,7 +31,11 @@ enum Id {
   kIdGadgetLayout, kIdGadgetSpeed, kIdGadgetSpeedSide, kIdGadgetInputs, kIdGadgetInputsSide, kIdGadgetRank,
   kIdGadgetPower, kIdGadgetMedal, kIdGadgetLives, kIdGadgetItems, kIdGadgetBombs, kIdGadgetShield, kIdGadgetBoss,
   kIdGadgetPace, kIdCpuTiming, kIdRunAhead, kIdGadgetScreen, kIdEnemyBullets, kIdGhost,
+  // Clips (app_clips.cpp): their length and size on the Game page; the pause menu's folder of screenshots and clips; a
+  // replay's marks (one entry: start, end, then save) and their clearing.
+  kIdClipLength, kIdClipSize, kIdMedia, kIdClipMark, kIdClipClear,
 };
+const S kClipSizeNames[3] = {S::kClipSizeBest, S::kClipSizeMid, S::kClipSizeShare};
 
 enum class K { kAction, kLink, kChoice, kSlider, kToggle, kLocked, kKey };
 

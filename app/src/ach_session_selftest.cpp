@@ -769,7 +769,7 @@ void App::add_session_steps() {
     // Back to its title menu: the pause menu's Quit to menu.
     S_.push_back(key(SDL_SCANCODE_ESCAPE));
     S_.push_back(wait(6));
-    select_entry(6);
+    select_entry(7);
     S_.push_back(key(SDL_SCANCODE_RETURN));
     S_.push_back([this] { return (mode_ == Mode::kMenu && ui_->page() == Page::kTitle) || st_->stage_frames > 600; });
     S_.push_back(wait(20));

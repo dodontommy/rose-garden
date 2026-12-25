@@ -85,6 +85,13 @@ struct Settings {
   int master_volume = 80;  // percent
   int latency_ms = 50;     // the sound kept queued: 30, 50, 80 or 120
   bool interface_sounds = true;
+  // [clips]: how far back the clip button reaches, in seconds (one of kClipLengths), and the most a clip may weigh (an
+  // index into kClipSizes: the best picture, 25 MB, or 10 MB, what a free Discord account posts). GUESS: Discord's free
+  // limit is 10 MB (as last read; not checked here).
+  int clip_seconds = 30;
+  int clip_size = 0;
+  static constexpr int kClipLengths[3] = {15, 30, 60};
+  static constexpr unsigned long long kClipSizes[3] = {0, 25'000'000, 10'000'000};  // ClipRequest::max_bytes
   // [controls]: every binding by SDL's names (controls.h), rapid fire's rates, free play, the players' pads.
   Controls controls = default_controls();
   // [updates]: whether to ask GitHub for a newer release at start, and the version the player chose to skip.

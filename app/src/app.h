@@ -21,6 +21,8 @@
 #include "audio.h"
 #include "bullet_view.h"
 #include "card_art.h"
+#include "clip.h"
+#include "clip_shadow.h"
 #include "data_dir.h"
 #include "displays.h"
 #include "draw.h"
@@ -366,6 +368,11 @@ class App {
   void drop_inputs();
   void drop_tick();
   void drop_after_frame();
+  // The clip button (clip_button_selftest.cpp): a credit with presses by the frame, clips in play, paused and in its
+  // replay, the board's frames against a board with no clip.
+  void add_clip_button_steps();
+  void clip_inputs();       // before each board frame
+  void clip_after_frame();  // after each board frame
   // Their achievements (games_ach_selftest.cpp), the same way.
   void add_games_ach_steps();
   void games_ach_inputs();
@@ -456,14 +463,22 @@ class App {
 
   // Screenshots: asked for by the key, taken after the next render; a note on screen says where it went.
   bool shot_wanted_ = false;
-  // A note shown for a moment over the window (present()): a screenshot taken, a pad come or gone.
+  // A note shown for a moment over the window (present()): a screenshot taken, a pad come or gone, a clip. `seconds`:
+  // how long it stays (a sentence saying why something failed stays longer); `clip`: it says a clip is being made, and
+  // a thin line along its foot shows how far.
   std::string note_;
   uint64_t note_ns_ = 0;
-  void show_note(const std::string &text);
   // Whether a mark over play (a replay, the speed, a casual credit) or a note shows now: on an upright screen the
   // gadgets then leave them a place (plan_gadgets' `marks`). `marks_held_`: the self-test's, as if one did.
   bool marks_shown() const;
   bool marks_held_ = false;
+  float note_for_ = 2.8f;
+  bool note_clip_ = false;
+  SDL_FRect note_plate_{};  // where draw_note drew it last, on its target (the self-test measures it)
+  void show_note(const std::string &text, float seconds = 2.8f, bool clip = false);
+  // Draws the note, if one is showing, over the render target, `w` x `h` (present(): the window; the self-test's
+  // pictures: the canvas).
+  void draw_note(int w, int h);
   // A pad plugged in or pulled out: the input takes it, a note says whose it is, and play pauses for a player's
   // pad pulled out.
   void pad_event(const SDL_Event &e);
@@ -569,6 +584,7 @@ class App {
   void bar_mark(int dir);                     // the next mark, or the one before
   std::string bar_no_mark(int dir) const;     // what the bar says when there is none that way (yet)
   bool seek_in_selftest() const;              // this self-test group watches replays with their seek (the bar's)
+  bool seek_in_test_ = false;                 // so does this start's (the clip button's: a clip after a jump)
   bool bar_jump();                            // the jump asked for, when it can be made: true when the board moved
   float bar_alpha() const;
   uint64_t bar_base() const;                  // where a step goes from: the place asked for, else the frame shown
@@ -607,6 +623,87 @@ class App {
   bool challenge_held() const;  // a challenge's credit decided: no further frame runs under its end
   ChallengeView challenge_view() const;
   bool text_input_on_ = false;  // the system's text input started for the name or line being typed
+
+  // Clips (app_clips.cpp): the clip button saves the last seconds of the credit or the replay shown (Settings > Game:
+  // its length and size) as a video, made on a board of its own (clip.h) while play goes on. A press while one is being
+  // made waits its turn, kClipsWaiting at most. In a replay a stretch between two marks is saved the same way.
+  struct ClipAsk {
+    const GameDesc *game = nullptr;
+    std::shared_ptr<const ibara::Roms> roms;
+    Replay replay;                                      // the credit from power-on, with its inputs
+    uint64_t first = 0, last = 0;                       // the board frames it shows (ClipRequest)
+    std::shared_ptr<const std::vector<uint8_t>> state;  // a state of the same credit before `first`, or null
+    uint64_t max_bytes = 0;
+  };
+  // A clip made or not (the self-test reads them).
+  struct ClipOutcome {
+    std::string game;
+    uint64_t first = 0, last = 0;
+    bool from_state = false;
+    bool ok = false;
+    std::filesystem::path file;
+    std::string error, detail;
+    std::string note;  // what the note said when it ended
+    double seconds = 0;
+  };
+  static constexpr size_t kClipsWaiting = 3;
+  static constexpr size_t kClipStatesKept = 2;
+  ClipJob clip_job_;
+  bool clip_reported_ = true;           // the job's end is said (or no job was started)
+  ClipOutcome clip_running_;            // what the job makes
+  std::future<ClipRequest> clip_prep_;  // the next job's request, put together (its ROMs copied) on a worker thread
+  std::deque<ClipAsk> clip_queue_;      // the presses waiting
+  std::vector<ClipOutcome> clip_outcomes_;
+  bool clip_background_ = true;         // the job's thread gives way to every other (ClipRequest::background)
+  // The game's ROM set for clips, copied as the game is loaded (start_game).
+  std::shared_ptr<const ibara::Roms> clip_roms_;
+  const GameDesc *clip_roms_game_ = nullptr;
+  // States of the credit or the replay shown, every clip_state_every_ frames (the last kClipStatesKept), made by a
+  // board in the background (clip_shadow.h), never on the loop: a clip starts from the last one before its first frame
+  // rather than from power-on. A board of another credit wants a new one, started after the first frame it runs
+  // (`shadow_pending_`), from power-on or from the state loaded (`shadow_from_`).
+  ClipShadow clip_shadow_;
+  bool shadow_pending_ = false;
+  bool shadow_lower_ = true;  // its thread below every normal one (the self-test says no)
+  // Under the self-test, only the starts that test it run it (the clip button's, gadgets' pace, light-frame's): one more
+  // board beside every start's would crowd the groups run side by side (docs/notes/findings.md).
+  bool shadow_in_test_ = false;
+  std::shared_ptr<const std::vector<uint8_t>> shadow_from_;
+  uint64_t shadow_from_frame_ = 0;
+  size_t shadow_poke_ = 0;  // the next of the shown recording's writes to work RAM to hand over
+  uint64_t clip_state_every_ = 3600;
+  // What handing frames to that board took the loop (the self-test reports it): the longest frame's, the longest at a
+  // frame a state is kept at, all frames' and how many, and the longest start of it (once a credit).
+  double clip_feed_ms_ = 0, clip_feed_state_ms_ = 0, clip_feed_total_ms_ = 0, shadow_start_ms_ = 0;
+  uint64_t clip_feed_frames_ = 0;
+  // A replay's marks: the frames of the stretch's start and end (-1: not set), and the state before its start.
+  int64_t mark_in_ = -1, mark_out_ = -1;
+  std::shared_ptr<const std::vector<uint8_t>> mark_state_;
+  Replay playing_full_;  // the replay playing, with its inputs (playing_ keeps its head)
+  std::filesystem::path media_opened_;  // the folder the pause menu's entry opened last
+  // Quitting while clips are made or waiting: the program stays open until they are saved, a note saying so; quitting
+  // again stops at once (they are lost). Under the self-test only where a step asks (clip_quit_test_).
+  bool clip_quit_wait_ = false, clip_quit_test_ = false;
+  size_t clips_to_go() const;  // the clip being made and those waiting
+  bool clips_hold_quit();      // the quit asked for put off for the clips: true while it is
+  // The plate's top in play, clear of the gadgets left of the game: below them, else above them, else as it was.
+  float note_clear_of_gadgets(const SDL_FRect &plate, int w, int h, float u) const;
+  void clip_button();       // the button pressed: in play, paused, in a replay
+  void clip_mark();         // a replay's next mark: its start, its end, then the stretch saved
+  void clip_clear_marks();
+  // Takes the clip asked for, or queues it; says so. False when the queue is full.
+  bool ask_clip(ClipAsk ask, const std::string &saying);
+  void start_clip_prep();
+  void collect_clips();     // once a loop: a request ready started, a job ended said, the next one begun
+  void keep_clip_state();   // after each board frame: the frame handed to the board in the background
+  void forget_clip_states();  // a board of another credit: its states are no use
+  // The board moved to another frame or timeline (a practice start or Start again, a jump in a replay): the states
+  // kept go and the board in the background starts again from the board as it is: `board_state`, a state of it now
+  // (copied), or null: one taken now; only when that board runs at all. A replay's marks stay with `keep_marks` (a
+  // jump in the same replay).
+  void clip_states_from_board(const std::vector<uint8_t> *board_state, bool keep_marks);
+  std::shared_ptr<const std::vector<uint8_t>> clip_state_before(uint64_t frame) const;
+  void open_media_folder();
 
   // Save states: the slots' heads and pictures, and the state being written.
   std::array<StateHead, kStateSlots> slot_heads_{};

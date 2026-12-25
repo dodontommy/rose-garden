@@ -115,7 +115,11 @@ void App::stop_game() {
   ghost_work_ = GhostWork::kNone;
   ghost_track_.reset();
   ghost_source_.clear();
+  clip_shadow_.stop();  // before its set goes
+  shadow_pending_ = false;
   machine_.reset();
+  clip_roms_.reset();  // a clip still waiting keeps its own hold on them
+  clip_roms_game_ = nullptr;
   art_.release();
   screen_.set_art(nullptr);
   art_set_.reset();
@@ -151,6 +155,11 @@ void App::start_game(RomSetResult r, const std::string &shown, bool menu) {
                                              std::move(r.files.data[2]), r.files.data[3],
                                              machine_game ? *machine_game : ibara::game_ibara());
   r = RomSetResult{};
+  // The set as it was read, for the clips (app_clips.cpp): their board in the background and each clip's own copy are
+  // made from it on worker threads, so a press in play never copies the set on the loop. Copied here, as the game is
+  // loaded behind the menus (it is about 142 MB for Ibara).
+  clip_roms_ = std::make_shared<const ibara::Roms>(roms);
+  clip_roms_game_ = game_;
   // The menus' art, from a copy of the machine on a worker thread (or the cache it left last time).
   art_.release();
   screen_.set_art(nullptr);
@@ -205,6 +214,7 @@ void App::start_machine(ibara::Roms roms) {
   // A fresh credit's recording, from power-on: plain until a state is loaded or the speed is changed.
   rec_.begin(game_id(), clock, machine_->eeprom());
   rec_.cpu_timing = machine_->cpu_timing();
+  forget_clip_states();  // of the board before
   slow_ = stepping_ = false;
   steps_ = 0;
   frames_since_save_check_ = 0;

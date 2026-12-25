@@ -24,6 +24,13 @@ namespace rg {
 using namespace palette;
 using namespace ui_parts;
 
+std::string Ui::clip_marks_text(const UiState &st) const {
+  if (!st.replay || st.clip_mark_in < 0) return {};
+  auto at = [](int64_t frame) { return shown_length(static_cast<double>(frame) / 60.024); };
+  if (st.clip_mark_out < 0) return format(tr(S::kClipMarksFrom), {at(st.clip_mark_in)});
+  return format(tr(S::kClipMarksSpan), {at(st.clip_mark_in), at(st.clip_mark_out)});
+}
+
 void Ui::draw_title(const UiState &st) {
   if (tall_) {
     draw_title_tall(st);
@@ -358,7 +365,12 @@ void Ui::draw_pause_tall(const UiState &st) {
     const float my = std::round(H - 150 * u);
     if (st.replay) {
       const float x = type_mid(tr(S::kBadgeReplay), left, my, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kGold, e));
-      text_mid(text_, st.replay_when, x + 16 * u, my, Weight::kRegular, 20 * u, rgb(kCream, 0.75f * e));
+      const float wx = text_mid(text_, st.replay_when, x + 16 * u, my, Weight::kRegular, 20 * u, rgb(kCream, 0.75f * e));
+      // A clip's marks on the same line, after a small crimson dot.
+      if (const std::string marks = clip_marks_text(st); !marks.empty()) {
+        fill_circle(r_, wx + 34 * u, my, 6 * u, rgb(kCrimson, e));
+        text_mid(text_, marks, wx + 50 * u, my, Weight::kRegular, 20 * u, rgb(kCream, 0.85f * e));
+      }
     } else {
       fill_circle(r_, left + 6 * u, my, 6 * u, rgb(kCrimson, e));
       type_mid(tr(S::kBadgeCasual), left + 22 * u, my, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kCream, 0.85f * e));
@@ -400,7 +412,11 @@ void Ui::draw_pause(const UiState &st) {
     fill_rect(r_, {left, by - 35 * u, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * e));
     type_mid("ROSE GARDEN", left + 60 * u, by - 34 * u, Face::kSmall, 2, Weight::kBold, 19 * u, rgb(kCream, 0.8f * e));
   }
-  const float row_h = 84 * u, ly = 280 * u;
+  // Eight entries (a replay with a clip marked, a credit with its folder of screenshots and clips) are set closer, so
+  // they stand clear of the replay's line and the keys at the foot.
+  const float ly = 280 * u;
+  const float row_h = std::min(84 * u, std::floor((H - ly - (clip_marks_text(st).empty() ? 200 : 236) * u) /
+                                                  static_cast<float>(std::max<size_t>(1, list.size()))));
   // Without a band reaching past the panel: the band ends at the panel's edge.
   // The selected entry stands 10 px further in; the crimson rule takes the panel's last pixels.
   draw_list(list, Page::kPause, left, ly, row_h, pw - 3 * u, 3, 42 * u, false, pw_full - left - 26 * u);
@@ -440,11 +456,18 @@ void Ui::draw_pause(const UiState &st) {
   }
   // Under the list: the replay being watched, or the casual mark of a credit that loaded a state or changed speed.
   if (st.replay || st.casual) {
-    const float my = std::round(H - 148 * u);
+    const std::string marks = clip_marks_text(st);
+    const float my = std::round(H - 148 * u - (marks.empty() ? 0 : 36 * u));
     fill_rect(r_, {left, my - 40 * u, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kCream, 0.22f * e));
     if (st.replay) {
       const float x = type_mid(tr(S::kBadgeReplay), left, my, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kGold, e));
       text_mid(text_, st.replay_when, x + 16 * u, my, Weight::kRegular, 20 * u, rgb(kCream, 0.75f * e));
+      // A clip's marks under it: a small crimson dot, as a recording's, and where the stretch begins (and ends).
+      if (!marks.empty()) {
+        const float cy = my + 36 * u;
+        fill_circle(r_, left + 6 * u, cy, 6 * u, rgb(kCrimson, e));
+        text_mid(text_, marks, left + 22 * u, cy, Weight::kRegular, 20 * u, rgb(kCream, 0.85f * e));
+      }
     } else {
       fill_circle(r_, left + 6 * u, my, 6 * u, rgb(kCrimson, e));
       type_mid(tr(S::kBadgeCasual), left + 22 * u, my, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kCream, 0.85f * e));

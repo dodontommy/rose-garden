@@ -85,7 +85,10 @@ enum class Action { kPlay, kResume, kRestartCredit, kQuitToMenu, kQuit, kOperato
                     kChallengeOpenFile, kChallengeStart, kChallengeCheckProof, kChallengeSave, kChallengeAgain,
                     kChallengeBack,
                     // The ghost: a ghost file picked (Settings > Game); a replay saved as a ghost (its index).
-                    kChooseGhost, kSaveGhost };
+                    kChooseGhost, kSaveGhost,
+                    // Clips (app_clips.cpp): the folder of screenshots and clips opened; a replay's next mark (its
+                    // start, its end, then the stretch saved); both marks forgotten.
+                    kOpenMedia, kClipMark, kClipClearMarks };
 
 // The game data panel's facts about one game, from the program.
 struct GameDataView {
@@ -218,6 +221,8 @@ struct UiState {
   bool replay_exact = false;        // the replay played to its end matched the recording
   std::string replay_when;          // the replay playing, recorded when (as shown)
   float replay_progress = 0;        // 0..1 through it
+  // A clip's marks in the replay playing (app_clips.cpp): the board frames of its start and its end, -1 where not set.
+  int64_t clip_mark_in = -1, clip_mark_out = -1;
   // Play speed, for the marks over the game: slow motion, frame advance (stepping), fast-forward held; the keys
   // that do them, as shown.
   bool slow = false, stepping = false, fast = false;
@@ -486,6 +491,8 @@ class Ui {
   void draw_session_note(const UiState &st);  // over the title menu (session_note)
   void draw_pause(const UiState &st);
   void draw_pause_tall(const UiState &st);
+  // A replay's clip marks as the pause menu says them ("Clip from 1:23", "Clip 1:23 – 1:45"), or empty.
+  std::string clip_marks_text(const UiState &st) const;
   void draw_settings(const UiState &st);
   void draw_about(const UiState &st);
   void draw_game_select(const UiState &st);

@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 #include "boss_watch.h"
 #include "crc32.h"
@@ -896,6 +897,13 @@ std::filesystem::path RankFile::path(const std::filesystem::path &data, const st
 std::string RankFile::load(const std::filesystem::path &file) {
   by_replay_.clear();
   std::ifstream in(file, std::ios::binary);
+  // There but held a moment by another program (as in save): tried again a few times.
+  std::error_code ec;
+  for (int tries = 0; !in && tries < 10 && std::filesystem::exists(file, ec); ++tries) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    in.clear();
+    in.open(file, std::ios::binary);
+  }
   if (!in) return {};  // none yet
   std::string problems;
   int n = 0;

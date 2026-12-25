@@ -469,7 +469,7 @@ void App::group_steps<PracticeScreenSteps>() {
   S_.push_back(wait(30));
   S_.push_back([this] {
     std::string note;
-    g.notes = ui_->page() == Page::kPause && ui_->entries(Page::kPause) == 6 && practice_view().active
+    g.notes = ui_->page() == Page::kPause && ui_->entries(Page::kPause) == 7 && practice_view().active
                   ? "the pause menu offers Start again and Change the start; "
                   : "the pause menu does NOT offer practice's entries; ";
     if (!shoot(prefix(opt_.selftest_phase) + "pause.png", note)) g.notes += "NO picture; ";
@@ -688,7 +688,7 @@ void App::group_steps<PracticeScreenSteps>() {
   // run, the replay selected, and its moments, once found, on that moment.
   key(SDL_SCANCODE_ESCAPE);
   S_.push_back(wait(20));
-  key_to([] { return 5; });  // Quit to menu
+  key_to([this] { return ui_->entries(Page::kPause) - 1; });  // Quit to menu, the last
   key(SDL_SCANCODE_RETURN);
   until([this] { return ui_->page() == Page::kTitle && mode_ == Mode::kMenu && !practising(); }, 20, "the title menu");
   S_.push_back([this, id] {

@@ -5,7 +5,8 @@
 //                        where the board's drawing repeats the one before (slowdown), and the speed meter's
 //                        percentage equals the share of new drawings in the last 60 frames, counted from the
 //                        pictures themselves; some slowdown must be seen;
-//   pace-by-clock        ten seconds by the clock with the board paced as for a player: 600 frames, give or take 3,
+//   pace-by-clock        ten seconds by the clock with the board paced as for a player (the clips' board in the
+//                        background first brought into step, as a player's is): 600 frames, give or take 3,
 //                        and the speed gadget's pace within half a frame a second of 60 in the middle of its readings;
 //   gadgets-full,        the play screen with the gadgets against the same screen without them: the game's pixels
 //   gadgets-compact      untouched, the panels drawn where planned, the input display's button 1 lit as the game's
@@ -44,6 +45,9 @@ struct GadgetProbe {
   bool tracked = false;
   // pace-by-clock
   uint64_t pace_t0 = 0, pace_f0 = 0;
+  uint64_t pace_wait0 = 0;    // the board paced by the clock from here, the clip's board in the background catching up
+  int64_t pace_lag0 = -1;     // how far behind that board was as the measure began (-1: none running)
+  int64_t pace_lag_max = -1;  // the most it was behind while the board was paced (before and during the measure)
   int pace_q0 = -1;  // sound samples queued as the measure began
   std::vector<double> paces;  // the speed gadget's pace, read each turn of the loop once it has two seconds behind it
   // Each loop's gap on the wall clock against the main thread's CPU in it: a loop that comes late enough to cost the
@@ -255,6 +259,7 @@ void App::gadget_after_frame(uint64_t frame) {
 
 void App::add_gadget_steps() {
   st_->gadget_probe = std::make_shared<GadgetProbe>();
+  shadow_in_test_ = true;  // pace-by-clock: the board paced beside the clip's board in the background, as a player's
   auto &S_ = st_->script;
   auto step = [this](const std::string &name, bool ok, const std::string &shot, const std::string &note) {
     st_->log->steps.push_back({name, ok, shot, note});
@@ -343,17 +348,42 @@ void App::add_gadget_steps() {
       real_timing_ = true;
       last_tick_ns_ = now;
       frame_credit_ = 0;
-      // The sound queue as a player's sits: at its target. Run faster than the clock until now, the self-test has
-      // queued seconds of sound ahead, which App::frames_due would drain by holding the board 0.5% slow throughout.
+      g.pace_wait0 = now;
+      g.pace_t0 = 0;
+      // The clip's board in the background (clip_shadow.h): run faster than the clock until now, the self-test has
+      // left it thousands of frames behind, and it would go flat out on a core of its own through the measure to catch
+      // up (on the Mac, at its low priority, it never did); beside a player's board, paced from its first frame, it
+      // keeps step. So it starts again here from a state of this board, as after a state loaded (App::load_state),
+      // and the measure begins once it has caught up (30 s at most).
+      if (clip_shadow_.running()) {
+        forget_clip_states();
+        shadow_from_frame_ = machine_->frame();
+        shadow_from_ = std::make_shared<const std::vector<uint8_t>>(machine_->save_state());
+      }
+      return false;
+    }
+    // How far the clip's board in the background is behind this one, or -1 with none running.
+    const int64_t lag = clip_shadow_.running() && !clip_shadow_.lost()
+                            ? static_cast<int64_t>(machine_->frame()) - static_cast<int64_t>(clip_shadow_.frame())
+                            : -1;
+    if (g.pace_t0 == 0) {
+      if ((lag > 3 || shadow_pending_) && now - g.pace_wait0 < 30'000'000'000ull)
+        return false;
+      // The sound queue as a player's sits: at its target. The self-test has queued seconds of sound ahead, which
+      // App::frames_due would drain by holding the board 0.5% slow throughout.
       if (audio_.ok()) {
         audio_.clear();
         audio_.push(std::vector<int16_t>(static_cast<size_t>(queue_target_), 0));
       }
+      last_tick_ns_ = now;
+      frame_credit_ = 0;
       queued_avg_ = queue_target_;
       g.pace_q0 = audio_.ok() ? audio_.queued() : -1;
       g.pace_t0 = g.pace_last_ns = now;
       g.pace_last_cpu = cpu;
       g.pace_f0 = machine_->frame();
+      g.pace_lag0 = lag;
+      g.pace_lag_max = lag;
       g.paces.clear();
       g.pace_starved = 0;
       g.pace_worst_ms = 0;
@@ -368,6 +398,7 @@ void App::add_gadget_steps() {
     }
     g.pace_last_ns = now;
     g.pace_last_cpu = cpu;
+    g.pace_lag_max = std::max(g.pace_lag_max, lag);
     if (now - g.pace_t0 < 10'000'000'000ull) {
       const double p = gadgets_.speed().pace(now);
       if (now - g.pace_t0 >= 2'000'000'000ull && p > 0) g.paces.push_back(p);
@@ -402,7 +433,12 @@ void App::add_gadget_steps() {
              (sorted.empty() ? std::string("none") : fixed(sorted.front(), 2) + " to " + fixed(sorted.back(), 2)) + "), " +
              fixed(pace, 2) + " at the end; " + starved + "; sound queued " +
              std::to_string(g.pace_q0) + " samples at the start, " + std::to_string(audio_.ok() ? audio_.queued() : -1) +
-             " at the end (target " + std::to_string(static_cast<int>(queue_target_)) + ")" +
+             " at the end (target " + std::to_string(static_cast<int>(queue_target_)) + "); " +
+             (g.pace_lag0 < 0 ? std::string("no clip board in the background")
+                              : "the clip's board in the background " + std::to_string(g.pace_lag0) +
+                                    " frames behind as it began, after " +
+                                    fixed(static_cast<double>(g.pace_t0 - g.pace_wait0) / 1e9, 2) +
+                                    " s by the clock, at most " + std::to_string(g.pace_lag_max) + " during it") +
              (!ok && g.pace_starved ? "; the computer did not give the program the processor in any try" : ""));
     return true;
   });
@@ -574,7 +610,7 @@ void App::add_gadget_steps() {
   });
   S_.push_back(key(SDL_SCANCODE_ESCAPE));  // the pause menu
   S_.push_back(wait(6));
-  select_entry(6);  // Quit to menu: the credit is kept as a replay
+  select_entry(7);  // Quit to menu: the credit is kept as a replay
   S_.push_back(key(SDL_SCANCODE_RETURN));
   S_.push_back(wait(20));
   S_.push_back([this] {
@@ -610,7 +646,7 @@ void App::add_gadget_steps() {
   S_.push_back([this] { return machine_->frame() > st_->gadget_probe->play_from + 300; });
   S_.push_back(key(SDL_SCANCODE_ESCAPE));
   S_.push_back(wait(6));
-  select_entry(6);  // Quit to menu
+  select_entry(7);  // Quit to menu
   S_.push_back(key(SDL_SCANCODE_RETURN));
   S_.push_back(wait(20));
   S_.push_back([this] {

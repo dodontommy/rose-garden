@@ -13,9 +13,9 @@ using B = ibara::Button;
 
 const char *const kActNames[kActs] = {"up",    "down", "left", "right", "shot",        "bomb",        "c",
                                       "d",     "start", "coin", "rapid_shot", "rapid_bomb", "rapid_c", "rapid_d"};
-const char *const kSysNames[kSystems] = {"service",     "test",          "pause",     "fast_forward",
-                                         "slow_motion", "frame_advance", "screenshot",  "rank_story",
-                                         "practice_again"};
+const char *const kSysNames[kSystems] = {"service",     "test",          "pause",      "fast_forward",
+                                         "slow_motion", "frame_advance", "screenshot", "clip",
+                                         "rank_story",  "practice_again"};
 
 bool has(const std::vector<std::string> &v, const std::string &s) { return std::find(v.begin(), v.end(), s) != v.end(); }
 
@@ -32,6 +32,9 @@ Binding default_binding(int i) {
       case Sys::kSlowMotion: b = {{"Delete"}, {}}; break;
       case Sys::kFrameAdvance: b = {{"End"}, {}}; break;
       case Sys::kScreenshot: b = {{"F12"}, {"misc1"}}; break;
+      // F9, and a PlayStation pad's touchpad pressed in (an Xbox pad has no button left free in play: the player binds
+      // one on the Controls page).
+      case Sys::kClip: b = {{"F9"}, {"touchpad"}}; break;
       case Sys::kRankStory: b = {{"Tab"}, {"leftshoulder"}}; break;
       case Sys::kPracticeAgain: b = {{"F5"}, {"lefttrigger"}}; break;  // LB is the rank story's
       case Sys::kCount: break;

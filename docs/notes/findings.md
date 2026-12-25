@@ -613,6 +613,17 @@ right and the step's rule too narrow, because the credit its script played went 
   seconds and wants the middle reading within 59.5 to 60.5 (59.95 of 25,723 readings, 59.85 to 60.30, alone here). Its
   frame count is as before; one run here while the PC was busy got 76 turns of the loop a second and 517 frames, and
   failed on that, as it should.
+- **`pace-by-clock` and the clips' board in the background** (the `clip-button` task). With the clip button came a
+  second board on a low-priority thread of its own beside every credit (`clip_shadow.h`). The gate on the PC, all
+  groups side by side, then had `pace-by-clock` at 593 frames in 10 s (the gadget's pace 56.3 at the end). Read on the
+  Mac: the self-test runs the board faster than the clock before the step, and the second board, which at its low
+  priority goes no faster than about 47 frames a second there, was 4,853 frames behind as the measure began and
+  5,320 at its end, flat out on a core of its own throughout; a player's, paced from its first frame, keeps step. The
+  step now starts that board again from a state of the player's board (as after a state loaded) and measures once it
+  is within 3 frames: 3 behind after 0.06 s, at most 4 during the ten seconds. 597 frames in 10 s on the Mac with it,
+  597 with it stopped: in step it costs the player's board nothing seen here. And the `clip-button` groups, which play
+  three boards each and make videos at a normal priority (the self-test's), now run after `gadgets`
+  (app/selftest-groups.txt), as `museum-screen` waits for `clip`.
 
 ## The museum (the `museum-engine` task, 2026-12-23)
 
@@ -3337,3 +3348,108 @@ it. Outside the board paced, Ibara: 1.24 ms a picture at 7bd6174, 0.79 with this
 Sweets 1.10), one run each, the Mac's speed moving from run to run (its fixed piece of work 28 to 39 us here). The
 other checks pass as before: waits slept (82 of 83 loops), nothing drawn minimised, the pause menu at rest drawing 0
 pictures in 8 loops in 2 s.
+
+## The clip button (the `clip-button` task, 2026-12-23)
+
+The program's side of the clip engine (`app_clips.cpp`; the engine, `clip.*`, as it was).
+
+- **The button**: a system binding of its own, `clip` (Controls > System, under Screenshot): F9, and a PlayStation
+  pad's touchpad pressed in. F10 was first, but the screenshot's rebinding step takes F10 as a key nothing has; an Xbox
+  pad has no button free in play, so it has none (the player binds one). It works in play, under the pause menu
+  and in a replay; the board does not see the key.
+- **What it clips**: the seconds before the picture shown, `clip_last_seconds` over the recording (`rec_` in play; in a
+  replay a full copy of the replay, as `playing_` loses its inputs while it plays). Settings > Game: Clip length 15,
+  30 or 60 seconds (30 by default), Clip size Best, 25 MB or 10 MB (`[clips]` in settings.toml). The size's note says
+  about how big a clip comes out (the engine's bitrate, at most 85% of the size asked for), or that the length does
+  not fit the size (60 seconds in 10 MB: the engine's lowest rate is too high), before the button is pressed.
+  GUESS: 10 MB is what Discord takes from an account that does not pay (its limit as last read, not checked here).
+- **Catching up**: from power-on a 60-second clip of a credit an hour long would run the whole hour again. So the
+  program keeps two states of the credit in memory, one every 3,600 frames (a minute), and a clip starts from the
+  latest before its first frame; a state loaded is one too. A `Machine::save_state` takes 44 to 90 ms (this PC busy
+  with the other groups, and the Mac): taken on the loop, as a first version did, it stood play still for three to
+  five frames once a minute, and the board then caught up in a rush. So the loop never takes one: a second board on
+  a thread of its own (`clip_shadow.h`, below every normal thread as the clip engine's worker) plays the same credit a
+  little behind, from the buttons the player's board held each frame (and a practice credit's writes to work RAM),
+  and keeps the states. The loop's part, a frame's buttons into a queue and once a minute the picture's CRC, measured
+  at most 0.04 ms a frame on a quiet run; with every other group running beside it single frames took 4.2 and once
+  12.2 ms (the system taking the thread away mid-measure; the mean stayed at 26 us). So `clip-button-same` holds the
+  mean to 0.2 ms and the frames a state is kept at, where a state taken on the loop would show, to 8 ms; the longest
+  of all frames and the board's start are reported only. A kept state let go (40 MB freed) is freed outside the lock
+  the loop hands frames over under. The machine computes the same from the same inputs (as replays rely on); the picture CRC handed
+  over at each state's frame is held against the second board's, and one that differs stops it, keeping the states
+  it made before (none differed). It starts again when the credit does (power-on, a restart, a replay begun) and,
+  after a state is loaded, from that state. The cost is a second board's CPU, about one core's tenth at 60 frames a
+  second on the recompiler, and its memory: its own copy of the set, its RAM and video RAM. A clip of 15 seconds at
+  10 MB from a state was made in 7 to 9 s, 3-second ones in 2 to 3.4 s, at a normal priority (the self-test's; the
+  program's are at the engine's low one).
+- **The ROMs**: each clip's request holds the set by value (142 MB for Ibara), and so does the second board. The
+  program copies the set once as the game is loaded, behind the menus (a first version copied it on the loop at the
+  first press, a stall in play), and every other copy is made from that one on a worker thread. It is the set as
+  read: a state carries the flash pages the game wrote, so it is the right one to start a state or power-on from.
+- **Notes**: "Saving the last N seconds as a clip" (with a pulsing dot and the engine's progress as a gold line along
+  the note's foot), then "Clip saved: <file name>", or "Clip not saved." and the engine's sentence (the disk full and
+  by how much, no encoder). Play goes on: the clip runs on its own thread. In play the note keeps to the room left of
+  the game, over as many lines as it needs (the disk-full sentence takes three, four in Japanese) rather than over
+  the playfield's foot, where the ship is; where that room is under 300 pixels at 1080p (a 4:3 window, the picture on
+  its side) it stands at the foot as wide as it needs, as before.
+- **The queue**: pressed while one is made, the press waits, up to three ("Clip queued (N waiting)"); a fourth is
+  refused with a note. Quitting while clips are made or waiting (the window closed, Quit) leaves the program open
+  until they are saved, a note saying so ("Closing once the clips are saved (N to go)"); quitting again stops at once,
+  the clip being made cancelled and those waiting dropped (a first version did that at the first quit, unsaid).
+- **The note beside the gadgets**: in play the note stands at the foot of the room left of the game; where the gadgets
+  there reach too low for it (the four-line disk-full note in Japanese over the bombs gadget), it stands at the top
+  instead, above them, when no mark over play is there; with neither room, at the foot as before.
+- **The folder**: the pause menu's "Screenshots and clips" (after Controls, so the entries the other self-tests pick by
+  place keep theirs but Quit to menu, now 7) opens the game's folder, which holds `screenshots/` and `clips/`, with the
+  system's file manager (`SDL_OpenURL`); not under the self-test.
+- **A stretch of a replay**: the replay's pause menu marks its start (and goes on playing), then its end (at least a
+  second later), then saves it; a second entry forgets the marks. The marks are shown under the replay's date there.
+- **The self-test**: `clip-button` (Ibara), `clip-button-blk`, `clip-button-pink`. The board is held still at the
+  frame a press is planned for, so the clip's frames are known, and until the second board has a state from before
+  the clip (it lags while the test fast-forwards); each clip must come from such a state, and is read back and its
+  first and last
+  pictures held against the board's (and nearer their own frame than the two either side). A clip's last picture
+  over Ibara's sea at 10 Mbit/s measured 11.09 a channel from the board's (the clip group's frames kept under 10),
+  so the limit there is 15.
+- **After the merge with replay-screen and light-frame (2026-12-24, the Mac)**: replay-screen took phases 96 to 98,
+  the clip-button groups' own, so each start ran both groups' steps (clip-button-pink ended early at stage 31): the
+  clip-button groups are now 110 to 112 (challenge-files then took 99 to 101, the same again). The replay's pause menu has Mark clip start and Screenshots and clips before
+  Stop the replay, which replay-screen picks by place: now 7. The loop's hand-over to the second board is counted
+  under `LoopCost::kRecord` (0.0 allocations a frame there), the self-test's probes under `kSelftest`. light-frame on
+  this Mac counts 31 heap allocations a frame outside the board, all in the picture upload (13), the screen (12) and
+  present (6): GUESS Metal's driver below SDL's renderer calling the program's counted `operator new` (Windows and
+  Linux counted 0.1 to 0.5). No Mac figure was taken before; the gate runs it on Windows and Linux.
+- **The second board under the self-test (2026-12-24)**: with it in every start that plays, the gate's Windows PC (16
+  logical cores, some eighty groups side by side) ran some sixty more boards, each a thread of its own; `replay-seek-blk`
+  (machines alone, no start) then found a seek of 0.906 s of its thread's CPU against its cap of 0.9 s, its frames
+  after the seek 14.7 ms each against 7 on average: a core shared with another thread makes each thread's CPU dearer.
+  Under the self-test the second board now runs only in the starts that test it (`App::shadow_in_test_`): the
+  clip-button groups, `gadgets` (pace-by-clock beside it) and `light-frame` (its cost to the loop). A player's program
+  always runs it.
+- **The note in a replay**: the replay's plate holds the top, so the three-line quit note had no room above the
+  gadgets and stood over the bombs gadget; where neither place fits, it now stands lower, 16 pixels (at 1080p) from
+  the screen's foot and half the gap above the gadgets, when that clears them.
+- **The board moved elsewhere (review, 2026-12-24)**: a practice start (Practice from here, a stage or boss) and Start
+  again put the board on another timeline, and a jump on the replay's bar (or a replay begun at a mark) moves it
+  within the same replay; none restarted the board in the background. Practice kept the replay's (or the first try's)
+  states and handed them to a clip of the new try, with the new try's inputs: a video of play that never happened.
+  After a jump the background board, handed a frame out of order, stopped for the rest of the replay, and a clip then
+  caught up from an old state or from power-on (minutes, far into a long replay). Now each starts it again from the
+  board as it is (`App::clip_states_from_board`): a practice start from its own start state (copied, some 40 MB, a few
+  ms), a jump from a state taken on the loop just after it (50 to 90 ms, beside the jump's own load and replay of
+  frames); a jump keeps the replay's marks. `clip-button-replay` now jumps back before its clip and holds the
+  background board to keep step after it; `clip-button-practice` takes Ibara's replay over and starts again, and no
+  state from before the start is handed out. On the gate's busy Windows PC the jump first never came: the test
+  fast-forwards eight frames a loop, faster than the replay's seek there, so the place asked for was not reached yet,
+  the replay played on to its end, and the start stood still on the end page for 240 s. The test now holds the board
+  until the seek has passed the place before it asks, and a stage waiting for a frame of a replay that ended goes on
+  (its steps then say so) rather than standing still.
+- **Merged with ghost-screen (2026-12-24)**: the Game page gained Ghost after Run-ahead, so Clip length is its fifth
+  row; `clip-button-settings` picked it by its place (the fourth) and pressed Left on Ghost. It now picks the fifth.
+- **`input-delay-learnt` on the gate after delay-kept (2026-12-24)**: one Windows run of the whole self-test failed
+  its slow-presents row: the refresh learnt at loop 141 (30 wanted), p95 46.3 ms against 45.9, "read" 11.0 ms. The
+  same tree's `input-delay` alone on the Mac passed every row (slow presents: learnt by loop 2, p95 35.1). Nothing of
+  the clip button is on those rows' path: the board in the background runs only in the starts that test it
+  (`shadow_in_test_`), `clip_inputs` and `collect_clips` return at once with no clip asked for. GUESS: other groups'
+  load beside it; the clip-button groups' encoders take every core, so they now also wait for `input-delay`
+  (`app/selftest-groups.txt`), which on the gate ends before `gadgets` anyway. NOT VERIFIED on Windows from here.

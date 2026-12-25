@@ -93,6 +93,14 @@ void Ui::adjust(const Item &it, int dir) {
       set_.latency_ms = Settings::kLatencies[i];
       break;
     }
+    case kIdClipLength: {
+      int i = 0;
+      for (int k = 0; k < 3; ++k)
+        if (Settings::kClipLengths[k] == set_.clip_seconds) i = k;
+      set_.clip_seconds = Settings::kClipLengths[((i + dir) % 3 + 3) % 3];
+      break;
+    }
+    case kIdClipSize: set_.clip_size = ((std::clamp(set_.clip_size, 0, 2) + dir) % 3 + 3) % 3; break;
     case kIdFreePlay: set_.controls.free_play = !set_.controls.free_play; break;
     case kIdCheckUpdates: set_.check_updates = !set_.check_updates; break;
     case kIdGadgetLayout: set_.gadget_layout = step3(set_.gadget_layout, dir); break;
@@ -288,6 +296,9 @@ void Ui::activate(const Item &it) {
       return;
     }
     case kIdDataFolder: play(UiSound::kConfirm); actions.push_back(Action::kOpenDataFolder); return;
+    case kIdMedia: play(UiSound::kConfirm); actions.push_back(Action::kOpenMedia); return;
+    case kIdClipMark: play(UiSound::kConfirm); actions.push_back(Action::kClipMark); return;
+    case kIdClipClear: play(UiSound::kBack); actions.push_back(Action::kClipClearMarks); return;
     case kIdCheckNow: play(UiSound::kConfirm); actions.push_back(Action::kCheckUpdatesNow); return;
     // The game data panel, for the game whose card is selected.
     case kIdGdCheck:

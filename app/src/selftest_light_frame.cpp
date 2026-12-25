@@ -266,6 +266,8 @@ void App::group_steps<LightFrameSteps>() {
   const int phase = opt_.selftest_phase;
   const std::string id = game_of(phase);
   const bool measure = measuring();
+  shadow_in_test_ = true;  // the frames handed to the clip's board in the background counted with the rest, as a player's
+
   auto wait = [this](uint64_t n) { return [this, n] { return st_->stage_frames >= n; }; };
   auto run = [&S_](std::function<void()> f) {
     S_.push_back([f] {

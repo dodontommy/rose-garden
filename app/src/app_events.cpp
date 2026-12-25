@@ -99,9 +99,11 @@ using namespace app_parts;
 
 bool App::screenshot_key(const SDL_Event &e) const { return input_.presses(e, Sys::kScreenshot); }
 
-void App::show_note(const std::string &text) {
+void App::show_note(const std::string &text, float seconds, bool clip) {
   note_ = text;
   note_ns_ = SDL_GetTicksNS();
+  note_for_ = seconds;
+  note_clip_ = clip;
   poke("a note");
 }
 
@@ -166,6 +168,11 @@ void App::menu_event(const SDL_Event &e) {
   }
   if (ui_->page() == Page::kPause && practising() && input_.presses(e, Sys::kPracticeAgain)) {
     practice_again();  // Start again at one press, from the pause menu too
+    return;
+  }
+  if (ui_->covers_game() && machine_ && !restart_.on && input_.presses(e, Sys::kClip)) {
+    // Paused, or at a replay's end: the clip button saves the moments before the picture stopped.
+    clip_button();
     return;
   }
   if (ui_->page() == Page::kPause && machine_ && !replay_done_) {
@@ -364,8 +371,10 @@ bool App::pump_events() {
           // The rank's story: its key, while the note at a game over shows (it never opens by itself).
           const bool rank = rank_note_on() && input_.presses(e, Sys::kRankStory);
           const bool again = practising() && input_.presses(e, Sys::kPracticeAgain);
+          const bool clip = input_.presses(e, Sys::kClip);
           // A key that does these is not the game's.
-          if (!key_down || !(shot || menu || slow || step || rank || again)) input_.handle(e);
+          if (!key_down || !(shot || menu || slow || step || rank || again || clip)) input_.handle(e);
+          if (clip) clip_button();  // beside any of the others: the clip is made on a board of its own
           if (shot)
             shot_wanted_ = true;
           else if (menu)
@@ -605,6 +614,9 @@ bool App::handle_actions() {
         break;
       case Action::kRankMoment: rank_moment(ui_->action_index); break;
       case Action::kRankClose: close_rank(); break;
+      case Action::kOpenMedia: open_media_folder(); break;
+      case Action::kClipMark: clip_mark(); break;
+      case Action::kClipClearMarks: clip_clear_marks(); break;
       case Action::kKeepScreen: keep_screen(true); break;
       case Action::kRevertScreen: keep_screen(false); break;
       case Action::kMuseumOpen: museum_open(); break;

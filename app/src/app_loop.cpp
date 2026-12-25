@@ -161,6 +161,7 @@ void App::run_frame(bool live) {
     // The self-tests' presses, by the frame; nothing outside them.
     if (st_) {
       const auto c = cost_.part(LoopCost::kSelftest);
+      clip_inputs();
       ach_inputs(), versus_inputs(), games_gadget_inputs(), games_ach_inputs(), session_inputs(), drop_inputs(),
           input_delay_inputs(), rank_screen_inputs(), ghost_screen_inputs();
     }
@@ -209,6 +210,14 @@ void App::run_frame(bool live) {
     const auto c = cost_.part(LoopCost::kAchievements);
     ach_.after_frame(*machine_, plain);  // reads too; reports a plain credit's
     if (practising()) practice_after_frame();  // reads: a life lost, the score
+  }
+  {
+    const auto c = cost_.part(LoopCost::kRecord);
+    keep_clip_state();  // reads too: a state now and then, for the clip button
+  }
+  if (st_) {
+    const auto c = cost_.part(LoopCost::kSelftest);
+    clip_after_frame();
   }
   const auto sound_cost = cost_.part(LoopCost::kSound);
   sound_.clear();
@@ -410,7 +419,9 @@ int App::run_loop() {
     }
     if (events) poke("input");
     const uint64_t read_at = clock_->now();
+    if (quit_ && clips_hold_quit()) quit_ = false;  // the clips being made saved first (app_clips.cpp)
     if (quit_) break;
+    collect_clips();  // a clip made, or its trouble said; the next one begun
     if (collect_art()) poke("the art");
     {
       // A ready card's art, cut while the game select is shown (card_art.h).
@@ -565,6 +576,7 @@ int App::run_loop() {
                                                             : std::string("the menus")));
     }
     if (handle_actions()) poke("an action");
+    if (quit_ && clips_hold_quit()) quit_ = false;  // the clips being made saved first (app_clips.cpp)
     if (quit_) break;
     {
       const auto c = cost_.part(LoopCost::kWait);
