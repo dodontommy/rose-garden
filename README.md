@@ -53,7 +53,7 @@ the sets for the games you own.
 | | |
 |:---:|:---:|
 | <img src="docs/images/games.jpg" alt="Game select" width="420"><br><sub>One card per game</sub> | <img src="docs/images/play-gadgets.jpg" alt="Ibara in play with gadgets" width="420"><br><sub>Ibara, with gadgets beside the playfield</sub> |
-| <img src="docs/images/play.jpg" alt="Ibara in play" width="420"><br><sub>Or with nothing but the game's side art</sub> | <img src="docs/images/black-label.jpg" alt="Ibara Kuro Black Label in play" width="420"><br><sub>Ibara Kuro Black Label</sub> |
+| <img src="docs/images/museum.jpg" alt="The museum" width="420"><br><sub>The museum: each game's pictures and music</sub> | <img src="docs/images/black-label.jpg" alt="Ibara Kuro Black Label in play" width="420"><br><sub>Ibara Kuro Black Label</sub> |
 | <img src="docs/images/pink-title.jpg" alt="Pink Sweets title menu" width="420"><br><sub>Each game has its own menus</sub> | <img src="docs/images/pink-sweets.jpg" alt="Pink Sweets in play" width="420"><br><sub>Pink Sweets: Ibara Sorekara</sub> |
 | <img src="docs/images/practice.jpg" alt="The Practice page" width="420"><br><sub>Practice: take over one of your own runs</sub> | <img src="docs/images/replay-bar.jpg" alt="A replay with its bar of moments" width="420"><br><sub>Any moment of a replay at a press; enemy bullets outlined</sub> |
 | <img src="docs/images/shared-runs.jpg" alt="Shared runs" width="420"><br><sub>Shared runs (made-up names)</sub> | <img src="docs/images/records.jpg" alt="Records" width="420"><br><sub>Achievements and leaderboards</sub> |
@@ -84,8 +84,9 @@ fast-forwarded self-test, so their speed readout is above 60.
   state, are marked *Casual*.
 - Full rebinding for keyboard and two pads, with rapid fire; import and export of MAME's score file; English and
   Japanese, with translations as plain files anyone can add.
-- In RecompLauncher: one-step setup, the game's settings on its page there, a mark for a known good ROM set, and
-  achievements and leaderboards. Casual credits and replays never count.
+- In RecompLauncher: one-step setup, the game's settings on its page there, and a mark for a known good ROM set.
+  Achievements and leaderboards are built in too, and count there once the launcher has published the games' lists.
+  Casual credits and replays never count.
 
 **Practice and replays**
 - Practice from any stage or boss, with the ship, lives, bombs, power and rank you choose, or take over one of your
@@ -117,8 +118,8 @@ there, only slower. System > About says which one runs.
 On one PC (16 logical cores, Windows 11), the emulated board alone, with no window or sound, ran each game's
 five-minute session at 674-753 frames a second on the recompiler and 304-360 on the interpreter, in the timing
 players use (with the CPU's cache), against the arcade's 60. On one Windows 11 PC, with a 60 Hz display made up by
-the self-test, a press reached the refresh that shows its frame in 12.1 ms on average (41.6 ms before this
-release); the game answers two frames later, as the board does, so about 45 ms in all, or 22 ms with run-ahead at 2,
+the self-test, a press reached the refresh that shows its frame in 12.1 ms on average (41.6 ms in 0.2.0); the
+game answers two frames later, as the board does, so about 45 ms in all, or 22 ms with run-ahead at 2,
 before the screen's own delay. Each of those figures is one PC's, not a promise for yours.
 
 ### How it is checked
@@ -152,8 +153,7 @@ where the script waits on a file written in the background.
 Not tried yet: a person playing on a Mac (sound, a pad, full screen); the Intel Mac app on an Intel Mac (only
 through Rosetta 2); Linux with a display and sound, on a desktop or a Steam Deck (it has run in a container and on a
 Linux computer with neither); a real handheld's sleep, which the self-test makes up; the time from a press to the
-light, which needs a camera; clips on Discord or a phone; the shared runs pages against the live board (the self-test
-uses a stand-in); the launcher's page inside RecompLauncher itself.
+light, which needs a camera; clips on Discord or a phone.
 
 ### How it is made
 
@@ -205,5 +205,6 @@ Nothing else is sent. Achievements and scores go only to RecompLauncher, when it
 ## The log file
 
 Each start writes `rose-garden.log` in the data folder (`%APPDATA%\RoseGarden` on Windows,
-`~/.local/share/RoseGarden` on Linux, `~/Library/Application Support/RoseGarden` on a Mac, or the launcher's data folder for the game), keeping the start before's as
-`rose-garden.old.log`. Attach it to a problem report: it holds no names, and Rose Garden never sends it anywhere.
+`~/.local/share/RoseGarden` on Linux, `~/Library/Application Support/RoseGarden` on a Mac, or the launcher's data folder
+for the game), keeping the start before's as `rose-garden.old.log`. Attach it to a problem report: it holds no names,
+and Rose Garden never sends it anywhere.
