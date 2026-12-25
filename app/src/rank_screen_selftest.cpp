@@ -11,7 +11,8 @@
 //
 // Then a start of the game (Ibara's set is the self-test's; the others' zips in ROSEGARDEN_SELFTEST_ROMS, else their
 // steps are reported skipped), on its title menu, with every credit's page opened from its replay and pictured, wide
-// (1920 x 1080) and upright (1080 x 1920), in English and in Japanese. Ibara's start first plays a short credit of its
+// (1920 x 1080), upright (1080 x 1920) and on a handheld (1280 x 800, a pad in use: capitals at least 12 px, no key of
+// the keyboard named), in English and in Japanese. Ibara's start first plays a short credit of its
 // own in the program, nothing pressed after Start, fast-forwarded:
 //   rank-screen-note           at its game over the quiet note shows over the game, in words, and for two seconds the
 //                              page does not open by itself (the game runs on under it);
@@ -394,7 +395,7 @@ void App::add_rank_screen_steps() {
     });
   };
   // The page shown now, checked and pictured: its numbers against `story`, its line against `ram` (when given), each
-  // amount drawn where it belongs, and its pictures wide and upright in both languages, every word in its place.
+  // amount drawn where it belongs, and its pictures wide, upright and at 1280 x 800 in both languages, every word in its place.
   auto check_page = [this, look, words_in, sid](const std::string &kind, const RankStory &story, const std::vector<uint32_t> *ram) {
     ui_->settle();
     const RankView *v = nullptr;
@@ -415,20 +416,35 @@ void App::add_rank_screen_steps() {
     const std::string keep = language();
     const SDL_Point canvas = test_canvas_;
     int plot_columns = 0;
-    for (const bool tall : {false, true})
+    const bool pad_before = ui_->pad_in_use();
+    // Wide, upright, and a handheld's 1280 x 800 with a pad in use (no capitals under kLeastCap, no key of the
+    // keyboard named).
+    for (const int shape : {0, 1, 2})
       for (const char *lang : {"en", "ja"}) {
-        test_canvas_ = tall ? SDL_Point{1080, 1920} : SDL_Point{1920, 1080};
+        const bool tall = shape == 1, handheld = shape == 2;
+        test_canvas_ = tall ? SDL_Point{1080, 1920} : handheld ? SDL_Point{1280, 800} : SDL_Point{1920, 1080};
         set_language(lang);
+        if (handheld) ui_->set_device(Device::kPad);
         render();  // the canvas at its size, the page laid out for it
         present();
         ui_->settle();
         const Look p = look();
-        const std::string file = "rank-screen-" + sid + "-" + kind + "-" + (tall ? "tall" : "wide") + "-" + lang + ".png";
+        const std::string file = "rank-screen-" + sid + "-" + kind + "-" + (tall ? "tall" : handheld ? "handheld" : "wide") +
+                                 "-" + lang + ".png";
         const bool wrote = p.read && write_png(st_->out / file, p.rgb, p.w, p.h);
         g.pictures = g.pictures && wrote;
         g.pictures_made += wrote;
-        if (!tall && std::string(lang) == "en") plot_columns = std::max(1, static_cast<int>(ui_->rank_plot().w / std::max(1.0f, std::round(2 * std::min(p.w / 1920.0f, p.h / 1080.0f)))));
-        const std::vector<std::string> wrong = ink_problems(p.words, p.w, p.h);
+        if (shape == 0 && std::string(lang) == "en") plot_columns = std::max(1, static_cast<int>(ui_->rank_plot().w / std::max(1.0f, std::round(2 * std::min(p.w / 1920.0f, p.h / 1080.0f)))));
+        std::vector<std::string> wrong = ink_problems(p.words, p.w, p.h);
+        if (handheld) {
+          for (const InkBox &b : p.words) {
+            if (b.cap > 0 && b.cap < kLeastCap - 0.25f)
+              wrong.push_back("\"" + b.text + "\" its capitals " + std::to_string(b.cap) + " px high");
+            if (const std::string k = selftest::key_named(b.text); !k.empty())
+              wrong.push_back("\"" + b.text + "\" names the key " + k + " with a pad in use");
+          }
+          ui_->set_device(pad_before ? Device::kPad : Device::kKeyboard);
+        }
         if (!wrong.empty()) {
           g.pictures = false;
           g.pictures_note += file + ": " + listed(wrong, 3) + "; ";

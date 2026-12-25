@@ -90,6 +90,24 @@ std::vector<std::string> selftest::ink_problems(const std::vector<InkBox> &boxes
 
 using selftest::ink_problems;
 
+// A key of the keyboard named in `text` as a whole word, or empty (selftest_util.h).
+std::string selftest::key_named(const std::string &text) {
+  static const char *kKeys[] = {"Enter", "Esc", "Escape", "Tab", "Backspace", "PgUp", "PgDn", "Page Up", "Page Down",
+                                "Ctrl", "Cmd", "Shift", "Space", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9",
+                                "F10", "F11", "F12", "Del", "Insert", "Alt"};
+  if (text == tr(S::kSharedEnterCode)) return {};  // the code's tab, "Enter a code": a verb
+  auto word = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); };
+  for (const char *k : kKeys) {
+    const std::string key = k;
+    for (size_t at = text.find(key); at != std::string::npos; at = text.find(key, at + 1)) {
+      const bool before = at == 0 || !word(text[at - 1]);
+      const bool after = at + key.size() >= text.size() || !word(text[at + key.size()]);
+      if (before && after) return key;
+    }
+  }
+  return {};
+}
+
 bool App::copy_fits(const std::string &file, std::string &note, const std::string &dir,
                     const std::vector<std::string> &only) {
   // What the pages need that this start may not have: two replays (one plain, one casual) and a used save-state
@@ -238,7 +256,9 @@ bool App::copy_fits(const std::string &file, std::string &note, const std::strin
     // Challenges, only where asked for by name (the challenges groups, which have some in the folder): the tab (each
     // challenge's card, and the file's row), the page that makes one (each row's note), and the end of a try while
     // one has just ended (it is drawn from the try's own state).
-    auto asked = [&only](const char *name) { return std::find(only.begin(), only.end(), name) != only.end(); };
+    auto asked = [&only, this](const char *name) {
+      return (st_ && st_->every_page) || std::find(only.begin(), only.end(), name) != only.end();
+    };
     if (asked("practice-challenges"))
       shots.push_back({"practice-challenges", practice_page(2), Page::kPractice, true, [this] { practice_leave(); }});
     if (asked("challenge-make"))
@@ -251,6 +271,74 @@ bool App::copy_fits(const std::string &file, std::string &note, const std::strin
                        Page::kChallengeMake, true, [this] { practice_leave(); }});
     if (asked("challenge-end") && practice_ && practice_->challenge_ended)
       shots.push_back({"challenge-end", ui(Page::kChallengeEnd), Page::kChallengeEnd, true});
+  }
+  // The replay board's pages and Share, made up (nothing asked of the board): only where asked for by name, or every
+  // page asked for (the handheld group).
+  auto asked_page = [&only, this](const char *name) {
+    return (st_ && st_->every_page) || std::find(only.begin(), only.end(), name) != only.end();
+  };
+  if (asked_page("board-list")) {
+    auto board_rows = [this](bool run) {
+      BoardView v;
+      const char *names[] = {"MMMMMMMMMMMMMMMMMMMMMMMM", "rose", "Sakura_2005", "WWWWWWWWWWWWWWWW", "kuro", "ibara-fan"};
+      for (int i = 0; i < 20; ++i) {
+        BoardRowView r;
+        r.code = "HJKM5" + std::to_string(100 + i);
+        r.name = names[i % 6];
+        r.state = i % 7 == 3 ? "waiting" : "checked";
+        r.listed = r.state == "checked";
+        r.score = r.listed ? 98765430 - 1234567LL * i : -1;
+        r.stage = r.listed ? 5 - i % 5 : -1;
+        r.continues = r.listed ? i % 3 : -1;
+        r.frames = 150000 - 3000 * static_cast<uint64_t>(i);
+        r.day = "2026-12-23";
+        v.rows.push_back(r);
+      }
+      v.more = true;
+      if (run) {
+        v.run_in = true;
+        v.run = v.rows[0];
+        v.run_length = shown_length(150.4);
+      }
+      board_view_ = v;
+    };
+    shots.push_back({"board-list", [this, board_rows] {
+                       board_rows(false);
+                       ui_->open(Page::kTitle);
+                       ui_->set_board_tab(0);
+                       ui_->push(Page::kBoard);
+                       ui_->set_board_row(1);
+                     },
+                     Page::kTitle, false, [this] { board_view_ = BoardView{}; }});
+    shots.push_back({"board-run", [this, board_rows] {
+                       board_rows(true);
+                       ui_->open(Page::kTitle);
+                       ui_->set_board_tab(0);
+                       ui_->push(Page::kBoard);
+                       ui_->push(Page::kBoardRun);
+                     },
+                     Page::kTitle, false, [this] { board_view_ = BoardView{}; }});
+    shots.push_back({"board-code", [this] {
+                       board_view_ = BoardView{};
+                       ui_->open(Page::kTitle);
+                       ui_->push(Page::kBoard);
+                       ui_->set_board_tab(2);
+                       ui_->set_board_typed_code("HJKM5");
+                     },
+                     Page::kTitle, false, [this] { ui_->set_board_tab(0); }});
+    // Share over the replays page: what sharing means (said once), then the name asked for.
+    for (const bool told : {false, true})
+      shots.push_back({told ? "share-name" : "share-tell", [this, fake, told] {
+                         replays_ = fake;
+                         board_view_ = BoardView{};
+                         settings_.share_told = told;
+                         ui_->open(Page::kTitle);
+                         ui_->push(Page::kReplays);
+                         ui_->set_selection(Page::kReplays, 0);
+                         render();  // the page told of the replays before Share is asked of it
+                         ui_->nav(Nav::kPrevTab, ui_->last_device());
+                       },
+                       Page::kTitle, false, [this] { ui_->open(Page::kTitle); }});
   }
   shots.push_back({"replay-end", ui(Page::kReplayEnd), Page::kReplayEnd, true});
   shots.push_back({"restarting", ui(Page::kRestarting)});
@@ -304,6 +392,7 @@ bool App::copy_fits(const std::string &file, std::string &note, const std::strin
   shots.push_back({"message-no-set", [this] {
                      mode_ = Mode::kMessage;
                      message_ = no_rom_set_message();
+                     if (ui_->pad_in_use()) use_pad_keys(message_);  // as App::show_message makes it
                    }});
   shots.push_back({"message-bad-set", [this, set_path] {
                      mode_ = Mode::kMessage;
@@ -317,14 +406,16 @@ bool App::copy_fits(const std::string &file, std::string &note, const std::strin
                      RomProblem crc{"u23", RomProblem::Kind::kBadCrc, 0x1fdb1005, 0xee5e585d};
                      RomProblem gone{"u24", RomProblem::Kind::kMissing};
                      message_ = bad_rom_set_message(set_path, {other, size, crc, gone});
+                     if (ui_->pad_in_use()) use_pad_keys(message_);
                    }});
   shots.push_back({"message-reading", [this, set_path] {
                      mode_ = Mode::kMessage;
                      message_ = reading_message(set_path, &default_game(),
                                                 {RomMark::kOk, RomMark::kReading, RomMark::kUnread, RomMark::kUnread});
+                     if (ui_->pad_in_use()) use_pad_keys(message_);
                    }});
 
-  if (!only.empty())
+  if (!only.empty() && !(st_ && st_->every_page))
     shots.erase(std::remove_if(shots.begin(), shots.end(),
                                [&](const Shot &s) { return std::find(only.begin(), only.end(), s.name) == only.end(); }),
                 shots.end());
@@ -333,6 +424,7 @@ bool App::copy_fits(const std::string &file, std::string &note, const std::strin
   InkLog &log = ink_log();
   std::vector<std::string> problems;
   size_t pictures = 0, measured = 0, lines = 0, thin = 0, written = 0;
+  float least_cap = 1e9f;  // the smallest capitals drawn
   std::string thin_pages;
   // A contact sheet: each page's two pictures at a quarter size, two pages a row.
   const int cw = canvas_w_ / 4, ch = canvas_h_ / 4, per_row = 2;
@@ -369,7 +461,21 @@ bool App::copy_fits(const std::string &file, std::string &note, const std::strin
         log.on = false;
         ++measured;
         lines += log.boxes.size();
-        for (const std::string &p : ink_problems(log.boxes, canvas_w_, canvas_h_)) {
+        std::vector<std::string> found = ink_problems(log.boxes, canvas_w_, canvas_h_);
+        // On a small screen (the handheld group): no words smaller than the capitals asked for, and while a pad is in
+        // use no help line that names a key of the keyboard.
+        for (const InkBox &b : log.boxes) {
+          if (st_ && st_->least_cap > 0 && b.cap > 0 && b.cap < st_->least_cap - 0.25f) {
+            char c[96];
+            std::snprintf(c, sizeof c, "\" its capitals %.1f px high", b.cap);
+            found.push_back("\"" + short_text(b.text) + c);
+          }
+          least_cap = b.cap > 0 ? std::min(least_cap, b.cap) : least_cap;
+          if (st_ && st_->pad_words && shot.name.rfind("controls-", 0) != 0)
+            if (const std::string k = selftest::key_named(b.text); !k.empty())
+              found.push_back("\"" + short_text(b.text) + "\" names the key " + k + " with a pad in use");
+        }
+        for (const std::string &p : found) {
           const std::string where = shot.name + " (" + lang + (shot.every && k < n ? ", entry " + std::to_string(k + 1) : "") + ")";
           const std::string line = where + ": " + p;
           if (std::find(problems.begin(), problems.end(), line) == problems.end()) problems.push_back(line);
@@ -432,6 +538,11 @@ bool App::copy_fits(const std::string &file, std::string &note, const std::strin
          std::to_string(pictures) + " of " + std::to_string(want) + " pictured, " + std::to_string(written) +
          " side-by-side pictures in " + dir + "/); " + std::to_string(measured) + " drawings with each entry selected, " +
          std::to_string(lines) + " lines of text measured; ";
+  if (st_ && st_->least_cap > 0 && least_cap < 1e8f) {
+    char c[96];
+    std::snprintf(c, sizeof c, "the smallest capitals %.1f px high (%.0f at the least); ", least_cap, st_->least_cap);
+    note += c;
+  }
   if (problems.empty()) {
     note += "none runs off the screen, out of its list or panel, or into another";
   } else {

@@ -150,7 +150,7 @@ Layout lay_out(int width, int height, int scale, const Message &m, bool waiting)
     Row row;
     int col = 0;
     for (const auto &[key, what] : m.keys) {
-      if (waiting && (key == "Enter" || key == "F")) continue;
+      if (waiting && (key == "Enter" || key == "F" || key == "A" || key == "Y")) continue;
       const std::string s = key + "=" + what;
       const int n = board_cells(s);
       if (col && col + n > block) {
@@ -317,6 +317,13 @@ std::vector<std::pair<std::string, std::string>> set_keys() {
 }
 
 }  // namespace
+
+void use_pad_keys(Message &m) {
+  for (auto &[key, what] : m.keys)
+    key = key == "Enter" ? "A" : key == "F" ? "Y" : key == "Tab" ? "X" : key == "Esc" ? "B" : key;
+  // Nothing is dropped on a window from a pad (and a handheld's game mode shows no window to drop on).
+  if (m.hint == tr(S::kWaitingForSet)) m.hint.clear();
+}
 
 Message no_rom_set_message(const std::vector<RomMark> &sets) {
   Message m;

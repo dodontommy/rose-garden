@@ -557,16 +557,28 @@ void App::add_gadget_screen_steps() {
   run([pause_seen] { *pause_seen = SDL_GetTicksNS(); });
   S_.push_back(wait(30));
   S_.push_back([pause_seen] { return SDL_GetTicksNS() - *pause_seen >= 400'000'000ull; });
-  run([this, draws, frame0] {
+  // (A redraw the system's events explain, a screen's change or its window's, as the menu's count above: not counted.)
+  auto paused_outside = std::make_shared<uint64_t>(0);
+  auto paused_key = std::make_shared<std::string>();
+  run([this, draws, frame0, paused_outside, paused_key] {
     *draws = gadget_draws_;
     *frame0 = machine_ ? machine_->frame() : 0;
+    *paused_outside = st_->gadget_outside;
+    *paused_key = gadget_key_;
   });
   S_.push_back(wait(30));
-  run([this, &P, draws, frame0] {
+  run([this, &P, draws, frame0, paused_outside, paused_key] {
     const uint64_t frame = machine_ ? machine_->frame() : 0;
-    P.check(std::string(game_id()) + " paused", gadget_draws_ == *draws && gadget_scene() == DashScene::kGadgets,
-            "drawn " + std::to_string(gadget_draws_ - *draws) + " times in 30 loops paused (the board ran " +
-                std::to_string(frame - *frame0) + " frames meanwhile)");
+    const uint64_t more = gadget_draws_ - *draws, outside = st_->gadget_outside - *paused_outside;
+    const uint64_t own = more - std::min(more, outside);
+    P.check(std::string(game_id()) + " paused", own == 0 && gadget_scene() == DashScene::kGadgets,
+            "drawn " + std::to_string(more) + " times in 30 loops paused (the board ran " +
+                std::to_string(frame - *frame0) + " frames meanwhile" +
+                (outside ? "; " + std::to_string(outside) + " of the system's events to draw it again" : std::string()) +
+                (own == 0             ? std::string()
+                 : gadget_key_ == *paused_key ? "; nothing it shows changed"
+                                              : "; what it shows changed, from \"" + *paused_key + "\" to \"" + gadget_key_ + "\"") +
+                ")");
     // A boss up and a score pace, as the gadgets would show them.
     std::vector<BossWatch::Part> parts;
     for (int i = 0; i < 3; ++i) parts.push_back({i, 1, 0x2d, 10000, 40 - 9 * i, 40});

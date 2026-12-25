@@ -374,7 +374,8 @@ void Ui::activate(const Item &it) {
 
 void Ui::nav(Nav n, Device d) {
   if (capture_) return;  // waiting for a key or a pad input (capture_input)
-  if (d != Device::kMouse) device_ = d;
+  if (d != Device::kMouse) set_device(d);
+  key_pressed_ = key_pressed_ || d == Device::kKeyboard;
   if (screen_ask_) {  // the question over the page takes every press until it is answered
     screen_ask_nav(n);
     return;

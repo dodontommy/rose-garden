@@ -130,6 +130,14 @@ void Ui::draw_first_run(const UiState &st) {
       text_.draw(l, left, y, Weight::kRegular, 26 * u, rgb(kCream, 0.7f * e));
       y += 40 * u;
     }
+    if (small_screen_) {
+      // Set for a handheld's screen at this first start: said, in the gold of a note.
+      y += 14 * u;
+      for (const std::string &l : text_.wrap(tr(S::kWelcomeSmallScreen), Weight::kRegular, 22 * u, cw)) {
+        text_.draw(l, left, y, Weight::kRegular, 22 * u, rgb(kGold, 0.85f * e));
+        y += 34 * u * grown(22 * u);
+      }
+    }
     if (st.art_progress >= 0) {
       y += 30 * u;
       text_.draw(tr(S::kWelcomeNoArt), left, y, Weight::kRegular, 22 * u, rgb(kGold, 0.85f));
@@ -319,7 +327,8 @@ void Ui::draw_first_run(const UiState &st) {
     type_mid(cap_text, mx + sw / 2 - capw / 2, capy, Face::kSmall, 3, Weight::kBold, 20 * u, rgb(kCream, 0.88f));
     keys.insert(keys.begin() + 1, {cap(Nav::kUp), tr(S::kChange)});
   } else if (p == Page::kControlsIntro) {
-    float y = title_block(tr(S::kControlsTitle), tr(S::kControlsLead), 260 * u);
+    float y = title_block(tr(S::kControlsTitle), tr(pad_in_use() ? S::kControlsLeadPad : S::kControlsLead),
+                          260 * u);
     y += 30 * u;
     const bool pad = !st.pad_name.empty();
     const std::string status = pad ? fmt(tr(S::kPadConnected), st.pad_name) : tr(S::kNoPad);

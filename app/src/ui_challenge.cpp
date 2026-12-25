@@ -204,6 +204,83 @@ void Ui::open_challenge_make() {
   push(Page::kChallengeMake);
 }
 
+namespace {
+
+// The words typed, a string a character (a code point; a name may hold any letters), and back.
+std::vector<std::string> letters_of(const std::string &s) {
+  std::vector<std::string> out;
+  for (size_t i = 0; i < s.size();) {
+    const size_t at = i;
+    next_code_point(s, i);
+    out.push_back(s.substr(at, i - at));
+  }
+  return out;
+}
+std::string joined(const std::vector<std::string> &v, size_t from = 0, size_t to = std::string::npos) {
+  std::string s;
+  for (size_t i = from; i < std::min(to, v.size()); ++i) s += v[i];
+  return s;
+}
+
+}  // namespace
+
+bool Ui::make_wheel(Nav n) {
+  // The pad's wheel, as the replay board's name has it: up and down turn the character at the caret through the
+  // wheel's letters (at the end, a new one), left and right move the caret, X takes the character out.
+  std::string &into = typing_ == 1 ? draft_.name : draft_.text;
+  const size_t most = typing_ == 1 ? kNameMost : kTextMost;
+  std::vector<std::string> cs = letters_of(into);
+  const int size = static_cast<int>(cs.size());
+  make_caret_ = std::clamp(make_caret_, 0, size);
+  switch (n) {
+    case Nav::kUp:
+    case Nav::kDown: {
+      const int dir = n == Nav::kUp ? 1 : -1;
+      const std::string &set = kWheelLetters;
+      if (make_caret_ >= size) {
+        if (cs.size() >= most) {
+          play(UiSound::kLocked);
+          return true;
+        }
+        cs.push_back(std::string(1, dir > 0 ? set.front() : set.back()));
+      } else {
+        const std::string &c = cs[static_cast<size_t>(make_caret_)];
+        const size_t at = c.size() == 1 ? set.find(c[0]) : std::string::npos;
+        const int k = static_cast<int>(set.size());
+        const int i = at == std::string::npos ? 0 : ((static_cast<int>(at) + dir) % k + k) % k;
+        cs[static_cast<size_t>(make_caret_)] = std::string(1, set[static_cast<size_t>(i)]);
+      }
+      play(UiSound::kAdjust, dir > 0 ? 1.05f : 0.95f);
+      break;
+    }
+    case Nav::kLeft:
+    case Nav::kRight: {
+      const int c = std::clamp(make_caret_ + (n == Nav::kRight ? 1 : -1), 0,
+                               std::min(size, static_cast<int>(most) - 1));
+      if (c == make_caret_) {
+        play(UiSound::kLocked);
+      } else {
+        make_caret_ = c;
+        play(UiSound::kMove);
+      }
+      return true;
+    }
+    case Nav::kAdd:
+      if (cs.empty()) {
+        play(UiSound::kLocked);
+        return true;
+      }
+      cs.erase(cs.begin() + std::min(make_caret_, size - 1));
+      make_caret_ = std::min(make_caret_, static_cast<int>(cs.size()));
+      play(UiSound::kBack);
+      break;
+    default: return false;
+  }
+  into = joined(cs);
+  if (typing_ == 1) name_auto_ = false;
+  return true;
+}
+
 void Ui::type_text(const std::string &utf8) {
   if (!typing_) return;
   if (typing_ >= 3) {  // the replay board's name or code (ui_board.cpp)
@@ -221,6 +298,7 @@ void Ui::type_text(const std::string &utf8) {
     into += utf8.substr(at, i - at);
     ++have;
   }
+  make_caret_ = static_cast<int>(have);
   if (typing_ == 1) name_auto_ = false;
 }
 
@@ -246,6 +324,7 @@ void Ui::type_key(SDL_Scancode sc) {
         }
         into.erase(last);
       }
+      make_caret_ = static_cast<int>(code_points(into));
       if (typing_ == 1) name_auto_ = false;
       return;
     case SDL_SCANCODE_RETURN:
@@ -317,7 +396,9 @@ void Ui::make_nav(Nav n) {
       }
       typing_ = 0;
       play(UiSound::kConfirm);
+      return;
     }
+    make_wheel(n);  // a pad's (the keys type letters meanwhile)
     return;
   }
   switch (n) {
@@ -340,6 +421,7 @@ void Ui::make_nav(Nav n) {
       if (id == kMkName || id == kMkLine) {
         typing_ = id == kMkName ? 1 : 2;
         typing_before_ = typing_ == 1 ? draft_.name : draft_.text;
+        make_caret_ = static_cast<int>(code_points(typing_before_));  // at the end: the wheel adds a character there
         typing_t0_ = now_;
         play(UiSound::kConfirm);
         return;
@@ -764,15 +846,32 @@ void Ui::draw_challenge_make(const UiState &st) {
       if (here) {
         fill_rect(r_, {fx, ry + 8 * u, fw, row_h - 16 * u}, rgb(0x000000, 0.35f * er));
         stroke_rect(r_, {fx, ry + 8 * u, fw, row_h - 16 * u}, std::max(1.0f, std::round(2 * u)), rgb(kGold, er));
-        // The end of the words kept in view.
-        std::string tail = shown;
-        while (!tail.empty() && text_.width(tail, Weight::kRegular, vpx) > fw - 40 * u) {
-          size_t i2 = 0;
-          next_code_point(tail, i2);
-          tail.erase(0, i2);
+        // Typed from the keys, the end of the words kept in view and a caret after them; turned with the pad's wheel,
+        // the character at its caret lit, marks above and below it, and the caret kept in view.
+        const std::vector<std::string> cs = letters_of(shown);
+        const bool wheel = pad_in_use();
+        const size_t caret = static_cast<size_t>(std::clamp(make_caret_, 0, static_cast<int>(cs.size())));
+        const float room = fw - 40 * u, tx = fx + 12 * u;
+        auto wide = [&](size_t a, size_t b) { return text_.width(joined(cs, a, b), Weight::kRegular, vpx); };
+        size_t from = 0;
+        if (!wheel)
+          while (from < cs.size() && wide(from, cs.size()) > room) ++from;
+        else
+          while (from < caret && wide(from, std::min(cs.size(), caret + 1)) + 24 * u > room) ++from;
+        const std::string tail = elide_end(text_, joined(cs, from), Weight::kRegular, vpx, room);
+        if (wheel) {
+          const float before = wide(from, caret);
+          const float cwid = caret < cs.size() ? text_.width(cs[caret], Weight::kRegular, vpx) : 14 * u;
+          const float bw = std::max(cwid, 12 * u) + 6 * u;
+          fill_rect(r_, {std::round(tx + before - 3 * u), ry + 14 * u, std::round(bw), row_h - 28 * u}, rgb(kTealDark, 0.95f * er));
+          const float mx = tx + before - 3 * u + bw / 2, top = ry + 8 * u, foot = ry + row_h - 8 * u;
+          thick_line(r_, mx - 7 * u, top + 11 * u, mx, top + 4 * u, 2.2f * u, rgb(kGold, er));
+          thick_line(r_, mx, top + 4 * u, mx + 7 * u, top + 11 * u, 2.2f * u, rgb(kGold, er));
+          thick_line(r_, mx - 7 * u, foot - 11 * u, mx, foot - 4 * u, 2.2f * u, rgb(kGold, er));
+          thick_line(r_, mx, foot - 4 * u, mx + 7 * u, foot - 11 * u, 2.2f * u, rgb(kGold, er));
         }
-        const float te = text_mid(text_, tail, fx + 12 * u, cy, Weight::kRegular, vpx, SDL_FColor{1, 1, 1, er});
-        if (std::fmod(now_ - typing_t0_, 1.0f) < 0.6f)
+        const float te = text_mid(text_, tail, tx, cy, Weight::kRegular, vpx, SDL_FColor{1, 1, 1, er});
+        if (!wheel && std::fmod(now_ - typing_t0_, 1.0f) < 0.6f)
           fill_rect(r_, {te + 3 * u, cy - 14 * u, std::max(2.0f, std::round(2 * u)), 28 * u}, rgb(kGold, er));
       } else if (vroom > 40 * u) {
         const std::string said = shown.empty() ? std::string(tr(S::kChallengeNone)) : shown;
@@ -822,7 +921,8 @@ void Ui::draw_challenge_make(const UiState &st) {
   }
   // Under the rows: the selected row's note, or how typing goes.
   {
-    const std::string note = typing_ ? tr(S::kChallengeTyping) : tr(rows[static_cast<size_t>(make_row_)].note);
+    const std::string note = typing_ ? tr(pad_in_use() ? S::kChallengeTypingPad : S::kChallengeTyping)
+                                     : tr(rows[static_cast<size_t>(make_row_)].note);
     float ny = ly + static_cast<float>(n) * row_h + pad + 22 * u;
     int lines = 0;
     for (const std::string &l : text_.wrap(note, Weight::kRegular, 21 * u, lw - 110 * u)) {

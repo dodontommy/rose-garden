@@ -116,7 +116,11 @@ std::vector<Ui::Item> Ui::items(Page p) const {
                                      gadget_bands() ? S::kSidePanelsNoteTall : S::kSidePanelsNote, K::kChoice}};
           // The screen the game is on, above the window mode: absent with one screen and none remembered.
           if (screen_row()) rows.push_back({kIdScreen, S::kScreenPick, S::kScreenPickNote, K::kChoice});
-          rows.push_back({kIdWindow, S::kWindowMode, on_this_system(S::kWindowModeNote, S::kWindowModeNoteMac), K::kChoice});
+          // Its note names the keys that switch, or with a pad in use (a handheld) the row itself.
+          rows.push_back({kIdWindow, S::kWindowMode,
+                          pad_in_use() ? S::kWindowModeNotePad
+                                                  : on_this_system(S::kWindowModeNote, S::kWindowModeNoteMac),
+                          K::kChoice});
           rows.push_back({kIdVsync, S::kVsync, S::kVsyncNote, K::kToggle});
           rows.push_back({kIdShotKey, S::kScreenshotKey, S::kScreenshotKeyNote, K::kKey});
           // Last, so the rows above keep their places: the marks over the enemy bullets, with a picture of the look.
@@ -705,6 +709,10 @@ void Ui::draw(const UiState &st, int width, int height, float now) {
   s_ = tall_ ? std::min(static_cast<float>(width) / 1080.0f, static_cast<float>(height) / 1920.0f)
              : std::min(static_cast<float>(width) / 1920.0f, static_cast<float>(height) / 1080.0f);
   now_ = now;
+  // A screen smaller than 1080p's (a handheld's): no words smaller than kLeastCap's capitals, for the time of the draw
+  // (the gadgets and the play screen, drawn with the same type, keep their own sizes).
+  least_cap_ = s_ < 0.999f ? kLeastCap : 0;
+  text_.set_least_cap(least_cap_);
   hits_.clear();
   screens_drawn_ = 0;
   upright_note_ = false;
@@ -728,6 +736,7 @@ void Ui::draw(const UiState &st, int width, int height, float now) {
   } else if (text_.ok()) {
     draw_page(st);
   }
+  text_.set_least_cap(0);
   last_now_ = now;
 }
 

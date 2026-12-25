@@ -483,6 +483,20 @@ class App {
   // A pad plugged in or pulled out: the input takes it, a note says whose it is, and play pauses for a player's
   // pad pulled out.
   void pad_event(const SDL_Event &e);
+  // A suspend and resume (app_resume.cpp): each loop, the loop's clock and the wall's held against the last loop's; a
+  // jump of either pauses play and lets the time away go (no frames owed for it, the sound queue from empty).
+  void resume_watch();
+  // The first start on a handheld's screen (1280 x 800 or smaller, or SteamDeck in the environment): full screen, the
+  // picture fitted, the gadgets compact, the hints the pad's; the guide's welcome says so (app_resume.cpp).
+  void suit_small_screen();
+  void after_gap(const std::string &why);
+  uint64_t watch_mono_ = 0;  // SDL_GetTicksNS at the last loop's look
+  int64_t watch_wall_ = 0;   // SDL_GetCurrentTime then (ns since 1970)
+  uint64_t gaps_seen_ = 0;   // suspends seen so far
+  // A playback device gone or come (app_resume.cpp): play pauses when one goes; when the program's own went, the
+  // sound opens again on the device that comes, its volumes as they were.
+  void audio_event(const SDL_Event &e);
+  bool audio_lost_ = false;  // the device the sound was on went away, and none has been opened since
   // Fast-forward held in play: the board runs kFastForward times as fast, silent.
   bool fast_ = false;
   static constexpr int kFastForward = 3;
@@ -570,7 +584,6 @@ class App {
     std::string label;        // the mark gone to, or why a jump failed
     bool label_bad = false;
     float label_at = -10;
-    Device device = Device::kKeyboard;
     uint64_t asked_from = 0;  // where the replay stood when the place asked for was first stepped to
     // What the jumps did, for the self-test: how many, the last one's frame and time.
     uint64_t jumps = 0, last_frame = 0;

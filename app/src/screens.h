@@ -53,6 +53,10 @@ BoardGrid message_grid(Text &text, int width, int height, const Message &m, bool
 void draw_board_note(SDL_Renderer *r, Text &text, int width, int height, const Message &m, bool waiting,
                      const std::string &note);
 
+// The keys along the foot as a pad's buttons, for a pad in use: A for Enter (the zip), Y for F (a folder), X for Tab
+// (the language), B for Esc (quit). App::pump_events answers them so.
+void use_pad_keys(Message &m);
+
 // The screens' words. `sets`: how each game's set stands (games()' order; none given: no set for any).
 Message no_rom_set_message(const std::vector<RomMark> &sets = {});
 // `game`: the game the set was taken for (null: Ibara), whose MAME set the lead names.

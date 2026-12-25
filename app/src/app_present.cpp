@@ -187,6 +187,9 @@ UiState App::ui_state() const {
   s.fast = fast_;
   auto first_key = [&](Sys k) {
     const Binding &b = settings_.controls.bind[static_cast<size_t>(bind_index(k))];
+    // The pad's button while a pad is the last pressed (a handheld's), else the keyboard's key; none (no hint) for
+    // a pad when only a key is bound to it.
+    if (ui_->pad_in_use()) return b.pad.empty() ? std::string() : pad_label(b.pad.front());
     return b.keys.empty() ? std::string() : key_label(b.keys.front());
   };
   s.step_key = first_key(Sys::kFrameAdvance);

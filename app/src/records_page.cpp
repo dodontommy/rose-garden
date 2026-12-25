@@ -139,9 +139,11 @@ void Ui::draw_records(const UiState &st) {
   const float list_pad = std::round(14 * u);
   // Room for the keys, and the note over them.
   const float foot = note.empty() ? 150 * u : 196 * u + static_cast<float>(note.size() - 1) * note_lh;
-  // As many rows as fit at 72 or more, sharing the room exactly, so the list ends where the panel beside it does.
+  // As many rows as fit at 72 or more, sharing the room exactly, so the list ends where the panel beside it does. On a
+  // small screen, where the least size sets the two lines larger, the rows and the lines' gap grow with them.
+  const float g = 0.5f * (1 + grown(18 * u));
   const float room = H - foot - ly - 2 * list_pad - detail_h - detail_gap;
-  const int visible = std::max(1, static_cast<int>(room / (72 * u)));
+  const int visible = std::max(1, static_cast<int>(room / (72 * u * g)));
   const float row_h = room / static_cast<float>(visible), mid = row_h / 2;
   {
     const float want = std::clamp(static_cast<float>(sel) - static_cast<float>(visible) / 2 + 0.5f, 0.0f,
@@ -198,19 +200,20 @@ void Ui::draw_records(const UiState &st) {
     float right = lx + lw - 30 * u;
     if (got) {
       const float dw = text_.width(a.earned, Weight::kRegular, 18 * u);
-      text_mid(text_, a.earned, right - dw, ry + mid - 11 * u, Weight::kRegular, 18 * u,
+      text_mid(text_, a.earned, right - dw, ry + mid - 11 * u * g, Weight::kRegular, 18 * u,
                on ? SDL_FColor{1, 1, 1, er} : rgb(kGold, 0.9f * er));
       right -= dw + 20 * u;
     }
-    float xe = text_mid(text_, a.title, x, ry + mid - 11 * u, Weight::kBold, 24 * u, ink);
+    float xe = text_mid(text_, a.title, x, ry + mid - 11 * u * g, Weight::kBold, 24 * u, ink);
     if (a.bonus) {
       const float bx = xe + 16 * u;
-      if (bx + 80 * u < right) type_mid(tr(S::kRecordsBonus), bx, ry + mid - 11 * u, Face::kSmall, 1, Weight::kBold, 15 * u, dim);
+      if (bx + 80 * u < right)
+        type_mid(tr(S::kRecordsBonus), bx, ry + mid - 11 * u * g, Face::kSmall, 1, Weight::kBold, 15 * u, dim);
     }
     std::string desc = a.description;
     const float dw_max = lx + lw - 30 * u - x;
     while (desc.size() > 4 && text_.width(desc, Weight::kRegular, 18 * u) > dw_max) desc = desc.substr(0, desc.size() - 4) + "...";
-    text_mid(text_, desc, x, ry + mid + 17 * u, Weight::kRegular, 18 * u, dim);
+    text_mid(text_, desc, x, ry + mid + 17 * u * g, Weight::kRegular, 18 * u, dim);
   }
   SDL_SetRenderClipRect(r_, nullptr);
   in_list.reset();
@@ -281,9 +284,21 @@ void Ui::draw_records(const UiState &st) {
     y += 34 * u;
     type_mid(tr(S::kRecordsBest), ix, y, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kGold, 0.95f * ex));
     y += 22 * u;
-    const int nb = static_cast<int>(v.boards.size()), rows = (nb + 1) / 2;
-    const float gap = std::round(36 * u), cw = (iw - gap) / 2;
-    const float bh = std::round(std::clamp((panel.y + panel.h - 20 * u - y) / static_cast<float>(rows), 30 * u, 46 * u));
+    const int nb = static_cast<int>(v.boards.size());
+    const float gap = std::round(36 * u);
+    // Two columns where a board's name and its score stand apart in one, else one across (a small screen's larger
+    // words).
+    float need = 0;
+    for (const RecordsView::Board &b : v.boards) {
+      const std::string s = b.best >= 0 ? shown_score(b.best) : std::string(tr(S::kRecordsNoScore));
+      need = std::max(need, text_.width(b.title, Weight::kBold, 21 * u) + 24 * u +
+                                text_.width(s, b.best >= 0 ? Weight::kBold : Weight::kRegular, b.best >= 0 ? 21 * u : 18 * u));
+    }
+    const bool two = need <= (iw - gap) / 2;
+    const int rows = two ? (nb + 1) / 2 : nb;
+    const float cw = two ? (iw - gap) / 2 : iw;
+    const float least_h = std::min(46 * u, 30 * u * grown(21 * u, Weight::kBold));
+    const float bh = std::round(std::clamp((panel.y + panel.h - 20 * u - y) / static_cast<float>(rows), least_h, 46 * u));
     for (int i = 0; i < nb; ++i) {
       const RecordsView::Board &b = v.boards[static_cast<size_t>(i)];
       const float bx = ix + static_cast<float>(i / rows) * (cw + gap);

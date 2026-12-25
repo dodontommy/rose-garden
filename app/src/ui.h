@@ -294,6 +294,11 @@ struct UiState {
 // letters' whole depth, capitals to tails, on the band with 4 to spare above and below.
 constexpr float kTitleRow = 72, kTitleBandInset = 2;
 
+// On a screen smaller than 1920 x 1080 (a handheld's 1280 x 800), the least height of the menus' capitals, in pixels:
+// the shipped face is set no smaller, and the game's own letters give way to it where their whole-number scale would
+// set them smaller (Ui::draw).
+constexpr float kLeastCap = 12;
+
 class Ui {
  public:
   Ui(SDL_Renderer *r, Text &text, ArtTextures &art, Audio &audio, Settings &settings);
@@ -321,6 +326,29 @@ class Ui {
   void mouse_down(float x, float y, int button);
   void wheel(float dy);
   Device last_device() const { return device_; }
+  // Whose keys the hints show, as if it had been used last (the self-test; the message screens' presses).
+  void set_device(Device d) {
+    device_ = d;
+    if (d != Device::kMouse) keys_device_ = d;
+  }
+  // The hints speak of the pad's buttons: it was the last pressed of the pad and the keyboard (the mouse, a touch of the
+  // screen, leaves them as they were).
+  bool pad_in_use() const { return keys_device_ == Device::kPad; }
+  // A pad is connected (at start, or plugged in): until a key is pressed, the hints are the pad's (a handheld's own
+  // controls are a pad, there before anything is pressed).
+  void pad_connected() {
+    if (!key_pressed_) set_device(Device::kPad);
+  }
+  // A key pressed where `nav` does not see it (typed into a field, or in play and a replay): the hints are the
+  // keyboard's from now on.
+  void keyboard_used() {
+    set_device(Device::kKeyboard);
+    key_pressed_ = true;
+  }
+  // The first start found a handheld's screen and set the program for it (App::suit_small_screen): the guide's welcome
+  // says what was set.
+  void set_small_screen(bool on) { small_screen_ = on; }
+  bool small_screen() const { return small_screen_; }
   // The centre of the last drawn mouse target of `kind` (2 a decrease chevron, 3 an increase chevron) for row
   // `index`: false when there is none. For the self-test's clicks.
   bool target(int kind, int index, float &x, float &y) const;
@@ -707,6 +735,9 @@ class Ui {
                  float max_w = 0);
   void draw_keys_tall(const std::vector<std::pair<std::string, std::string>> &keys, float left, float gap, float max_w);
   void draw_header(const std::string &title, float y);
+  // The program's name over a page's title (at `y`, its base) and its gold rule, at `alpha` (draw_header, the
+  // museum's own header).
+  void draw_header_name(float y, float alpha);
   void draw_controls_table(float x, float y, float w, bool with_pad);
   // The Controls page (ui_controls.cpp).
   struct CtlRow;
@@ -730,6 +761,8 @@ class Ui {
   // depth (the capitals' top to the foot of the tails below the line) on `cy`, `type_base` sits the capitals on the
   // baseline `base`. Both return the x after the text.
   bool game_face(const std::string &s, Face f) const;
+  // The same at scale `k`, where its capitals stand as high as the least (least_cap_) at the least.
+  bool game_face_at(const std::string &s, Face f, int k) const;
   // The face that sets `f` in the game shown: its large face for the gold numerals where it has none.
   Face face_for(Face f) const;
   int scale_of(int k) const;
@@ -746,6 +779,9 @@ class Ui {
   // stands alone); one line where the game's face cannot set it.
   std::vector<std::string> wrap_type(const std::string &s, Face f, int k, float max_w) const;
   float type_width(const std::string &s, Face f, int k, Weight w, float px) const;
+  // How much larger the shipped face sets `px` than asked, on a small screen where the least size raises it (1: as
+  // asked): what stands around such words makes room for them by it.
+  float grown(float px, Weight w = Weight::kRegular) const { return std::max(1.0f, text_.shown_px(w, px) / px); }
   float type_mid(const std::string &s, float x, float cy, Face f, int k, Weight w, float px, SDL_FColor c);
   float type_base(const std::string &s, float x, float base, Face f, int k, Weight w, float px, SDL_FColor c);
   // Arrow keys, drawn: two chevrons, up and down or left and right. Returns the x after them.
@@ -771,9 +807,13 @@ class Ui {
   std::map<Page, float> sel_anim_;
   int tab_ = 1;
   float now_ = 0, last_now_ = 0, page_t0_ = 0, s_ = 1;
+  float least_cap_ = 0;  // while drawing on a small screen, kLeastCap (else 0)
   int W_ = 1920, H_ = 1080;
   bool tall_ = false;  // the screen is taller than wide: the pages' upright layouts
   Device device_ = Device::kKeyboard;
+  Device keys_device_ = Device::kKeyboard;
+  bool small_screen_ = false;  // the last of the keyboard and the pad used (pad_in_use)
+  bool key_pressed_ = false;                // a key has been pressed in this run
   std::vector<Hit> hits_;
   std::string toast_;
   float toast_t0_ = -10;
@@ -838,6 +878,7 @@ class Ui {
   std::vector<MakeRow> make_rows() const;
   void challenges_nav(Nav n);
   void make_nav(Nav n);
+  bool make_wheel(Nav n);  // the pad's letter wheel on the name or line typed: true when it took `n`
   void make_adjust(int id, int dir);
   void draw_practice_challenges(const UiState &st, float top);
   // What a challenge asks, in `area`: its name and line, the place's picture, the start, the rules, how it stands.
@@ -849,6 +890,7 @@ class Ui {
   Challenge draft_;
   int make_row_ = 0;
   int typing_ = 0;
+  int make_caret_ = 0;  // the character the pad's wheel turns, in the name or line typed (code points)
   std::string typing_before_;
   float typing_t0_ = 0;
   bool name_auto_ = true;  // the name is the one made from the place and rules (it follows them until typed)

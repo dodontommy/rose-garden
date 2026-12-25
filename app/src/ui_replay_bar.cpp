@@ -89,6 +89,17 @@ void Ui::draw_replay_bar(const ReplayBarView &v, int width, int height, float no
   const float u = bar_unit(width, height);
   s_ = u;  // the game's faces at their 1080p scales, alike wide and upright
   if (v.alpha <= 0.001f || v.frames == 0 || !text_.ok()) return;
+  // On a screen smaller than 1080p's (a handheld's), no words with capitals under kLeastCap, as on the pages (Ui::draw).
+  least_cap_ = u < 0.999f ? kLeastCap : 0;
+  text_.set_least_cap(least_cap_);
+  struct LeastOff {
+    Text &t;
+    float &least;
+    ~LeastOff() {
+      t.set_least_cap(0);
+      least = 0;
+    }
+  } least_off{text_, least_cap_};
   const float a = std::clamp(v.alpha, 0.0f, 1.0f);
   const float W = static_cast<float>(width);
   const bool tall = height > width;

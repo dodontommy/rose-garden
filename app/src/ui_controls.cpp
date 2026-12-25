@@ -138,6 +138,8 @@ void Ui::draw_controls_table(float x, float y, float w, bool with_pad) {
       need += (s == "↑↓←→" ? arrows_w : type_width(s, Face::kSmall, k, Weight::kBold, key_px(k))) + 26 * u;
     return list.empty() ? 0.0f : need - 26 * u;
   };
+  // A pad in use (a handheld, perhaps with no keyboard at all): its buttons alone, where the keys' column was.
+  const bool pad_only = pad_in_use();
   float c2 = 0, c3 = 0;
   for (ks = 3; ks >= 2; --ks) {
     float longest = 0, keys_w = 0, pad_w = 0;
@@ -147,6 +149,11 @@ void Ui::draw_controls_table(float x, float y, float w, bool with_pad) {
       pad_w = std::max(pad_w, cell_w(row.pad, ks));
     }
     c2 = std::round(std::max(x + w * 0.38f, c1 + 10 * u + longest + 34 * u));
+    if (pad_only) {
+      c3 = c2;
+      if (c3 + pad_w <= right) break;
+      continue;
+    }
     const float after_keys = c2 + std::max(keys_w, type_width(tr(S::kKeyboard), Face::kSmall, 2, Weight::kBold, 20 * u)) + 30 * u;
     c3 = std::max(x + w * 0.60f, after_keys);
     if (c3 + pad_w > right) c3 = std::max(after_keys, right - pad_w);
@@ -163,15 +170,17 @@ void Ui::draw_controls_table(float x, float y, float w, bool with_pad) {
     }
     return out;
   };
-  const std::string p2 = format(tr(S::kPlayer2Line), {first_keys({Act::kUp, Act::kDown, Act::kLeft, Act::kRight}),
-                                                       first_keys({Act::kA, Act::kB, Act::kC, Act::kD}),
-                                                       first_keys({Act::kStart}), first_keys({Act::kCoin})});
+  const std::string p2 =
+      pad_only ? std::string(tr(S::kPlayer2LinePad))
+               : format(tr(S::kPlayer2Line), {first_keys({Act::kUp, Act::kDown, Act::kLeft, Act::kRight}),
+                                              first_keys({Act::kA, Act::kB, Act::kC, Act::kD}),
+                                              first_keys({Act::kStart}), first_keys({Act::kCoin})});
   const std::vector<std::string> note = text_.wrap(p2, Weight::kRegular, 21 * u, w - 60 * u);
   const float note_h = 20 * u + 32 * u * static_cast<float>(note.size());
   const SDL_FRect panel{x, yy, w, row_h * (std::size(rows) + 1) + 30 * u + note_h};
   fill_rect(r_, panel, rgb(kDeepNavy, 0.84f * e));
   const InkLog::Region in_panel(ink_log(), "the bindings panel", panel);  // the self-test's measure
-  type_mid(tr(S::kKeyboard), c2, yy + 38 * u, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kCream, 0.7f * e));
+  if (!pad_only) type_mid(tr(S::kKeyboard), c2, yy + 38 * u, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kCream, 0.7f * e));
   type_mid(tr(S::kGamepad), c3, yy + 38 * u, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kCream, 0.7f * e));
   yy += row_h + 14 * u;
   // The keys by name in gold, in the play screen's letters; the arrow keys drawn.
@@ -193,7 +202,7 @@ void Ui::draw_controls_table(float x, float y, float w, bool with_pad) {
     const std::string action = tr(row.action);
     const int ka = type_width(action, Face::kSmall, ks, Weight::kRegular, name_px(ks)) <= c2 - c1 - 30 * u ? ks : 2;
     type_mid(action, c1 + 10 * u, cy, Face::kSmall, ka, Weight::kRegular, name_px(ka), rgb(kCream, 0.92f * e));
-    keys(row.keys, c2, cy, c3 - c2 - 20 * u);
+    if (!pad_only) keys(row.keys, c2, cy, c3 - c2 - 20 * u);
     keys(row.pad, c3, cy, right - c3);
     yy += row_h;
   }
@@ -243,10 +252,13 @@ std::vector<Ui::CtlRow> Ui::ctl_rows() const {
   std::vector<CtlRow> rows;
   if (ctl_tab_ < 2) {
     for (int a = 0; a < kActs; ++a)
-      rows.push_back({bind_index(ctl_tab_, static_cast<Act>(a)), -1, kActLabels[a], kActNotes[a], K::kKey});
+      rows.push_back({bind_index(ctl_tab_, static_cast<Act>(a)), -1, kActLabels[a],
+                      kActNotes[a] == S::kRapidFireNote && pad_in_use() ? S::kRapidFireNotePad : kActNotes[a],
+                      K::kKey});
   } else {
     for (int s = 0; s < kSystems; ++s) {
-      rows.push_back({bind_index(static_cast<Sys>(s)), -1, kSysLabels[s], kSysNotes[s], K::kKey});
+      rows.push_back({bind_index(static_cast<Sys>(s)), -1, kSysLabels[s],
+                      kSysNotes[s] == S::kNotePause && pad_in_use() ? S::kNotePausePad : kSysNotes[s], K::kKey});
       // With the pause menu's keys and buttons, the other way a pad opens it.
       if (static_cast<Sys>(s) == Sys::kPause)
         rows.push_back({-1, kIdHoldStart, S::kHoldStart, S::kHoldStartNote, K::kToggle});
@@ -707,7 +719,7 @@ void Ui::draw_controls(const UiState &st) {
       }
     };
     if (capture_ && !capture_strict_ && capture_bind_ == row.bind) {
-      para(tr(S::kCaptureFor), 22 * u, rgb(kGold, er), Weight::kBold);
+      para(tr(pad_in_use() ? S::kCaptureForPad : S::kCaptureFor), 22 * u, rgb(kGold, er), Weight::kBold);
     } else {
       std::string note = tr(row.note);
       if (row.bind >= 0 && is_rapid(row.bind)) {

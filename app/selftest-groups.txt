@@ -93,3 +93,7 @@ replay-screen-pink: pink
 # The launcher's page (launcher_settings_selftest.cpp): its manifest and settings.toml as the launcher edits it, and
 # a start on a file the launcher made alone, which copies the group `base`'s art.
 launcher-settings: base
+# The handheld (handheld_selftest.cpp): every screen at 1280 x 800 with a pad alone, and the walk by pad.
+handheld: base
+# The handheld's suspend and resume in a credit, and its menus at rest (handheld_resume_selftest.cpp).
+handheld-resume: base

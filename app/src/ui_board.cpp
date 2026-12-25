@@ -23,8 +23,7 @@ namespace {
 
 // What the pad's letter wheel goes through: a code's alphabet; a name's printable ASCII, letters first.
 const std::string kCodeSet = kBoardCodeAlphabet;
-const std::string kNameSet =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -_.!?#$%&'()*+,/:;<=>@[\\]^`{|}~\"";
+const std::string &kNameSet = kWheelLetters;
 
 // The share dialog's entries and the run panel's.
 enum : int {
@@ -669,7 +668,7 @@ void Ui::draw_board_line(const BoardAsk &a, const std::string &empty, const SDL_
 
 void Ui::draw_field(const std::string &text, int caret, int cells, const SDL_FRect &r, bool typing_here, float alpha) {
   const float u = s_;
-  const bool pad = device_ == Device::kPad;
+  const bool pad = pad_in_use();  // the last of the pad and the keyboard pressed (a touch leaves it)
   const bool blink = std::fmod(now_ - page_t0_, 1.0f) < 0.6f;
   const float shake = now_ - board_shake_t0_ < 0.3f
                           ? std::sin((now_ - board_shake_t0_) * 60) * 7 * u * (1 - (now_ - board_shake_t0_) / 0.3f)
@@ -892,7 +891,7 @@ void Ui::draw_board_list(const UiState &st, float top) {
 void Ui::draw_board_code(const UiState &, float top) {
   const float u = s_, W = static_cast<float>(W_);
   const float e = ease((t() - 0.05f) / 0.45f);
-  const bool pad = device_ == Device::kPad;
+  const bool pad = pad_in_use();  // the last of the pad and the keyboard pressed (a touch leaves it)
   const float left = edge(), pw = std::round(std::min(1180 * u, W - 2 * left));
   const float pad_in = std::round(60 * u), fw = std::min(pw - 2 * pad_in, std::round(860 * u)), fh = std::round(116 * u);
   const std::vector<std::string> lead = text_.wrap(tr(S::kSharedCodeLead), Weight::kBold, 28 * u, pw - 2 * pad_in);
@@ -1023,11 +1022,13 @@ void Ui::draw_board_run(const UiState &st) {
     const float colw = std::floor(facts_w / 3);
     for (int i = 0; i < 5; ++i) {
       const float x = fx + colw * static_cast<float>(i % 3), y = y0 + 112 * u * static_cast<float>(i / 3);
+      // The day, last on its line, has the empty column after it too.
+      const float room = (i == 4 ? 2 * colw : colw) - 24 * u;
       type_mid(tr(facts[i].label), x, y + 12 * u, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kGold, 0.95f * e));
       int k = facts[i].face == Face::kNumerals ? 2 : 3;
-      while (k > 1 && type_width(facts[i].value, facts[i].face, k, Weight::kBold, 28 * u) > colw - 24 * u) --k;
-      if (type_width(facts[i].value, facts[i].face, k, Weight::kBold, 28 * u) > colw - 24 * u)
-        text_mid(text_, elide_end(text_, facts[i].value, Weight::kBold, 24 * u, colw - 24 * u), x, y + 56 * u, Weight::kBold,
+      while (k > 1 && type_width(facts[i].value, facts[i].face, k, Weight::kBold, 28 * u) > room) --k;
+      if (type_width(facts[i].value, facts[i].face, k, Weight::kBold, 28 * u) > room)
+        text_mid(text_, elide_end(text_, facts[i].value, Weight::kBold, 24 * u, room), x, y + 56 * u, Weight::kBold,
                  24 * u, rgb(kCream, e));
       else
         type_mid(facts[i].value, x, y + 56 * u, facts[i].face, k, Weight::kBold, 28 * u,
@@ -1161,7 +1162,7 @@ void Ui::draw_share(const UiState &st) {
       title = tr(S::kShareNameTitle);
       add(B::kField, "");
       add(B::kPara, v.share_name_refused && v.share_for == share_index_ ? v.share_problem : tr(S::kShareNameRule));
-      add(B::kPara, tr(device_ == Device::kPad ? S::kShareNamePad : S::kShareNameKeys));
+      add(B::kPara, tr(pad_in_use() ? S::kShareNamePad : S::kShareNameKeys));
       if (!unranked.empty()) add(B::kNote, unranked);
       break;
     case ShareStep::kSending:
@@ -1309,7 +1310,7 @@ void Ui::draw_share(const UiState &st) {
   std::vector<std::pair<std::string, std::string>> keys;
   if (share_step_ == ShareStep::kName) {
     keys.push_back({cap(Nav::kConfirm), tr(S::kShareKey)});
-    if (device_ == Device::kPad) keys.push_back({cap(Nav::kAdd), tr(S::kDelete)});
+    if (pad_in_use()) keys.push_back({cap(Nav::kAdd), tr(S::kDelete)});
     keys.push_back({cap(Nav::kBack), tr(S::kCancel)});
   } else if (list.empty()) {
     keys.push_back({cap(Nav::kBack), tr(S::kBack)});

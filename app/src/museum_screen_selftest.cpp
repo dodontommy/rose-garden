@@ -37,8 +37,9 @@
 //                turned (its note drawn beside the strip): at least three quarters of what the device could have
 //                played given, each loop owing its time up to the 0.3 s the queue holds, over at least 2 s owed. It
 //                stops when the page is left.
-//   layouts      both rooms with a piece playing, at 1920 x 1080 and at 1080 x 1920, in English and in Japanese: every
-//                line of words measured (none off the screen, out of its panel or over another), the picture whole on
+//   layouts      both rooms with a piece playing, at 1920 x 1080, 1080 x 1920 and a handheld's 1280 x 800 (a pad in use),
+//                in English and in Japanese: every line of words measured (none off the screen, out of its panel or over
+//                another; at 1280 x 800 no capitals under 12 px and no key of the keyboard named), the picture whole on
 //                the screen with no words over it. A picture of each.
 //   mouse        (Ibara: the page is the same for each game) the rooms' tabs clicked, each room opened; a picture of the
 //                strip clicked, shown; with the interface gone by itself, a click on the picture brings it back and
@@ -1200,10 +1201,14 @@ void App::group_steps<MuseumScreenSteps>() {
     run([this, probe, wrong, measured, room, s_layouts] {
       MuseumProbe &P = *probe;
       const std::string keep = language();
-      for (const SDL_Point sz : {SDL_Point{1920, 1080}, SDL_Point{1080, 1920}})
+      const bool pad_before = ui_->pad_in_use();
+      // And a handheld's 1280 x 800 with a pad in use: no capitals under kLeastCap, no key of the keyboard named.
+      for (const SDL_Point sz : {SDL_Point{1920, 1080}, SDL_Point{1080, 1920}, SDL_Point{1280, 800}})
         for (const char *lang : {"en", "ja"}) {
+          const bool handheld = sz.x == 1280;
           test_canvas_ = sz;
           set_language(lang);
+          ui_->set_device(handheld || pad_before ? Device::kPad : Device::kKeyboard);
           std::vector<uint8_t> rgb;
           int w = 0, h = 0;
           measured(rgb, w, h);  // laid out at this size first (the strip and the list glide to their places)
@@ -1211,6 +1216,13 @@ void App::group_steps<MuseumScreenSteps>() {
           const std::string at = std::string(room ? "music " : "pictures ") + lang + " " + std::to_string(sz.x) + "x" +
                                  std::to_string(sz.y) + ": ";
           for (const std::string &q : ink_problems(boxes, w, h)) wrong(s_layouts, at + q);
+          if (handheld)
+            for (const InkBox &b : boxes) {
+              if (b.cap > 0 && b.cap < kLeastCap - 0.25f)
+                wrong(s_layouts, at + "\"" + b.text + "\" its capitals " + std::to_string(b.cap) + " px high");
+              if (const std::string k = selftest::key_named(b.text); !k.empty())
+                wrong(s_layouts, at + "\"" + b.text + "\" names the key " + k + " with a pad in use");
+            }
           if (w != sz.x || h != sz.y) wrong(s_layouts, at + "the canvas " + std::to_string(w) + " x " + std::to_string(h));
           if (room == 0) {
             const Ui::MuseumShown s = ui_->museum_shown();
@@ -1240,12 +1252,14 @@ void App::group_steps<MuseumScreenSteps>() {
         }
       test_canvas_ = {1920, 1080};
       set_language(keep);
+      ui_->set_device(pad_before ? Device::kPad : Device::kKeyboard);
     });
   }
   run([probe, note, report, s_layouts] {
     MuseumProbe &P = *probe;
     P.shot[s_layouts] = P.shot["layouts"];
-    note(s_layouts, "both rooms at 1920 x 1080 and 1080 x 1920, in English and Japanese, every line of words measured");
+    note(s_layouts, "both rooms at 1920 x 1080, 1080 x 1920 and 1280 x 800 (a pad in use: capitals at least 12 px, no key of the "
+                    "keyboard named), in English and Japanese, every line of words measured");
     report(s_layouts);
   });
 

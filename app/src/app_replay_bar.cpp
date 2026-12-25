@@ -141,7 +141,6 @@ bool App::replay_bar_event(const SDL_Event &e) {
       const SDL_Scancode sc = e.key.scancode;
       bar_show();
       if (sc == SDL_SCANCODE_LEFT || sc == SDL_SCANCODE_RIGHT) {
-        bar_.device = Device::kKeyboard;
         if (e.key.repeat) return true;  // a held key repeats as the bar times it (replay_bar_tick)
         const int dir = sc == SDL_SCANCODE_RIGHT ? 1 : -1;
         (dir > 0 ? bar_.key_right : bar_.key_left) = true;
@@ -152,7 +151,6 @@ bool App::replay_bar_event(const SDL_Event &e) {
         return true;
       }
       if (sc == SDL_SCANCODE_PAGEUP || sc == SDL_SCANCODE_PAGEDOWN) {
-        bar_.device = Device::kKeyboard;
         if (!e.key.repeat) bar_mark(sc == SDL_SCANCODE_PAGEDOWN ? 1 : -1);
         return true;
       }
@@ -167,12 +165,10 @@ bool App::replay_bar_event(const SDL_Event &e) {
       bar_show();
       const int b = e.gbutton.button;
       if (b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER || b == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) {
-        bar_.device = Device::kPad;
         bar_mark(b == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER ? 1 : -1);
         return true;
       }
       if (b == SDL_GAMEPAD_BUTTON_DPAD_LEFT || b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
-        bar_.device = Device::kPad;
         return true;  // held and let go as the bar polls it (replay_bar_tick)
       }
       return false;
@@ -182,7 +178,6 @@ bool App::replay_bar_event(const SDL_Event &e) {
       SDL_ConvertEventToRenderCoordinates(renderer_, &c);
       const SDL_FPoint p = canvas_point(c.motion.x, c.motion.y);
       bar_show();
-      bar_.device = Device::kMouse;
       if (!bar_.cursor) {
         SDL_ShowCursor();
         bar_.cursor = true;
@@ -204,7 +199,6 @@ bool App::replay_bar_event(const SDL_Event &e) {
       const SDL_FPoint p = canvas_point(c.button.x, c.button.y);
       const bool was = bar_alpha() > 0.5f;
       bar_show();
-      bar_.device = Device::kMouse;
       const SDL_FRect t = ui_->replay_bar_track();
       if (was && t.w > 0 && p.x >= t.x && p.x <= t.x + t.w && p.y >= t.y && p.y <= t.y + t.h) {
         bar_.dragging = true;
@@ -243,7 +237,6 @@ void App::replay_bar_tick() {
   if (pad != bar_.pad_held) {
     bar_.pad_held = pad;
     if (pad != 0) {
-      bar_.device = Device::kPad;
       const uint64_t base = bar_base();
       bar_go(pad > 0 ? base + kReplaySkip : base - std::min(base, kReplaySkip), false);
       bar_.held_since = now;
@@ -315,6 +308,12 @@ bool App::bar_jump() {
   ach_.forget();
   clip_states_from_board(nullptr, true);  // the clips' board in the background goes on from here (app_clips.cpp)
   ahead_shown_ = false;
+  // The enemy bullets read of the place left are not here: forgotten, as load_state does, or the picture marks them
+  // for a frame.
+  const bool left_marks = bullet_marks_on() && !bullets_.marks(0).empty();
+  bullets_.forget();
+  paused_ahead_marks_.clear();
+  paused_ahead_frame_ = ~uint64_t{0};
   update_picture();
   if (st_) {
     // What the self-test holds against the straight playback: the board, and the picture shown made from it.
@@ -324,7 +323,8 @@ bool App::bar_jump() {
     for (int y = 0; y < kGameHeight && same; ++y)
       for (int x = 0; x < kGameWidth && same; ++x)
         same = upright_[static_cast<size_t>(y) * kGameWidth + x] == src[static_cast<size_t>(x) * SW + (SW - 1 - y)];
-    st_->jumps.push_back({t, bar_.asked_from, machine_->frame(), machine_->ram_crc(), machine_->picture_crc(), same, s.seconds});
+    st_->jumps.push_back(
+        {t, bar_.asked_from, machine_->frame(), machine_->ram_crc(), machine_->picture_crc(), same, s.seconds, left_marks, picture_marked_});
   }
   hud_ = find_hud(machine_->work_ram());
   audio_.clear();
@@ -358,7 +358,7 @@ ReplayBarView App::replay_bar_view() const {
   // The first row names what the pointer is over while dragging, or when it moved since the last label was set (a
   // key's mark gone to is named even with the pointer left resting on the track).
   v.tip = bar_.dragging || (bar_.hover && (v.label.empty() || v.label_alpha <= 0.01f || bar_.hover_at >= bar_.label_at));
-  v.device = bar_.device;
+  v.device = ui_->pad_in_use() ? Device::kPad : Device::kKeyboard;  // the last of the keyboard and the pad pressed
   return v;
 }
 

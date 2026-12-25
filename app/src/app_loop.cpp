@@ -375,6 +375,7 @@ int App::run_loop() {
   if (settings_.check_updates && !launcher_ && !selftest_mode()) update_.start();
 
   if (selftest_mode()) selftest_begin();
+  suit_small_screen();  // after the self-test's start, which sets the screen it pictures
   // The game the command line names, at its title menu; with none named, the game select (app_start.cpp).
   if (!open_named_game() && selftest_mode() && (opt_.selftest_phase <= 1 || opt_.selftest_phase == kArtSelftestPhase))
     return selftest_bad_set_exit();
@@ -418,6 +419,7 @@ int App::run_loop() {
       events = pump_events();
     }
     if (events) poke("input");
+    resume_watch();  // a suspend and resume: play paused before the loop's frames (app_resume.cpp)
     const uint64_t read_at = clock_->now();
     if (quit_ && clips_hold_quit()) quit_ = false;  // the clips being made saved first (app_clips.cpp)
     if (quit_) break;

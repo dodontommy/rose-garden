@@ -286,8 +286,11 @@ void Ui::draw_replays(const UiState &st) {
   const int k = tall_ ? tall_k : std::max(1, static_cast<int>(std::floor(avail_h / 320.0f)));
   float pic_w = static_cast<float>(240 * k);
   if (!tall_ && W - px - pic_w - 120 * u < 300 * u) pic_w = std::round(std::max(120 * u, (W - px - 420 * u)));
-  // The picture and its details on a panel of their own, clear of the backdrop's art.
-  const float pph = std::round(pic_w * 320.0f / 240.0f) + 2 * pm;
+  // The picture and its details on a panel of their own, clear of the backdrop's art. On a small screen, where the
+  // least size sets the details larger, their column (and the panel) goes on down the room under the picture.
+  const float pic_h = std::round(pic_w * 320.0f / 240.0f);
+  const float col_h = !tall_ && least_cap_ > 0 ? std::max(pic_h, std::round(avail_h - 2 * pm)) : pic_h;
+  const float pph = col_h + 2 * pm;
   const SDL_FRect panel{px - pm, top - pm + (1 - ex) * 30 * u, tall_ ? lw : W - (px - pm) - std::round(100 * u), pph};
   fill_rect(r_, panel, rgb(kDeepNavy, 0.88f * ex));
   fill_rect(r_, {panel.x, panel.y, panel.w, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.6f * ex));
@@ -316,22 +319,38 @@ void Ui::draw_replays(const UiState &st) {
                                                         : tr(r.casual ? S::kReplayCasualNote : S::kReplayPlainNote);
     const bool casual_badge = r.casual && r.from_board.empty();
     const std::vector<std::string> lines = text_.wrap(what, Weight::kRegular, 21 * u, iw);
-    float fy = top + pic_w * 320.0f / 240.0f - static_cast<float>(lines.size() - 1) * 31 * u - 6 * u;
+    float fy = top + col_h - static_cast<float>(lines.size() - 1) * 31 * u - 6 * u;
     // Above it, under the details: where it starts, its beginning or one of its marks with the marks along a line
     // beneath (104 high). Where the details would leave it too little room (a casual replay with a stage and a score,
     // its badge above the note), their gaps close up a little, never below 78% of their own.
     const float foot = fy - (casual_badge && !asking ? 70 : 34) * u;
-    const float gaps = (130 + 130 + (r.stage.empty() ? 0 : 104) + (r.score >= 0 ? 104 : 0)) * u;
+    // On a small screen, where the least size sets these words larger, the day and the hour share a line, and so do
+    // the length and its frames, when they fit: the room their second lines took goes to the gaps.
+    const std::string frames = fmt(tr(S::kReplayFrames), std::to_string(r.frames));
+    const float clock_gap = 14 * u;
+    const bool one_line_date =
+        least_cap_ > 0 &&
+        text_.width(r.recorded_date, Weight::kBold, 26 * u) + clock_gap + text_.width(r.recorded_clock, Weight::kBold, 26 * u) <= iw;
+    const bool one_line_length =
+        least_cap_ > 0 &&
+        type_width(r.length, Face::kSmall, 3, Weight::kBold, 28 * u) + 18 * u + text_.width(frames, Weight::kRegular, 18 * u) <= iw;
+    const float date_gap = one_line_date ? 96 : 130, length_gap = one_line_length ? 96 : 130;
+    const float gaps = (date_gap + length_gap + (r.stage.empty() ? 0 : 104) + (r.score >= 0 ? 104 : 0)) * u;
     const float k = std::clamp((foot - y - 104 * u) / gaps, 0.78f, 1.0f);
     label(tr(S::kReplayRecorded));
-    text_mid(text_, r.recorded_date, ix, y + 38 * u, Weight::kBold, 26 * u, rgb(kCream, ex));
-    text_mid(text_, r.recorded_clock, ix, y + 72 * u, Weight::kBold, 26 * u, rgb(kCream, 0.8f * ex));
-    y += std::round(130 * u * k);
+    const float de = text_mid(text_, r.recorded_date, ix, y + 38 * u, Weight::kBold, 26 * u, rgb(kCream, ex));
+    if (one_line_date)
+      text_mid(text_, r.recorded_clock, de + clock_gap, y + 38 * u, Weight::kBold, 26 * u, rgb(kCream, 0.8f * ex));
+    else
+      text_mid(text_, r.recorded_clock, ix, y + 72 * u, Weight::kBold, 26 * u, rgb(kCream, 0.8f * ex));
+    y += std::round(date_gap * u * k);
     label(tr(S::kReplayLength));
-    type_mid(r.length, ix, y + 40 * u, Face::kSmall, 3, Weight::kBold, 28 * u, rgb(kCream, ex));
-    text_mid(text_, fmt(tr(S::kReplayFrames), std::to_string(r.frames)), ix, y + 76 * u, Weight::kRegular, 18 * u,
-             rgb(kCream, 0.55f * ex));
-    y += std::round(130 * u * k);
+    const float le = type_mid(r.length, ix, y + 40 * u, Face::kSmall, 3, Weight::kBold, 28 * u, rgb(kCream, ex));
+    if (one_line_length)
+      text_mid(text_, frames, le + 18 * u, y + 40 * u, Weight::kRegular, 18 * u, rgb(kCream, 0.55f * ex));
+    else
+      text_mid(text_, frames, ix, y + 76 * u, Weight::kRegular, 18 * u, rgb(kCream, 0.55f * ex));
+    y += std::round(length_gap * u * k);
     if (!r.stage.empty()) {
       label(tr(S::kReplayStage));
       int ks = 3;

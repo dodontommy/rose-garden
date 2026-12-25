@@ -15,6 +15,11 @@ namespace rg {
 
 namespace ui_parts {
 
+// What the pad's letter wheel turns through for a name: printable ASCII, letters first (the replay board's name, a
+// challenge's name and line).
+inline const std::string kWheelLetters =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -_.!?#$%&'()*+,/:;<=>@[\\]^`{|}~\"";
+
 enum Id {
   kIdPlay, kIdPractice, kIdReplays, kIdSettings, kIdControls, kIdRecords, kIdMuseum, kIdGames, kIdQuit,
   kIdResume, kIdSave, kIdLoad, kIdRestart, kIdQuitToMenu, kIdRestartReplay, kIdStopReplay, kIdWatchAgain,

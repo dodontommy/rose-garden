@@ -127,6 +127,13 @@ void App::pad_event(const SDL_Event &e) {
   }
   input_.handle(e);
   const int player = input_.player_of_pad(e.gdevice.which);
+  // A player's pad: the hints are its buttons until a key is pressed (a handheld's controls are a pad, there from the
+  // start). The self-test's own pad, which every start has, leaves them the keyboard's unless a start asks.
+  if (player >= 0 && (!selftest_mode() || (st_ && st_->pad_hints))) {
+    const bool was = ui_->pad_in_use();
+    ui_->pad_connected();
+    if (mode_ == Mode::kMessage && was != ui_->pad_in_use() && message_make_) message_ = message_make_();
+  }
   const char *name = SDL_GetGamepadNameForID(e.gdevice.which);
   const std::string shown = name && *name ? name : tr(S::kGamepad);
   runlog::line("pad plugged in: " + std::string(name && *name ? name : "a pad with no name") +
@@ -155,10 +162,12 @@ void App::menu_event(const SDL_Event &e) {
     // A challenge's name or line being typed: the system's text, and Backspace, Enter and Esc; other keys are letters,
     // not the menus'. A pad and the mouse go on as everywhere (A keeps what is typed, B what was there).
     if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text) {
+      ui_->keyboard_used();
       ui_->type_text(e.text.text);
       return;
     }
     if (e.type == SDL_EVENT_KEY_DOWN) {
+      ui_->keyboard_used();
       const SDL_Scancode sc = e.key.scancode;
       // The replay board's name and code: Ctrl+V (Cmd+V on a Mac) pastes; the arrows move the caret, Page Up and Page
       // Down change the tab and Tab pastes, as they do without typing (the menus' key, below).
@@ -371,9 +380,17 @@ bool App::pump_events() {
           pad_event(e);
           break;
         }
+        if (e.type == SDL_EVENT_AUDIO_DEVICE_ADDED || e.type == SDL_EVENT_AUDIO_DEVICE_REMOVED) {
+          audio_event(e);  // app_resume.cpp
+          break;
+        }
         // Keys and pads always reach the input (a key let go in a menu is let go in the game), after what reads
         // what the event newly presses.
         const bool key_down = e.type == SDL_EVENT_KEY_DOWN;
+        // In play and in a replay the menus see no press: whose keys their hints (and the replay bar's) name follows
+        // the last of the keyboard and the pad pressed here too.
+        if (mode_ == Mode::kGame && key_down) ui_->keyboard_used();
+        if (mode_ == Mode::kGame && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) ui_->set_device(Device::kPad);
         // A replay playing: its bar takes left and right, the shoulder buttons and the mouse (app_replay_bar.cpp).
         if (mode_ == Mode::kGame && player_ && replay_bar_event(e)) break;
         if (mode_ == Mode::kGame) {
@@ -404,6 +421,12 @@ bool App::pump_events() {
         }
         if (mode_ == Mode::kMenu) menu_event(e);
         if (!key_down) input_.handle(e);
+        // Before a ROM set: the keys along the foot are those of the last of the keyboard and the pad pressed.
+        if (mode_ == Mode::kMessage && (key_down || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) &&
+            ui_->pad_in_use() == key_down) {
+          ui_->set_device(key_down ? Device::kKeyboard : Device::kPad);
+          if (message_make_) message_ = message_make_();
+        }
         if (mode_ == Mode::kMessage && key_down && !e.key.repeat) {
           if (e.key.scancode == SDL_SCANCODE_ESCAPE) quit_ = true;
           if (e.key.scancode == SDL_SCANCODE_TAB) {
@@ -417,11 +440,19 @@ bool App::pump_events() {
           if (e.key.scancode == SDL_SCANCODE_F && !pick_) pick(PickFor::kRomFolder, -1);
         }
         if (mode_ == Mode::kMessage && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && !pick_) {
-          // A pad: A or Start for the zip, Y for a folder (as the game data panel's Alt).
+          // A pad: A or Start for the zip, Y for a folder (as the game data panel's Alt), X the language (as Tab), B
+          // quits (as Esc): the screen needs no key.
           if (e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH || e.gbutton.button == SDL_GAMEPAD_BUTTON_START)
             pick(PickFor::kRomZip, -1);
           if (e.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH) pick(PickFor::kRomFolder, -1);
+          if (e.gbutton.button == SDL_GAMEPAD_BUTTON_WEST) {
+            settings_.language = next_language();
+            apply_settings(false);
+            save_settings_now();
+          }
         }
+        if (mode_ == Mode::kMessage && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST)
+          quit_ = true;  // as Esc, with the picker open too
         break;
       }
     }

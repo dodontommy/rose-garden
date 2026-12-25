@@ -186,7 +186,7 @@ int BoardPen::put(int col, int row, const std::string &s, BoardInk ink) {
     ink_log().add(r_, s,
                   {static_cast<float>(grid_.x + first * cell), top, static_cast<float>((col - first) * cell - grid_.scale),
                    static_cast<float>(cell - grid_.scale)},
-                  1.0f);
+                  1.0f, static_cast<float>(7 * grid_.scale));  // its capitals: the glyph's seven rows
   return col;
 }
 

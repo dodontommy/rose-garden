@@ -38,6 +38,14 @@ bool Ui::game_face(const std::string &s, Face f) const {
   return art_.type().covers(f, cased(s, f));
 }
 
+bool Ui::game_face_at(const std::string &s, Face f, int k) const {
+  if (!game_face(s, f)) return false;
+  if (least_cap_ <= 0) return true;
+  const GameType &gt = art_.type();
+  f = face_for(f);
+  return static_cast<float>((gt.baseline(f) - gt.cap_top(f)) * scale_of(k)) >= least_cap_ - 0.01f;
+}
+
 float Ui::row_for(Face f, int k, float row_h) const {
   return std::max(row_h, std::ceil(type_depth(f, k) + 6 * s_));
 }
@@ -58,13 +66,13 @@ float Ui::type_descent(Face f, int k) const {
 
 float Ui::type_width(const std::string &s, Face f, int k, Weight w, float px) const {
   f = face_for(f);
-  if (game_face(s, f)) return art_.type().width(cased(s, f), f, scale_of(k));
+  if (game_face_at(s, f, k)) return art_.type().width(cased(s, f), f, scale_of(k));
   return text_.width(s, w, px);
 }
 
 float Ui::type_mid(const std::string &s, float x, float cy, Face f, int k, Weight w, float px, SDL_FColor c) {
   f = face_for(f);
-  if (game_face(s, f)) {
+  if (game_face_at(s, f, k)) {
     const GameType &gt = art_.type();
     const int kk = scale_of(k);
     // The middle of the line's whole depth, from the capitals' top to the foot of the tails below the line, so a
@@ -78,7 +86,7 @@ float Ui::type_mid(const std::string &s, float x, float cy, Face f, int k, Weigh
 
 float Ui::type_base(const std::string &s, float x, float base, Face f, int k, Weight w, float px, SDL_FColor c) {
   f = face_for(f);
-  if (game_face(s, f)) {
+  if (game_face_at(s, f, k)) {
     const int kk = scale_of(k);
     return art_.type().draw(cased(s, f), x, base - static_cast<float>(art_.type().baseline(f) * kk), f, kk, c);
   }
@@ -96,7 +104,7 @@ int Ui::fit_scale(const std::vector<std::string> &all, Face f, int k, float max_
 }
 
 std::vector<std::string> Ui::wrap_type(const std::string &s, Face f, int k, float max_w) const {
-  if (!game_face(s, f)) return {s};
+  if (!game_face_at(s, f, k)) return {s};
   std::vector<std::string> lines;
   std::string line;
   size_t at = 0;
@@ -231,14 +239,24 @@ void Ui::draw_header(const std::string &title, float y) {
   const float u = s_, left = edge();
   const float e = ease(t() / 0.5f);
   // The program's name small, with a gold rule; the page's title large, in the game's chrome letters.
-  fill_rect(r_, {left, y - 86 * u, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * e));
-  type_mid("ROSE GARDEN", left + 60 * u, y - 85 * u, Face::kSmall, 2, Weight::kBold, 19 * u, rgb(kCream, 0.8f * e));
+  draw_header_name(y, e);
   const int k = fit_scale({title}, Face::kLarge, 4, static_cast<float>(W_) - 2 * left);
   type_base(title, left - (1 - e) * 40 * u, y, Face::kLarge, k, Weight::kDisplay, 74 * u, rgb(kCream, e));
 }
 
+void Ui::draw_header_name(float y, float alpha) {
+  const float u = s_, left = edge();
+  // On a small screen the name is set in the shipped letters, at the least size: it stands a little higher, clear of
+  // the title's tall first letter.
+  const float lift = game_face_at("ROSE GARDEN", Face::kSmall, 2)
+                         ? 0.0f
+                         : std::round(0.5f * (text_.shown_px(Weight::kBold, 19 * u) - 19 * u) + 4 * u);
+  fill_rect(r_, {left, y - 86 * u - lift, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * alpha));
+  type_mid("ROSE GARDEN", left + 60 * u, y - 85 * u - lift, Face::kSmall, 2, Weight::kBold, 19 * u, rgb(kCream, 0.8f * alpha));
+}
+
 std::string Ui::cap(Nav n) const {
-  const bool pad = device_ == Device::kPad;
+  const bool pad = pad_in_use();
   switch (n) {
     case Nav::kConfirm: return pad ? "A" : "Enter";
     case Nav::kBack: return pad ? "B" : "Esc";
@@ -490,8 +508,16 @@ void Ui::draw_bullet_still(float x0, float x1, float cy, float row_h, bool on, f
     const std::string cap = tr(S::kEnemyBulletsSample);
     const float cw = std::round(type_width(cap, Face::kSmall, 2, Weight::kBold, 15 * u) + 14 * u);
     const float ch = std::round(std::min(22 * u, dst.h));
-    fill_rect(r_, {dst.x, dst.y + dst.h - ch, std::min(cw, dst.w), ch}, rgb(kPlate, 0.9f * alpha));
-    type_mid(cap, dst.x + 7 * u, dst.y + dst.h - ch / 2, Face::kSmall, 2, Weight::kBold, 15 * u, rgb(kGold, alpha));
+    // On a small screen the word is set larger than the corner holds: then it stands before the picture, on the row,
+    // where there is room for it.
+    const bool larger = !game_face_at(cap, Face::kSmall, 2) && text_.shown_px(Weight::kBold, 15 * u) > 16 * u;
+    const float bx = std::round(dst.x - 2 * b - 10 * u - cw);
+    if (larger && bx >= x0) {
+      type_mid(cap, bx + 7 * u, cy, Face::kSmall, 2, Weight::kBold, 15 * u, rgb(kGold, alpha));
+    } else {
+      fill_rect(r_, {dst.x, dst.y + dst.h - ch, std::min(cw, dst.w), ch}, rgb(kPlate, 0.9f * alpha));
+      type_mid(cap, dst.x + 7 * u, dst.y + dst.h - ch / 2, Face::kSmall, 2, Weight::kBold, 15 * u, rgb(kGold, alpha));
+    }
   }
   bullet_still_rect_ = dst;
 }
@@ -555,7 +581,9 @@ void Ui::draw_rows(const std::vector<Item> &list, float x, float y, float w, flo
         } else {
           const Binding &b = set_.controls.bind[bind_index(Sys::kScreenshot)];
           std::vector<std::string> shown;
-          for (const std::string &k : b.keys) shown.push_back(key_label(k));
+          // With a pad in use, its buttons alone where it has one (a handheld has no keyboard to look for).
+          if (!pad_in_use() || b.pad.empty())
+            for (const std::string &k : b.keys) shown.push_back(key_label(k));
           for (const std::string &k : b.pad) shown.push_back(pad_label(k));
           float vx = rx + 6 * u;
           for (auto v = shown.rbegin(); v != shown.rend(); ++v) {

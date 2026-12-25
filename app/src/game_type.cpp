@@ -256,7 +256,8 @@ float GameType::draw(std::string_view utf8, float x, float top, Face f, int k, S
       }
     }
   }
-  if (ink_log().on && x1 > x0) ink_log().add(r, utf8, {x0, y0, x1 - x0, y1 - y0}, tint.a);
+  if (ink_log().on && x1 > x0)
+    ink_log().add(r, utf8, {x0, y0, x1 - x0, y1 - y0}, tint.a, static_cast<float>((baseline(f) - cap_top(f)) * k));
   SDL_SetTextureColorModFloat(d.tex, 1, 1, 1);
   SDL_SetTextureAlphaModFloat(d.tex, 1);
   return pen + static_cast<float>(w * k);

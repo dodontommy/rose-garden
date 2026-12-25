@@ -141,6 +141,16 @@ struct App::SelfTest {
   int free_coin_frames = 0, free_start_frames = 0;
   uint64_t free_first_coin = 0, free_first_start = 0;
   bool free_reached = false;
+  // copy-fits on a small screen (the handheld group): every page drawn, those asked for by name too; no capitals
+  // smaller than `least_cap` pixels (0: not measured); no keyboard key named (a pad in use).
+  bool every_page = false;
+  float least_cap = 0;
+  bool pad_words = false;
+  // A pad connected makes the hints its own, as for a player (App::pad_event): the handheld's starts.
+  bool pad_hints = false;
+  // handheld-resume: made-up sleeps, added to the clocks App::resume_watch reads (the loop's, the wall's).
+  uint64_t mono_skew_ns = 0;
+  int64_t wall_skew_ns = 0;
   // copy-fits' practice-moments page (practice-screen groups): times its moments and picture came, and did not.
   int practice_moments_shown = 0;
   std::vector<std::string> practice_moments_missing;
@@ -175,6 +185,8 @@ struct App::SelfTest {
     uint32_t ram = 0, picture = 0;
     bool shown = false;  // the picture on screen is the board's at that frame
     double seconds = 0;
+    // Enemy bullets on: the place left had bullets marked, and the first picture of the new place was marked.
+    bool left_marks = false, marked = false;
   };
   std::vector<Jump> jumps;
 

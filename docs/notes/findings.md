@@ -3694,3 +3694,34 @@ loop; nothing spins, nothing new in the menus.
   program now counts those events from the system (`SelfTest::gadget_outside`). The step allows a redraw only where
   one came in the same stretch, at most one redraw an event, and says how many came. A redraw that no event explains
   still fails it. Not confirmed on the gate yet.
+## At home on a handheld (the `handheld` task, 2026-12-25)
+
+Worked on the owner's Mac (Apple Silicon, Apple Clang); Windows and Linux are left to the gates.
+
+- **A suspend is seen by two clocks** (`app_resume.cpp`). On Windows the loop's clock (`SDL_GetTicksNS`) counts on
+  through a sleep. On Linux and macOS it stands still and only the wall's clock moves. So a loop in play whose clock
+  stood more than 10 s, or a loop in which the wall's clock moved more than 5 s further than the loop's, pauses play
+  (first 60 s; a review found a handheld asleep under a minute woke unpaused on Linux and macOS, where the wall's clock
+  is the only sign).
+  It also drops the pacer's debt and empties the sound queue. The self-test makes both up (`SelfTest::mono_skew_ns`,
+  `wall_skew_ns`); no real sleep was tried.
+- **A sound device going and coming** (SDL3's `SDL_EVENT_AUDIO_DEVICE_REMOVED` / `ADDED`): the sound is closed when
+  its device goes and opened again on the default when a playback device comes. The gains are kept in `Audio`.
+  Another device going (a screen's HDMI sound) does nothing. This was tried only with pushed events.
+- **Keys typed into a field** (a board code, a challenge's name) go past `Ui::nav`. Before this task they left the
+  hints as the pad's if the pad was used last. `Ui::key_typed` now makes them the keyboard's. `board-screen-code`
+  caught it: "the tabs' keys shown are NOT PgUp and PgDn".
+- **`gadget-screen`'s paused count on the gate again** (2026-12-25). One run of the whole self-test on the busy Mac
+  failed "ibara paused: drawn 1 times in 30 loops paused". The same tree passed alone here twice. While paused, the
+  board's frame stands, so only `gadget_dirty_` can draw it again: a screen's change or the gadgets' window's own
+  events (the menu's count already allows for those, `SelfTest::gadget_outside`). A setting does it too, but none is
+  changed there. GUESS: the window server's events under the gate's load, as in the `board-screen` note above. The
+  paused count now allows for those events as the menu's does, and says how many came. A redraw they do not explain
+  still fails it, and the note then says whether what the gadgets show changed. Not confirmed on the gate yet.
+- **The review's other findings.** The replay bar's help line named PgUp PgDn after a pad's A. Its hints now follow
+  the last of the pad and the keyboard pressed in play too (`app_events.cpp`). It is drawn outside `Ui::draw`, so it
+  takes the 12 px least size itself. The replay's plate said "Hold Insert to fast-forward" with a pad in use; fast
+  forward and frame advance have no pad button by default, so with a pad that hint is left out (`app_present.cpp`).
+  The Museum's own header got `draw_header`'s lift. The Museum, the rank's story and the bar are now pictured at
+  1280 x 800 by their own groups, since they need a catalogue, a told credit or a replay. That found the rank page's
+  moments too low for their grown letters at that size: each row now grows with them (`ui_rank.cpp`).

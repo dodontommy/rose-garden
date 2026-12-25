@@ -16,6 +16,7 @@ struct InkBox {
   SDL_FRect clip_rect{};
   std::string region;  // the box it was set in (InkLog::Region), or empty
   SDL_FRect region_rect{};
+  float cap = 0;  // the height of the face's capitals as drawn, in pixels (0: not known)
 };
 
 struct InkLog {
@@ -26,11 +27,13 @@ struct InkLog {
   std::vector<std::pair<std::string, SDL_FRect>> regions;
 
   // Records text drawn with its ink in `ink` (nothing when off, muted, invisible or empty).
-  void add(SDL_Renderer *r, std::string_view text, const SDL_FRect &ink, float alpha) {
+  // `cap`: the height of the face's capitals at the size drawn (an H's ink), in pixels; 0 where it is not known.
+  void add(SDL_Renderer *r, std::string_view text, const SDL_FRect &ink, float alpha, float cap = 0) {
     if (!on || mute > 0 || alpha < 0.05f || ink.w <= 0 || ink.h <= 0) return;
     InkBox b;
     b.text = std::string(text);
     b.ink = ink;
+    b.cap = cap;
     SDL_Rect c{};
     if (r && SDL_RenderClipEnabled(r) && SDL_GetRenderClipRect(r, &c)) {
       b.clip = true;

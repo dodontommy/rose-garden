@@ -59,7 +59,7 @@ void Ui::draw_about(const UiState &st) {
                                                                        : S::kAboutCpuNoMemory;
     for (const std::string &l : text_.wrap(tr(line), Weight::kBold, 22 * u, lw)) {
       text_.draw(l, left, y - 18 * u, Weight::kBold, 22 * u, rgb(kGold, 0.7f * e));
-      y += 32 * u;
+      y += 32 * u * grown(22 * u, Weight::kBold);
     }
     y += 24 * u;
   }
@@ -96,7 +96,7 @@ void Ui::draw_about(const UiState &st) {
   fill_rect(r_, {px, py, pw, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.6f * e));
   type_base(tr(S::kAboutLicences), px + 40 * u, py + 58 * u, Face::kLarge, 2, Weight::kBold, 28 * u, rgb(kCream, e));
   const float tx = px + 40 * u, tw = pw - 100 * u, top = py + 84 * u, bottom = py + ph - 26 * u;
-  const float body = 21 * u, line_h = 31 * u;
+  const float body = 21 * u, line_h = std::round(31 * u * grown(body));  // the lines part as their letters grow
   if (legal_wrap_w_ != tw || legal_lang_ != language()) {
     legal_wrap_w_ = tw;
     legal_lang_ = language();

@@ -45,6 +45,16 @@ class Text {
   std::string missing_glyphs(std::string_view utf8, Weight w) const;
   float ascent(Weight w, float px) const;
   float descent(Weight w, float px) const;  // positive, below the baseline
+  // The height of the face's capitals (an H's ink) at the size `px` is drawn at, in pixels.
+  float cap_height(Weight w, float px) const;
+  // The least size, in pixels, at which the face's capitals stand `cap` pixels high.
+  float size_for_cap(Weight w, float cap) const;
+  // Every size asked for is drawn and measured at the least at the one whose capitals stand `cap` pixels high (0: as
+  // asked). The menus set it on a small screen (Ui::draw), so their smallest words stay readable there.
+  void set_least_cap(float cap);
+  float least_cap() const { return least_cap_; }
+  // The size in pixels `px` is drawn at: as asked, or the least one.
+  float shown_px(Weight w, float px) const { return static_cast<float>(size_of(w, px)); }
 
   // Breaks `utf8` into lines no wider than `max_width`: at spaces, and between Japanese characters (not before
   // closing punctuation or after opening punctuation).
@@ -68,6 +78,7 @@ class Text {
   const Glyph &glyph(Weight w, int size, char32_t cp);
   const Face &face(Weight w) const { return faces_[static_cast<int>(w)]; }
   float scale(Weight w, int size) const;
+  int size_of(Weight w, float px) const;  // the whole pixel size drawn for `px`, the least one given
   void reset_atlas();
   // The face's kerning for a pair and a character's advance, unscaled, each looked up once (they are read for every
   // character drawn or measured).
@@ -81,6 +92,8 @@ class Text {
   std::unordered_map<uint64_t, Glyph> glyphs_;
   std::unordered_map<uint64_t, std::vector<uint8_t>> cells_;  // cell_glyph's; empty for a character not in the face
   int shelf_x_ = 0, shelf_y_ = 0, shelf_h_ = 0;
+  float least_cap_ = 0;
+  int least_size_[3] = {1, 1, 1};  // by weight: the size whose capitals stand least_cap_ high
   static constexpr int kAtlas = 2048;
 };
 

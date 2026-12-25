@@ -198,7 +198,7 @@ void Ui::draw_game_data(const UiState &st) {
   float y = info_top + (tall_ ? 48 : 18) * u;
   auto label = [&](S s) {
     type_mid(upper(tr(s)), rx, y, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kGold, e));
-    y += 40 * u;
+    y += std::round(40 * u * 0.5f * (1 + grown(18 * u, Weight::kBold)));  // more where the least size sets it larger
   };
   label(S::kGdLocation);
   if (d.has_set) {

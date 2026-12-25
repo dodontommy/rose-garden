@@ -124,8 +124,35 @@ const Text::Glyph &Text::glyph(Weight w, int size, char32_t cp) {
   return glyphs_.emplace(key, g).first->second;
 }
 
+int Text::size_of(Weight w, float px) const {
+  return std::max(pixel_size(px), least_size_[static_cast<int>(w)]);
+}
+
+float Text::cap_height(Weight w, float px) const {
+  if (face(w).data.empty()) return 0;
+  int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+  if (!stbtt_GetCodepointBox(&face(w).info, 'H', &x0, &y0, &x1, &y1)) return 0;
+  return static_cast<float>(y1) * scale(w, size_of(w, px));
+}
+
+float Text::size_for_cap(Weight w, float cap) const {
+  if (face(w).data.empty() || cap <= 0) return 1;
+  int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+  if (!stbtt_GetCodepointBox(&face(w).info, 'H', &x0, &y0, &x1, &y1) || y1 <= 0) return 1;
+  int size = 1;
+  while (size < 400 && static_cast<float>(y1) * scale(w, size) < cap - 0.01f) ++size;
+  return static_cast<float>(size);
+}
+
+void Text::set_least_cap(float cap) {
+  if (cap == least_cap_) return;
+  least_cap_ = cap;
+  for (int i = 0; i < 3; ++i)
+    least_size_[i] = cap > 0 ? static_cast<int>(size_for_cap(static_cast<Weight>(i), cap)) : 1;
+}
+
 float Text::width(std::string_view utf8, Weight w, float px, float tracking) const {
-  const int size = pixel_size(px);
+  const int size = size_of(w, px);
   const float s = scale(w, size);
   float x = 0;
   char32_t prev = 0;
@@ -145,7 +172,7 @@ InkLog &ink_log() {
 
 float Text::draw(std::string_view utf8, float x, float y, Weight w, float px, SDL_FColor color, float tracking) {
   if (!atlas_) return x;
-  const int size = pixel_size(px);
+  const int size = size_of(w, px);
   const float s = scale(w, size);
   SDL_SetTextureColorModFloat(atlas_, color.r, color.g, color.b);
   SDL_SetTextureAlphaModFloat(atlas_, color.a);
@@ -167,7 +194,7 @@ float Text::draw(std::string_view utf8, float x, float y, Weight w, float px, SD
     x += s * g.advance + tracking * static_cast<float>(size);
     prev = cp;
   }
-  if (ink_log().on && x1 > x0) ink_log().add(renderer_, utf8, {x0, y0, x1 - x0, y1 - y0}, color.a);
+  if (ink_log().on && x1 > x0) ink_log().add(renderer_, utf8, {x0, y0, x1 - x0, y1 - y0}, color.a, cap_height(w, px));
   return x;
 }
 
@@ -188,13 +215,13 @@ std::string Text::missing_glyphs(std::string_view utf8, Weight w) const {
 float Text::ascent(Weight w, float px) const {
   int a = 0, d = 0, gap = 0;
   stbtt_GetFontVMetrics(&face(w).info, &a, &d, &gap);
-  return static_cast<float>(a) * scale(w, pixel_size(px));
+  return static_cast<float>(a) * scale(w, size_of(w, px));
 }
 
 float Text::descent(Weight w, float px) const {
   int a = 0, d = 0, gap = 0;
   stbtt_GetFontVMetrics(&face(w).info, &a, &d, &gap);
-  return -static_cast<float>(d) * scale(w, pixel_size(px));
+  return -static_cast<float>(d) * scale(w, size_of(w, px));
 }
 
 namespace {

@@ -38,6 +38,9 @@ inline uint64_t start_share_ns(SDL_Renderer *r, uint64_t seconds) {
 // What is wrong with the words drawn on one picture (`w` x `h`), as the ink log recorded them: a line off the screen,
 // out of its panel or cut by its list, or over another line; each problem in words (selftest_copy_fits.cpp).
 std::vector<std::string> ink_problems(const std::vector<InkBox> &boxes, int w, int h);
+// A key of the keyboard named in `text` as a whole word ("Enter", "Esc", "PgUp", "F11"...), or empty: a help line that
+// says it while a pad is in use speaks of keys the player may not have (the handheld group).
+std::string key_named(const std::string &text);
 
 inline void push_key(SDL_Window *window, SDL_Scancode sc, bool down) {
   SDL_Event e{};

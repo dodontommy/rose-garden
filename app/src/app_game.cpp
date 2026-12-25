@@ -22,7 +22,12 @@ namespace rg {
 using namespace app_parts;
 
 void App::show_message(std::function<Message()> make) {
-  message_make_ = std::move(make);
+  // Its keys as the pad's buttons while a pad is in use (made again when that changes: pump_events).
+  message_make_ = [this, make = std::move(make)] {
+    Message m = make();
+    if (ui_ && ui_->pad_in_use()) use_pad_keys(m);
+    return m;
+  };
   message_ = message_make_();
   mode_ = Mode::kMessage;
   if (!selftest_mode()) SDL_ShowCursor();

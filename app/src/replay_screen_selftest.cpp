@@ -22,8 +22,9 @@
 //   replay-screen-speed   frame advance stops the board and steps one frame a press, a jump while stepping lands on its
 //                         place and stays still, slow motion runs half the frames, and under the pause menu the board
 //                         and the bar stand still (Right there moves the menu, not the replay).
-//   replay-screen-bar     pictures of the bar wide (1920 x 1080) and upright (1080 x 1920): its times, legend and keys
-//                         drawn inside it and clear of each other; its marks are those of the straight playback once the
+//   replay-screen-bar     pictures of the bar wide (1920 x 1080), upright (1080 x 1920) and on a handheld (1280 x 800,
+//                         the pad's A the last press: capitals at least 12 px, LB RB named for the marks, no key of the
+//                         keyboard): its times, legend and keys drawn inside it and clear of each other; its marks are those of the straight playback once the
 //                         worker is done; upright it lies in the band below the picture, over none of it; and after a
 //                         few seconds untouched it is away, wide and upright (within 4 s of its own clock, which counts
 //                         the self-test's loops: a starved PC's loops come slowly): every pixel of the board's picture on
@@ -34,6 +35,9 @@
 //                         replay there: the straight playback's frame.
 //   replay-screen-frames  every frame shown while the replay played, before and after each jump, is the straight
 //                         playback's (work RAM and picture).
+//   replay-screen-marks   the replay is watched with Enemy bullets on (Outline): after each jump the first picture of the
+//                         new place marks no bullet, the bullets read at the place left being forgotten as a state's load
+//                         forgets them; and at least one jump left a place where bullets were marked.
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -63,7 +67,8 @@ constexpr uint64_t kOutBeforeCoin = 150;  // frames player 1 is out before a con
 constexpr double kJumpWait = 90;          // seconds a jump may wait for the worker
 constexpr double kDoneWait = 150;         // seconds the worker may take to play the whole credit
 const char *const kSteps[] = {"replay-screen-wait", "replay-screen-keys",  "replay-screen-pad",   "replay-screen-mouse",
-                              "replay-screen-speed", "replay-screen-bar", "replay-screen-start", "replay-screen-frames"};
+                              "replay-screen-speed", "replay-screen-bar", "replay-screen-start", "replay-screen-frames",
+                              "replay-screen-marks"};
 
 double seconds_since(uint64_t ns) { return static_cast<double>(SDL_GetTicksNS() - ns) / 1e9; }
 
@@ -234,7 +239,9 @@ void replay_screen_run(SelftestRun &run, int phase) {
                g.game->id) / "cache";
   for (const auto &f : std::filesystem::directory_iterator(art, ec))
     std::filesystem::copy_file(f.path(), game_dir(d, g.game->id) / "cache" / f.path().filename(), ec);
-  save_settings(d, run.guided);
+  Settings watched = run.guided;
+  watched.enemy_bullets = EnemyBullets::kOutline;  // replay-screen-marks
+  save_settings(d, watched);
   if (!record(set, d, why)) {
     all(false, "the credit could not be recorded: " + why);
     return;
@@ -865,13 +872,13 @@ void App::group_steps<ReplayScreenSteps>() {
     });
     S_.push_back(wait(3));
   };
-  auto bar_picture = [&](const std::string &file, bool tall) {
+  auto bar_picture = [&](const std::string &file, bool tall, bool handheld = false) {
     S_.push_back([=, this] {
       std::vector<uint8_t> rgb;
       int w = 0, h = 0;
       const auto boxes = measured(rgb, w, h);
       const bool wrote = !rgb.empty() && write_png(st_->out / file, rgb, w, h);
-      const std::string where = tall ? "upright" : "wide";
+      const std::string where = tall ? "upright" : handheld ? "at 1280 x 800, a pad in use" : "wide";
       std::string missing;
       for (const std::string &s : {std::string("/  ") + shown_length(static_cast<double>(g.frames) / kReplayRate),
                                    std::string(tr(S::kBarBoss)), std::string(tr(S::kBarLifeLost)), std::string(tr(S::kBarExtend)),
@@ -883,9 +890,25 @@ void App::group_steps<ReplayScreenSteps>() {
       std::vector<InkBox> bars;
       for (const InkBox &b : boxes)
         if (b.region.rfind("the replay bar", 0) == 0) bars.push_back(b);
-      const std::vector<std::string> wrong = ink_problems(bars, w, h);
+      std::vector<std::string> wrong = ink_problems(bars, w, h);
+      if (handheld) {
+        // A handheld's screen: no capitals under kLeastCap, and the pad's buttons named for the marks.
+        for (const InkBox &b : bars) {
+          if (b.cap > 0 && b.cap < kLeastCap - 0.25f)
+            wrong.push_back("\"" + b.text + "\" its capitals " + std::to_string(b.cap) + " px high");
+          if (const std::string k = selftest::key_named(b.text); !k.empty())
+            wrong.push_back("\"" + b.text + "\" names the key " + k + " with a pad in use");
+        }
+        if (!drawn(bars, "LB RB")) wrong.push_back("the marks' buttons NOT named LB RB");
+        // Nor anywhere else on the screen (the replay's plate, the gadgets).
+        for (const InkBox &b : boxes)
+          if (const std::string k = selftest::key_named(b.text); !k.empty() && b.region.rfind("the replay bar", 0) != 0)
+            wrong.push_back("\"" + b.text + "\" names the key " + k + " with a pad in use");
+      }
       g.bar.add(wrong.empty() && !bars.empty(), where + ": " + std::to_string(bars.size()) + " lines of words in it" +
-                                                     (wrong.empty() ? ", inside it and clear of each other" : ", BUT " + wrong.front()));
+                                                     (wrong.empty() ? std::string(", inside it and clear of each other") +
+                                                                          (handheld ? ", capitals at least 12 px, LB RB named" : "")
+                                                                    : ", BUT " + wrong.front()));
       // The pointer's tip: the mark under it named inside the bar (so it covers nothing beside or below the picture).
       if (!g.want_name.empty()) {
         std::vector<InkBox> tip;
@@ -906,7 +929,7 @@ void App::group_steps<ReplayScreenSteps>() {
         g.bar.add(clear, clear ? "upright it lies in the band below the picture, over none of it"
                                : "upright it lies OVER the picture");
       }
-      if (!tall) g.shot_bar = file;
+      if (!tall && !handheld) g.shot_bar = file;
       return true;
     });
   };
@@ -972,6 +995,23 @@ void App::group_steps<ReplayScreenSteps>() {
   away(true);
   show_bar(0.5f);
   bar_picture("replay-screen-bar-upright" + g.tail + ".png", true);
+  // A handheld's 1280 x 800, a pad the last pressed (A, which only shows the bar).
+  S_.push_back([this] {
+    test_canvas_ = {1280, 800};
+    render();
+    present();
+    return true;
+  });
+  S_.push_back(wait(3));
+  show_bar(0.5f);
+  S_.push_back([this] {
+    if (st_->pad && st_->stage_frames == 0) SDL_SetJoystickVirtualButton(st_->pad, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    if (st_->stage_frames < 3) return false;
+    if (st_->pad) SDL_SetJoystickVirtualButton(st_->pad, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    return true;
+  });
+  S_.push_back(wait(4));
+  bar_picture("replay-screen-bar-handheld" + g.tail + ".png", false, true);
   S_.push_back([this] {
     test_canvas_ = {1920, 1080};
     render();
@@ -1074,6 +1114,19 @@ void App::group_steps<ReplayScreenSteps>() {
                                                 (g.wrong == 0 ? "every one the straight playback's"
                                                               : std::to_string(g.wrong) + " NOT (first: " + g.first_wrong + ")"));
     report("replay-screen-frames", f, "");
+    // The bullets of the place left, never marked on the first picture of the place jumped to.
+    Probe::Finding m;
+    size_t left = 0, marked = 0;
+    for (const SelfTest::Jump &j : st_->jumps) {
+      left += j.left_marks;
+      marked += j.marked;
+    }
+    m.add(settings_.enemy_bullets != EnemyBullets::kOff, "Enemy bullets " + std::string(settings_.enemy_bullets != EnemyBullets::kOff ? "on" : "NOT on"));
+    m.add(left > 0, std::to_string(st_->jumps.size()) + " jumps, " + std::to_string(left) + " of them from a place with bullets marked" +
+                        (left > 0 ? "" : " (NONE: nothing tried)"));
+    m.add(marked == 0, marked == 0 ? "the first picture after each jump marks no bullet of the place left"
+                                   : std::to_string(marked) + " first pictures after a jump MARKED bullets");
+    report("replay-screen-marks", m, "");
     quit_ = true;
     return true;
   });

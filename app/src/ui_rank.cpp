@@ -426,9 +426,10 @@ void Ui::draw_rank_moments(const RankView &v, float x, float y, float w, float r
     const float ax = x + w - 36 * u - aw;
     const float tx = x + 84 * u + sx, room = ax - 50 * u - tx;
     const std::string words = elide_end(text_, tr(moment_words(v.game, m.jump.cause, raised)), Weight::kBold, 24 * u, room);
-    text_mid(text_, words, tx, cy - 13 * u, Weight::kBold, 24 * u, ink);
+    const float part = grown(16 * u, Weight::kBold);  // the lines apart as the smaller one's letters grow
+    text_mid(text_, words, tx, cy - 13 * u * part, Weight::kBold, 24 * u, ink);
     const std::string where = fmt(tr(S::kRankStage), std::to_string(m.stage)) + "   " + clock_of(v, m.jump.frame);
-    type_mid(where, tx, cy + 17 * u, Face::kSmall, 2, Weight::kBold, 16 * u, dim);
+    type_mid(where, tx, cy + 17 * u * part, Face::kSmall, 2, Weight::kBold, 16 * u, dim);
     arrow(r_, ax - 22 * u, cy, 8 * u, std::max(2.0f, 3 * u), raised,
           on ? SDL_FColor{1, 1, 1, er} : raised ? raised_light(er) : lowered_colour(er));
     type_mid(amount, ax, cy, Face::kSmall, 3, Weight::kBold, 26 * u, ink);
@@ -558,7 +559,8 @@ void Ui::draw_rank(const UiState &st) {
   }
   const float top = std::round(312 * u);
   const float foot = std::round(H - (tall_ ? 140 : 112) * u);
-  const float moment_row = std::round(66 * u);
+  // A moment's two lines part, and its row grows, as their letters grow on a small screen (least_cap_).
+  const float moment_row = std::round(66 * u * grown(16 * u, Weight::kBold));
   const float moments_h = 36 * u + moment_row * static_cast<float>(std::max<size_t>(1, v.top_moments.size()));
   if (!tall_) {
     const float right_w = std::round(std::min(600 * u, W * 0.31f)), gap = std::round(56 * u);

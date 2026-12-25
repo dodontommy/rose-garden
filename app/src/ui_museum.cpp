@@ -431,8 +431,7 @@ void Ui::draw_museum_pictures(const MuseumView &v) {
   {
     // The header, faded with the rest (draw_header eases in with the page).
     const float hy = 170 * u;
-    fill_rect(r_, {left, hy - 86 * u, 44 * u, std::max(1.0f, std::round(2 * u))}, rgb(kGold, 0.95f * e * a));
-    type_mid("ROSE GARDEN", left + 60 * u, hy - 85 * u, Face::kSmall, 2, Weight::kBold, 19 * u, rgb(kCream, 0.8f * e * a));
+    draw_header_name(hy, e * a);
     const std::string title = tr(S::kMuseum);
     const int k = fit_scale({title}, Face::kLarge, 4, tall_ ? W - 2 * left : 520 * u);
     type_base(title, left - (1 - e) * 40 * u, hy, Face::kLarge, k, Weight::kDisplay, 74 * u, rgb(kCream, e * a));

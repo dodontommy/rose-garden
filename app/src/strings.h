@@ -117,6 +117,7 @@ namespace rg {
   X(Cancel) \
   X(CancelCapture) \
   X(CaptureFor) \
+  X(CaptureForPad) \
   X(CardLater) \
   X(CardLaterNote) \
   X(CardNoSet) \
@@ -199,6 +200,7 @@ namespace rg {
   X(ChallengeTryAgain) \
   X(ChallengeTryAgainNote) \
   X(ChallengeTyping) \
+  X(ChallengeTypingPad) \
   X(ChallengeWhyBomb) \
   X(ChallengeWhyBossGone) \
   X(ChallengeWhyGameOver) \
@@ -284,6 +286,7 @@ namespace rg {
   X(ConflictTitle) \
   X(Controls) \
   X(ControlsLead) \
+  X(ControlsLeadPad) \
   X(ControlsNote) \
   X(ControlsReset) \
   X(ControlsTitle) \
@@ -550,6 +553,7 @@ namespace rg {
   X(NoteFrameAdvance) \
   X(NoteMove) \
   X(NotePause) \
+  X(NotePausePad) \
   X(NotePracticeAgain) \
   X(NoteRankStory) \
   X(NoteService) \
@@ -600,6 +604,7 @@ namespace rg {
   X(Play) \
   X(PlayNote) \
   X(Player2Line) \
+  X(Player2LinePad) \
   X(PlayerN) \
   X(Practice) \
   X(PracticeAgain) \
@@ -763,6 +768,7 @@ namespace rg {
   X(RankWhyUnknown) \
   X(RapidFire) \
   X(RapidFireNote) \
+  X(RapidFireNotePad) \
   X(Rate) \
   X(ReadingLead) \
   X(ReadingTitle) \
@@ -822,6 +828,7 @@ namespace rg {
   X(RestartingNote) \
   X(Resume) \
   X(ResumeNote) \
+  X(ResumedPaused) \
   X(RomBadCrc) \
   X(RomCheckLead) \
   X(RomCheckOk) \
@@ -1000,6 +1007,8 @@ namespace rg {
   X(Slower) \
   X(Smoothing) \
   X(SmoothingNote) \
+  X(SoundBack) \
+  X(SoundLostPaused) \
   X(StateCutShort) \
   X(StateDamaged) \
   X(StateEmpty) \
@@ -1052,10 +1061,12 @@ namespace rg {
   X(WelcomeBody) \
   X(WelcomeLead) \
   X(WelcomeNoArt) \
+  X(WelcomeSmallScreen) \
   X(WelcomeTitle) \
   X(WindowMode) \
   X(WindowModeNote) \
   X(WindowModeNoteMac) \
+  X(WindowModeNotePad) \
   X(Windowed)
 
 enum class S {

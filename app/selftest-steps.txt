@@ -347,6 +347,7 @@ replay-screen-speed
 replay-screen-bar
 replay-screen-start
 replay-screen-frames
+replay-screen-marks
 replay-screen-wait-blk
 replay-screen-keys-blk
 replay-screen-pad-blk
@@ -355,6 +356,7 @@ replay-screen-speed-blk
 replay-screen-bar-blk
 replay-screen-start-blk
 replay-screen-frames-blk
+replay-screen-marks-blk
 replay-screen-wait-pink
 replay-screen-keys-pink
 replay-screen-pad-pink
@@ -363,6 +365,7 @@ replay-screen-speed-pink
 replay-screen-bar-pink
 replay-screen-start-pink
 replay-screen-frames-pink
+replay-screen-marks-pink
 challenges-file
 challenges-refused
 challenges-make
@@ -430,3 +433,13 @@ board-screen-save
 board-screen-quiet
 board-screen-leave
 board-screen-pictures
+handheld-pages
+handheld-walk
+handheld-first-run
+handheld-first-run-deck
+handheld-picture
+handheld-resume-clock
+handheld-resume-sound
+handheld-resume-pad
+handheld-resume-credit
+handheld-idle

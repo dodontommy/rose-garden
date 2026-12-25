@@ -94,7 +94,9 @@ void Ui::draw_play_marks(const UiState &st, int width, int height, float now) {
   };
   if (st.replay)
     plate(tr(S::kBadgeReplay) + std::string("  ") + st.replay_when,
-          st.fast ? std::string(tr(S::kBadgeFast)) + "  ×3" : fmt(tr(S::kBadgeFastHint), st.fast_key),
+          st.fast              ? std::string(tr(S::kBadgeFast)) + "  ×3"
+          : st.fast_key.empty() ? std::string()
+                                : fmt(tr(S::kBadgeFastHint), st.fast_key),
           rgb(kGold), st.replay_progress);
   else if (st.fast)
     plate(tr(S::kBadgeFast), "×3", rgb(kGold), -1);
@@ -146,7 +148,8 @@ void Ui::draw_play_marks(const UiState &st, int width, int height, float now) {
     plate(tr(S::kPractice) + std::string("  ") + pv.what, hint, rgb(kCrimson), -1);
   }
   if (st.stepping)
-    plate(tr(S::kBadgeStep), fmt(tr(S::kBadgeStepHint), st.step_key), rgb(kViolet), -1);
+    plate(tr(S::kBadgeStep), st.step_key.empty() ? std::string() : fmt(tr(S::kBadgeStepHint), st.step_key),
+          rgb(kViolet), -1);
   else if (st.slow)
     plate(tr(S::kBadgeSlow), "×½", rgb(kViolet), -1);
   // After a game over: the rank's story is a key away. Quiet, and never in the way of the next credit.
