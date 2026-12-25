@@ -123,12 +123,13 @@ def fits(tree: Path) -> bool:
                           capture_output=True).returncode == 0
 
 
-def has_room() -> bool:
+def has_room(alone: bool = False) -> bool:
+    """`alone`: room only while no other self-test runs there. Two at once took over 40 minutes, a gate's limit."""
     r = _ssh(_host(), "pgrep -f '^caffeinate -i nice -n 5 uv run ibara smoke' | wc -l; pgrep -x claude | wc -l")
     if r.returncode != 0:
         return False
     tests, workers = (int(n) for n in r.stdout.split())
-    return workers + 2 * tests + 2 <= ROOM
+    return workers + 2 * tests + 2 <= ROOM and not (alone and tests)
 
 
 def _send_references(host: str) -> None:
@@ -169,18 +170,18 @@ def run(tree: Path, command: str, args: list[str]) -> int:
     return code
 
 
-def must_take(tree: Path) -> None:
+def must_take(tree: Path, alone: bool = False) -> None:
     """InfraError when the Mac is not for this tree or has no room."""
     if not fits(tree):
         raise home.InfraError("this tree is older than the self-test's Mac rules")
-    if not has_room():
+    if not has_room(alone):
         raise home.InfraError("the Mac has no room")
 
 
 def shared_smoke(tree: Path, args: list[str]) -> int:
     """The self-test on the Mac while this PC builds the Windows program: it passes when both do. InfraError when the
     Mac is not for this tree or has no room: the caller runs it here."""
-    must_take(tree)
+    must_take(tree, alone=True)
     with ThreadPoolExecutor(1) as pool:
         built = pool.submit(build.build, tree)
         code = run(tree, "smoke", args)
