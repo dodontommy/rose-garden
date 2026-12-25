@@ -7,4 +7,4 @@ workers_dev = true
 [[d1_databases]]
 binding = "DB"
 database_name = "rose-garden-board"
-database_id = ""  # what `wrangler d1 create rose-garden-board` prints; an id, not a secret
+database_id = "983fb210-86ab-4d64-9fee-0523fa839d25"  # what `wrangler d1 create rose-garden-board` prints; an id, not a secret
