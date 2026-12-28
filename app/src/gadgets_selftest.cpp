@@ -537,11 +537,11 @@ void App::add_gadget_steps() {
     std::string note = g.off_note + "on the Gadgets page, turned: " +
                        (page ? "the status says \"" + std::string(tr(S::kGadgetsOffRotated)) + "\""
                              : "NOT shown as off for the turn");
-    // Every row but Layout is dimmed: none of the gadgets does anything on a turned screen.
+    // Every row but Layout and More (which only leads on) is dimmed: none of the gadgets does anything on a turned screen.
     const int rows = ui_->entries(Page::kSettings), in_use = ui_->rows_in_use();
-    const bool dimmed = rows > 1 && in_use == 1;
+    const bool dimmed = rows > 2 && in_use == 2;
     note += "; " + std::to_string(rows - in_use) + " of the " + std::to_string(rows) + " rows dimmed" +
-            (dimmed ? " (all but Layout)" : ", NOT all but Layout");
+            (dimmed ? " (all but Layout and More)" : ", NOT all but Layout and More");
     const bool wrote = shoot("gadgets-off-rotated.png", note);
     step("gadgets-off-rotated", g.off_ok && page && dimmed && wrote, "gadgets-off-rotated.png", note);
     settings_.rotation = 0;
@@ -558,7 +558,9 @@ void App::add_gadget_steps() {
   });
   press(SDL_SCANCODE_RIGHT, 8);
   // The rank gadget's row (the first of the play gadgets): Left turns it off, Right puts it back on the left.
-  select_entry(5);
+  select_entry(3);  // More
+  press(SDL_SCANCODE_RETURN, 8);
+  select_entry(2);  // after the two sides
   press(SDL_SCANCODE_LEFT, 8);
   S_.push_back([this] {
     st_->gadget_probe->rank_after_left = disk_settings(opt_.data).gadget_rank;
@@ -567,8 +569,11 @@ void App::add_gadget_steps() {
   press(SDL_SCANCODE_RIGHT, 48);
   S_.push_back([this] {
     st_->gadget_probe->rank_after_right = disk_settings(opt_.data).gadget_rank;
+    std::string unused;
+    shoot("gadgets-page-more.png", unused);  // looked at, not a step of its own
     return true;
   });
+  press(SDL_SCANCODE_ESCAPE, 48);  // the page's everyday rows
   S_.push_back([=, this] {
     const std::string after_left = st_->gadget_probe->layout_after_left;
     const std::string after_right = layout_on_disk(opt_.data);
@@ -610,7 +615,7 @@ void App::add_gadget_steps() {
   });
   S_.push_back(key(SDL_SCANCODE_ESCAPE));  // the pause menu
   S_.push_back(wait(6));
-  select_entry(7);  // Quit to menu: the credit is kept as a replay
+  select_entry(6);  // Quit to menu: the credit is kept as a replay
   S_.push_back(key(SDL_SCANCODE_RETURN));
   S_.push_back(wait(20));
   S_.push_back([this] {
@@ -621,11 +626,13 @@ void App::add_gadget_steps() {
   });
 
   // --- CPU timing off on the Game page, and a second credit ---
-  select_entry(3);  // Settings
+  select_entry(4);  // Settings
   S_.push_back(key(SDL_SCANCODE_RETURN));
   S_.push_back(wait(6));
   to_tab(3);
-  select_entry(1);  // CPU timing
+  select_entry(3);  // More
+  press(SDL_SCANCODE_RETURN, 8);
+  select_entry(0);  // CPU timing
   press(SDL_SCANCODE_RIGHT, 20);
   S_.push_back([=, this] {
     // The board behind the menus had no credit: it started again with the new timing.
@@ -640,13 +647,14 @@ void App::add_gadget_steps() {
     shoot("settings-game-cpu-timing.png", unused);  // looked at, not a step of its own
     return true;
   });
+  press(SDL_SCANCODE_ESCAPE, 8);  // the page's everyday rows
   S_.push_back(key(SDL_SCANCODE_ESCAPE));
   S_.push_back(wait(6));
   play();
   S_.push_back([this] { return machine_->frame() > st_->gadget_probe->play_from + 300; });
   S_.push_back(key(SDL_SCANCODE_ESCAPE));
   S_.push_back(wait(6));
-  select_entry(7);  // Quit to menu
+  select_entry(6);  // Quit to menu
   S_.push_back(key(SDL_SCANCODE_RETURN));
   S_.push_back(wait(20));
   S_.push_back([this] {

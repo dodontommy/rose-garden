@@ -39,20 +39,32 @@ Ui::~Ui() {
 // ---------------------------------------------------------------------------------------------------------------
 // Pages and their entries
 
-std::vector<Ui::Item> Ui::items(Page p) const {
+namespace {
+
+// A settings page's rows as shown: those used every day and a last row that opens the others (`seldom`, by id); or,
+// with `more`, the others alone.
+template <typename Item>
+std::vector<Item> behind_more(std::vector<Item> rows, std::initializer_list<int> seldom, bool more) {
+  std::vector<Item> shown;
+  for (Item &r : rows)
+    if ((std::find(seldom.begin(), seldom.end(), r.id) != seldom.end()) == more) shown.push_back(std::move(r));
+  if (!more && shown.size() < rows.size()) shown.push_back({kIdMore, S::kMore, S::kMoreNote, K::kLink});
+  return shown;
+}
+
+}  // namespace
+
+std::vector<Ui::Item> Ui::items(Page p) const { return items(p, more_); }
+
+std::vector<Ui::Item> Ui::items(Page p, bool more) const {
   switch (p) {
     case Page::kTitle:
       return {{kIdPlay, S::kPlay, S::kPlayNote, K::kAction},
               // Locked for a game practice does not know (none of this release's).
               {kIdPractice, S::kPractice, S::kPracticeNote, st_ && !st_->practice.known ? K::kLocked : K::kLink},
               {kIdReplays, S::kReplays, S::kReplaysNote, K::kLink},
+              {kIdCollection, S::kCollection, S::kCollectionNote, K::kLink},
               {kIdSettings, S::kSettings, S::kSettingsNote, K::kLink},
-              {kIdControls, S::kControls, S::kControlsNote, K::kLink},
-              {kIdRecords, S::kRecords, S::kRecordsNote, K::kLink},
-              {kIdMuseum, S::kMuseum, st_ && st_->museum && !st_->museum->has ? S::kMuseumNone : S::kMuseumNote,
-               st_ && st_->museum && !st_->museum->has ? K::kLocked : K::kLink},
-              {kIdBoard, S::kSharedRuns, S::kSharedRunsNote, K::kLink},
-              {kIdGames, S::kGamesKey, S::kGamesNote, K::kLink},
               {kIdQuit, S::kQuit, S::kQuitNote, K::kAction}};
     case Page::kPause:
       if (st_ && st_->replay) {  // a replay playing: watched, not played; practice takes it over where it is
@@ -70,7 +82,6 @@ std::vector<Ui::Item> Ui::items(Page p) const {
           list.push_back({kIdClipMark, S::kClipSaveMarked, S::kClipSaveMarkedNote, K::kAction});
         if (st_->clip_mark_in >= 0) list.push_back({kIdClipClear, S::kClipClearMarks, S::kClipClearMarksNote, K::kAction});
         list.insert(list.end(), {{kIdSettings, S::kSettings, S::kSettingsNote, K::kLink},
-                                 {kIdControls, S::kControls, S::kControlsNote, K::kLink},
                                  {kIdMedia, S::kMedia, S::kMediaNote, K::kAction},
                                  {kIdStopReplay, S::kStopReplay, S::kStopReplayNote, K::kAction}});
         return list;
@@ -80,7 +91,6 @@ std::vector<Ui::Item> Ui::items(Page p) const {
                 {kIdPracticeAgain, S::kPracticeAgain, S::kPracticeAgainNote, K::kAction},
                 {kIdPracticeChange, S::kPracticeChange, S::kPracticeChangeNote, K::kAction},
                 {kIdSettings, S::kSettings, S::kSettingsNote, K::kLink},
-                {kIdControls, S::kControls, S::kControlsNote, K::kLink},
                 {kIdMedia, S::kMedia, S::kMediaNote, K::kAction},
                 {kIdQuitToMenu, S::kQuitToMenu, S::kQuitToMenuNote, K::kAction}};
       return {{kIdResume, S::kResume, S::kResumeNote, K::kAction},
@@ -88,7 +98,6 @@ std::vector<Ui::Item> Ui::items(Page p) const {
               {kIdLoad, S::kLoadState, S::kLoadStateNote, K::kLink},
               {kIdRestart, S::kRestartCredit, S::kRestartCreditNote, K::kAction},
               {kIdSettings, S::kSettings, S::kSettingsNote, K::kLink},
-              {kIdControls, S::kControls, S::kControlsNote, K::kLink},
               {kIdMedia, S::kMedia, S::kMediaNote, K::kAction},
               {kIdQuitToMenu, S::kQuitToMenu, S::kQuitToMenuNote, K::kAction}};
     case Page::kChallengeEnd:  // a challenge done or failed: again, its proof, back to it, or out
@@ -125,7 +134,8 @@ std::vector<Ui::Item> Ui::items(Page p) const {
           rows.push_back({kIdShotKey, S::kScreenshotKey, S::kScreenshotKeyNote, K::kKey});
           // Last, so the rows above keep their places: the marks over the enemy bullets, with a picture of the look.
           rows.push_back({kIdEnemyBullets, S::kEnemyBullets, S::kEnemyBulletsNote, K::kChoice});
-          return rows;
+          return behind_more(std::move(rows),
+                             {kIdSmoothing, kIdStrength, kIdVsync, kIdShotKey, kIdScreen}, more);
         }
         case 1:
           return {{kIdVolume, S::kMasterVolume, S::kMasterVolumeNote, K::kSlider},
@@ -142,13 +152,15 @@ std::vector<Ui::Item> Ui::items(Page p) const {
           // Run-ahead's note says so when this computer cannot hold all of it at full speed.
           const int most = st_ ? st_->run_ahead_most : 2;
           const S ahead_note = most >= 2 ? S::kRunAheadNote : most == 1 ? S::kRunAheadSlow : S::kRunAheadSlowAll;
-          return {{kIdOperator, S::kOperatorMenu, S::kOperatorMenuNote, K::kAction},
+          return behind_more(
+                 std::vector<Item>{{kIdOperator, S::kOperatorMenu, S::kOperatorMenuNote, K::kAction},
                   {kIdCpuTiming, S::kCpuTiming, S::kCpuTimingNote, K::kToggle},
                   {kIdRunAhead, S::kRunAhead, ahead_note, K::kChoice},
                   {kIdGhost, S::kGhost, S::kGhostNote, K::kChoice},
                   {kIdClipLength, S::kClipLength, S::kClipLengthNote, K::kChoice},
                   {kIdClipSize, S::kClipSize, S::kClipSizeNote, K::kChoice},
-                  {kIdResetScores, S::kResetScores, S::kResetScoresNote, K::kLocked}};
+                  {kIdResetScores, S::kResetScores, S::kResetScoresNote, K::kLocked}},
+                 {kIdCpuTiming, kIdClipLength, kIdClipSize, kIdResetScores}, more);
         }
         case 5: {
           // Then a row for each play gadget this game has, in the order they stack; one it has not is not here.
@@ -181,7 +193,11 @@ std::vector<Ui::Item> Ui::items(Page p) const {
           // Last, the screen they are on: absent with one screen and none remembered (as the Display page's Screen).
           if (gadget_screen_row())
             rows.push_back({kIdGadgetScreen, S::kGadgetScreen, S::kGadgetScreenNote, K::kChoice});
-          return rows;
+          return behind_more(std::move(rows),
+                             {kIdGadgetSpeedSide, kIdGadgetInputsSide, kIdGadgetRank, kIdGadgetPower, kIdGadgetMedal,
+                              kIdGadgetLives, kIdGadgetItems, kIdGadgetBombs, kIdGadgetShield, kIdGadgetBoss,
+                              kIdGadgetPace, kIdGadgetScreen},
+                             more);
         }
         default: {
           // Updates are the launcher's when it started the program: the rows say so and do nothing.
@@ -258,12 +274,23 @@ void Ui::set_selection(Page p, int i) {
 
 void Ui::set_tab(int t) {
   t = ((t % 6) + 6) % 6;
-  if (t == tab_) return;
+  if (t == tab_ && !more_) return;
   tab_ = t;
+  more_ = false;
   sel_[Page::kSettings] = 0;
   sel_anim_.erase(Page::kSettings);
   set_.settings_tab = t;
   settings_changed = true;
+}
+
+void Ui::set_more(bool on) {
+  if (on == more_) return;
+  more_ = on;
+  const std::vector<Item> list = items(Page::kSettings);
+  // Back among the everyday rows: on the row that led away.
+  sel_[Page::kSettings] = on ? 0 : static_cast<int>(list.size()) - 1;
+  sel_anim_.erase(Page::kSettings);
+  page_t0_ = now_ - 0.3f;
 }
 
 bool Ui::covers_game() const {
@@ -301,7 +328,7 @@ int Ui::remembered_title(int i) const {
   const std::vector<Item> list = items(Page::kTitle);
   if (i < 0 || i >= static_cast<int>(list.size())) return 0;
   const int id = list[static_cast<size_t>(i)].id;
-  return id == kIdQuit || id == kIdGames ? 0 : i;
+  return id == kIdQuit ? 0 : i;
 }
 
 void Ui::enter_game() {
@@ -309,10 +336,6 @@ void Ui::enter_game() {
     open(Page::kWelcome);
     return;
   }
-  // On Play when the menu was left by its Games entry (chosen again at once, it would only lead back here).
-  const std::vector<Item> list = items(Page::kTitle);
-  if (list[static_cast<size_t>(std::clamp(selection(Page::kTitle), 0, static_cast<int>(list.size()) - 1))].id == kIdGames)
-    sel_[Page::kTitle] = 0;
   sel_anim_.erase(Page::kTitle);
   const int card = selection(Page::kGameSelect);
   open(Page::kTitle);
@@ -327,7 +350,11 @@ void Ui::push(Page p) {
     practice_ask_ = false;
   }
   if (p == Page::kAbout) scroll_ = scroll_anim_ = 0;
-  if (p == Page::kSettings) sel_[Page::kSettings] = 0;
+  if (p == Page::kSettings) {
+    sel_[Page::kSettings] = 0;
+    more_ = false;
+  }
+  if (p == Page::kReplays) replay_menu_ = false;
   if (p == Page::kMuseum) {
     museum_hidden_ = false;
     museum_zoom_ = 0;
@@ -412,6 +439,19 @@ void Ui::back() {
       stack_.pop_back();
       page_t0_ = now_ - kSettled;
       return;
+    case Page::kSettings:
+      if (more_) {  // the seldom used rows: back to the everyday ones
+        play(UiSound::kBack);
+        set_more(false);
+        return;
+      }
+      break;
+    case Page::kReplays:
+      if (replay_menu_) {
+        replay_menu_nav(Nav::kBack);
+        return;
+      }
+      break;
     case Page::kMuseum:
       if (museum_hidden_ || museum_chrome() < 1) {  // the interface away: Back brings it back first
         museum_hidden_ = false;
@@ -498,6 +538,7 @@ bool Ui::animating(float now) const {
   if (now - toast_t0_ < 3.3f || now - shake_t0_ < 0.35f) return true;
   if (note_session_ && note_seen_ < kSessionNoteFor && page() == Page::kTitle) return true;  // the session note's time
   if (now - page_t0_ < 1.4f || (ask_ && now - ask_t0_ < 0.8f)) return true;
+  if (replay_menu_ && now - replay_menu_t0_ < 0.6f) return true;
   if (practice_ask_ && now - practice_ask_t0_ < 0.8f) return true;  // the practice dialog easing in
   if (art_.ok() && now - art_.appeared_at < 2.6f) return true;  // the art fading in, the sky settling
   if (page() == Page::kRestarting) return true;
@@ -571,7 +612,10 @@ S Ui::place_name(int place) const {
 }
 
 std::string Ui::row_value(S label) const {
-  for (const Item &it : items(Page::kSettings)) {
+  std::vector<Item> all = items(Page::kSettings, false);  // the rows behind More too
+  const std::vector<Item> seldom = items(Page::kSettings, true);
+  all.insert(all.end(), seldom.begin(), seldom.end());
+  for (const Item &it : all) {
     if (it.label != label) continue;
     if (it.kind == K::kSlider) return std::to_string(slider(it.id).value) + "%";
     if (it.kind == K::kToggle) return tr(toggle_on(it.id) ? S::kOn : S::kOff);

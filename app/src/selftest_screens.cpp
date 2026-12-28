@@ -245,15 +245,16 @@ void App::add_screen_steps() {
   // The Display page's row of `label`: its index, or -1.
   auto row_of = [this](S label) {
     if (ui_->page() != Page::kSettings || ui_->tab() != 0) return -1;
-    // The rows in order (ui.cpp, Ui::items): the Screen row stands above the window mode when it is there.
-    const bool has = ui_->screen_row();
-    if (label == S::kScreenPick) return has ? 7 : -1;
-    if (label == S::kWindowMode) return has ? 8 : 7;
+    // The rows in order (ui.cpp, Ui::items): the window mode among the everyday ones, the Screen row, when it is
+    // there, behind More.
+    if (label == S::kScreenPick) return ui_->screen_row() ? 2 : -1;
+    if (label == S::kWindowMode) return 5;
     return -1;
   };
   auto select_row = [&, row_of](S label) {
     S_.push_back([this, label, row_of] {
       const int want = row_of(label);
+      if (st_->stage_frames == 0 && ui_->page() == Page::kSettings) ui_->set_more(label == S::kScreenPick);
       if (want < 0) return st_->stage_frames > 60;
       const int at = ui_->selection(Page::kSettings);
       if (at == want) return true;
@@ -391,8 +392,8 @@ void App::add_screen_steps() {
     run([this, &P] {
       const int rows = ui_->entries(Page::kSettings);
       const std::string v = ui_->row_value(S::kScreenPick);
-      P.check("one screen, none remembered", !ui_->screen_row() && rows == 11 && v.empty() && screens_.size() == 1,
-              std::to_string(screens_.size()) + " screen connected: the Display page has " + std::to_string(rows) +
+      P.check("one screen, none remembered", !ui_->screen_row() && rows == 4 && v.empty() && screens_.size() == 1,
+              std::to_string(screens_.size()) + " screen connected: behind More the Display page has " + std::to_string(rows) +
                   " rows, " + (v.empty() ? "no Screen row" : "a Screen row (" + v + ")"));
       quit_ = true;
     });
@@ -421,8 +422,8 @@ void App::add_screen_steps() {
   S_.push_back(wait(kSettle));
   run([this, &P] {
     const std::string v = ui_->row_value(S::kScreenPick);
-    P.check("row", ui_->screen_row() && ui_->entries(Page::kSettings) == 12 && v == "4: DELL P2419H, 1920 x 1080",
-            "the Display page has " + std::to_string(ui_->entries(Page::kSettings)) + " rows; Screen says \"" + v + "\"");
+    P.check("row", ui_->screen_row() && ui_->entries(Page::kSettings) == 5 && v == "4: DELL P2419H, 1920 x 1080",
+            "behind More the Display page has " + std::to_string(ui_->entries(Page::kSettings)) + " rows; Screen says \"" + v + "\"");
   });
   both_languages(0, "screen-row", "DELL P2419H", "DELL P2419H", "the settings rows");
 

@@ -472,7 +472,7 @@ void App::group_steps<MuseumScreenSteps>() {
       std::vector<float> again;  // how far, each change seen once begun again
     };
     auto pp = std::make_shared<PlayProbe>();
-    run([this] { ui_->set_selection(Page::kTitle, 6); });
+    run([this] { ui_->set_selection(Page::kTitle, 3); });
     key_stage(SDL_SCANCODE_RETURN);
     run([pp] { pp->t0 = SDL_GetTicksNS(); });
     S_.push_back([this, pp] {
@@ -517,12 +517,12 @@ void App::group_steps<MuseumScreenSteps>() {
     S_.push_back(wait(30));
     run([this, wrong, s_play] {
       if (ui_->page() != Page::kTitle || mode_ != Mode::kMenu) wrong(s_play, "NOT back on the title menu after play");
-      ui_->set_selection(Page::kTitle, 6);
+      ui_->set_selection(Page::kTitle, 3);
     });
     key_stage(SDL_SCANCODE_RETURN);
     S_.push_back(wait(2));
     run([this, pp, wrong, note, s_play] {
-      if (ui_->page() != Page::kMuseum) wrong(s_play, "the Museum entry did NOT open the museum again");
+      if (ui_->page() != Page::kMuseum) wrong(s_play, "the Collection entry did NOT open the museum again");
       if (!museum_job_on_) wrong(s_play, "opened again, its making NOT begun again");
       if (pp->sounds_before && museum_view_.sounds.size() != pp->sound_count)
         wrong(s_play, "the sounds read before play NOT kept (" + std::to_string(museum_view_.sounds.size()) + " of " +
@@ -573,13 +573,13 @@ void App::group_steps<MuseumScreenSteps>() {
     return;
   }
 
-  // ---- entry: the title's Museum entry, by keys. ----
+  // ---- entry: the title's Collection entry, by keys. ----
   run([this, probe, wrong, note, measured, drawn, s_entry] {
-    ui_->set_selection(Page::kTitle, 5);  // Records, the entry above it
+    ui_->set_selection(Page::kTitle, 2);  // Replays, the entry above it
     std::vector<uint8_t> rgb;
     int w = 0, h = 0;
     const std::vector<InkBox> boxes = measured(rgb, w, h);
-    if (!drawn(boxes, tr(S::kMuseum))) wrong(s_entry, "the title menu has NO \"" + std::string(tr(S::kMuseum)) + "\"");
+    if (!drawn(boxes, tr(S::kCollection))) wrong(s_entry, "the title menu has NO \"" + std::string(tr(S::kCollection)) + "\"");
     for (const std::string &q : ink_problems(boxes, w, h)) wrong(s_entry, "the title menu: " + q);
     if (!rgb.empty() && write_png(st_->out / (prefix(opt_.selftest_phase) + "title.png"), rgb, w, h))
       probe->shot[s_entry] = prefix(opt_.selftest_phase) + "title.png";
@@ -587,7 +587,7 @@ void App::group_steps<MuseumScreenSteps>() {
   });
   key_stage(SDL_SCANCODE_DOWN);
   run([this, wrong, s_entry] {
-    if (ui_->selection(Page::kTitle) != 6) wrong(s_entry, "Down from Records did NOT reach the Museum entry");
+    if (ui_->selection(Page::kTitle) != 3) wrong(s_entry, "Down from Replays did NOT reach the Collection entry");
   });
   key_stage(SDL_SCANCODE_RETURN);
   S_.push_back(wait(2));
@@ -838,7 +838,8 @@ void App::group_steps<MuseumScreenSteps>() {
     else note(s_player, "looping, " + s.title + " (" + std::to_string(s.samples) + " samples) went round " +
                             std::to_string(museum_given_ / std::max<uint32_t>(1, s.samples)) + " times");
   });
-  key_stage(SDL_SCANCODE_TAB);  // once
+  run([this] { ui_->nav(Nav::kAdd, Device::kKeyboard); });  // once (Shift+Enter)
+  S_.push_back(wait(2));
   run([probe] { probe->t0 = SDL_GetTicksNS(); });
   S_.push_back([this, probe, track] {
     track();
@@ -881,7 +882,7 @@ void App::group_steps<MuseumScreenSteps>() {
     P.t0 = SDL_GetTicksNS();
   });
   S_.push_back(wait(2));
-  pad_stage(SDL_GAMEPAD_BUTTON_NORTH);  // loop
+  pad_stage(SDL_GAMEPAD_BUTTON_WEST);  // loop
   S_.push_back([this, probe, track] {
     MuseumProbe &P = *probe;
     track();
@@ -1392,7 +1393,7 @@ void App::group_steps<MuseumScreenSteps>() {
     if (museum_view_.playing >= 0 || museum_player_ || audio_.museum_queued() > 0)
       wrong(s_player, "the sound did NOT stop when the page was left");
     else note(s_player, "stopped when the page was left");
-    if (ui_->selection(Page::kTitle) != 6) wrong(s_entry, "back on the title menu, NOT on the Museum entry");
+    if (ui_->selection(Page::kTitle) != 3) wrong(s_entry, "back on the title menu, NOT on the Collection entry");
     else note(s_entry, "left by Esc to the title menu, on its entry");
   });
   pad_stage(SDL_GAMEPAD_BUTTON_SOUTH);

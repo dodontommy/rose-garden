@@ -56,14 +56,28 @@ void App::add_controls_steps() {
     });
     S_.push_back(wait(3));
   };
+  // Settings, its Controls page (whichever it opened on), then every key and button; and back to the menu it began at.
+  auto to_controls = [&] {
+    select_entry(4);  // Settings
+    press(SDL_SCANCODE_RETURN);
+    S_.push_back([this] {
+      if (ui_->page() == Page::kSettings && ui_->tab() == 2) return true;
+      if (st_->stage_frames % 4 == 0) {
+        push_key(window_, SDL_SCANCODE_E, true);
+        push_key(window_, SDL_SCANCODE_E, false);
+      }
+      return st_->stage_frames > 200;
+    });
+    S_.push_back(wait(4));
+    press(SDL_SCANCODE_RETURN);
+  };
   const int shot = bind_index(0, Act::kA), bomb = bind_index(0, Act::kB), rapid = bind_index(0, Act::kRapidA);
   auto keys_of = [this](int i) { return settings_.controls.bind[static_cast<size_t>(i)].keys; };
 
   // settings-controls: Controls from the pause menu. Player 1's Shot takes K (Enter, then the key); Rapid shot's
   // rate goes up a step (Left to its rate, Enter); Bomb takes A, player 2's Shot, and the page shows the two sharing
   // it; then Tab clears Bomb's key and X is bound again.
-  select_entry(5);  // Controls
-  S_.push_back(key(SDL_SCANCODE_RETURN));
+  to_controls();
   S_.push_back(wait(kSettle));
   select_entry(static_cast<int>(Act::kA));
   press(SDL_SCANCODE_RETURN);
@@ -219,6 +233,7 @@ void App::add_controls_steps() {
   });
 
   // rebind-persists (in play): K presses the game's shot input (PORT_D bit 4, low when pressed), Z no longer does.
+  press(SDL_SCANCODE_ESCAPE);  // Settings
   press(SDL_SCANCODE_ESCAPE);  // the pause menu
   S_.push_back(key(SDL_SCANCODE_ESCAPE));  // the game
   S_.push_back([this] { return mode_ == Mode::kGame; });
@@ -409,8 +424,7 @@ void App::add_controls_steps() {
 
   // Swap, then swap back, from the pause menu's Controls > System.
   press(SDL_SCANCODE_ESCAPE);
-  select_entry(5);
-  press(SDL_SCANCODE_RETURN);
+  to_controls();
   S_.push_back([this] {  // to System, from whichever of the page's tabs was open last
     if (ui_->controls_tab() == 2) return true;
     if (st_->stage_frames % 4 == 0) {
@@ -436,6 +450,7 @@ void App::add_controls_steps() {
                         disk.controls.pad_guid[0] == input_.pad_guid(0);
     return true;
   });
+  press(SDL_SCANCODE_ESCAPE);  // Settings
   press(SDL_SCANCODE_ESCAPE);  // the pause menu
   S_.push_back(key(SDL_SCANCODE_ESCAPE));  // the game
   S_.push_back([this] { return mode_ == Mode::kGame; });
@@ -485,10 +500,24 @@ void App::add_free_play_steps() {
     });
     S_.push_back(wait(3));
   };
-  // Title > Controls > System > Free-play coin on Start.
+  // Settings, its Controls page (whichever it opened on), then every key and button; and back to the menu it began at.
+  auto to_controls = [&] {
+    select_entry(4);  // Settings
+    press(SDL_SCANCODE_RETURN);
+    S_.push_back([this] {
+      if (ui_->page() == Page::kSettings && ui_->tab() == 2) return true;
+      if (st_->stage_frames % 4 == 0) {
+        push_key(window_, SDL_SCANCODE_E, true);
+        push_key(window_, SDL_SCANCODE_E, false);
+      }
+      return st_->stage_frames > 200;
+    });
+    S_.push_back(wait(4));
+    press(SDL_SCANCODE_RETURN);
+  };
+  // Title > Settings > Controls > System > Free-play coin on Start.
   press(SDL_SCANCODE_ESCAPE);  // the title menu
-  select_entry(4);
-  press(SDL_SCANCODE_RETURN);
+  to_controls();
   press(SDL_SCANCODE_E);
   press(SDL_SCANCODE_E);
   select_entry(kSystems + 1);  // the row after the system's bindings and Hold Start
@@ -499,6 +528,7 @@ void App::add_free_play_steps() {
     st_->ctl_shot = ui_->page() == Page::kControls && ui_->controls_tab() == 2 && shoot("controls-system.png", note);
     return true;
   });
+  press(SDL_SCANCODE_ESCAPE);  // Settings
   press(SDL_SCANCODE_ESCAPE);
   // Play once the board takes a coin, then Start alone (key 1), and the ship chosen with fire as the coin-start
   // scenario does.

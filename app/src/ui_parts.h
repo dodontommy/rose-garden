@@ -21,7 +21,7 @@ inline const std::string kWheelLetters =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -_.!?#$%&'()*+,/:;<=>@[\\]^`{|}~\"";
 
 enum Id {
-  kIdPlay, kIdPractice, kIdReplays, kIdSettings, kIdControls, kIdRecords, kIdMuseum, kIdGames, kIdQuit,
+  kIdPlay, kIdPractice, kIdReplays, kIdSettings, kIdCollection, kIdMore, kIdQuit,
   kIdResume, kIdSave, kIdLoad, kIdRestart, kIdQuitToMenu, kIdRestartReplay, kIdStopReplay, kIdWatchAgain,
   kIdBackToReplays, kIdRankOfReplay, kIdPracticeAgain, kIdPracticeChange, kIdTakeOverHere,
   kIdChallengeAgain, kIdChallengeProof, kIdChallengeBack,
@@ -39,8 +39,6 @@ enum Id {
   // Clips (app_clips.cpp): their length and size on the Game page; the pause menu's folder of screenshots and clips; a
   // replay's marks (one entry: start, end, then save) and their clearing.
   kIdClipLength, kIdClipSize, kIdMedia, kIdClipMark, kIdClipClear,
-  // The title menu's Shared runs (ui_board.cpp).
-  kIdBoard,
 };
 const S kClipSizeNames[3] = {S::kClipSizeBest, S::kClipSizeMid, S::kClipSizeShare};
 

@@ -1025,7 +1025,7 @@ void App::group_steps<ReplayScreenSteps>() {
 
   // replay-screen-start: back to the page, its marks offered, one chosen, the replay started there.
   press(SDL_SCANCODE_ESCAPE);
-  select_entry(7);  // Stop the replay (after Resume, Take over here, Restart, Mark start, Settings, Controls, Folder)
+  select_entry(6);  // Stop the replay (after Resume, Take over here, Restart, Mark start, Settings, Folder)
   press(SDL_SCANCODE_RETURN);
   S_.push_back(wait(20));
   S_.push_back([=, this] {

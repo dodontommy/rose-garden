@@ -89,6 +89,34 @@ void Ui::set_board_tab(int t) {
   if (t < 2) actions.push_back(Action::kBoardList);
 }
 
+void Ui::set_runs_tab(int t) {
+  t = ((t % 4) + 4) % 4;
+  const bool board = page() == Page::kBoard;
+  if (t == (board ? board_tab_ + 1 : 0)) return;
+  armed_ = Armed::kNone;
+  replay_menu_ = false;
+  if (t == 0) {  // the player's own: what the board was asked is let go
+    typing_ = 0;
+    actions.push_back(Action::kBoardLeave);
+    actions.push_back(Action::kListReplays);
+    stack_.back() = Page::kReplays;
+    page_t0_ = now_ - 0.3f;
+    return;
+  }
+  if (board) {
+    set_board_tab(t - 1);
+    return;
+  }
+  stack_.back() = Page::kBoard;  // the board is asked from here on, not before
+  page_t0_ = now_ - 0.3f;
+  board_tab_ = t - 1;
+  board_row_ = 0;
+  board_scroll_ = 0;
+  sel_anim_.erase(Page::kBoard);
+  typing_ = board_tab_ == 2 && device_ != Device::kPad ? 4 : 0;
+  actions.push_back(Action::kBoardOpen);
+}
+
 void Ui::board_open_typed() {
   const std::optional<std::string> code = board_code(board_code_);
   if (!code) {
@@ -200,9 +228,8 @@ void Ui::board_type_key(SDL_Scancode sc) {
 void Ui::board_nav(Nav n) {
   const BoardView *v = st_ ? &st_->board : nullptr;
   if (n == Nav::kPrevTab || n == Nav::kNextTab) {
-    const int before = board_tab_;
-    set_board_tab(board_tab_ + (n == Nav::kNextTab ? 1 : -1));
-    play(before == board_tab_ ? UiSound::kLocked : UiSound::kPage);
+    set_runs_tab(board_tab_ + 1 + (n == Nav::kNextTab ? 1 : -1));
+    play(UiSound::kPage);
     return;
   }
   if (board_tab_ == 2) {
@@ -567,8 +594,8 @@ void Ui::board_mouse_move(const Hit &h) {
 void Ui::board_mouse_down(const Hit &h) {
   switch (h.kind) {
     case kHitTab:
-      if (h.index != board_tab_) {
-        set_board_tab(h.index);
+      if (h.index != board_tab_ + 1) {
+        set_runs_tab(h.index);
         play(UiSound::kPage);
       }
       return;
@@ -742,15 +769,16 @@ void Ui::draw_field(const std::string &text, int caret, int cells, const SDL_FRe
 
 void Ui::draw_board(const UiState &st) {
   const float u = s_, W = static_cast<float>(W_);
-  draw_backdrop(0.22f);
-  draw_header(tr(S::kSharedRuns), 170 * u);
+  draw_backdrop_headed(0.22f);
+  draw_header(tr(S::kReplays), 170 * u);
   // The game it is for, small and gold at the header's right.
   if (st.game) {
     const std::string g = upper(japanese() ? st.game->title_ja : st.game->title_en);
     const float e = ease(t() / 0.5f), gw = type_width(g, Face::kSmall, 2, Weight::kBold, 19 * u);
     if (!tall_) type_mid(g, W - edge() - gw, 170 * u - 85 * u, Face::kSmall, 2, Weight::kBold, 19 * u, rgb(kGold, 0.9f * e));
   }
-  draw_tabs({tr(S::kSharedTop), tr(S::kSharedNewest), tr(S::kSharedEnterCode)}, board_tab_, std::round(250 * u), kHitTab);
+  draw_tabs({tr(S::kReplaysYours), tr(S::kSharedTop), tr(S::kSharedNewest), tr(S::kSharedEnterCode)}, board_tab_ + 1,
+            std::round(250 * u), kHitTab);
   const float top = tall_ ? std::round(tabs_bottom_ + 32 * u) : std::round(312 * u);
   if (board_tab_ == 2)
     draw_board_code(st, top);

@@ -461,6 +461,16 @@ class Ui {
   int museum_room() const { return museum_room_; }
   void set_museum_room(int room);
   int museum_sound() const { return museum_sound_; }
+  // The Collection: the museum's two rooms and the Records page as three tabs of one page, of the game whose menu it was
+  // opened from or of another whose ROM set is remembered.
+  const GameDesc *shelf_game() const { return shelf_ ? shelf_ : st_ ? st_->game : nullptr; }
+  int collection_tab() const { return page() == Page::kRecords ? 2 : museum_room_; }
+  void set_collection_tab(int t);
+  // Settings: the rows used seldom, behind the page's last row.
+  bool more() const { return more_; }
+  void set_more(bool on);
+  // The Replays page's list of what can be done with a replay besides watching it.
+  bool replay_menu() const { return replay_menu_; }
   void set_museum_sound(int i) { museum_sound_ = i; }  // the self-test: a row selected, nothing played
   struct MuseumShown {
     int picture = -1, frame = -1, zoom = 0, zoom_max = 1;
@@ -522,6 +532,8 @@ class Ui {
   // replays page's Share: the dialog's step, the name typed (Settings::share_name to begin with). typing() is 3 while
   // the name is typed and 4 while the code is; then the arrows, Page Up and Page Down stay the page's.
   int board_tab() const { return board_tab_; }
+  // The tabs of the Replays page: 0 the player's own, 1 to 3 the shared runs' (set_board_tab, one less).
+  void set_runs_tab(int t);
   void set_board_tab(int t);
   int board_list() const { return board_tab_ == 1 ? 1 : 0; }
   int board_row() const { return board_row_; }
@@ -556,6 +568,7 @@ class Ui {
     int index;
   };
   std::vector<Item> items(Page p) const;
+  std::vector<Item> items(Page p, bool more) const;  // `more`: the Settings page's rows behind its last one
   void activate(const Item &it);
   void adjust(const Item &it, int dir);
   int count(Page p) const;
@@ -566,6 +579,7 @@ class Ui {
 
   // Drawing (each page in a file of its own, ui_title.cpp, ui_settings.cpp...; what they share in ui_draw.cpp).
   void draw_backdrop(float dim);
+  void draw_backdrop_headed(float dim);  // the same, for a page whose heading has words at its right too
   void draw_title(const UiState &st);
   void draw_title_tall(const UiState &st);  // its upright layout
   void draw_session_note(const UiState &st);  // over the title menu (session_note)
@@ -653,6 +667,20 @@ class Ui {
   // The tabs of the two rooms, compact, at the left from x with their middle at cy: they leave the room beside them to
   // the picture. Returns the x after them.
   float museum_tabs(float x, float cy, float alpha);
+  std::vector<const GameDesc *> shelf_games() const;  // the games the Collection can show now
+  void shelf_next();                                  // the next of them
+  void draw_shelf(float alpha);                       // their names at the header's right, with the key
+  const GameDesc *shelf_ = nullptr;                   // null: the game at hand
+  bool more_ = false;
+  bool replay_menu_ = false;
+  int replay_menu_sel_ = 0;
+  float replay_menu_t0_ = 0;
+  void replay_menu_nav(Nav n);
+  void replay_menu_do(int id);
+  void draw_replay_menu();
+  // Where a line about a list stands: at the right of the tabs, or under them where they leave no room; returns the
+  // list's top.
+  float beside_tabs(float width, float &x, float &cy) const;
   bool museum_hidden_ = false;  // the interface put away by its key
   bool museum_over_ = false;    // the picture shown is larger than its stage (the interface goes sooner)
   int museum_laid_w_ = 0;       // the width the strip and the list were last laid out at
@@ -795,7 +823,7 @@ class Ui {
   bool gadget_bands() const;
   S place_name(int place) const;  // a gadget's place (0 off, 1 left or above, 2 right or below)
   // On an upright screen the line after the tabs (draw_tabs) and the title list's top, for what stands near them.
-  float tabs_bottom_ = 0, title_list_y_ = 0;
+  float tabs_bottom_ = 0, tabs_end_ = 0, title_list_y_ = 0;
 
   SDL_Renderer *r_;
   Text &text_;

@@ -14,6 +14,7 @@
 #include "app.h"
 #include "data_dir.h"
 #include "run_log.h"
+#include "utf8.h"
 
 namespace rg {
 namespace {
@@ -30,9 +31,11 @@ constexpr uint64_t kEarlyAfterNs = 2000000000ull;
 
 void App::museum_reset() {
   museum_stop();
+  museum_waits_ = false;
   museum_job_.cancel();
   museum_job_on_ = false;
-  if (museum_early_.valid()) museum_early_.wait();  // it reads museum_rom_
+  // A read of the sounds under way (its own copy of the ROM) ends by itself: letting go of it here would wait for it.
+  if (museum_early_.valid()) museum_let_go_.push_back(std::move(museum_early_));
   museum_early_ = {};
   for (MuseumView::Picture &p : museum_view_.pictures)
     for (SDL_Texture *t : p.frames)
@@ -47,27 +50,38 @@ void App::museum_reset() {
 }
 
 void App::museum_open() {
-  if (!game_ || !machine_) return;
-  if (museum_game_ == game_) {
+  const GameDesc *game = ui_->shelf_game();
+  if (!game || !game_ || !machine_) return;
+  if (museum_game_ == game) {
     // Made already, or being made; or its making put off when play began (museum_tick): begun again, from the start
     // (the job cannot be taken up where it stopped), the sounds read meanwhile kept.
-    if (museum_view_.has && !museum_job_on_ && !museum_view_.pictures_ready) {
-      museum_job_.start(*game_, machine_->roms(), game_dir(opt_.data, game_->id) / "cache");
-      museum_job_on_ = true;
-      museum_job_t0_ = SDL_GetTicksNS();
-      runlog::line(std::string("museum: its making begun again for ") + game_->title_en);
+    if (museum_view_.has && !museum_job_on_ && !museum_waits_ && !museum_view_.pictures_ready) {
+      museum_view_.failed = false;
+      museum_begin();
+      runlog::line(std::string("museum: its making begun again for ") + game->title_en);
     }
     return;
   }
   museum_reset();
-  museum_game_ = game_;
-  museum_view_.has = museum_recipe(*game_) != nullptr;
+  museum_game_ = game;
+  museum_view_.has = museum_recipe(*game) != nullptr;
   if (!museum_view_.has) return;
-  museum_rom_ = machine_->roms().sound;
-  museum_job_.start(*game_, machine_->roms(), game_dir(opt_.data, game_->id) / "cache");
-  museum_job_on_ = true;
+  museum_begin();
+  runlog::line(std::string("museum: opened for ") + game->title_en);
+}
+
+void App::museum_begin() {
   museum_job_t0_ = SDL_GetTicksNS();
-  runlog::line(std::string("museum: opened for ") + game_->title_en);
+  if (museum_game_ == game_)
+    museum_start(machine_->roms());
+  else
+    museum_waits_ = true;  // museum_tick reads its set
+}
+
+void App::museum_start(const ibara::Roms &roms) {
+  if (museum_rom_.empty()) museum_rom_ = roms.sound;
+  museum_job_.start(*museum_game_, roms, game_dir(opt_.data, museum_game_->id) / "cache");
+  museum_job_on_ = true;
 }
 
 void App::museum_sounds_shown(const std::vector<MuseumSound> &sounds) {
@@ -110,8 +124,37 @@ void App::museum_take(MuseumCatalogue cat) {
 }
 
 void App::museum_tick() {
-  // Not opened yet for this game: whether it has one at all (the title menu's entry, offered or not).
-  if (museum_game_ != game_ || !museum_game_) museum_view_.has = game_ && machine_ && museum_recipe(*game_) != nullptr;
+  // Not opened yet for this game: whether it has one at all.
+  if (!museum_game_) museum_view_.has = game_ && machine_ && museum_recipe(*game_) != nullptr;
+  if (museum_waits_ && mode_ != Mode::kMenu) museum_waits_ = false;  // put off for play, as the making below
+  if (museum_waits_ && !museum_load_.valid()) {
+    const auto kept = settings_.rom_set.find(museum_game_->id);
+    const std::filesystem::path path = path_from_utf8(kept == settings_.rom_set.end() ? std::string() : kept->second);
+    museum_load_for_ = museum_game_;
+    museum_load_ = std::async(std::launch::async, [game = museum_game_, path]() -> std::shared_ptr<const ibara::Roms> {
+      RomSetResult r = read_rom_set(path, game);
+      if (!r.problems.empty() || r.game != game) return nullptr;
+      const ibara::Game *machine_game = ibara::find_game(game->mame_set);
+      return std::make_shared<const ibara::Roms>(
+          ibara::Roms::from_files(std::move(r.files.data[0]), std::move(r.files.data[1]), std::move(r.files.data[2]),
+                                  r.files.data[3], machine_game ? *machine_game : ibara::game_ibara()));
+    });
+  }
+  if (museum_waits_ && SDL_GetTicksNS() - museum_job_t0_ >= kEarlyAfterNs) museum_view_.making = true;  // a slow disk
+  if (museum_load_.valid() && museum_load_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    const std::shared_ptr<const ibara::Roms> roms = museum_load_.get();
+    if (museum_waits_ && museum_load_for_ == museum_game_) {
+      museum_waits_ = false;
+      if (roms) {
+        museum_start(*roms);
+      } else {
+        museum_view_.failed = true;
+        museum_view_.making = false;
+        runlog::warn(std::string("museum: the ROM set of ") + museum_game_->title_en + " cannot be read");
+      }
+      poke();
+    }
+  }
   // Play begun (a credit, a replay) while the first visit's catalogue is still being made: its runs (a thread each,
   // flat out) would take the game's computer, and its pictures' textures be made in the middle of play. It stops; the
   // museum opened again begins it again (museum_open). (The sounds' read, a few seconds and with no way to stop it,
@@ -138,12 +181,13 @@ void App::museum_tick() {
         // Not in the cache: the first visit. The sounds on a thread of their own meanwhile.
         museum_view_.making = true;
         if (!museum_early_.valid() && !museum_view_.sounds_ready && museum_game_)
-          museum_early_ = std::async(std::launch::async, [game = museum_game_, &rom = museum_rom_] {
+          museum_early_ = std::async(std::launch::async, [game = museum_game_, rom = museum_rom_] {
             return museum_sounds(*game, rom);
           });
       }
     }
   }
+  std::erase_if(museum_let_go_, [](auto &f) { return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
   if (museum_early_.valid() && museum_early_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     std::vector<MuseumSound> early = museum_early_.get();
     if (!museum_view_.sounds_ready && !early.empty()) {
@@ -152,8 +196,8 @@ void App::museum_tick() {
       poke();
     }
   }
-  // The museum's sound is heard in the museum alone.
-  if (museum_player_ && (mode_ != Mode::kMenu || ui_->page() != Page::kMuseum)) museum_stop();
+  // The museum's sound is heard in the Collection alone, its records too.
+  if (museum_player_ && (mode_ != Mode::kMenu || (ui_->page() != Page::kMuseum && ui_->page() != Page::kRecords))) museum_stop();
   if (museum_player_) museum_feed();
 }
 

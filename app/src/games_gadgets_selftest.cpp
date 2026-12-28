@@ -945,7 +945,7 @@ void App::add_games_gadget_steps() {
   fast(false);
   S_.push_back(key(SDL_SCANCODE_ESCAPE));
   S_.push_back(wait(6));
-  select_entry(7);  // Quit to menu
+  select_entry(6);  // Quit to menu
   S_.push_back([this] {
     g.driving = false;
     push_key(window_, SDL_SCANCODE_RETURN, true);
@@ -1025,6 +1025,10 @@ void App::add_games_gadget_steps() {
       push_key(window_, SDL_SCANCODE_E, false);
     }
     return false;
+  });
+  S_.push_back([this] {
+    ui_->set_more(true);  // the rows behind the page's last
+    return true;
   });
   S_.push_back(wait(48));
   S_.push_back([this, look, save, name, pink] {

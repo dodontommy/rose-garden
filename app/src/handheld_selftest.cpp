@@ -139,7 +139,10 @@ void App::group_steps<HandheldSteps>() {
       case Page::kSettings: return ui_->tab();
       case Page::kControls: return ui_->controls_tab();
       case Page::kPractice: return ui_->practice_tab();
-      case Page::kBoard: return ui_->board_tab();
+      case Page::kReplays:
+      case Page::kBoard: return ui_->page() == Page::kBoard ? ui_->board_tab() + 1 : 0;
+      case Page::kMuseum:
+      case Page::kRecords: return ui_->collection_tab();
       default: return -1;
     }
   };
@@ -275,7 +278,8 @@ void App::group_steps<HandheldSteps>() {
   to_title();
 
   // Shared runs: a code's letter with the wheel, taken out with X.
-  open_entry(Page::kBoard);
+  open_entry(Page::kReplays);
+  press(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
   press(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
   press(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
   // (What was typed there before stays, the caret after it: the wheel's letter is added at the end.)

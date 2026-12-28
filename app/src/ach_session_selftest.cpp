@@ -665,8 +665,10 @@ void App::add_session_steps() {
         }
         return true;
       });
-      select_entry(5);  // Records
+      select_entry(3);  // Collection
       S_.push_back(key(SDL_SCANCODE_RETURN));
+      S_.push_back(wait(6));
+      S_.push_back(key(SDL_SCANCODE_Q));  // round to its last tab, Records
       S_.push_back(wait(60));
       S_.push_back([=, this] {
         const RecordsView v = ach_.view(game_id());
@@ -681,10 +683,11 @@ void App::add_session_steps() {
           const std::string w = words(lang, true);
           const std::string missing = text_.missing_glyphs(w, Weight::kRegular);
           set_language(keep);
-          // The note's lines, in order: what they set together is the words (spaces at the breaks aside).
+          // The note's lines, in order: what they set together is the words (spaces at the breaks aside; not
+          // the games' names at the page's top).
           std::string joined;
           for (const InkBox &b : boxes)
-            if (b.text.size() > 6 && w.find(b.text) != std::string::npos) joined += b.text;
+            if (b.ink.y > 200 && b.text.size() > 6 && w.find(b.text) != std::string::npos) joined += b.text;
           auto bare = [](std::string s) {
             s.erase(std::remove(s.begin(), s.end(), ' '), s.end());
             return s;
@@ -769,7 +772,7 @@ void App::add_session_steps() {
     // Back to its title menu: the pause menu's Quit to menu.
     S_.push_back(key(SDL_SCANCODE_ESCAPE));
     S_.push_back(wait(6));
-    select_entry(7);
+    select_entry(6);
     S_.push_back(key(SDL_SCANCODE_RETURN));
     S_.push_back([this] { return (mode_ == Mode::kMenu && ui_->page() == Page::kTitle) || st_->stage_frames > 600; });
     S_.push_back(wait(20));

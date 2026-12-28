@@ -227,7 +227,7 @@ void Ui::draw_settings(const UiState &st) {
   else
     draw_backdrop(0.18f);
   const float left = std::round(140 * u);
-  draw_header(tr(S::kSettings), 170 * u);
+  draw_header(tr(more_ ? S::kMore : S::kSettings), 170 * u);
   {
     std::vector<std::string> names;
     for (const S tab : kTabs) names.push_back(tr(tab));

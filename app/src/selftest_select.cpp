@@ -36,9 +36,9 @@ namespace {
 using namespace selftest;
 
 constexpr int kSettle = 48;  // loops for a page's motion to settle before its picture
-constexpr const char *kSteps[] = {"title-games-entry", "start-args-open-select", "cards-even", "game-data-covers-cards",
+constexpr const char *kSteps[] = {"title-games-entry", "collection-other-games", "start-args-open-select", "cards-even", "game-data-covers-cards",
                                   "start-args-bad-set-said"};
-constexpr int kGamesEntry = 8, kQuitEntry = 9;  // the title menu's last two entries
+constexpr int kQuitEntry = 5;  // the title menu's last entry
 // How far Black Label's picture is from Ibara's at the least, as the player sees them: the mean difference of their
 // colours, 0 to 255 a channel, over a grid of blocks. The two framed cards the games keep themselves, which look like
 // one card in two tints, are 16 apart (docs/notes/findings.md, "The game select's cards").
@@ -509,26 +509,24 @@ void App::add_select_steps() {
       bool title = false, placed = false, forgotten = false, select = false, chosen = false;
     };
     auto seen = std::make_shared<Seen>();
-    select(Page::kTitle, kGamesEntry, SDL_SCANCODE_UP, SDL_SCANCODE_DOWN);
+    select(Page::kTitle, kQuitEntry, SDL_SCANCODE_UP, SDL_SCANCODE_DOWN);
     S_.push_back(wait(24));
     S_.push_back([=, this, &g] {
       const std::string file = i ? std::string("title-games-entry-") + g.id + ".png" : "title-games-entry.png";
       if (i == 0) sized(1280, 720, "title-games-entry-1280x720.png");  // for a person to look at
       const Sized s = sized(1920, 1080, file);
       seen->title = mode_ == Mode::kMenu && ui_->page() == Page::kTitle && game_ == &g && s.wrote;
-      seen->forgotten = ui_->selection(Page::kTitle) == kGamesEntry && settings_.title_index == 0;
-      // Games directly above Quit, and nothing of the list below it or over the keys. The column under the logo holds
+      seen->forgotten = ui_->selection(Page::kTitle) == kQuitEntry && settings_.title_index == 0;
+      // Quit last, and nothing of the list below it or over the keys; the way back to the games on the keys' line. The column under the logo holds
       // the menu's entries and nothing else; each entry after Play is in it (Play is at its top edge, in or out).
-      const S entries[] = {S::kPractice, S::kReplays, S::kSettings,    S::kControls, S::kRecords,
-                           S::kMuseum,   S::kSharedRuns, S::kGamesKey, S::kQuit};
+      const S entries[] = {S::kPractice, S::kReplays, S::kCollection, S::kSettings, S::kQuit};
       std::vector<const InkBox *> column;
-      const InkBox *games_box = nullptr, *quit_box = nullptr;
+      const InkBox *quit_box = nullptr;
       bool only_entries = true;
       size_t found = 0;
       for (const InkBox &b : s.boxes) {
         if (b.ink.x > 800 || b.ink.y < 340 || b.ink.y > 985) continue;
         column.push_back(&b);
-        if (b.text == tr(S::kGamesKey)) games_box = &b;
         if (b.text == tr(S::kQuit)) quit_box = &b;
         bool entry = b.text == tr(S::kPlay);
         for (const S e : entries) entry = entry || b.text == tr(e);
@@ -536,15 +534,17 @@ void App::add_select_steps() {
       }
       for (const S e : entries)
         found += std::any_of(column.begin(), column.end(), [&](const InkBox *b) { return b->text == tr(e); });
-      bool between = false;
-      for (const InkBox *b : column)
-        between = between || (games_box && quit_box && b->ink.y > games_box->ink.y && b->ink.y < quit_box->ink.y);
-      seen->placed = games_box && quit_box && games_box->ink.y < quit_box->ink.y && !between && only_entries &&
+      bool below = false;
+      for (const InkBox *b : column) below = below || (quit_box && b->ink.y > quit_box->ink.y);
+      const bool way_back = std::any_of(s.boxes.begin(), s.boxes.end(), [&](const InkBox &b) {
+        return b.ink.y > 985 && (b.text == tr(S::kGamesKey) || b.text == upper(tr(S::kGamesKey)));
+      });
+      seen->placed = quit_box && !below && way_back && only_entries &&
                      found == std::size(entries) && column.size() <= std::size(entries) + 1 &&
                      quit_box->ink.y + quit_box->ink.h < 985;
       return true;
     });
-    press(SDL_SCANCODE_RETURN);
+    press(SDL_SCANCODE_ESCAPE);
     S_.push_back(wait(kSettle));
     S_.push_back([=, this, &g] {
       seen->select = mode_ == Mode::kMenu && ui_->page() == Page::kGameSelect && ui_->depth() == 1 && !quit_;
@@ -673,12 +673,70 @@ void App::add_select_steps() {
       g_sel.menus_ok = (i == 0 || g_sel.menus_ok) && here;
       g_sel.menus_note += std::string(i ? "; " : "") + g.title_en + "'s title menu: Games " +
                           (!seen->title    ? "NOT SEEN (not its title menu)"
-                           : seen->placed ? "directly above Quit"
+                           : seen->placed ? "ended by Quit, the way to the games on the keys' line"
                                           : "NOT directly above Quit in a list clear of the keys") +
                           (seen->forgotten ? "" : ", REMEMBERED as the entry to start on") +
                           (seen->select ? ", opened the game select" : ", did NOT open the game select") +
                           (seen->chosen ? " on its card" : " NOT on its card") +
                           (back ? ", Back returned to its menu" : ", Back did NOT return to its menu");
+      return true;
+    });
+  }
+  // collection-other-games: from the last game's title menu, the Collection turned to the others without leaving it.
+  {
+    struct Other {
+      bool started = false, one = false;
+      std::string note;
+    };
+    auto o = std::make_shared<Other>();
+    const GameDesc *own = &games().back(), *first = &games()[0], *second = &games()[1];
+    select(Page::kTitle, 3, SDL_SCANCODE_UP, SDL_SCANCODE_DOWN);
+    press(SDL_SCANCODE_RETURN);
+    press(SDL_SCANCODE_TAB);  // the first game (round from the last), and on at once to the second
+    press(SDL_SCANCODE_TAB);
+    auto made = [this](const GameDesc *g) {
+      return museum_game_ == g && museum_view_.pictures_ready && museum_view_.sounds_ready && !museum_view_.failed;
+    };
+    S_.push_back([this, made, second] { return made(second) || museum_view_.failed || st_->stage_waited(200); });
+    S_.push_back(wait(kSettle));
+    S_.push_back([=, this] {
+      const Sized s = sized(1920, 1080, "collection-other-games.png");
+      sized(1080, 1920, "collection-other-games-upright.png");
+      sized(1280, 720, "collection-other-games-1280x720.png");
+      const std::filesystem::path cache = game_dir(opt_.data, second->id) / "cache";
+      o->one = made(second) && ui_->page() == Page::kMuseum && ui_->shelf_game() == second && game_ == own && s.wrote &&
+               !museum_view_.pictures.empty() && std::filesystem::exists(cache);
+      const std::vector<std::string> trouble = selftest::ink_problems(s.boxes, s.w, s.h);
+      // The page's words stand when the pictures come, however long they took.
+      const bool words = std::any_of(s.boxes.begin(), s.boxes.end(), [](const InkBox &b) { return b.text == tr(S::kCollection); }) &&
+                         std::any_of(s.boxes.begin(), s.boxes.end(), [](const InkBox &b) { return b.text == tr(S::kRecords); });
+      o->one = o->one && trouble.empty() && words;
+      o->note = std::string(words ? "" : "the page's words NOT there; ") + std::string(second->title_en) + "'s museum " + (o->one ? "shown" : "NOT shown as it should be") + " from " +
+                own->title_en + "'s menu, past " + first->title_en + "'s, whose set was still being read (" +
+                std::to_string(museum_view_.pictures.size()) + " pictures, " + std::to_string(museum_view_.sounds.size()) +
+                " sounds)" + (trouble.empty() ? "" : ": " + trouble.front());
+      return true;
+    });
+    press(SDL_SCANCODE_Q);  // round to Records
+    S_.push_back(wait(kSettle));
+    S_.push_back([=, this] {
+      const Sized s = sized(1920, 1080, "collection-other-games-records.png");
+      sized(1080, 1920, "collection-other-games-records-upright.png");
+      const RecordsView want = ach_.view(second->id), shown = ui_state().records;
+      bool same = want.achievements.size() == shown.achievements.size() && !want.achievements.empty();
+      for (size_t i = 0; same && i < want.achievements.size(); ++i) same = want.achievements[i].title == shown.achievements[i].title;
+      const std::vector<std::string> trouble = selftest::ink_problems(s.boxes, s.w, s.h);
+      const bool ok = ui_->page() == Page::kRecords && ui_->shelf_game() == second && same && s.wrote && trouble.empty();
+      o->one = o->one && ok;
+      o->note += std::string("; its records ") + (ok ? "beside it" : "NOT shown") + (trouble.empty() ? "" : ": " + trouble.front());
+      return true;
+    });
+    press(SDL_SCANCODE_ESCAPE);
+    S_.push_back(wait(kSettle));
+    S_.push_back([=, this] {
+      const bool back = ui_->page() == Page::kTitle && game_ == own && machine_ && ui_->selection(Page::kTitle) == 3;
+      step("collection-other-games", o->one && back, "collection-other-games.png",
+           o->note + (back ? "; Back to the menu it was opened from, its game still at hand" : "; Back did NOT return to its menu"));
       return true;
     });
   }

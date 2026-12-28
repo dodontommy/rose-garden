@@ -665,7 +665,7 @@ void App::group_steps<GhostScreenSteps>() {
     return false;
   });
   S_.push_back([this] {
-    ui_->set_selection(Page::kSettings, 3);  // Ghost
+    ui_->set_selection(Page::kSettings, 2);  // Ghost
     return true;
   });
   auto file = std::make_shared<std::string>();
@@ -1060,7 +1060,7 @@ void App::group_steps<GhostScreenSteps>() {
   auto note_clear = [](const std::vector<InkBox> &ws, const std::string &toast, std::string &said) {
     const InkBox *key = nullptr;
     for (const InkBox &b : ws)
-      if (b.text == tr(S::kSaveAsGhost) || b.text == upper(tr(S::kSaveAsGhost))) key = &b;
+      if (b.text == tr(S::kMore) || b.text == upper(tr(S::kMore))) key = &b;
     // Its lines: words of the note (six letters or more, so that no stray short word elsewhere counts) near the keys'
     // line; any of them drawn elsewhere makes the joined lines fall short of the note.
     std::vector<const InkBox *> mine;
@@ -1095,18 +1095,17 @@ void App::group_steps<GhostScreenSteps>() {
            (over ? ", " + said : ", over no other word");
     return on_line && !over;
   };
-  // E on the replays page, as the player presses it: Save as a ghost.
-  auto press_save = [this] {
-    SDL_Event ev{};
-    for (const bool down : {true, false}) {
-      ev.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
-      ev.key.timestamp = SDL_GetTicksNS();
-      ev.key.windowID = SDL_GetWindowID(window_);
-      ev.key.scancode = SDL_SCANCODE_E;
-      ev.key.key = SDL_GetKeyFromScancode(SDL_SCANCODE_E, SDL_KMOD_NONE, false);
-      ev.key.mod = SDL_KMOD_NONE;
-      ev.key.down = down;
-      SDL_PushEvent(&ev);
+  // The replays page's list, as the player opens it (Tab): Save as a ghost, its second line.
+  auto list_shown = std::make_shared<bool>(false);
+  auto press_save = [=, this] {
+    render();  // the page told of the replays before it is asked for one's list
+    ui_->nav(Nav::kAlt, Device::kKeyboard);
+    ui_frames_ += 60;
+    bool drawn = false;
+    *list_shown = said_words(picture(std::string("ghost-screen-replays-list-") + g.game->step + ".png", drawn), tr(S::kSaveAsGhost)) && drawn;
+    for (const SDL_Scancode sc : {SDL_SCANCODE_DOWN, SDL_SCANCODE_RETURN}) {
+      push_key(window_, sc, true);
+      push_key(window_, sc, false);
     }
   };
   S_.push_back([=, this] {
@@ -1141,12 +1140,12 @@ void App::group_steps<GhostScreenSteps>() {
     bool wrote = false;
     const std::string shot = std::string("ghost-screen-replays-") + g.game->step + ".png";
     const std::vector<InkBox> words = picture(shot, wrote);
-    const bool key_shown = said_words(words, tr(S::kSaveAsGhost));
+    const bool key_shown = *list_shown;
     const bool saved = !st_->ghost_saved_to.empty() && st_->ghost_saved_to == *saved_to && live &&
                        read_file(*saved_to) == read_file(ghost_file(live->file)) && !read_file(*saved_to).empty();
     ok = ok && key_shown && saved && wrote && ui_->page() == Page::kReplays;
     note += std::string("; the replays page ") + (key_shown ? "offers \"" + std::string(tr(S::kSaveAsGhost)) + "\"" : "does NOT offer Save as a ghost") +
-            (saved ? ", and its key wrote the credit's track where the picker said" : ", its key did NOT write the track where the picker said");
+            (saved ? ", which wrote the credit's track where the picker said" : ", which did NOT write the track where the picker said");
     // The page's notes: the short one ("Ghost saved: ..."); the longest a save can say comes next.
     std::string short_said;
     const bool short_ok = note_clear(words, format(tr(S::kGhostSaved), {saved_to->filename().string()}), short_said);

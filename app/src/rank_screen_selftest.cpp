@@ -24,7 +24,7 @@
 //                              be continued), Enter again: the credit is kept as a replay,
 //                              which runs on to three seconds before the moment; the frame there is that one, and work RAM's
 //                              rank there and at the moment is what the credit had (read after every frame of it);
-//   rank-screen-from-replays   the replays page, the pad's X on that replay: the page from the files kept beside it,
+//   rank-screen-from-replays   the replays page, its list by the pad on that replay: the page from the files kept beside it,
 //                              the story as the board told it when the moment was chosen;
 //   rank-screen-seek-back      Enter on its latest moment, and Back while the replay runs on to it: stopped, the
 //                              replays page again;
@@ -657,7 +657,7 @@ void App::add_rank_screen_steps() {
                (at < g.live_rank.size() ? hex32(g.live_rank[at]) : "?") + ")");
       return true;
     });
-    // rank-screen-from-replays: the replays page, the pad's X on the credit just kept.
+    // rank-screen-from-replays: the replays page, its list by the pad on the credit just kept.
     S_.push_back([this] {
       stop_replay();  // the title menu, the replays page over it
       return true;
@@ -668,12 +668,16 @@ void App::add_rank_screen_steps() {
       for (size_t i = 0; i < replays_.size(); ++i)
         if (replays_[i].file == last_replay_) at = static_cast<int>(i);
       ui_->set_selection(Page::kReplays, at);
-      if (st_->pad) SDL_SetJoystickVirtualButton(st_->pad, SDL_GAMEPAD_BUTTON_WEST, true);
+      render();
+      ui_->nav(Nav::kAlt, Device::kPad);  // its list, down to The rank's story
+      ui_->nav(Nav::kDown, Device::kPad);
+      ui_->nav(Nav::kDown, Device::kPad);
+      if (st_->pad) SDL_SetJoystickVirtualButton(st_->pad, SDL_GAMEPAD_BUTTON_SOUTH, true);
       return true;
     });
     S_.push_back(wait(3));
     S_.push_back([this] {
-      if (st_->pad) SDL_SetJoystickVirtualButton(st_->pad, SDL_GAMEPAD_BUTTON_WEST, false);
+      if (st_->pad) SDL_SetJoystickVirtualButton(st_->pad, SDL_GAMEPAD_BUTTON_SOUTH, false);
       return true;
     });
     S_.push_back(wait(5));
@@ -774,13 +778,17 @@ void App::add_rank_screen_steps() {
       refresh_replays();
       for (size_t i = 0; i < replays_.size(); ++i)
         if (replays_[i].file == gt.credit[2].file) ui_->set_selection(Page::kReplays, static_cast<int>(i));
-      if (st_->pad) SDL_SetJoystickVirtualButton(st_->pad, SDL_GAMEPAD_BUTTON_WEST, true);
+      render();
+      ui_->nav(Nav::kAlt, Device::kPad);  // its list, down to The rank's story
+      ui_->nav(Nav::kDown, Device::kPad);
+      ui_->nav(Nav::kDown, Device::kPad);
+      if (st_->pad) SDL_SetJoystickVirtualButton(st_->pad, SDL_GAMEPAD_BUTTON_SOUTH, true);
       return true;
     });
     S_.push_back(wait(3));
     auto reading = std::make_shared<bool>(false);
     S_.push_back([this, reading] {
-      if (st_->pad) SDL_SetJoystickVirtualButton(st_->pad, SDL_GAMEPAD_BUTTON_WEST, false);
+      if (st_->pad) SDL_SetJoystickVirtualButton(st_->pad, SDL_GAMEPAD_BUTTON_SOUTH, false);
       *reading = rank_.job.valid();
       if (*reading) {
         Look p;
@@ -809,7 +817,9 @@ void App::add_rank_screen_steps() {
            std::string(*reading ? "told again on a worker thread, its progress drawn" : "NOT told on a worker thread") +
                "; " + (same ? "the same story and marks as the board told" : "NOT the story and marks the board told") +
                "; " + (written ? "both written beside the replay again" : "NOT written again") +
-               (rank_.problem.empty() ? "" : "; " + rank_.problem));
+               (rank_.problem.empty() ? "" : "; " + rank_.problem) +
+               (rank_.replay == gt.credit[2].file ? "" : "; of ANOTHER replay, " + path_to_utf8(rank_.replay.filename()) + ", not " +
+                                                             path_to_utf8(gt.credit[2].file.filename())));
       return true;
     });
     S_.push_back(key(SDL_SCANCODE_ESCAPE));

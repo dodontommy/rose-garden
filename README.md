@@ -53,10 +53,10 @@ the sets for the games you own.
 | | |
 |:---:|:---:|
 | <img src="docs/images/games.jpg" alt="Game select" width="420"><br><sub>One card per game</sub> | <img src="docs/images/play-gadgets.jpg" alt="Ibara in play with gadgets" width="420"><br><sub>Ibara, with gadgets beside the playfield</sub> |
-| <img src="docs/images/museum.jpg" alt="The museum" width="420"><br><sub>The museum: each game's pictures and music</sub> | <img src="docs/images/black-label.jpg" alt="Ibara Kuro Black Label in play" width="420"><br><sub>Ibara Kuro Black Label</sub> |
+| <img src="docs/images/museum.jpg" alt="The Collection page's pictures" width="420"><br><sub>Collection: each game's pictures, music and records</sub> | <img src="docs/images/black-label.jpg" alt="Ibara Kuro Black Label in play" width="420"><br><sub>Ibara Kuro Black Label</sub> |
 | <img src="docs/images/pink-title.jpg" alt="Pink Sweets title menu" width="420"><br><sub>Each game has its own menus</sub> | <img src="docs/images/pink-sweets.jpg" alt="Pink Sweets in play" width="420"><br><sub>Pink Sweets: Ibara Sorekara</sub> |
 | <img src="docs/images/practice.jpg" alt="The Practice page" width="420"><br><sub>Practice: take over one of your own runs</sub> | <img src="docs/images/replay-bar.jpg" alt="A replay with its bar of moments" width="420"><br><sub>Any moment of a replay at a press; enemy bullets outlined</sub> |
-| <img src="docs/images/shared-runs.jpg" alt="Shared runs" width="420"><br><sub>Shared runs (made-up names)</sub> | <img src="docs/images/records.jpg" alt="Records" width="420"><br><sub>Achievements and leaderboards</sub> |
+| <img src="docs/images/shared-runs.jpg" alt="The Replays page's top scores" width="420"><br><sub>Replays: runs other players shared (made-up names)</sub> | <img src="docs/images/records.jpg" alt="The Collection page's records" width="420"><br><sub>Achievements and leaderboards, in Collection</sub> |
 
 The menus are set in the games' own lettering and built from art taken from your ROM set when the program runs.
 None of it is stored in this repository beyond these screenshots. The play pictures were taken by the program's
@@ -79,7 +79,7 @@ fast-forwarded self-test, so their speed readout is above 60.
 - Enemy bullets can be outlined or recoloured (off by default). Only the picture changes.
 - Run-ahead (off by default) shows the game's answer to a press 1 or 2 frames sooner, as far as the computer keeps
   full speed. The credit is the same, frame for frame.
-- The museum: each game's pictures and music, made from your ROM set.
+- The Collection: each game's pictures and music, made from your ROM set, and your achievements and best scores.
 - Save states with ten slots. Fast-forward, slow motion and frame advance. Credits that use them, or a loaded
   state, are marked *Casual*.
 - Full rebinding for keyboard and two pads, with rapid fire; import and export of MAME's score file; English and
@@ -99,7 +99,7 @@ fast-forwarded self-test, so their speed readout is above 60.
 
 **Shared runs**
 - An online board of replays for each game: top scores and newest, to watch, race or practise from. Share one of
-  yours from the replays page and it gets a code of eight letters and digits; the first share says what is sent
+  yours from the Replays page and it gets a code of eight letters and digits; the first share says what is sent
   (below). A run is listed once the board has played it through on Rose Garden to the same end and score, as a plain
   credit on the game's own settings; the check proves the score, not the hands. Remove your own from the replays
   page.
@@ -192,13 +192,13 @@ Rose Garden is not affiliated with or endorsed by Cave. Ibara and Pink Sweets ar
 
 - **The update check**: one request to GitHub for the newest release, at each start and when you choose Check for
   updates now. Settings > System turns it off; under RecompLauncher it is not made.
-- **The replay board**, only when you open Shared runs, share a run or remove one of yours. Each time it first reads
-  the board's address (`board.json` here). Opening asks the board for its lists or a run, carrying only the program's
-  name and version. Sharing sends what the Share page lists: every button press of the run from power-on; the board's
-  clock at power-on, which is the date and time, to the second, that the game was started on your computer; the
-  board's memory at power-on (the game's settings and its score table, initials and all); the score and stage; the
-  name you choose and the program's version. No file name, folder or name of your computer. Removing sends the run's
-  code and the key kept for it in your data folder.
+- **The replay board**, only when you turn to the shared runs (Replays), share a run or remove one of yours. Each
+  time it first reads the board's address (`board.json` here). Opening asks the board for its lists or a run,
+  carrying only the program's name and version. Sharing sends what the Share page lists: every button press of the
+  run from power-on; the board's clock at power-on, which is the date and time, to the second, that the game was
+  started on your computer; the board's memory at power-on (the game's settings and its score table, initials and
+  all); the score and stage; the name you choose and the program's version. No file name, folder or name of your
+  computer. Removing sends the run's code and the key kept for it in your data folder.
 
 Nothing else is sent. Achievements and scores go only to RecompLauncher, when it started the game.
 

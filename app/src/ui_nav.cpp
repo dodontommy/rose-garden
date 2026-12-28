@@ -179,14 +179,6 @@ void Ui::activate(const Item &it) {
   }
   switch (it.id) {
     case kIdPlay: play(UiSound::kConfirm); actions.push_back(Action::kPlay); return;
-    case kIdGames:  // the level above, as Back goes to it
-      play(UiSound::kConfirm);
-      if (stack_.size() > 1)
-        stack_.pop_back();
-      else
-        open(Page::kGameSelect);
-      page_t0_ = now_;
-      return;
     case kIdQuit: play(UiSound::kConfirm); actions.push_back(Action::kQuit); return;
     case kIdResume: play(UiSound::kConfirm); actions.push_back(Action::kResume); return;
     case kIdRestart: play(UiSound::kConfirm); actions.push_back(Action::kRestartCredit); return;
@@ -202,23 +194,15 @@ void Ui::activate(const Item &it) {
       actions.push_back(Action::kListReplays);
       push(Page::kReplays);
       return;
-    case kIdRecords:
+    case kIdCollection:  // of the game at hand
       play(UiSound::kConfirm);
-      push(Page::kRecords);
-      return;
-    case kIdMuseum:
-      play(UiSound::kConfirm);
+      shelf_ = nullptr;
       actions.push_back(Action::kMuseumOpen);
       push(Page::kMuseum);
       return;
-    case kIdBoard:  // the board is asked from here on, not before
+    case kIdMore:
       play(UiSound::kConfirm);
-      board_row_ = 0;
-      board_scroll_ = 0;
-      sel_anim_.erase(Page::kBoard);
-      typing_ = board_tab_ == 2 && device_ != Device::kPad ? 4 : 0;
-      actions.push_back(Action::kBoardOpen);
-      push(Page::kBoard);
+      set_more(true);
       return;
     case kIdPractice:
       play(UiSound::kConfirm);
@@ -252,10 +236,8 @@ void Ui::activate(const Item &it) {
     case kIdSettings:
       play(UiSound::kConfirm);
       tab_ = std::clamp(set_.settings_tab, 0, 5);
-      if (tab_ == 2) tab_ = 1;
       push(Page::kSettings);
       return;
-    case kIdControls:
     case kIdRebind:
       play(UiSound::kConfirm);
       push(Page::kControls);
@@ -570,6 +552,16 @@ void Ui::mouse_move(float x, float y) {
     museum_wake();  // the mouse brings the interface over the pictures back
     device_ = Device::kMouse;
   }
+  if (replay_menu_ && page() == Page::kReplays) {
+    device_ = Device::kMouse;
+    for (const Hit &h : hits_)
+      if (h.kind == 18 && inside(h.r, x, y) && h.index != replay_menu_sel_) {
+        replay_menu_sel_ = h.index;
+        armed_ = Armed::kNone;
+        play(UiSound::kMove);
+      }
+    return;
+  }
   for (const Hit &h : hits_) {
     if (!inside(h.r, x, y)) continue;
     device_ = Device::kMouse;
@@ -675,6 +667,20 @@ void Ui::mouse_down(float x, float y, int button) {
     return;
   }
   if (button != SDL_BUTTON_LEFT) return;
+  if (replay_menu_ && page() == Page::kReplays) {  // a line of the list over the page, a key; beside it closes it
+    for (const Hit &h : hits_) {
+      if ((h.kind != 18 && h.kind != 4) || !inside(h.r, x, y)) continue;
+      if (h.kind == 18) {
+        replay_menu_sel_ = h.index;
+        replay_menu_nav(Nav::kConfirm);
+      } else {
+        nav(static_cast<Nav>(h.index), Device::kMouse);
+      }
+      return;
+    }
+    replay_menu_nav(Nav::kBack);
+    return;
+  }
   // A control inside a row (a chevron, a slider's track, a key) before the row itself.
   std::vector<Hit> order;
   for (const Hit &h : hits_)
@@ -766,6 +772,10 @@ void Ui::mouse_down(float x, float y, int button) {
       case 1:
         if (p == Page::kControls)
           set_controls_tab(h.index);
+        else if (p == Page::kReplays)
+          set_runs_tab(h.index);
+        else if (p == Page::kRecords)
+          set_collection_tab(h.index);
         else if (p == Page::kStates)
           set_states_saving(h.index == 0);
         else
@@ -800,6 +810,7 @@ void Ui::mouse_down(float x, float y, int button) {
       case 12:                                 // and a mark on its line
         start_step(h.index - (start_for_ == selection(Page::kReplays) ? start_choice_ : 0));
         break;
+      case 19: nav(Nav::kAlt, Device::kMouse); break;  // the Collection's games
       case 8:  // a card's Game data button
         sel_[Page::kGameSelect] = h.index;
         nav(Nav::kAlt, Device::kMouse);

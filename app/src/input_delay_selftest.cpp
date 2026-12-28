@@ -835,7 +835,7 @@ void App::add_input_delay_steps() {
     return true;
   });
   S_.push_back(wait(10));
-  select_entry(2);  // Run-ahead
+  select_entry(1);  // Run-ahead
   S_.push_back(key(SDL_SCANCODE_RIGHT));
   S_.push_back(wait(6));
   S_.push_back(key(SDL_SCANCODE_RIGHT));

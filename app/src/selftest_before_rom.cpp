@@ -755,8 +755,18 @@ void App::add_hold_start_steps() {
   // Turned off on the Controls page, in the row under the pause menu's own buttons: Start is the game's as pressed.
   auto to_row = [&] {
     press(SDL_SCANCODE_ESCAPE);
-    for (const auto &[page, entry] : {std::pair{Page::kPause, 5}, std::pair{Page::kControls, static_cast<int>(Sys::kPause) + 1}}) {
+    for (const auto &[page, entry] : {std::pair{Page::kPause, 4}, std::pair{Page::kControls, static_cast<int>(Sys::kPause) + 1}}) {
       if (page == Page::kControls) {
+        press(SDL_SCANCODE_RETURN);  // Settings: its Controls page, whichever it opened on, then every key and button
+        S_.push_back([this] {
+          if (ui_->tab() == 2) return true;
+          if (st_->stage_frames % 4 == 0) {
+            push_key(window_, SDL_SCANCODE_E, true);
+            push_key(window_, SDL_SCANCODE_E, false);
+          }
+          return st_->stage_frames > 100;
+        });
+        S_.push_back(wait(4));
         press(SDL_SCANCODE_RETURN);
         S_.push_back([this] {
           if (ui_->controls_tab() == 2) return true;

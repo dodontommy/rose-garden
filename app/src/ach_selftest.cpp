@@ -715,12 +715,15 @@ void App::add_ach_steps() {
 
   // 24: the Records page from the title menu, then start 22's credit watched.
   S_.push_back(wait(20));
-  select_entry(5);  // Records
-  S_.push_back([this] {
-    push_key(window_, SDL_SCANCODE_RETURN, true);
-    push_key(window_, SDL_SCANCODE_RETURN, false);
-    return true;
-  });
+  select_entry(3);  // Collection
+  for (const SDL_Scancode sc : {SDL_SCANCODE_RETURN, SDL_SCANCODE_Q}) {  // round to its last tab, Records
+    S_.push_back([this, sc] {
+      push_key(window_, sc, true);
+      push_key(window_, sc, false);
+      return true;
+    });
+    S_.push_back(wait(6));
+  }
   S_.push_back(wait(48));
   S_.push_back([this, step] {
     const RecordsView v = ach_.view("ibara");

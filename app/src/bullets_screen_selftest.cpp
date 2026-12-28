@@ -688,8 +688,8 @@ void App::group_steps<BulletsScreenSteps>() {
     if (st_->stage_frames % 3 == 0) push_key(window_, SDL_SCANCODE_Q, true), push_key(window_, SDL_SCANCODE_Q, false);
     return false;
   };
-  auto to_last_row = [this] {  // the Display page's last row, Enemy bullets
-    const int last = ui_->rows_in_use() - 1;
+  auto to_last_row = [this] {  // the Display page's row above More, Enemy bullets
+    const int last = ui_->rows_in_use() - 2;
     const int at = ui_->selection(Page::kSettings);
     if (at == last) return true;
     if (st_->stage_frames % 3 == 0) {
@@ -699,7 +699,7 @@ void App::group_steps<BulletsScreenSteps>() {
     return false;
   };
   // Before the game has drawn a bullet: Settings from the title menu, the row's picture the sample, so captioned.
-  S_.push_back(to_entry(Page::kTitle, 3));
+  S_.push_back(to_entry(Page::kTitle, 4));
   S_.push_back(key(SDL_SCANCODE_RETURN));
   S_.push_back(wait(4));
   S_.push_back(to_display_tab);

@@ -761,6 +761,29 @@ void Ui::draw_tabs(const std::vector<std::string> &names, int current, float ty,
   const float kw = type_width(rb, Face::kSmall, 3, Weight::kBold, 20 * u);
   type_mid(rb, tx - 26 * u, ty, Face::kSmall, 3, Weight::kBold, 20 * u, rgb(kGold, 0.9f));
   hits_.push_back({{tx - 34 * u, ty - 20 * u, kw + 16 * u, 40 * u}, 4, static_cast<int>(Nav::kNextTab)});
+  tabs_end_ = tx - 26 * u + kw;
+}
+
+void Ui::draw_backdrop_headed(float dim) {
+  draw_backdrop(dim);
+  if (tall_) return;  // night is over the whole width there
+  // Night across the heading's whole band, as at its left: Pink Sweets' roses and Black Label's sky are too pale for
+  // words to be read on.
+  const float u = s_, W = static_cast<float>(W_), foot = std::round(270 * u);
+  fill_rect(r_, {0, 0, W, foot}, rgb(kNight, 0.72f));
+  fill_gradient_v(r_, {0, foot, W, std::round(110 * u)}, rgb(kNight, 0.72f), rgb(kNight, 0));
+}
+
+float Ui::beside_tabs(float width, float &x, float &cy) const {
+  const float u = s_, left = edge(), right = static_cast<float>(W_) - left - width;
+  if (!tall_ && right > tabs_end_ + 40 * u) {
+    x = right;
+    cy = tabs_bottom_ - 30 * u;
+    return std::round(312 * u);
+  }
+  x = left;
+  cy = std::round(tabs_bottom_ + 32 * u);
+  return std::round(tabs_bottom_ + 62 * u);
 }
 
 void Ui::draw_picture(SDL_Texture *tex, float x, float y, float w, float alpha, bool smooth) {

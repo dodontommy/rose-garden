@@ -55,9 +55,19 @@ void Ui::records_nav(Nav n) {
   switch (n) {
     case Nav::kUp: to(sel - 1); return;
     case Nav::kDown: to(sel + 1); return;
-    case Nav::kPrevTab: case Nav::kLeft: to(sel - 6); return;
-    case Nav::kNextTab: case Nav::kRight: to(sel + 6); return;
+    case Nav::kLeft: to(sel - 6); return;
+    case Nav::kRight: to(sel + 6); return;
+    case Nav::kPrevTab:
+    case Nav::kNextTab:
+      set_collection_tab(n == Nav::kPrevTab ? 1 : 0);
+      play(UiSound::kPage);
+      return;
+    case Nav::kAlt: shelf_next(); return;
     case Nav::kAdd:
+      if (shelf_ && st_ && shelf_ != st_->game) {  // the best credit is replayed on the game at hand's board
+        play(UiSound::kLocked);
+        return;
+      }
       play(UiSound::kConfirm);
       actions.push_back(Action::kRankOfBest);
       return;
@@ -68,16 +78,18 @@ void Ui::records_nav(Nav n) {
 void Ui::draw_records(const UiState &st) {
   const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
   const RecordsView &v = st.records;
-  draw_backdrop(0.22f);
+  draw_backdrop_headed(0.22f);
   const float left = edge();
-  draw_header(tr(S::kRecords), 170 * u);
+  draw_header(tr(S::kCollection), 170 * u);
+  draw_tabs({tr(S::kMuseumPictures), tr(S::kMuseumMusic), tr(S::kRecords)}, 2, std::round(250 * u), 1);
   const float e = ease((t() - 0.05f) / 0.45f);
   const int n = static_cast<int>(v.achievements.size());
-  const float ty = std::round(250 * u);
-  fill_rect(r_, {left - 18 * u, ty + 30 * u, W - 2 * left + 18 * u, 1}, rgb(kCream, 0.18f));
+  draw_shelf(e);
+  const GameDesc *shown_game = shelf_game();
   // The rank's story of the player's best credit kept (its replay), a press away.
-  const std::vector<std::pair<std::string, std::string>> keys = {{cap(Nav::kAdd), tr(S::kRankBest)},
-                                                                 {cap(Nav::kBack), tr(S::kBack)}};
+  std::vector<std::pair<std::string, std::string>> keys;
+  if (shown_game == st.game) keys.push_back({cap(Nav::kAdd), tr(S::kRankBest)});
+  keys.push_back({cap(Nav::kBack), tr(S::kBack)});
   // Over the keys, when what is earned here is not sent: started by the launcher for another game (only that one
   // counts this session), by the launcher with no game named, or not by the launcher.
   std::vector<std::string> note;
@@ -85,10 +97,10 @@ void Ui::draw_records(const UiState &st) {
     const float note_px = 21 * u, note_w = W - 2 * left - 26 * u;
     std::vector<std::string> words;  // each from a line of its own
     const GameDesc *session = v.only_for.empty() ? nullptr : game_by_id(v.only_for);
-    if (session && st.game) {
+    if (session && shown_game) {
       const bool ja = japanese();
       words = {format(tr(S::kSessionOnlyFor), {ja ? session->title_ja : session->title_en}),
-               format(tr(S::kSessionOtherTile), {ja ? st.game->title_ja : st.game->title_en})};
+               format(tr(S::kSessionOtherTile), {ja ? shown_game->title_ja : shown_game->title_en})};
     } else if (v.no_session) {
       words = {tr(S::kSessionNone)};
     } else if (!v.reporting) {
@@ -123,18 +135,23 @@ void Ui::draw_records(const UiState &st) {
     draw_keys(keys);
     return;
   }
-  // Over the list: how much is earned.
+  // Beside the tabs: how much is earned.
+  float ly = 0;
   {
-    float x = type_mid(format(tr(S::kRecordsEarnedCount), {std::to_string(v.earned), std::to_string(n)}), left, ty,
-                       Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kCream, 0.75f * e));
-    type_mid(format(tr(S::kRecordsPoints), {std::to_string(v.points), std::to_string(v.points_total)}), x + 44 * u,
-             ty, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kGold, 0.9f * e));
+    const std::string earned = format(tr(S::kRecordsEarnedCount), {std::to_string(v.earned), std::to_string(n)});
+    const std::string points = format(tr(S::kRecordsPoints), {std::to_string(v.points), std::to_string(v.points_total)});
+    const float ew = type_width(earned, Face::kSmall, 2, Weight::kBold, 20 * u);
+    const float pw = type_width(points, Face::kSmall, 2, Weight::kBold, 20 * u);
+    float x = 0, cy = 0;
+    ly = beside_tabs(ew + 44 * u + pw, x, cy);
+    type_mid(earned, x, cy, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kCream, 0.75f * e));
+    type_mid(points, x + ew + 44 * u, cy, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kGold, 0.9f * e));
   }
   const int sel = std::clamp(selection(Page::kRecords), 0, n - 1);
 
   // The list: each achievement's tile (its points), its title and what it asks, and the day it was earned.
   // Upright: the list across the page, the selected one's panel under it.
-  const float lx = left, ly = std::round(312 * u), lw = std::round(tall_ ? W - 2 * left : std::min(880 * u, W * 0.46f));
+  const float lx = left, lw = std::round(tall_ ? W - 2 * left : std::min(880 * u, W * 0.46f));
   const float detail_h = tall_ ? std::round(600 * u) : 0, detail_gap = tall_ ? std::round(40 * u) : 0;
   const float list_pad = std::round(14 * u);
   // Room for the keys, and the note over them.

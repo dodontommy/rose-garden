@@ -522,15 +522,16 @@ void App::group_steps<FirstRunScreenSteps>() {
     run([this] {
       ui_->open(Page::kSettings);
       ui_->set_tab(0);
+      ui_->set_more(true);
     });
     S_.push_back(wait(kSettle));
     S_.push_back([this] {
-      // The Screen row stands above the window mode (ui.cpp, Ui::items): the eighth.
+      // The Screen row behind More (ui.cpp, Ui::items): the third.
       const int at = ui_->selection(Page::kSettings);
-      if (at == 7) return true;
+      if (at == 2) return true;
       if (st_->stage_frames % 3 == 0) {
-        push_key(window_, at > 7 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN, true);
-        push_key(window_, at > 7 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN, false);
+        push_key(window_, at > 2 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN, true);
+        push_key(window_, at > 2 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN, false);
       }
       return st_->stage_frames > 200;
     });

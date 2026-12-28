@@ -24,6 +24,11 @@ namespace rg {
 using namespace palette;
 using namespace ui_parts;
 
+namespace {
+// What can be done with a replay besides watching it, in the list's order.
+enum { kReplayShare, kReplayGhost, kReplayRank, kReplayDelete, kReplayRows };
+}  // namespace
+
 void Ui::replays_nav(Nav n) {
   const int count_ = count(Page::kReplays);
   // The list may have grown shorter under the selection (a replay deleted): it stays on the last one there is.
@@ -38,17 +43,18 @@ void Ui::replays_nav(Nav n) {
   };
   const ReplayView *r = st_ && sel < static_cast<int>(st_->replays.size()) ? &st_->replays[static_cast<size_t>(sel)]
                                                                             : nullptr;
+  if (replay_menu_) {
+    replay_menu_nav(n);
+    return;
+  }
   switch (n) {
     case Nav::kUp: to(sel - 1); return;
     case Nav::kDown: to(sel + 1); return;
-    // Q / LB shares it on the board; E / RB is Save as a ghost; left and right choose where it starts.
+    // Left and right choose where it starts; Tab / Y lists what else can be done with it.
     case Nav::kPrevTab:
-      if (!r) {
-        play(UiSound::kLocked);
-        return;
-      }
-      armed_ = Armed::kNone;
-      open_share(sel);
+    case Nav::kNextTab:
+      set_runs_tab(n == Nav::kNextTab ? 1 : -1);
+      play(UiSound::kPage);
       return;
     case Nav::kLeft: start_step(-1); return;
     case Nav::kRight: start_step(1); return;
@@ -72,46 +78,109 @@ void Ui::replays_nav(Nav n) {
       actions.push_back(Action::kWatchReplay);
       play(UiSound::kConfirm);
       return;
-    case Nav::kAdd:  // its rank's story
-      if (!r || !r->problem.empty()) {
-        play(UiSound::kLocked);
-        return;
-      }
-      armed_ = Armed::kNone;
-      action_index = sel;
-      actions.push_back(Action::kRankOfReplay);
-      play(UiSound::kConfirm);
-      return;
     case Nav::kAlt:
       if (!r) {
         play(UiSound::kLocked);
         return;
       }
-      if (armed_ == Armed::kDelete && armed_index_ == sel) {
-        armed_ = Armed::kNone;
-        action_index = sel;
-        actions.push_back(Action::kDeleteReplay);
-        play(UiSound::kBack);
-        return;
-      }
-      armed_ = Armed::kDelete;
-      armed_index_ = sel;
-      armed_t0_ = now_;
-      play(UiSound::kAdjust, 0.8f);
-      return;
-    case Nav::kNextTab:
-      // Save as a ghost: the credit's run, as a file to give a friend (the program asks where).
-      if (!r || !r->problem.empty()) {
-        play(UiSound::kLocked);
-        return;
-      }
       armed_ = Armed::kNone;
-      action_index = sel;
-      actions.push_back(Action::kSaveGhost);
+      replay_menu_ = true;
+      // One that cannot be read can only be deleted.
+      replay_menu_sel_ = r->problem.empty() ? 0 : kReplayDelete;
+      replay_menu_t0_ = now_;
       play(UiSound::kConfirm);
       return;
     default: return;
   }
+}
+
+void Ui::replay_menu_nav(Nav n) {
+  const int sel = selection(Page::kReplays);
+  const ReplayView *r = st_ && sel < static_cast<int>(st_->replays.size()) ? &st_->replays[static_cast<size_t>(sel)] : nullptr;
+  switch (n) {
+    case Nav::kUp:
+    case Nav::kDown:
+      replay_menu_sel_ = (replay_menu_sel_ + (n == Nav::kDown ? 1 : kReplayRows - 1)) % kReplayRows;
+      armed_ = Armed::kNone;
+      play(UiSound::kMove, 1.0f + 0.03f * static_cast<float>(replay_menu_sel_));
+      return;
+    case Nav::kBack:
+    case Nav::kAlt:
+      play(UiSound::kBack);
+      replay_menu_ = false;
+      armed_ = Armed::kNone;
+      return;
+    case Nav::kConfirm:
+      if (!r || (!r->problem.empty() && replay_menu_sel_ > kReplayShare && replay_menu_sel_ < kReplayDelete)) {
+        play(UiSound::kLocked);
+        return;
+      }
+      replay_menu_do(replay_menu_sel_);
+      return;
+    default: return;
+  }
+}
+
+void Ui::replay_menu_do(int row) {
+  const int sel = selection(Page::kReplays);
+  if (row == kReplayDelete && !(armed_ == Armed::kDelete && armed_index_ == sel)) {  // asked once
+    armed_ = Armed::kDelete;
+    armed_index_ = sel;
+    armed_t0_ = now_;
+    play(UiSound::kAdjust, 0.8f);
+    return;
+  }
+  armed_ = Armed::kNone;
+  replay_menu_ = false;
+  action_index = sel;
+  switch (row) {
+    case kReplayShare: open_share(sel); return;
+    case kReplayGhost:  // the credit's run, as a file to give a friend (the program asks where)
+      actions.push_back(Action::kSaveGhost);
+      play(UiSound::kConfirm);
+      return;
+    case kReplayRank:
+      actions.push_back(Action::kRankOfReplay);
+      play(UiSound::kConfirm);
+      return;
+    default:
+      actions.push_back(Action::kDeleteReplay);
+      play(UiSound::kBack);
+      return;
+  }
+}
+
+void Ui::draw_replay_menu() {
+  const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
+  const float e = ease((now_ - replay_menu_t0_) / 0.25f);
+  hits_.clear();
+  fill_rect(r_, {0, 0, W, H}, rgb(kNight, 0.55f * e));
+  const bool asking = armed_ == Armed::kDelete;
+  const std::string rows[kReplayRows] = {tr(S::kShareKey), tr(S::kSaveAsGhost), tr(S::kActRankStory),
+                                         asking ? fmt(tr(S::kSlotDeleteConfirm), cap(Nav::kConfirm)) : std::string(tr(S::kDelete))};
+  const float row_h = row_for(Face::kLarge, 2, 68 * u), pad = std::round(28 * u), px = 34 * u;
+  const float w = std::round(std::min(W - 2 * edge(), 780 * u)), h = std::round(row_h * kReplayRows + 2 * pad);
+  const float x = std::round((W - w) / 2), y = std::round((H - h) / 2 + (1 - e) * 24 * u);
+  fill_rect(r_, {x, y, w, h}, rgb(kDeepNavy, 0.97f * e));
+  fill_rect(r_, {x, y, std::round(6 * u), h}, rgb(kCrimson, e));
+  std::optional<InkLog::Region> in_box;
+  in_box.emplace(ink_log(), "the replay's list", SDL_FRect{x, y, w, h});
+  const int sel = selection(Page::kReplays);
+  const bool bad = st_ && sel < static_cast<int>(st_->replays.size()) && !st_->replays[static_cast<size_t>(sel)].problem.empty();
+  for (int i = 0; i < kReplayRows; ++i) {
+    const float ry = std::round(y + pad + row_h * static_cast<float>(i));
+    const bool on = i == replay_menu_sel_, off = bad && i != kReplayShare && i != kReplayDelete;
+    if (on) {
+      fill_gradient_v(r_, {x + 6 * u, ry, w - 6 * u, row_h}, rgb(kTealLight, 0.92f * e), rgb(kTealDark, 0.92f * e));
+      fill_rect(r_, {x + w - 4 * u, ry, 4 * u, row_h}, rgb(kCrimson, e));
+    }
+    const int k = fit_scale({rows[i]}, Face::kLarge, 2, w - 110 * u);
+    const SDL_FColor ink = off ? rgb(kCream, 0.35f * e) : on ? SDL_FColor{1, 1, 1, e} : rgb(kCream, 0.85f * e);
+    type_mid(rows[i], x + 54 * u, ry + row_h / 2, Face::kLarge, k, on ? Weight::kBold : Weight::kRegular, px, ink);
+    hits_.push_back({{x, ry, w, row_h}, 18, i});
+  }
+  in_box.reset();
+  draw_keys({{cap(Nav::kConfirm), tr(S::kSelect)}, {cap(Nav::kBack), tr(S::kBack)}});
 }
 
 void Ui::start_step(int dir) {
@@ -138,16 +207,16 @@ void Ui::start_step(int dir) {
 void Ui::draw_replays(const UiState &st) {
   start_shown_for_ = -1;  // set again below if this drawing shows the marks to start at
   const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_);
-  draw_backdrop(0.22f);
+  draw_backdrop_headed(0.22f);
   const float left = edge();
   draw_header(tr(S::kReplays), 170 * u);
   const float e = ease((t() - 0.05f) / 0.45f);
   const int n = static_cast<int>(st.replays.size());
-  const float ty = std::round(250 * u);
-  fill_rect(r_, {left - 18 * u, ty + 30 * u, W - 2 * left + 18 * u, 1}, rgb(kCream, 0.18f));
+  draw_tabs({tr(S::kReplaysYours), tr(S::kSharedTop), tr(S::kSharedNewest), tr(S::kSharedEnterCode)}, 0,
+            std::round(250 * u), 1);
   if (n == 0) {
     // Nothing recorded yet: say what will be here, and how it gets here.
-    const float pw = std::min(1400 * u, W - 2 * left), py = std::round(330 * u), ph = std::round(380 * u);
+    const float pw = std::min(1400 * u, W - 2 * left), py = std::round(tall_ ? tabs_bottom_ + 50 * u : 330 * u), ph = std::round(380 * u);
     fill_rect(r_, {left, py + (1 - e) * 30 * u, pw, ph}, rgb(kDeepNavy, 0.86f * e));
     fill_rect(r_, {left, py + (1 - e) * 30 * u, 6 * u, ph}, rgb(kCrimson, e));
     std::optional<InkLog::Region> in_panel;
@@ -172,27 +241,21 @@ void Ui::draw_replays(const UiState &st) {
     draw_keys({{cap(Nav::kBack), tr(S::kBack)}});
     return;
   }
-  type_mid(fmt(tr(S::kReplayCount), std::to_string(n)), left, ty, Face::kSmall, 2, Weight::kBold, 20 * u,
-           rgb(kCream, 0.7f * e));
+  float ly = 0;
+  {
+    const std::string many = fmt(tr(S::kReplayCount), std::to_string(n));
+    float x = 0, cy = 0;
+    ly = beside_tabs(type_width(many, Face::kSmall, 2, Weight::kBold, 20 * u), x, cy);
+    type_mid(many, x, cy, Face::kSmall, 2, Weight::kBold, 20 * u, rgb(kCream, 0.7f * e));
+  }
   const int sel = std::clamp(selection(Page::kReplays), 0, n - 1);
 
   // The list: each credit by when it was recorded, its length, the stage it reached and its score.
   // Upright: the list across the page, the picture and its details on a panel under it (the picture at a whole-number
   // scale near 640 rows at 1920).
-  const float lx = left, ly = std::round(312 * u), row_h = std::round(80 * u);
+  const float lx = left, row_h = std::round(80 * u);
   const float lw = std::round(tall_ ? W - 2 * left : std::min(780 * u, W * 0.42f));
   const float list_pad = std::round(16 * u);
-  if (!tall_ && !under_) {
-    // Share, at the right of the count over the list: the key line beneath is full, and its right is the lane the
-    // page's notes are read in (draw_keys). Upright, the keys wrap, and Share is among them.
-    const std::string key = cap(Nav::kPrevTab), what = tr(S::kShareKey);
-    const float kw = type_width(key, Face::kSmall, 2, Weight::kBold, 22 * u);
-    const float ww = type_width(what, Face::kSmall, 2, Weight::kRegular, 24 * u);
-    const float x0 = std::round(lx + lw - ww - 14 * u - kw);
-    type_mid(key, x0, ty, Face::kSmall, 2, Weight::kBold, 22 * u, rgb(kGold, e));
-    type_mid(what, x0 + kw + 14 * u, ty, Face::kSmall, 2, Weight::kRegular, 24 * u, rgb(kCream, 0.9f * e));
-    hits_.push_back({{x0 - 8 * u, ty - 22 * u, kw + 14 * u + ww + 16 * u, 44 * u}, 4, static_cast<int>(Nav::kPrevTab)});
-  }
   const int tall_k = std::max(1, static_cast<int>(std::floor(640 * u / 320.0f)));
   const float tall_panel = tall_ ? static_cast<float>(320 * tall_k) + 2 * std::round(28 * u) + std::round(40 * u) : 0;
   const int visible = std::max(1, static_cast<int>((H - (tall_ ? 132 : 150) * u - tall_panel - ly - 2 * list_pad) / row_h));
@@ -310,10 +373,8 @@ void Ui::draw_replays(const UiState &st) {
   };
   int shown_for = -1;  // the replay whose marks to start at are drawn this time
   if (iw > 160 * u) {
-    // At the foot of the column: plain or casual, or the question asked before a delete.
-    const bool asking = armed_ == Armed::kDelete && armed_index_ == sel;
-    const std::string what = asking                    ? fmt(tr(S::kSlotDeleteConfirm), cap(Nav::kAlt))
-                             : st.ghost_making          ? std::string(tr(S::kGhostMaking))
+    // At the foot of the column: plain or casual, or where it came from and stands.
+    const std::string what = st.ghost_making          ? std::string(tr(S::kGhostMaking))
                              : !r.from_board.empty()    ? format(tr(S::kShareFromBoard), {r.from_board})
                              : !r.shared_code.empty()   ? format(tr(S::kShareSharedLater), {board_code_shown(r.shared_code)})
                                                         : tr(r.casual ? S::kReplayCasualNote : S::kReplayPlainNote);
@@ -323,7 +384,7 @@ void Ui::draw_replays(const UiState &st) {
     // Above it, under the details: where it starts, its beginning or one of its marks with the marks along a line
     // beneath (104 high). Where the details would leave it too little room (a casual replay with a stage and a score,
     // its badge above the note), their gaps close up a little, never below 78% of their own.
-    const float foot = fy - (casual_badge && !asking ? 70 : 34) * u;
+    const float foot = fy - (casual_badge ? 70 : 34) * u;
     // On a small screen, where the least size sets these words larger, the day and the hour share a line, and so do
     // the length and its frames, when they fit: the room their second lines took goes to the gaps.
     const std::string frames = fmt(tr(S::kReplayFrames), std::to_string(r.frames));
@@ -419,14 +480,12 @@ void Ui::draw_replays(const UiState &st) {
         }
       }
     }
-    if (casual_badge && !asking) {
+    if (casual_badge) {
       fill_circle(r_, ix + 6 * u, fy - 44 * u, 6 * u, rgb(kCrimson, ex));
       type_mid(tr(S::kBadgeCasual), ix + 22 * u, fy - 44 * u, Face::kSmall, 2, Weight::kBold, 18 * u, rgb(kCream, ex));
     }
-    const float pulse = asking ? 0.75f + 0.25f * std::cos((now_ - armed_t0_) * 6.0f) : 1.0f;
     for (const std::string &l : lines) {
-      text_mid(text_, l, ix, fy, asking ? Weight::kBold : Weight::kRegular, 21 * u,
-               asking ? rgb(kGold, pulse * ex) : rgb(kCream, 0.72f * ex));
+      text_mid(text_, l, ix, fy, Weight::kRegular, 21 * u, rgb(kCream, 0.72f * ex));
       fy += 31 * u;
     }
   }
@@ -437,12 +496,11 @@ void Ui::draw_replays(const UiState &st) {
   start_shown_for_ = shown_for;
   std::vector<std::pair<std::string, std::string>> keys = {{cap(Nav::kConfirm), tr(S::kWatch)}};
   if (shown_for == sel && !st.replay_marks.empty()) keys.push_back({cap(Nav::kLeft), tr(S::kReplayStartAt)});
-  keys.push_back({cap(Nav::kAdd), tr(S::kActRankStory)});
-  if (tall_) keys.push_back({cap(Nav::kPrevTab), tr(S::kShareKey)});
-  keys.push_back({cap(Nav::kNextTab), tr(S::kSaveAsGhost)});
-  keys.push_back({cap(Nav::kAlt), tr(S::kDelete)});
+  keys.push_back({cap(Nav::kAlt), tr(S::kMore)});
   keys.push_back({cap(Nav::kBack), tr(S::kBack)});
-  draw_keys(keys, 140, tall_ ? 46 : 34, tall_ ? 0.0f : std::max(400 * u, W - 140 * u - 120 * u - 700 * u));
+  if (!replay_menu_)  // else the list over the page says its own
+    draw_keys(keys, 140, tall_ ? 46 : 34, tall_ ? 0.0f : std::max(400 * u, W - 140 * u - 120 * u - 700 * u));
+  if (replay_menu_) draw_replay_menu();
 }
 
 void Ui::draw_replay_end(const UiState &st) {

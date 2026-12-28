@@ -378,7 +378,7 @@ void App::add_loudness_steps() {
   // To each other game by its card, and back to this one: every game's level as its own volume makes it.
   press(SDL_SCANCODE_ESCAPE);
   S_.push_back(wait(16));
-  select(Page::kPause, 7, SDL_SCANCODE_UP, SDL_SCANCODE_DOWN);  // Quit to menu
+  select(Page::kPause, 6, SDL_SCANCODE_UP, SDL_SCANCODE_DOWN);  // Quit to menu
   press(SDL_SCANCODE_RETURN);
   S_.push_back(wait(kSettle));
   std::vector<size_t> tour;

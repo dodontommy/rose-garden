@@ -584,7 +584,7 @@ void App::wait_idle() {
   int ms = 250;
   if (machine_ && mode_ == Mode::kMenu && !ui_->covers_game() && machine_->frame() < boot_hold_frame()) ms = 4;
   if (held_dir_ >= 0) ms = 10;
-  if (museum_player_ || museum_job_on_ || museum_early_.valid()) ms = 10;  // the museum's sound fed, its job looked at
+  if (museum_player_ || museum_job_on_ || museum_waits_ || museum_load_.valid() || museum_early_.valid()) ms = 10;  // the museum's sound fed, its job looked at
   // The system's events wake the wait at once; the pads, which nothing wakes, are looked at every 8 ms meanwhile (SDL
   // would every millisecond: app.cpp), so a press on one is answered within half a refresh.
   constexpr uint64_t kPadLook = 8'000'000;

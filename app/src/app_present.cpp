@@ -127,7 +127,7 @@ UiState App::ui_state() const {
   s.top = hud_.found ? hud_.top : -1;
   s.data_dir = path_to_utf8(opt_.data);
   s.card_art = cards_.textures(renderer_, opt_.data, machine_ ? game_ : nullptr, settings_.rom_set);
-  if (ui_->page() == Page::kRecords) s.records = ach_.view(game_id());
+  if (ui_->page() == Page::kRecords) s.records = ach_.view(ui_->shelf_game() ? ui_->shelf_game()->id : game_id());
   s.museum = &museum_view_;
   // Save states and replays.
   if (mode_ == Mode::kMenu) {

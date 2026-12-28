@@ -469,7 +469,7 @@ void App::group_steps<PracticeScreenSteps>() {
   S_.push_back(wait(30));
   S_.push_back([this] {
     std::string note;
-    g.notes = ui_->page() == Page::kPause && ui_->entries(Page::kPause) == 7 && practice_view().active
+    g.notes = ui_->page() == Page::kPause && ui_->entries(Page::kPause) == 6 && practice_view().active
                   ? "the pause menu offers Start again and Change the start; "
                   : "the pause menu does NOT offer practice's entries; ";
     if (!shoot(prefix(opt_.selftest_phase) + "pause.png", note)) g.notes += "NO picture; ";

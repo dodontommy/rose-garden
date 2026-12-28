@@ -334,10 +334,11 @@ void App::add_gadget_screen_steps() {
     run([this] {
       ui_->open(Page::kSettings);
       ui_->set_tab(5);
+      ui_->set_more(true);
     });
     S_.push_back(wait(kSettle));
     S_.push_back([this, label_want] {
-      // The row is the last on the page.
+      // The row is the last behind More.
       const int want = ui_->entries(Page::kSettings) - 1;
       const int at = ui_->selection(Page::kSettings);
       if (at == want) return true;

@@ -225,6 +225,7 @@ void App::selftest_begin() {
     pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
     pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
     pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
     S_.push_back([this] {
       st_->nav_selection = ui_->selection(Page::kTitle);
       return true;
@@ -238,10 +239,10 @@ void App::selftest_begin() {
     pad(SDL_GAMEPAD_BUTTON_EAST);
     S_.push_back(wait(kSettle));
     S_.push_back([=, this] {
-      const bool moved = st_->nav_selection == 3, entered = st_->entered_settings;
-      const bool left = ui_->page() == Page::kTitle && ui_->selection(Page::kTitle) == 3;
-      std::string note = "three d-pad presses moved the selection to " + std::to_string(st_->nav_selection) +
-                         " (Settings is 3); A " + (entered ? "entered Settings" : "did NOT enter Settings") +
+      const bool moved = st_->nav_selection == 4, entered = st_->entered_settings;
+      const bool left = ui_->page() == Page::kTitle && ui_->selection(Page::kTitle) == 4;
+      std::string note = "four d-pad presses moved the selection to " + std::to_string(st_->nav_selection) +
+                         " (Settings is 4); A " + (entered ? "entered Settings" : "did NOT enter Settings") +
                          "; B " + (left ? "left it, back on the title with Settings selected" : "did NOT return") +
                          "; last device: " + (ui_->last_device() == Device::kPad ? "pad" : "NOT the pad");
       const bool wrote = shoot("menu-navigation.png", note);
@@ -265,9 +266,8 @@ void App::selftest_begin() {
     });
     S_.push_back(key(SDL_SCANCODE_RETURN));  // into Ibara's menu
     S_.push_back(wait(6));
-    // The Games entry with one game's set alone, there and back (title-games-entry, selftest_select.cpp, reports it).
-    select_entry(8);  // Games
-    S_.push_back(key(SDL_SCANCODE_RETURN));
+    // Back to the games with one game's set alone, there and back (title-games-entry, selftest_select.cpp, reports it).
+    S_.push_back(key(SDL_SCANCODE_ESCAPE));
     S_.push_back(wait(12));
     S_.push_back([this] {
       size_t sets = 0;
@@ -280,9 +280,9 @@ void App::selftest_begin() {
     S_.push_back([this] {
       SelftestLog &log = *st_->log;
       const bool back = ui_->page() == Page::kTitle && game_ == &default_game();
-      log.one_set_note = std::string("with Ibara's set alone Games ") +
+      log.one_set_note = std::string("with Ibara's set alone Back ") +
                          (log.one_set_games ? "opened the game select" : "did NOT open the game select") +
-                         (back ? " and Back returned" : " and Back did NOT return");
+                         (back ? " and Back again returned" : " and Back again did NOT return");
       log.one_set_games = log.one_set_games && back;
       return true;
     });
@@ -400,7 +400,7 @@ void App::selftest_begin() {
     S_.push_back(wait(4));
     S_.push_back(key(SDL_SCANCODE_ESCAPE));  // the pause menu
     S_.push_back(wait(4));
-    select_entry(7);  // Quit to menu
+    select_entry(6);  // Quit to menu
     S_.push_back(key(SDL_SCANCODE_RETURN));
     S_.push_back(wait(70));
     S_.push_back([=, this] {
@@ -448,7 +448,7 @@ void App::selftest_begin() {
       log.casual_replay_marked = !last_replay_.empty() && load_replay(last_replay_, r).empty() && r.casual;
       return true;
     });
-    select_entry(9);  // Quit, from the menu: the program must end by itself from here
+    select_entry(5);  // Quit, from the menu: the program must end by itself from here
     S_.push_back(key(SDL_SCANCODE_RETURN));
   } else if (opt_.selftest_phase == 2) {
     S_.push_back(art_ready);
@@ -475,7 +475,7 @@ void App::selftest_begin() {
       return true;
     });
     add_replay_steps();
-    select_entry(3);  // Settings
+    select_entry(4);  // Settings
     S_.push_back(key(SDL_SCANCODE_RETURN));
     S_.push_back(wait(4));
     S_.push_back([this] {

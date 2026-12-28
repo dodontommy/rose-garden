@@ -34,7 +34,7 @@ constexpr float kFade = 0.6f;
 constexpr double kBoardRate = 60.024;  // an animation's frames are the board's (App::kFrameRate)
 
 // The mouse's targets on this page.
-constexpr int kHitTab = MuseumView::kHitTab, kHitThumb = MuseumView::kHitThumb, kHitRow = MuseumView::kHitRow,
+constexpr int kHitShelf = MuseumView::kHitShelf, kHitTab = MuseumView::kHitTab, kHitThumb = MuseumView::kHitThumb, kHitRow = MuseumView::kHitRow,
               kHitVolume = MuseumView::kHitVolume, kHitMode = MuseumView::kHitMode, kHitStage = MuseumView::kHitStage,
               kHitListen = MuseumView::kHitListen;
 
@@ -116,8 +116,12 @@ void Ui::museum_nav(Nav n) {
   static const MuseumView none;
   const MuseumView &m = st_ && st_->museum ? *st_->museum : none;
   if (n == Nav::kPrevTab || n == Nav::kNextTab) {
-    set_museum_room(museum_room_ == 0 ? 1 : 0);
+    set_collection_tab(museum_room_ + (n == Nav::kNextTab ? 1 : -1));
     play(UiSound::kPage);
+    return;
+  }
+  if (n == Nav::kAlt) {
+    shelf_next();
     return;
   }
   if (museum_room_ == 0) {
@@ -188,7 +192,7 @@ void Ui::museum_nav(Nav n) {
         actions.push_back(Action::kMuseumPlay);
       }
       break;
-    case Nav::kAlt:
+    case Nav::kAdd:
       actions.push_back(Action::kMuseumLoop);
       play(UiSound::kAdjust);
       break;
@@ -203,10 +207,11 @@ void Ui::museum_mouse(int kind, int index, float x, const SDL_FRect &r) {
   switch (kind) {
     case kHitTab:
       if (index != museum_room_) {
-        set_museum_room(index);
+        set_collection_tab(index);
         play(UiSound::kPage);
       }
       return;
+    case kHitShelf: shelf_next(); return;
     case kHitThumb: {
       const int sel = selection(Page::kMuseum);
       if (index == sel) return;
@@ -243,8 +248,8 @@ void Ui::museum_mouse(int kind, int index, float x, const SDL_FRect &r) {
 float Ui::museum_tabs(float x, float cy, float a) {
   const float u = s_, px = 30 * u;
   const std::string lb = cap(Nav::kPrevTab), rb = cap(Nav::kNextTab);
-  const S names[2] = {S::kMuseumPictures, S::kMuseumMusic};
-  float tx = x;
+  const S names[3] = {S::kMuseumPictures, S::kMuseumMusic, S::kRecords};
+  float tx = x;  // the first tab; the keys and the tabs where draw_tabs has them, so that nothing moves from tab to tab
   {
     const float kw = type_width(lb, Face::kSmall, 3, Weight::kBold, 20 * u);
     type_mid(lb, tx, cy, Face::kSmall, 3, Weight::kBold, 20 * u, rgb(kGold, 0.9f * a));
@@ -252,7 +257,7 @@ float Ui::museum_tabs(float x, float cy, float a) {
     tx += kw + 36 * u;
   }
   const float x0 = tx;
-  for (int i = 0; i < 2; ++i) {
+  for (int i = 0; i < 3; ++i) {
     const std::string name = tr(names[i]);
     const bool on = i == museum_room_;
     const float tw = type_width(name, Face::kLarge, 2, on ? Weight::kBold : Weight::kRegular, px);
@@ -265,14 +270,94 @@ float Ui::museum_tabs(float x, float cy, float a) {
     type_mid(name, tx, cy, Face::kLarge, 2, on ? Weight::kBold : Weight::kRegular, px,
              on ? SDL_FColor{1, 1, 1, a} : rgb(kCream, 0.62f * a));
     if (a > 0.05f) hits_.push_back({{tx - 18 * u, cy - 28 * u, tw + 36 * u, 58 * u}, kHitTab, i});
-    tx += tw + 54 * u;
+    tx += tw + 62 * u;
   }
   const float kw = type_width(rb, Face::kSmall, 3, Weight::kBold, 20 * u);
-  type_mid(rb, tx - 18 * u, cy, Face::kSmall, 3, Weight::kBold, 20 * u, rgb(kGold, 0.9f * a));
-  hits_.push_back({{tx - 26 * u, cy - 20 * u, kw + 16 * u, 40 * u}, 4, static_cast<int>(Nav::kNextTab)});
-  // A short rule under the two, from the first.
-  fill_rect(r_, {x0 - 18 * u, std::round(cy + 40 * u), tx - x0 - 18 * u, 1}, rgb(kCream, 0.18f * a));
-  return tx - 18 * u + kw;
+  type_mid(rb, tx - 26 * u, cy, Face::kSmall, 3, Weight::kBold, 20 * u, rgb(kGold, 0.9f * a));
+  hits_.push_back({{tx - 34 * u, cy - 20 * u, kw + 16 * u, 40 * u}, 4, static_cast<int>(Nav::kNextTab)});
+  draw_shelf(a);
+  // A short rule under them, from the first.
+  fill_rect(r_, {x0 - 18 * u, std::round(cy + 40 * u), tx - x0 - 26 * u, 1}, rgb(kCream, 0.18f * a));
+  return tx - 26 * u + kw;
+}
+
+// ---- The Collection: the rooms and the Records page as tabs, and whose they are ----
+
+void Ui::set_collection_tab(int t) {
+  t = ((t % 3) + 3) % 3;
+  if (t == collection_tab()) return;
+  if (t == 2) {
+    stack_.back() = Page::kRecords;
+    page_t0_ = now_ - 0.3f;
+    armed_ = Armed::kNone;
+    return;
+  }
+  if (page() == Page::kRecords) {
+    stack_.back() = Page::kMuseum;
+    museum_zoom_ = 0;
+    actions.push_back(Action::kMuseumOpen);
+    page_t0_ = now_ - 0.3f;
+  }
+  museum_wake();
+  museum_hidden_ = false;
+  set_museum_room(t);
+}
+
+std::vector<const GameDesc *> Ui::shelf_games() const {
+  std::vector<const GameDesc *> out;
+  for (const GameDesc &g : games()) {
+    const auto kept = set_.rom_set.find(g.id);
+    if ((st_ && st_->game == &g) || (g.playable && kept != set_.rom_set.end() && !kept->second.empty())) out.push_back(&g);
+  }
+  return out;
+}
+
+void Ui::shelf_next() {
+  const std::vector<const GameDesc *> list = shelf_games();
+  const auto at = std::find(list.begin(), list.end(), shelf_game());
+  if (list.size() < 2 || at == list.end()) {
+    play(UiSound::kLocked);
+    return;
+  }
+  shelf_ = at + 1 == list.end() ? list.front() : *(at + 1);
+  sel_[Page::kMuseum] = sel_[Page::kRecords] = 0;
+  sel_anim_.erase(Page::kRecords);
+  records_scroll_ = 0;
+  museum_sound_ = 0;
+  museum_zoom_ = 0;
+  museum_scroll_ = museum_strip_ = 0;
+  museum_hidden_ = false;
+  museum_wake();
+  page_t0_ = now_ - 0.3f;
+  play(UiSound::kPage);
+  if (page() == Page::kMuseum) actions.push_back(Action::kMuseumOpen);
+}
+
+void Ui::draw_shelf(float a) {
+  const std::vector<const GameDesc *> list = shelf_games();
+  if (list.size() < 2) return;
+  const float u = s_, cy = std::round(85 * u), px = 20 * u, gap = 36 * u;
+  auto name = [](const GameDesc *g) { return upper(japanese() ? g->title_ja : g->title_en); };
+  auto width = [&](const std::string &s) { return type_width(s, Face::kSmall, 2, Weight::kBold, px); };
+  const std::string key = cap(Nav::kAlt);
+  // Every game's name, the one shown bright over a red rule; the shown one alone where they do not all fit.
+  std::vector<const GameDesc *> shown = list;
+  const float room = static_cast<float>(W_) - 2 * edge() - 330 * u;
+  auto total = [&] {
+    float w = width(key) + 28 * u - gap;
+    for (const GameDesc *g : shown) w += width(name(g)) + gap;
+    return w;
+  };
+  if (total() > room) shown = {shelf_game()};
+  const float w = total(), x0 = static_cast<float>(W_) - edge() - w;
+  float x = type_mid(key, x0, cy, Face::kSmall, 2, Weight::kBold, px, rgb(kGold, 0.95f * a)) + 28 * u;
+  for (const GameDesc *g : shown) {
+    const bool on = g == shelf_game();
+    const float x1 = type_mid(name(g), x, cy, Face::kSmall, 2, Weight::kBold, px, rgb(kCream, (on ? 1.0f : 0.55f) * a));
+    if (on) fill_rect(r_, {x, std::round(cy + 20 * u), x1 - x, std::round(3 * u)}, rgb(kCrimson, a));
+    x = x1 + gap;
+  }
+  if (a > 0.05f) hits_.push_back({{x0 - 10 * u, cy - 24 * u, w + 20 * u, 50 * u}, kHitShelf, 0});
 }
 
 void Ui::draw_museum(const UiState &st) {
@@ -287,6 +372,8 @@ void Ui::draw_museum(const UiState &st) {
 void Ui::draw_museum_pictures(const MuseumView &v) {
   const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_), left = edge();
   const float e = ease((t() - 0.05f) / 0.45f);
+  // Until its pictures are there, nothing counts towards the interface's going: it stands when they come.
+  if (!v.pictures_ready) museum_wake();
   const float c = museum_chrome();
   museum_shown_ = MuseumShown{};
   museum_shown_.chrome = c;
@@ -304,6 +391,21 @@ void Ui::draw_museum_pictures(const MuseumView &v) {
                           : SDL_FRect{std::round(left + 560 * u), std::round(64 * u), 0, 0};
   stage.w = tall_ ? W - 2 * left : W - stage.x - std::round(64 * u);
   stage.h = (tall_ ? strip_y - 380 * u : strip_y - 30 * u) - stage.y;
+  if (!tall_) {
+    // Clear of the tabs and of the games' names: right of the tabs and under the names, or under both across the whole
+    // width, whichever shows the picture larger.
+    const float foot = stage.y + stage.h;
+    const SDL_FRect beside{std::round(left + 780 * u), std::round(124 * u), stage.x + stage.w - std::round(left + 780 * u),
+                           foot - std::round(124 * u)};
+    const SDL_FRect under{stage.x, std::round(300 * u), stage.w, foot - std::round(300 * u)};
+    const int i = std::clamp(selection(Page::kMuseum), 0, std::max(0, static_cast<int>(v.pictures.size()) - 1));
+    auto scale = [&](const SDL_FRect &r) {
+      if (v.pictures.empty()) return 0.0f;
+      const MuseumView::Picture &p = v.pictures[static_cast<size_t>(i)];
+      return std::floor(std::min(r.w / static_cast<float>(p.w), r.h / static_cast<float>(p.h)));
+    };
+    stage = scale(under) >= scale(beside) ? under : beside;
+  }
   const float info_y = tall_ ? stage.y + stage.h + 34 * u : std::round(330 * u);
   const float info_w = tall_ ? W - 2 * left : 520 * u;
 
@@ -432,10 +534,10 @@ void Ui::draw_museum_pictures(const MuseumView &v) {
     // The header, faded with the rest (draw_header eases in with the page).
     const float hy = 170 * u;
     draw_header_name(hy, e * a);
-    const std::string title = tr(S::kMuseum);
+    const std::string title = tr(S::kCollection);
     const int k = fit_scale({title}, Face::kLarge, 4, tall_ ? W - 2 * left : 520 * u);
     type_base(title, left - (1 - e) * 40 * u, hy, Face::kLarge, k, Weight::kDisplay, 74 * u, rgb(kCream, e * a));
-    museum_tabs(left + 18 * u, std::round(250 * u), e * a);
+    museum_tabs(tall_ ? left : std::round(140 * u) - 36 * u - type_width(cap(Nav::kPrevTab), Face::kSmall, 3, Weight::kBold, 20 * u), std::round(250 * u), e * a);
   }
   if (count && v.pictures_ready) {
     const MuseumView::Picture &p = v.pictures[static_cast<size_t>(sel)];
@@ -568,15 +670,15 @@ void Ui::draw_museum_music(const MuseumView &v) {
   const float u = s_, W = static_cast<float>(W_), H = static_cast<float>(H_), left = edge();
   const float e = ease((t() - 0.05f) / 0.45f);
   museum_shown_ = MuseumShown{};
-  draw_backdrop(0.22f);
-  draw_header(tr(S::kMuseum), 170 * u);
-  museum_tabs(left + 18 * u, std::round(250 * u), e);
+  draw_backdrop_headed(0.22f);
+  draw_header(tr(S::kCollection), 170 * u);
+  museum_tabs(tall_ ? left : std::round(140 * u) - 36 * u - type_width(cap(Nav::kPrevTab), Face::kSmall, 3, Weight::kBold, 20 * u), std::round(250 * u), e);
   // Confirm on the piece playing stops it (museum_nav); on any other row it plays that one.
   const bool on_playing = v.playing >= 0 && v.playing == museum_sound_;
   const std::vector<std::pair<std::string, std::string>> keys = {{cap(Nav::kUp), tr(S::kMuseumChoose)},
                                                                  {cap(Nav::kConfirm), tr(on_playing ? S::kMuseumStop : S::kMuseumPlay)},
                                                                  {cap(Nav::kLeft), tr(S::kMasterVolume)},
-                                                                 {cap(Nav::kAlt), tr(S::kMuseumPlayMode)},
+                                                                 {cap(Nav::kAdd), tr(S::kMuseumPlayMode)},
                                                                  {cap(Nav::kBack), tr(S::kBack)}};
   const int count = static_cast<int>(v.sounds.size());
   if (!v.sounds_ready || count == 0) {

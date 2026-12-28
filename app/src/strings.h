@@ -280,6 +280,8 @@ namespace rg {
   X(ClipSizeNote) \
   X(ClipSizeShare) \
   X(ClipTooBig) \
+  X(Collection) \
+  X(CollectionNote) \
   X(Column) \
   X(Confirm) \
   X(ConflictNote) \
@@ -287,7 +289,6 @@ namespace rg {
   X(Controls) \
   X(ControlsLead) \
   X(ControlsLeadPad) \
-  X(ControlsNote) \
   X(ControlsReset) \
   X(ControlsTitle) \
   X(CpuTiming) \
@@ -344,6 +345,10 @@ namespace rg {
   X(GadgetPowerNote) \
   X(GadgetRank) \
   X(GadgetRankNote) \
+  X(GadgetScreen) \
+  X(GadgetScreenGone) \
+  X(GadgetScreenNote) \
+  X(GadgetScreenWithGame) \
   X(GadgetShield) \
   X(GadgetShieldNote) \
   X(GadgetSideNote) \
@@ -351,6 +356,7 @@ namespace rg {
   X(GadgetSpeedNote) \
   X(GadgetSpeedPlace) \
   X(GadgetSpeedSide) \
+  X(GadgetsAway) \
   X(GadgetsCompactOnly) \
   X(GadgetsCrowded) \
   X(GadgetsCrowdedTall) \
@@ -360,17 +366,11 @@ namespace rg {
   X(GadgetsOffNone) \
   X(GadgetsOffRotated) \
   X(GadgetsShown) \
-  X(GadgetsAway) \
-  X(GadgetScreen) \
-  X(GadgetScreenNote) \
-  X(GadgetScreenWithGame) \
-  X(GadgetScreenGone) \
   X(GameDataKey) \
   X(GameVolume) \
   X(GameVolumeNote) \
   X(Gamepad) \
   X(GamesKey) \
-  X(GamesNote) \
   X(GdChange) \
   X(GdChangeNote) \
   X(GdCheck) \
@@ -497,8 +497,9 @@ namespace rg {
   X(MediaFailed) \
   X(MediaNote) \
   X(Months) \
+  X(More) \
+  X(MoreNote) \
   X(Ms) \
-  X(Museum) \
   X(MuseumBackground) \
   X(MuseumBoss) \
   X(MuseumCharacter) \
@@ -519,7 +520,6 @@ namespace rg {
   X(MuseumMusicReady) \
   X(MuseumMusicWaiting) \
   X(MuseumNone) \
-  X(MuseumNote) \
   X(MuseumNowPlaying) \
   X(MuseumOnce) \
   X(MuseumOnceInGame) \
@@ -634,8 +634,8 @@ namespace rg {
   X(PracticeMomentMidBoss) \
   X(PracticeMoments) \
   X(PracticeMomentsReading) \
-  X(PracticeNote) \
   X(PracticeNotReached) \
+  X(PracticeNote) \
   X(PracticeOptionType) \
   X(PracticeOptions) \
   X(PracticePictureFailed) \
@@ -784,7 +784,6 @@ namespace rg {
   X(RecordsNoList) \
   X(RecordsNoScore) \
   X(RecordsNotEarned) \
-  X(RecordsNote) \
   X(RecordsOffline) \
   X(RecordsPoints) \
   X(ReplayCasualNote) \
@@ -814,6 +813,7 @@ namespace rg {
   X(ReplaysEmptyBody) \
   X(ReplaysEmptyTitle) \
   X(ReplaysNote) \
+  X(ReplaysYours) \
   X(ResetAll) \
   X(ResetAllNote) \
   X(ResetPage) \
@@ -976,8 +976,6 @@ namespace rg {
   X(SharedRaceProblem) \
   X(SharedRacing) \
   X(SharedRefresh) \
-  X(SharedRuns) \
-  X(SharedRunsNote) \
   X(SharedSave) \
   X(SharedSaved) \
   X(SharedTop) \

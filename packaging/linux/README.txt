@@ -90,14 +90,14 @@ Only two things, and only at the times said here:
   - The update check: once at each start, and when you choose Check for updates now, one request to GitHub for
     the newest release. Nothing is downloaded. Settings, System turns it off; started by RecompLauncher, it is
     not made (the launcher handles updates).
-  - The replay board, only when you open Shared runs, share a run or remove one of yours. Each time it first asks
-    GitHub for the board's address. Opening asks the board for its lists or a run, carrying only the program's name
-    and version. Sharing sends what the Share page lists before you say yes: every button press of the run from
-    power-on; the board's clock at power-on, which is the date and time, to the second, that the game was started
-    on your computer; the board's memory at power-on (the game's settings and its score table, initials and all);
-    the score and stage; the name you choose and the program's version. No file name, folder or name of your
-    computer. Anyone can watch a shared run. Remove it from the replays page: that sends the run's code and the
-    key kept for it in your data folder.
+  - The replay board, only when you turn to the shared runs (Replays), share a run or remove one of yours. Each
+    time it first asks GitHub for the board's address. Opening asks the board for its lists or a run, carrying
+    only the program's name and version. Sharing sends what the Share page lists before you say yes: every
+    button press of the run from power-on; the board's clock at power-on, which is the date and time, to the
+    second, that the game was started on your computer; the board's memory at power-on (the game's settings and
+    its score table, initials and all); the score and stage; the name you choose and the program's version. No
+    file name, folder or name of your computer. Anyone can watch a shared run. Remove it from the replays page:
+    that sends the run's code and the key kept for it in your data folder.
 
 Achievements and scores go only to RecompLauncher, when it started the game.
 

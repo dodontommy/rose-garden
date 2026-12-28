@@ -174,7 +174,26 @@ void App::add_display_steps() {
 
   // screenshot-rebind: Enter on Screenshot button waits for a key, its prompt clear of the row's label; a key the
   // game uses is refused, a free one is taken, shown and written.
-  select_entry(9);  // Screenshot button
+  S_.push_back([this] {  // More, the page's last row
+    const int last = ui_->entries(Page::kSettings) - 1;
+    if (ui_->selection(Page::kSettings) == last) return true;
+    if (st_->stage_frames % 3 == 0) {
+      push_key(window_, SDL_SCANCODE_DOWN, true);
+      push_key(window_, SDL_SCANCODE_DOWN, false);
+    }
+    return st_->stage_frames > 200;
+  });
+  S_.push_back(key(SDL_SCANCODE_RETURN));
+  S_.push_back(wait(4));
+  S_.push_back([this] {  // Screenshot button, the last of those
+    const int last = ui_->entries(Page::kSettings) - 1;
+    if (ui_->more() && ui_->selection(Page::kSettings) == last) return true;
+    if (st_->stage_frames % 3 == 0) {
+      push_key(window_, SDL_SCANCODE_DOWN, true);
+      push_key(window_, SDL_SCANCODE_DOWN, false);
+    }
+    return st_->stage_frames > 200;
+  });
   S_.push_back(key(SDL_SCANCODE_RETURN));
   S_.push_back(wait(kSettle));
   S_.push_back([this] {  // a game key: refused, still waiting
@@ -210,6 +229,8 @@ void App::add_display_steps() {
     set_display([](Settings &s) { s.controls.bind[bind_index(Sys::kScreenshot)] = default_binding(bind_index(Sys::kScreenshot)); });
     return true;
   });
+  S_.push_back(key(SDL_SCANCODE_ESCAPE));  // the page's everyday rows
+  S_.push_back(wait(4));
   S_.push_back(key(SDL_SCANCODE_ESCAPE));  // the pause menu
   S_.push_back(wait(4));
   S_.push_back(key(SDL_SCANCODE_ESCAPE));  // the game

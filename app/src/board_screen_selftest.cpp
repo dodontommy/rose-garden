@@ -494,12 +494,13 @@ void App::group_steps<BoardScreenSteps>() {
     return true;
   });
 
-  // share-tell: Q on the casual replay.
+  // share-tell: Share on the casual replay.
   S_.push_back([this, replay_index] {
     ui_->set_selection(Page::kReplays, std::max(0, replay_index(g.casual)));
     return true;
   });
-  key(SDL_SCANCODE_Q);
+  key(SDL_SCANCODE_TAB);  // the list of what can be done with it: Share, its first line
+  key(SDL_SCANCODE_RETURN);
   S_.push_back(wait(40));
   S_.push_back([this, ink_now, drawn] {
     std::vector<InkBox> boxes;
@@ -535,7 +536,8 @@ void App::group_steps<BoardScreenSteps>() {
   });
 
   // share-name: by the pad, the mouse and the keyboard.
-  pad(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+  pad(SDL_GAMEPAD_BUTTON_NORTH);
+  pad(SDL_GAMEPAD_BUTTON_SOUTH);  // Share
   pad(SDL_GAMEPAD_BUTTON_SOUTH);  // Yes, choose a name
   pad(SDL_GAMEPAD_BUTTON_DPAD_UP);  // "A"
   pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
@@ -597,7 +599,8 @@ void App::group_steps<BoardScreenSteps>() {
   S_.push_back(wait(10));
 
   // shared-remove: the shared one's code and Remove, then the plain one shared.
-  key(SDL_SCANCODE_Q);
+  key(SDL_SCANCODE_TAB);  // the list of what can be done with it: Share, its first line
+  key(SDL_SCANCODE_RETURN);
   S_.push_back(wait(30));
   S_.push_back([this, ink_now, drawn, replay_index] {
     std::vector<InkBox> boxes;
@@ -635,7 +638,8 @@ void App::group_steps<BoardScreenSteps>() {
     return true;
   });
   S_.push_back(wait(10));
-  click(4, static_cast<int>(Nav::kPrevTab));  // Share, by the mouse, over the list
+  click(4, static_cast<int>(Nav::kAlt));  // the list, by the mouse, and Share in it
+  click(18, 0);
   S_.push_back(wait(20));
   S_.push_back([this] {
     if (ui_->share_step() != Ui::ShareStep::kName || ui_->share_name() != kName)
@@ -649,7 +653,7 @@ void App::group_steps<BoardScreenSteps>() {
     g.code = board_view_.share_code;
     const bool ok = !g.code.empty() && g.notes.find("NOT") == std::string::npos &&
                     g.notes.find("ON the") == std::string::npos && g.notes.find("REMEMBERED") == std::string::npos;
-    step("shared-remove", ok, "shared.png", g.notes + "Share over the list (the mouse): the plain replay shared as " +
+    step("shared-remove", ok, "shared.png", g.notes + "Share in the list (the mouse): the plain replay shared as " +
                                                     board_code_shown(g.code));
     g.notes.clear();
     return true;
@@ -658,13 +662,14 @@ void App::group_steps<BoardScreenSteps>() {
   key(SDL_SCANCODE_ESCAPE);  // the title menu
   until([this] { return ui_->page() == Page::kTitle; }, 10, "the title menu");
 
-  // list-top: the title's Shared runs by the mouse.
+  // list-top: the title's Replays by the mouse, then their tab Top scores.
   S_.push_back([] {
     g.fake->slow = true;
     return true;
   });
   S_.push_back(wait(10));
-  click(0, 7);
+  click(0, 2);
+  click(1, 1);
   until([this] { return ui_->page() == Page::kBoard && board_view_.ask.asking; }, 10, "the list being asked for");
   S_.push_back(wait(8));
   S_.push_back([this, ink_now, drawn] {
@@ -962,10 +967,9 @@ void App::group_steps<BoardScreenSteps>() {
   until([this] { return ui_->page() == Page::kTitle && mode_ == Mode::kMenu && !practising(); }, 20, "the title menu");
 
   // race: the top run's ghost.
-  key_to(7);
+  key_to(2);
   key(SDL_SCANCODE_RETURN);
-  key(SDL_SCANCODE_PAGEUP);
-  key(SDL_SCANCODE_PAGEUP);
+  key(SDL_SCANCODE_E);  // from Yours to Top scores
   until([this] { return ui_->board_tab() == 0 && board_view_.list == 0 && !board_view_.rows.empty() && !board_view_.ask.asking; },
         15, "the top");
   key(SDL_SCANCODE_RETURN);
@@ -998,8 +1002,9 @@ void App::group_steps<BoardScreenSteps>() {
   until([this] { return ui_->page() == Page::kTitle && mode_ == Mode::kMenu; }, 20, "the title menu");
 
   // save: by the mouse.
-  key_to(7);
+  key_to(2);
   key(SDL_SCANCODE_RETURN);
+  key(SDL_SCANCODE_E);  // from Yours to Top scores
   until([this] { return !board_view_.rows.empty() && !board_view_.ask.asking; }, 15, "the top");
   key(SDL_SCANCODE_RETURN);
   until([this] { return board_view_.run_in; }, 15, "the run's panel");
@@ -1040,8 +1045,9 @@ void App::group_steps<BoardScreenSteps>() {
     g.fake->mode = Fake::kOffline;
     return true;
   });
-  key_to(7);
+  key_to(2);
   key(SDL_SCANCODE_RETURN);
+  key(SDL_SCANCODE_E);  // from Yours to Top scores
   until([this] { return board_view_.ask.failed; }, 15, "offline");
   S_.push_back(wait(30));
   S_.push_back([this, ink_now, drawn] {
@@ -1076,6 +1082,7 @@ void App::group_steps<BoardScreenSteps>() {
     return true;
   });
   key(SDL_SCANCODE_RETURN);
+  key(SDL_SCANCODE_E);
   until([this] { return board_view_.ask.switched_off; }, 15, "switched off");
   S_.push_back(wait(30));
   S_.push_back([this, step, ink_now, drawn] {
@@ -1098,6 +1105,7 @@ void App::group_steps<BoardScreenSteps>() {
     return true;
   });
   key(SDL_SCANCODE_RETURN);
+  key(SDL_SCANCODE_E);
   until([this] { return ui_->page() == Page::kBoard && board_view_.ask.asking; }, 10, "the list being asked for");
   S_.push_back(wait(30));
   S_.push_back([this] {
@@ -1153,9 +1161,9 @@ void App::group_steps<BoardScreenSteps>() {
           for (const std::string &p : selftest::ink_problems(boxes, w, h)) wrong.push_back(tag + " " + page + ": " + p);
           if (boxes.size() < 4) wrong.push_back(tag + " " + page + ": hardly any words drawn");
         };
-        // The title menu, its Shared runs entry among ten.
+        // The title menu, its Replays entry among six.
         ui_->open(Page::kTitle);
-        ui_->set_selection(Page::kTitle, 7);
+        ui_->set_selection(Page::kTitle, 2);
         settle();
         measure("title");
         // The list, with the widest name.
@@ -1207,13 +1215,17 @@ void App::group_steps<BoardScreenSteps>() {
         ui_->open(Page::kTitle);
         ui_->push(Page::kReplays);
         ui_->set_selection(Page::kReplays, std::max(0, replay_index(g.casual)));
-        ui_->nav(Nav::kPrevTab, Device::kKeyboard);
+        render();
+        ui_->nav(Nav::kAlt, Device::kKeyboard);
+        ui_->nav(Nav::kConfirm, Device::kKeyboard);
         settle();
         measure("share-tell");
         ui_->open(Page::kTitle);
         ui_->push(Page::kReplays);
         ui_->set_selection(Page::kReplays, std::max(0, replay_index(g.plain)));
-        ui_->nav(Nav::kPrevTab, Device::kKeyboard);
+        render();
+        ui_->nav(Nav::kAlt, Device::kKeyboard);
+        ui_->nav(Nav::kConfirm, Device::kKeyboard);
         settle();
         measure("share-shared");
       }

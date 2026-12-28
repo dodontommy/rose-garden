@@ -44,7 +44,7 @@ struct MuseumView {
   std::array<float, 40> levels{};
   // The page's targets for the mouse (Ui hits' kinds): a room's tab, a picture of the strip, a sound's row, the master
   // volume's track, loop (0) or once (1), the stage (Confirm), the making panel's Listen.
-  static constexpr int kHitTab = 1, kHitThumb = 11, kHitRow = 12, kHitVolume = 13, kHitMode = 14, kHitStage = 15,
+  static constexpr int kHitShelf = 19, kHitTab = 1, kHitThumb = 11, kHitRow = 12, kHitVolume = 13, kHitMode = 14, kHitStage = 15,
                        kHitListen = 16;
 };
 

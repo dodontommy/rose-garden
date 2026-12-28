@@ -477,7 +477,8 @@ void App::add_clip_button_steps() {
       ui_->open(Page::kTitle);
       ui_->push(Page::kSettings);
       ui_->set_tab(3);
-      ui_->set_selection(Page::kSettings, 4);  // Clip length (after Operator menu, CPU timing, Run-ahead, Ghost)
+      ui_->set_more(true);
+      ui_->set_selection(Page::kSettings, 1);  // Clip length (after CPU timing)
       return true;
     });
     S_.push_back(wait(20));
@@ -612,7 +613,7 @@ void App::add_clip_button_steps() {
     });
     // clip-button-folder: the pause menu's entry.
     S_.push_back([this] {
-      ui_->set_selection(Page::kPause, 6);  // Screenshots and clips
+      ui_->set_selection(Page::kPause, 5);  // Screenshots and clips
       push_key(window_, SDL_SCANCODE_RETURN, true);
       push_key(window_, SDL_SCANCODE_RETURN, false);
       return true;
@@ -837,10 +838,10 @@ void App::add_clip_button_steps() {
     S_.push_back([=, this] {
       auto marked = [out = g->mark_out] { return format(tr(S::kClipMarkedEnd), {shown_length(out / 60.024), "3"}); };
       const std::string want = marked();
-      // Resume, Practice from here, Restart replay, Save marked clip, Clear clip marks, Settings, Controls,
+      // Resume, Practice from here, Restart replay, Save marked clip, Clear clip marks, Settings,
       // Screenshots and clips, Stop.
       const bool on = mark_out_ == static_cast<int64_t>(g->mark_out) && mode_ == Mode::kMenu &&
-                      ui_->page() == Page::kPause && note_ == want && ui_->entries(Page::kPause) == 9;
+                      ui_->page() == Page::kPause && note_ == want && ui_->entries(Page::kPause) == 8;
       const std::string wrong = both("clip-replay-marks.png", marked, false);
       g->marks_ok = g->marks_ok && on && wrong.empty();
       g->marks_note += "; Mark clip end at " + std::to_string(mark_out_) + ": \"" + note_ + "\", the menu then with " +

@@ -936,11 +936,19 @@ class App {
   void museum_feed();
   void museum_take(MuseumCatalogue cat);  // the job's catalogue, as textures and the view
   void museum_sounds_shown(const std::vector<MuseumSound> &sounds);
-  const GameDesc *museum_game_ = nullptr;  // the game the museum below is of
+  const GameDesc *museum_game_ = nullptr;  // the game the museum below is of (Ui::shelf_game)
+  // The set of a game other than the one at hand is read on a thread of its own, one at a time; one no longer wanted
+  // is read to its end and let go.
+  void museum_begin();
+  void museum_start(const ibara::Roms &roms);
+  bool museum_waits_ = false;  // the museum's game waits for its set
+  std::future<std::shared_ptr<const ibara::Roms>> museum_load_;
+  const GameDesc *museum_load_for_ = nullptr;
   MuseumJob museum_job_;
   bool museum_job_on_ = false;
   uint64_t museum_job_t0_ = 0;  // when it was started (SDL_GetTicksNS: the job's own pace is the computer's)
   std::future<std::vector<MuseumSound>> museum_early_;
+  std::vector<std::future<std::vector<MuseumSound>>> museum_let_go_;
   std::vector<MuseumSound> museum_sounds_;
   std::vector<uint8_t> museum_rom_;  // the sound ROM the player reads (outlives a board started again)
   std::string museum_problem_;

@@ -108,6 +108,7 @@ loudness-equal
 menu-sound-level
 game-volume-trim
 title-games-entry
+collection-other-games
 start-args-open-select
 cards-even
 game-data-covers-cards

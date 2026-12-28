@@ -177,6 +177,14 @@ bool App::copy_fits(const std::string &file, std::string &note, const std::strin
                        ui_->set_tab(t);
                      },
                      Page::kSettings, true});
+  for (const int t : {0, 3, 5})  // the rows behind More
+    shots.push_back({std::string("settings-") + tabs[t] + "-more",
+                     [this, t, over_pause] {
+                       over_pause(Page::kSettings)();
+                       ui_->set_tab(t);
+                       ui_->set_more(true);
+                     },
+                     Page::kSettings, true, [this] { ui_->set_more(false); }});
   shots.push_back({"about", [this, over_pause] {
                      over_pause(Page::kSettings)();
                      ui_->set_tab(4);
@@ -326,6 +334,20 @@ bool App::copy_fits(const std::string &file, std::string &note, const std::strin
                        ui_->set_board_typed_code("HJKM5");
                      },
                      Page::kTitle, false, [this] { ui_->set_board_tab(0); }});
+    // The list of what can be done with a replay, and the same as it asks before a deletion.
+    for (const bool asks : {false, true})
+      shots.push_back({asks ? "replay-list-delete" : "replay-list", [this, fake, asks] {
+                         replays_ = fake;
+                         ui_->open(Page::kTitle);
+                         ui_->push(Page::kReplays);
+                         ui_->set_selection(Page::kReplays, 0);
+                         render();
+                         ui_->nav(Nav::kAlt, ui_->last_device());
+                         if (!asks) return;
+                         ui_->nav(Nav::kUp, ui_->last_device());
+                         ui_->nav(Nav::kConfirm, ui_->last_device());
+                       },
+                       Page::kTitle, false, [this] { ui_->open(Page::kTitle); }});
     // Share over the replays page: what sharing means (said once), then the name asked for.
     for (const bool told : {false, true})
       shots.push_back({told ? "share-name" : "share-tell", [this, fake, told] {
@@ -336,7 +358,8 @@ bool App::copy_fits(const std::string &file, std::string &note, const std::strin
                          ui_->push(Page::kReplays);
                          ui_->set_selection(Page::kReplays, 0);
                          render();  // the page told of the replays before Share is asked of it
-                         ui_->nav(Nav::kPrevTab, ui_->last_device());
+                         ui_->nav(Nav::kAlt, ui_->last_device());
+                         ui_->nav(Nav::kConfirm, ui_->last_device());
                        },
                        Page::kTitle, false, [this] { ui_->open(Page::kTitle); }});
   }
